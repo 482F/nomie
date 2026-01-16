@@ -15,8 +15,8 @@
     "check": "yarn run type-check; yarn run test; yarn run eslint"
   },
   "dependencies": {
-    "@pinipi/server": "*",
-    "@my/util": "*"
+    "@pinipi/server": "link:../pinipi/server",
+    "@my/util": "link:../tsutil"
   },
   "devDependencies": {
     "@vue/eslint-config-prettier": "^10.2.0",
