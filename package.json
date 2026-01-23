@@ -4,7 +4,8 @@
   "version": "0.0.1",
   "type": "module",
   "workspaces": [
-    "client-web"
+    "client-web",
+    "test"
   ],
   "dependencies": {
     "@pinipi/server": "*",

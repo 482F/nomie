@@ -1,0 +1,13 @@
+{
+  "name": "@nomie/test",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "test": "yarn run vitest run"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "vitest": "^4.0.17"
+  }
+}

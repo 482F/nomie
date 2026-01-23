@@ -24,4 +24,5 @@ add to package.json .workspaces
 and dependencies if workspace is library
 
 #### register to tsconfig.json
+
 add to tsconfig.json .references
