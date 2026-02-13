@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@nomie/client-core": "*",
     "vue": "^3.5.24"
   },
   "devDependencies": {

@@ -6,7 +6,9 @@
   "scripts": {
     "test": "yarn run vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@nomie/client-core": "*"
+  },
   "devDependencies": {
     "vitest": "^4.0.17"
   }

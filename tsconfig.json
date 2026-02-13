@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "include": [],
   "references": [
+    { "path": "./client-core" },
     { "path": "./client-web" },
     { "path": "./test" }
   ]
