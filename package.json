@@ -15,6 +15,7 @@
     "check": "yarn run type-check; yarn run test; yarn run eslint"
   },
   "dependencies": {
+    "@pinipi/client": "link:../pinipi/client",
     "@pinipi/server": "link:../pinipi/server",
     "@my/util": "link:../tsutil"
   },
