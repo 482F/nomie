@@ -80,7 +80,7 @@ rpc の作成
         - ReturnType<connect> を受け取るのはどうなのさ。でも vue の文脈無しに再接続を自動で、みたいなのは難しそう
             - operator は injectable だけど、c2cCommunicator は injectable のあとに connect しなきゃいけなくて、ライフタイムが異なるものが一緒になってるのが気持ち悪い？
         - [ ] いまさらなんだけど、client A, B がオンラインで lastRelayedDatetime を更新。その後 A, B がオフライン、C, D がオンラインで lastRelayedDatetime を更新すると、A, B の情報が C, D に行かないのでは？
-            - なので、各端末ごとに actorId を持っておき、actor は operation を生成するたびに自身の count をインクリメント、各 actor の最終 count を持っておき、同期リクエストにそれを渡して持っていないものを貰う
+            - なので、各端末ごとに actorId を持っておき、actor は operation を生成するたびに自身の counts[plugin][actor] をインクリメント、各 actor の最終 count を持っておき、同期リクエストにそれを渡して持っていないものを貰う
     - [ ] ちょっと実装方針が良く見えていないので、client-web で適当に動くものを作る
     - [ ] plugin-manager でやる？インターフェースとしては
         - vue で injectable 下のそれから plugins.tag などで plugin のインスタンスを受け取る

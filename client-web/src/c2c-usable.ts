@@ -48,8 +48,8 @@ export function useC2c(
                 },
                 c2cServerHandlers: {
                   operate(context, operations) {},
-                  getOperationsAfter(context, pluginName, baseDatetime) {},
                   getLatestOperatedDatetime(context, pluginName) {},
+                  getOperationsAfter(context, pluginName, baseDatetime) {},
                 },
               })
               if (!c2cCommunicator.connected) {

@@ -172,6 +172,7 @@ export type RepositoryDef = {
   }
 }
 
+// TODO: defineInjectable や pluginManagerI は、別でバンドルするとインスタンスが異なって動かなくなるかも
 export function definePlugin<
   const Name extends string,
   const OperatorDef extends {
