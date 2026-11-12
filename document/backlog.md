@@ -25,23 +25,19 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 5 つの change に分けて、この順に作る (2026-11-10 の explore で決めた)。
 1 つ目の「プラグインの面」は change `plugin-faces` で作った (3 つの面、各部分を引数をとる関数に、定義の中のリポジトリ、
 読み書きを分けたリポジトリと store による「書けるのは consume だけ」の実行時の検査、補完のテストの場所、他のパッケージで定義したプラグインの読み込みの確認)。
-2 つ目の「派生データの書き口」は change `derived-index-writer` で作った。
+2 つ目の「派生データの書き口」は change `derived-index-writer`、3 つ目の「consume の結果」は change `consume-result` で作った。
 
 1. ~~プラグインの面~~ (済み)
 2. ~~派生データの書き口~~ (済み。change `derived-index-writer`: 索引の提供者 `defineIndex` と `.indexes` / `derived`、
    書き口の store による `source` の付与と主キー (`source`, `id`)、tsutil の `setPrimaryKey`、searchable の提供者化、
    tag の `saveTag` が tag の operation だけを返す形、持ち主をまたぐ `references` の禁止。thumbnail の無い type の検出は [3] に残す)
-3. consume の結果 (「consume の失敗の扱い」「許可と表示の判定を分ける」「通知は consume の外で決める」)
-   - 4 分類 (applied / ignored / waiting / broken)。waiting は consumer が専用のエラーを投げて示す (helper を用意)。FK 違反を自動で waiting にはしない
-   - ログの `applied` (0 / 1) を、未適用の理由 (waiting / broken) を区別できる形にする。applied と ignored は適用済み
-   - waiting は新しい operation を 1 件以上適用できたときに再試行、broken は `retryUnapplied` (起動時) だけ
-   - event は `consumeFailed` を `broken` に置き換える。waiting では出さない
-   - allow: `.allow(({ repo }) => ({ <type>: ({ user }, body) => boolean }))`。type ごとに任意で、書かなければ許可。
-     第 1 引数は `{ user }` だけ、repo は読み取り専用。判定に要る record が未着なら waiting を投げられる。
-     受信した operation が拒否されたら ignored、手元の operator が拒否されたら記録せずに reject する
-   - `can.<type>(...引数)` は operation を作り、混ざった他のプラグインの分も含めて全部が許可なら真。waiting は偽
-   - runtime がコミット後に `applied` の event を出す (適用した operation の一覧と、手元か受信かの区別)。
-     waiting から後で適用されたものは出す。ignored と作り直しの replay では出さない
+3. ~~consume の結果~~ (済み。change `consume-result`: 4 分類 (applied / ignored / waiting / broken)、
+   waiting は `throw new WaitingError(reason)` (helper の関数ではなくクラスを export。`throw` が読んで分かるため)、
+   ログの `applied` 列を `status` 列 (4 値の文字列) に置き換え (移行は作らない)、waiting は受信のたび・broken は `retryUnapplied` だけで再試行、
+   `.allow` (戻り値は `boolean | Promise<boolean>`。consume の中で検査 → allow → consumer の順)、拒否された operator の `NotAllowedError`、
+   公開面の `can` (今の DB の状態で評価する。同じ呼び出しの前の operation の結果は見えない)、
+   event は `operated` を `applied` (`{ operations, origin }`、受信分は 1 件のコミットごと) に統合し、失敗の event を `broken` にした。
+   作り直しの replay で `applied` を出さないことは [4] で守る)
 4. tag の付け外し
    - `attach(tagId, recordId)` と `detach(tagId, recordId)` 程度の面
    - 競合は (タグ, record) の組ごとの LWW。組ごとに最後の operation の (`lamport`, `id`) を持つ。外した組も行を残す
@@ -81,7 +77,8 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 [1]〜[3] と並行できる。
 
 - 永続化した DB (client-web は今、メモリ上の DB を読み込みのたびに作る)
-- テーブルの作り直し (「テーブルは作り直す」)。[2] の後に、DB の永続化と同時かその後で作る
+- テーブルの作り直し (「テーブルは作り直す」)。[2] の後に、DB の永続化と同時かその後で作る。
+  replay では plugin-runtime の `applied` の event を出さない (「通知は consume の外で決める」)
 - 端末固有の保存先 (architecture.md の「端末固有の情報をワークスペース DB に持たない」)
   - actorId (ワークスペースごと)。ワークスペース DB を新しく作ったら新しくする。他の端末に複製しない
   - userId (ワークスペースごと)、パスワード、ワークスペースの一覧 (DB のパス)
@@ -164,7 +161,7 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
 
 - 現状は動作確認用の画面のみ (`usable.ts` でワークスペースごとの DI スコープを作ってプラグインを読み込む、
   `WorkspaceSession.vue` でサーバに接続する)
-- 直らない consume の失敗 (`pluginRuntime` の `consumeFailed`。[2] の後は broken) と同期の失敗 (`operationSync` の `failed`) の画面での扱い。
+- 直らない consume の失敗 (`pluginRuntime` の `broken`) と同期の失敗 (`operationSync` の `failed`) の画面での扱い。
   現状はコンソールに出すだけ
 - スタイル: 色の変数の定義と利用。i18n
 - 描画用プラグインの動的な読み込み: plugin-dir / plugin-endpoint を設定して取得・適用する。

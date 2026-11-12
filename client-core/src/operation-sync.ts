@@ -121,7 +121,7 @@ function withAbort<T>(
  *
  * - c2c の受信ハンドラ (`getPluginNames` / `getOperationsAfter` / `operate`) を登録する
  * - ally を検知したら、プラグインの一覧を問い合わせ、持っていない operation を取り寄せる (1 台ずつ順に)
- * - 手元の operator が operation を記録したら (`operated`)、そのプラグインを読み込んでいる ally に送る
+ * - 手元の operator が operation を記録して適用したら (`applied` の `origin: 'local'`)、そのプラグインを読み込んでいる ally に送る
  * - 受信した operation に欠番があれば、接続中の ally から取り寄せる
  *
  * メッセージは最上位にコアの形式の版 `version` を持つ。受信したメッセージは、版、形の順に検査してから使う。
@@ -475,9 +475,13 @@ export const operationSyncI = di.defineInjectable({
       }
     })
 
-    pluginRuntime.addEventListener('operated', ({ detail: operations }) => {
+    pluginRuntime.addEventListener('applied', ({ detail }) => {
+      // 受信した operation は配り直さない (送った端末か、取り寄せで届く)
+      if (detail.origin !== 'local') {
+        return
+      }
       for (const ally of allies.values()) {
-        enqueueSend(ally, operations)
+        enqueueSend(ally, detail.operations)
       }
     })
 

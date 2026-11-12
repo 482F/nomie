@@ -20,7 +20,7 @@ client-web (Vue)                       ← 画面。接続・再接続を行う
 ```
 
 依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog)、operationLog → sqlStore。
-pluginRuntime は手元で operation を作ったことを `operated` の event で知らせ、operationSync がそれを受けて配布する。
+pluginRuntime は operation を適用したことを `applied` の event (出どころ `origin` 付き) で知らせ、operationSync は手元の分 (`origin: 'local'`) を受けて配布する。
 
 操作の流れ: 画面がプラグインの `operator` を呼ぶ → operation を生成 → 付帯情報を付けてログに記録し、手元で consume してテーブルを更新 (1 つのトランザクション)
 → そのプラグインを読み込んでいる ally に配布 → ally はログに記録して consume する。
@@ -67,13 +67,16 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 - 所有者などに応じた制限は、許可と表示の 2 つの判定に分ける。コアは所有者を知らないので、プラグインへの推奨とする。
   - 許可 (ユーザ U がその operation を出してよいか): operation の type ごとに、consumer の隣に allow を書く。
-    runtime が consume の前に呼び、偽なら ignored にする (失敗にはしない。「consume の失敗の扱い」)。
-    allow が使える user は、operation の付帯情報の user だけ。
+    consume の中で、body の検査の後、consumer の前に評価し、偽なら ignored にする (失敗にはしない。「consume の失敗の扱い」)。
+    手元の operator では、1 つでも拒否されたら全体をロールバックして reject する (`NotAllowedError`)。
+    allow が使える user は、operation の付帯情報の user だけ。リポジトリは読む側だけを受け取り、戻り値は `boolean | Promise<boolean>`。
     画面には同じ定義から `can.<type>(...operator の引数)` を導き、許可されない操作を出さない
-    (operation を作るところまで試し、ログイン中のユーザで allow を評価する。記録しない)。
+    (operation を作るところまで試し、ログイン中のユーザで allow を今の DB の状態で評価する。記録も consume もしない。
+    同じ呼び出しの前の operation が作るものを読む allow は偽になる)。
   - 表示 (record を U の画面に出すか): 画面だけで判定する (後で検索の実行器も)。consume は使わない。
 - 見えるが編集できないもの (他人の message など) は「表示は可、許可は不可」になる。
-- 状態: 未実装 (allow と `can` は [2]、message での使い方は [3])。
+- 状態: allow と `can` は実装済み (change `consume-result`。`client-core/src/plugin/definer/index.ts` の `createConsume`、`client-core/src/plugin-runtime.ts`)。
+  message での使い方は [3]。
 
 ### プライベートなデータは画面で絞り込む
 
@@ -203,16 +206,18 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 - 手元の operator: ログへの記録と consume を 1 つのトランザクションで行い、どれかの consume が失敗したら全体をロールバックして reject し、配布しない。
   手元だけ状態がずれることを避けるため。
-- 受信した operation: 1 件ずつ「consume + 適用済みにする」をトランザクションで行う。失敗したらその operation による変更をロールバックし、
-  未適用としてログに残して (`consumeFailed` を発行して) 次へ進む。同期は止めない。
-  - 1 回の受信で 1 件以上を適用できたら、未適用のものを (`lamport`, `id`) の順に再試行する。参照先が後から届いたことによる失敗はこれで解消する。
-    アプリは起動時などに明示的にも再試行できる (`retryUnapplied`)
+- 受信した operation: waiting で記録してから、1 件ずつ「consume + 状態の書き換え」をトランザクションで行う。失敗したらその operation による変更をロールバックし、
+  未適用としてログに残して次へ進む。同期は止めない。
+  - 1 回の受信で 1 件以上が applied になったら、waiting のものを (`lamport`, `id`) の順に再試行し、その周で 1 件以上が applied になれば、
+    なくなるまで周を繰り返す (`lamport` の小さいものが大きいものを待つ場合に取り残さない)。参照先が後から届いたことによる失敗はこれで解消する。
+    アプリは起動時などに明示的にも再試行できる (`retryUnapplied`。broken も試す)
 - consume の結果を 4 つに分け、再試行の仕方を変える (再試行の間引きを兼ねる)。
   - applied: 適用した
   - ignored: 許可の判定 (allow) で拒否した。失敗にはせず、適用済みにする
   - waiting: 参照先が未着。未適用のまま、新しい operation を 1 件以上適用できたときに再試行する。
-    consumer は専用のエラーを投げて示す (普通の例外を投げる誤用は、「収束のテスト」で遅れて届く順のときに結果が合わず見つかる)
-  - broken: それ以外の例外と、新しすぎる版 (「operation の形式の版」)。未適用のまま、起動時に再試行する
+    consumer か allow が `throw new WaitingError(reason)` で示す (普通の例外を投げる誤用は、「収束のテスト」で遅れて届く順のときに結果が合わず見つかる)
+  - broken: それ以外の例外と、新しすぎる版 (「operation の形式の版」)。未適用のまま、起動時に再試行する。`broken` の event で知らせる
+  - ログは状態を `status` 列 (4 値の文字列) に持つ。ignored もログで applied と区別でき、後から調べられる
 - 受信した operation の外枠 (`id`、`seq`、`lamport` など) も、body と同じく実行時のスキーマで検査し、不正なものは 1 件ずつ捨てる。
   - 理由: 受信分は 1 つのトランザクションで記録するので (`client-core/src/plugin-runtime.ts` の `applyReceived`)、
     検査しないと不正な 1 件で全件がロールバックされ、受け取るたびに繰り返す。
@@ -221,7 +226,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   途中の (ロールバックされうる) operation を他の端末に返すと `seq` が食い違うため。
   プラグインのリポジトリは基の store を使うが、接続全体のトランザクションに入ることに依存している (sqlite-wasm の作り直しの要件)。
 - 状態: 1 件ずつの適用、再試行、直列化、外枠の検査は実装済み (`client-core/src/plugin-runtime.ts`。外枠の検査は `client-core/src/core-format.ts` の
-  `checkStampedOperation` で、捨てたものは `invalidOperation` で知らせる)。4 つの分類は未実装 ([2])。
+  `checkStampedOperation` で、捨てたものは `invalidOperation` で知らせる)。4 つの分類も実装済み (change `consume-result`)。
   直らない失敗の画面での扱いは未実装 (backlog の「client-web」)。
 
 ### 端末固有の情報をワークスペース DB に持たない
@@ -354,10 +359,11 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - プラグインを、使う側ごとに 3 つの面に分けて渡す。
   - runtime 面 (runtime と検索の実行器が使う): name、type ごとの版とスキーマ、consume、allow、query
   - 依存先面 (依存元のプラグインが使う): operation (Operation[] を返すだけ)、core、table
-  - 公開面 (アプリが使う): 記録して consume する operator、core、table。query はアプリが直接呼ばず、検索の実行器が使う
+  - 公開面 (アプリが使う): 記録して consume する operator、許可されるかを返す can、core、table。query はアプリが直接呼ばず、検索の実行器が使う
 - 各部分は、受け取るものを引数にとる関数にする (例 `.consumer(({ repo, derived }) => ({ ... }))`)。
   定義 (`definePlugin()...define()`) は素のデータで、依存先の定義・テーブル・リポジトリを中に持ち、読み込みは pluginManager の `getPlugins` が行う。
   - consumer: 自分のリポジトリ (読み書き) + 派生データの書き口
+  - allow: 自分のリポジトリ (読み取り)
   - operation: 自分のリポジトリ (読み取り) + 依存先面
   - core: 自分のリポジトリ (読み取り) + 依存先面
   - query: 自分のリポジトリ (読み取り)
@@ -372,7 +378,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   closure で共有するので、consume で他のプラグインを呼ばないことや、書けるのは consume だけであることを型で守れない。
   RepositoryDef は export された injectable でどのプラグインも依存に並べられ、リポジトリは sqlStore 全体を受け取るので、他のプラグインのテーブルも書ける。
 - 状態: 実装済み (change `plugin-faces`。`client-core/src/plugin/definer/index.ts`、`client-core/src/plugin-manager.ts`、`client-core/src/plugin-runtime.ts`)。
-  派生データの書き口 (`derived`) は実装済み (change `derived-index-writer`)。runtime 面の allow は [2] の 3 つ目の change、ワークスペースを開くハンドルは [4]。
+  派生データの書き口 (`derived`) は実装済み (change `derived-index-writer`)。runtime 面の allow は実装済み (change `consume-result`)、ワークスペースを開くハンドルは [4]。
   公開面は今は `pluginRuntime.expose` で渡す
 
 ### 他のプラグインの実データは operation で変え、派生データは手元で作る
@@ -457,7 +463,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - runtime が「初めて適用した operation」を知らせる (作り直しの replay では知らせない。waiting から後で適用されたものは知らせる)。
   端末の層がプラグインの判定関数 (operation, 自分の userId, 読み取り専用のリポジトリ) を呼び、通知するかを決める。
 - 付帯情報の user が自分の operation は通知しない。通知は DB に保存しない。
-- 状態: 未実装 (知らせる口は [2]。判定関数と端末の層は未定)。
+- 状態: 知らせる口は実装済み (change `consume-result`。plugin-runtime の `applied` の event。受信分は 1 件ずつのコミットの後に `origin: 'received'` で出し、
+  ignored では出さない。作り直しの replay で出さないことは [4] で守る)。判定関数と端末の層は未定。
 
 ## 端末と画面
 

@@ -8,8 +8,11 @@ import {
   type Schema,
   type SchemaNode,
 } from '@my/util/json/schema.ts'
+import type { Promisable } from '@my/util/type/utility.ts'
 import type {
+  AllowMeta,
   ConsumedOperation,
+  ConsumeResult,
   DependencyFace,
   IndexDefinition,
   OperationMeta,
@@ -60,6 +63,14 @@ type Consumers<S extends SchemaDef> = {
     meta: OperationMeta,
     body: BodyOf<S[type]['body']>
   ) => Promise<void>
+}
+
+/** schema の type ごとの許可の判定 (どの type も任意)。引数の型は schema から決まる */
+type Allows<S extends SchemaDef> = {
+  [type in keyof S]?: (
+    meta: AllowMeta,
+    body: BodyOf<S[type]['body']>
+  ) => Promisable<boolean>
 }
 
 /** schema の type ごとの operation の関数 */
@@ -149,6 +160,10 @@ type OperationContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def>
   plugins: DependencyFaces<Def>
 }
+/** allow が受け取るもの。自分のリポジトリの読む関数 */
+type AllowContext<Def extends DefType> = {
+  repo: ReadRepositoryOf<Def>
+}
 /** query が受け取るもの。自分のリポジトリの読む関数 */
 type QueryContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def>
@@ -226,6 +241,16 @@ interface SchemaDefiner<Def extends DefType, S extends SchemaDef> {
     }
   ) => Definer<Def & { consumer: true }>
   /**
+   * schema の type ごとに、operation を出してよいかを判定する関数。第 1 引数は付帯情報の `user` だけ、第 2 引数は body。
+   * どの type も書かなくてよく、書かない type は許可する。参照先が未着なら `WaitingError` を投げる
+   */
+  allow: <A extends Allows<S>>(
+    allow: (context: AllowContext<Def>) => A & {
+      // schema に無い type を落とす (関数の戻り値では余分なキーの検査が効かないため)
+      [type in Exclude<keyof NoInfer<A>, keyof S>]: never
+    }
+  ) => Definer<Def>
+  /**
    * schema の type ごとに、引数から body (と、他のプラグインの operation) を生成する関数。
    * 引数の型は type ごとに推論し、operator の引数になる
    */
@@ -264,6 +289,7 @@ type RuntimeDef = {
   }
   schema?: { [type in string]: { version?: unknown; body?: unknown } }
   consumer?: PluginDefinition<any>['consumer']
+  allow?: PluginDefinition<any>['allow']
   operation?: PluginDefinition<any>['operation']
   core?: PluginDefinition<any>['core']
   query?: PluginDefinition<any>['query']
@@ -304,6 +330,22 @@ export class UnsupportedOperationError extends Error {
     this.plugin = plugin
     this.type = type
     this.version = version
+  }
+}
+
+/**
+ * consumer か allow が、判定や更新に要る record がまだ届いていないことを示すエラー。`throw new WaitingError(reason)` と書く。
+ * 受信した operation の consume でこれ (または派生) が投げられると、その operation は waiting になり、
+ * 新しい operation を適用できたときに再試行される。外部キーの違反などの他の例外は waiting にならない (broken)
+ */
+export class WaitingError extends Error {
+  override name = 'WaitingError'
+  /** 待っている理由 */
+  readonly reason: string
+
+  constructor(reason: string) {
+    super(reason)
+    this.reason = reason
   }
 }
 
@@ -370,6 +412,23 @@ function normalizeSchema(
   )
 }
 
+/** allow の type が schema の type の一部であることを確かめる */
+function assertSubsetTypes(
+  pluginName: string,
+  label: string,
+  schema: PluginSchema,
+  defined: { [type in string]: unknown }
+) {
+  const extra = Object.keys(defined).filter(
+    (type) => !Object.hasOwn(schema, type)
+  )
+  if (0 < extra.length) {
+    throw new Error(
+      `${label} of ${pluginName} plugin must be a subset of the types of the schema (extra: [${extra.join(', ')}])`
+    )
+  }
+}
+
 /** consumer と operation の type が schema の type と過不足なく一致することを確かめる */
 function assertSameTypes(
   pluginName: string,
@@ -422,6 +481,7 @@ export function definePlugin(): Definer<{}> {
         _definePlugin({ ...def, schema: schema(schemaTypes) }),
       consumer: (consumer: RuntimeDef['consumer']) =>
         _definePlugin({ ...def, consumer }),
+      allow: (allow: RuntimeDef['allow']) => _definePlugin({ ...def, allow }),
       operation: (operation: RuntimeDef['operation']) =>
         _definePlugin({ ...def, operation }),
       core: (core: RuntimeDef['core']) => _definePlugin({ ...def, core }),
@@ -463,6 +523,8 @@ export function definePlugin(): Definer<{}> {
         const derived = createPlaceholder(`${name}.derived`)
         assertSameTypes(name, 'consumer', schema, consumer({ repo, derived }))
         assertSameTypes(name, 'operation', schema, operation({ repo, plugins }))
+        const allow = def.allow ?? (() => ({}))
+        assertSubsetTypes(name, 'allow', schema, allow({ repo }))
         return {
           name,
           dependencies,
@@ -474,6 +536,7 @@ export function definePlugin(): Definer<{}> {
             write: def.repository?.write ?? (() => ({})),
           },
           consumer,
+          allow,
           operation,
           core: def.core ?? (() => ({})),
           query: def.query ?? (() => ({})),
@@ -485,19 +548,27 @@ export function definePlugin(): Definer<{}> {
 }
 
 /**
- * 読み込んだプラグインの consume を作る。
- * 版と body を検査してから consumer を呼ぶ。consumer を呼ぶ直前に `beginConsume(meta)` を呼び (書く側の store の印を立て、
+ * 読み込んだプラグインの consume と allow を作る。
+ * consume は、版と body を検査し、allow を評価してから consumer を呼ぶ。allow が偽なら consumer を呼ばずに `'ignored'` を返す。
+ * consumer を呼ぶ直前に `beginConsume(meta)` を呼び (書く側の store の印を立て、
  * その consume の `meta` で書き口を作る)、返った関数を consumer の後で呼ぶ (印を外し、書き口を外す)
  */
 export function createConsume(
   name: string,
   schema: PluginSchema,
   consumers: ReturnType<PluginDefinition<any>['consumer']>,
+  allows: ReturnType<PluginDefinition<any>['allow']>,
   beginConsume: (meta: OperationMeta) => () => void
 ) {
   assertSameTypes(name, 'consumer', schema, consumers)
-  return async (operation: ConsumedOperation) => {
-    const { type, version } = operation
+  assertSubsetTypes(name, 'allow', schema, allows)
+
+  /** type・版・body を検査し、consumer を返す */
+  function check({
+    type,
+    version,
+    body,
+  }: Pick<ConsumedOperation, 'type' | 'version' | 'body'>) {
     const consumerFn = Object.hasOwn(consumers, type)
       ? consumers[type]
       : undefined
@@ -524,22 +595,54 @@ export function createConsume(
         `no upcaster for ${name}.${type} version ${String(version)}`
       )
     }
-    // body を schema で検査してから consumer に渡す (m1)
-    const mismatch = findMismatch(entry.body, operation.body)
+    // body を schema で検査してから allow と consumer に渡す (m1)
+    const mismatch = findMismatch(entry.body, body)
     if (mismatch) {
       throw new Error(
         `invalid body of ${name}.${type} at ${formatSchemaPath(mismatch.path)}: expected ${mismatch.expected}`
       )
     }
-    // 付帯情報のうち、consumer に渡すものだけを渡す (version などは渡さない)。
-    // id が UUIDv7 であることは、手元では生成で、受信では外枠の検査で保証されている
-    const { id, lamport, actor, user } = operation
-    const meta = { id, lamport, actor, user, time: uuidv7Timestamp(id) }
-    const endConsume = beginConsume(meta)
-    try {
-      await consumerFn(meta, operation.body)
-    } finally {
-      endConsume()
+    return consumerFn
+  }
+
+  /** その type の allow を評価する。書かない type は真。真 (`true`) を返したときだけ許可する */
+  async function isAllowed(
+    type: string,
+    user: string | null,
+    body: ConsumedOperation['body']
+  ) {
+    const allowFn = Object.hasOwn(allows, type) ? allows[type] : undefined
+    if (allowFn === undefined) {
+      return true
     }
+    // 第 1 引数は user だけを渡す (id や actor で判定させない)
+    return (await allowFn({ user }, body)) === true
+  }
+
+  return {
+    async consume(operation: ConsumedOperation): Promise<ConsumeResult> {
+      const consumerFn = check(operation)
+      if (!(await isAllowed(operation.type, operation.user, operation.body))) {
+        return 'ignored'
+      }
+      // 付帯情報のうち、consumer に渡すものだけを渡す (version などは渡さない)。
+      // id が UUIDv7 であることは、手元では生成で、受信では外枠の検査で保証されている
+      const { id, lamport, actor, user } = operation
+      const meta = { id, lamport, actor, user, time: uuidv7Timestamp(id) }
+      const endConsume = beginConsume(meta)
+      try {
+        await consumerFn(meta, operation.body)
+      } finally {
+        endConsume()
+      }
+      return 'applied'
+    },
+    async allow(
+      operation: Pick<ConsumedOperation, 'type' | 'version' | 'body'>,
+      user: string | null
+    ): Promise<boolean> {
+      check(operation)
+      return await isAllowed(operation.type, user, operation.body)
+    },
   }
 }

@@ -170,6 +170,36 @@ describe('読み込み', () => {
     )
   })
 
+  test('allow は repository の read の関数を受け取り、読み込んだプラグインの allow から呼べる', async () => {
+    const blocked = createTableDef('blockedUsers', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    const pluginDef = definePlugin()
+      .name('guard')
+      .table({ blocked })
+      .repository({
+        read: ({ store }) => ({
+          async isBlocked(user: string | null) {
+            const rows = await store.table(blocked).select`WHERE id = ${user}`
+            return 0 < rows.length
+          },
+        }),
+      })
+      .schema(() => ({ run: { version: 1, body: {} } }))
+      .consumer(() => ({ async run() {} }))
+      .allow(({ repo }) => ({
+        run: async ({ user }) => !(await repo.isBlocked(user)),
+      }))
+      .operation(() => ({ run: () => [{}] }))
+      .define()
+    const { plugins, sqlStore } = await setupPlugins({ guard: pluginDef })
+    await sqlStore.sql`INSERT INTO blocked_users (id) VALUES ('mallory')`.execute()
+
+    const operation = { type: 'run', version: 1, body: {} }
+    expect(await plugins.guard.allow(operation, 'alice')).toBe(true)
+    expect(await plugins.guard.allow(operation, 'mallory')).toBe(false)
+  })
+
   test('依存の循環は、読み込みがエラーになる', async () => {
     const a = definePlugin()
       .name('a')

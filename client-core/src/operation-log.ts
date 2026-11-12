@@ -32,8 +32,20 @@ type OperationRow = {
   version: number
   user: string | null
   body: string
-  applied: number
+  status: OperationStatus
 }
+
+/**
+ * ログの operation の状態。applied と ignored は適用済み、waiting と broken は未適用。
+ * - applied: 適用した
+ * - ignored: allow で拒否した (状態を変えずに適用済みとする)
+ * - waiting: 参照先が未着 (`WaitingError`)。新しい operation を適用できたら再試行する
+ * - broken: それ以外の失敗。明示的な再試行 (起動時など) だけで再試行する
+ */
+export type OperationStatus = 'applied' | 'ignored' | 'waiting' | 'broken'
+
+/** 未適用の状態 */
+export type UnappliedStatus = Extract<OperationStatus, 'waiting' | 'broken'>
 
 export const defaultDiffLimit = 500
 
@@ -70,8 +82,8 @@ function seqInSummary(summary: Summary, plugin: string, actor: string) {
  * - ログに触る処理 (記録・consume・summary・差分) は `exclusive` の中で呼ぶ。
  *   トランザクションは接続全体にかかるので、並行に走らせると別の処理の書き込みが同じトランザクションに入る
  * - 各メソッドは自身では `exclusive` に入らない (入れ子にすると止まる)
- * - 書く手段 (記録・適用済みにすること・トランザクション) は `takeWriter` で 1 回だけ取り出せる。
- *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧) と `exclusive`
+ * - 書く手段 (記録・状態の書き換え・トランザクション) は `takeWriter` で 1 回だけ取り出せる。
+ *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧、状態、現在のユーザ) と `exclusive`
  * - actorId はワークスペース DB に保存せず、初期化の引数で受け取る
  */
 export const operationLogI = di.defineInjectable({
@@ -99,13 +111,14 @@ export const operationLogI = di.defineInjectable({
         version INTEGER NOT NULL,
         user TEXT,
         body TEXT NOT NULL,
-        applied INTEGER NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('applied', 'ignored', 'waiting', 'broken')),
         UNIQUE (plugin, actor, seq)
       )
     `.execute()
     await sqlStore.sql`
       CREATE INDEX IF NOT EXISTS operations_unapplied
-      ON operations (lamport, id) WHERE applied = 0
+      ON operations (lamport, id) WHERE status IN ('waiting', 'broken')
     `.execute()
 
     // exclusive の列の末尾
@@ -144,7 +157,7 @@ export const operationLogI = di.defineInjectable({
         return sqlStore.transaction(() => fn())
       },
       /**
-       * 手元で生成した operation に付帯情報を付けて、適用済みとして記録する。
+       * 手元で生成した operation に付帯情報を付けて、applied として記録する。
        * `lamport` はログの最大値の次から生成した順に、`seq` は (plugin, 自分) ごとのログの最大値の次から付ける。
        * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` は現在のユーザを返す関数を呼び出しごとに 1 回だけ呼んだ値を付ける
        * (1 回の操作が生成した operation の user が食い違わないように)。
@@ -189,10 +202,10 @@ export const operationLogI = di.defineInjectable({
             body: JSON.parse(bodyJson) as OperationBody,
           }
           await sqlStore.sql`
-            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, applied)
+            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, status)
             VALUES (
               ${stamped.id}, ${plugin}, ${actorId}, ${seq}, ${lamport},
-              ${type}, ${version}, ${user}, ${bodyJson}, 1
+              ${type}, ${version}, ${user}, ${bodyJson}, 'applied'
             )
           `.execute()
           stampedOperations.push(stamped)
@@ -200,7 +213,7 @@ export const operationLogI = di.defineInjectable({
         return stampedOperations
       },
       /**
-       * 受信した operation を、未適用として受け取った順に記録し、新しく記録したもの (`recorded`) を返す。
+       * 受信した operation を、waiting として受け取った順に記録し、新しく記録したもの (`recorded`) を返す。
        * 既にログにある `id` のもの (重複) と、`loadedPlugins` に無いプラグインのものは黙って記録しない。
        * (`plugin`, `actor`, `seq`) がログにある別の `id` の operation と重なるものは記録せず、
        * ログにある operation の `id` と組にして `conflicts` で返す (actorId の使い回しなど、起きないはずの状態)。
@@ -235,10 +248,10 @@ export const operationLogI = di.defineInjectable({
             body,
           }
           const inserted = await sqlStore.sql`
-            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, applied)
+            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, status)
             VALUES (
               ${id}, ${plugin}, ${actor}, ${seq}, ${lamport},
-              ${type}, ${version}, ${user}, ${JSON.stringify(body)}, 0
+              ${type}, ${version}, ${user}, ${JSON.stringify(body)}, 'waiting'
             )
             ON CONFLICT DO NOTHING
             RETURNING id
@@ -265,10 +278,10 @@ export const operationLogI = di.defineInjectable({
         }
         return { recorded, conflicts }
       },
-      /** operation を適用済みにする。consume と同じトランザクションの中で呼ぶ */
-      async markApplied(id: string) {
+      /** operation の状態を書き換える。適用済みにするときは consume と同じトランザクションの中で呼ぶ */
+      async setStatus(id: string, status: OperationStatus) {
         await sqlStore.sql`
-          UPDATE operations SET applied = 1 WHERE id = ${id}
+          UPDATE operations SET status = ${status} WHERE id = ${id}
         `.execute()
       },
     }
@@ -277,7 +290,7 @@ export const operationLogI = di.defineInjectable({
     return {
       actorId,
       /**
-       * ログを書く手段 (記録、適用済みにすること、トランザクション) を取り出す。ログごとに 1 回だけ取り出せ、2 回目は例外を投げる。
+       * ログを書く手段 (記録、状態の書き換え、トランザクション) を取り出す。ログごとに 1 回だけ取り出せ、2 回目は例外を投げる。
        * plugin-runtime が用意されるときに取り出すので、同じ scope の他の処理はログを書けない
        */
       takeWriter() {
@@ -293,12 +306,30 @@ export const operationLogI = di.defineInjectable({
         tail = result.catch(() => {})
         return result
       },
-      /** 未適用の operation を (`lamport`, `id`) の順に返す */
-      async getUnapplied(): Promise<StampedOperation[]> {
+      /** 現在のユーザ (初期化の引数の関数を呼んだ値) */
+      currentUser(): string | null {
+        return currentUser()
+      },
+      /** 未適用の operation のうち、状態が `statuses` のどれかのものを (`lamport`, `id`) の順に返す */
+      async getUnapplied(
+        statuses: readonly UnappliedStatus[] = ['waiting', 'broken']
+      ): Promise<StampedOperation[]> {
+        if (statuses.length <= 0) {
+          return []
+        }
         const rows = await sqlStore.sql`
-          SELECT * FROM operations WHERE applied = 0 ORDER BY lamport, id
+          SELECT * FROM operations
+          WHERE status IN ${[...statuses]}
+          ORDER BY lamport, id
         `.fetch<OperationRow>()
         return rows.map(fromRow)
+      },
+      /** operation の状態。ログに無ければ undefined */
+      async getStatus(id: string): Promise<OperationStatus | undefined> {
+        const [row] = await sqlStore.sql`
+          SELECT status FROM operations WHERE id = ${id}
+        `.fetch<{ status: OperationStatus }>()
+        return row?.status
       },
       getSummary,
       /**

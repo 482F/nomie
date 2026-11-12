@@ -87,7 +87,7 @@ async function createNomie() {
         .catch(reject)
     )
 
-  pluginRuntime.addEventListener('consumeFailed', ({ detail }) => {
+  pluginRuntime.addEventListener('broken', ({ detail }) => {
     console.error('failed to consume the received operation', detail)
   })
   operationSync.addEventListener('failed', ({ detail }) => {

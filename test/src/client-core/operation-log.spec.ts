@@ -10,6 +10,7 @@ import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
   initOperationLog,
   operationLogI,
+  type OperationStatus,
   type Summary,
 } from '@nomie/client-core/operation-log.ts'
 import { compareOperations } from '@nomie/client-core/operation-order.ts'
@@ -115,8 +116,10 @@ describe('ログを書く手段', () => {
 
     expect(Object.keys(log).sort()).toEqual([
       'actorId',
+      'currentUser',
       'exclusive',
       'getOperationsAfter',
+      'getStatus',
       'getSummary',
       'getUnapplied',
       'takeWriter',
@@ -286,6 +289,21 @@ describe('手元の operation の記録', () => {
 
     expect(calls).toBe(1)
     expect(stamped.map(({ user }) => user)).toEqual(['user-1', 'user-1'])
+  })
+
+  test('currentUser は、初期化に渡した関数の呼び出した時点の値を返す', async () => {
+    let user: string | null = 'alice'
+    const log = await createRawOperationLog({
+      actorId: 'X',
+      currentUser: () => user,
+    })
+
+    expect(assertIsNotAny(log.currentUser()).is<string | null>()).toBe('alice')
+    user = 'bob'
+    expect(log.currentUser()).toBe('bob')
+    expect(
+      (await createRawOperationLog({ actorId: 'X' })).currentUser()
+    ).toBeNull()
   })
 
   test('user の関数を渡さなければ null を付ける', async () => {
@@ -488,10 +506,50 @@ describe('受信した operation の記録', () => {
     expect(recorded).toStrictEqual(operation)
   })
 
-  test('適用済みにした operation は未適用の一覧から消える', async () => {
+  test('記録した直後の状態は、手元で生成したものが applied、受信したものが waiting', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const [local] = await log.recordLocal([tagOperation('a')])
+    const {
+      recorded: [received],
+    } = await log.recordReceived(
+      [remoteOperation({ actor: 'Y', seq: 1 })],
+      loadedPlugins
+    )
+
+    expect(
+      assertIsNotAny(await log.getStatus(local!.id)).is<
+        OperationStatus | undefined
+      >()
+    ).toBe('applied')
+    expect(await log.getStatus(received!.id)).toBe('waiting')
+    expect(await log.getStatus(uuidv7())).toBeUndefined()
+    expect(await log.getUnapplied()).toEqual([received])
+  })
+
+  test('applied か ignored にした operation は未適用の一覧から消える', async () => {
     const log = await createOperationLog({ actorId: 'X' })
     const {
-      recorded: [first, second],
+      recorded: [first, second, third],
+    } = await log.recordReceived(
+      [
+        remoteOperation({ actor: 'Y', seq: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2 }),
+        remoteOperation({ actor: 'Y', seq: 3 }),
+      ],
+      loadedPlugins
+    )
+
+    await log.setStatus(first!.id, 'applied')
+    await log.setStatus(second!.id, 'ignored')
+
+    expect(await log.getUnapplied()).toEqual([third])
+    expect(await log.getStatus(second!.id)).toBe('ignored')
+  })
+
+  test('未適用の一覧は状態で絞り込める', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const {
+      recorded: [waiting, broken],
     } = await log.recordReceived(
       [
         remoteOperation({ actor: 'Y', seq: 1 }),
@@ -500,9 +558,31 @@ describe('受信した operation の記録', () => {
       loadedPlugins
     )
 
-    await log.markApplied(first!.id)
+    await log.setStatus(broken!.id, 'broken')
 
-    expect(await log.getUnapplied()).toEqual([second])
+    expect(await log.getUnapplied(['waiting'])).toEqual([waiting])
+    expect(await log.getUnapplied(['broken'])).toEqual([broken])
+    expect(await log.getUnapplied()).toEqual([waiting, broken])
+    expect(await log.getUnapplied([])).toEqual([])
+  })
+
+  test('4 値以外の状態は書けない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const {
+      recorded: [operation],
+    } = await log.recordReceived(
+      [remoteOperation({ actor: 'Y', seq: 1 })],
+      loadedPlugins
+    )
+
+    await expect(
+      log.setStatus(
+        operation!.id,
+        // @ts-expect-error -- 4 値以外の状態
+        'unknown'
+      )
+    ).rejects.toThrow()
+    expect(await log.getStatus(operation!.id)).toBe('waiting')
   })
 
   test('未適用の一覧は lamport → id の順に返す', async () => {

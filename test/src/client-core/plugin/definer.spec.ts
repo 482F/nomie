@@ -15,6 +15,7 @@ import {
   definePlugin,
   isIndexDefinition,
   UnsupportedOperationError,
+  WaitingError,
 } from '@nomie/client-core/plugin/definer/index.ts'
 import type { AnyTableDef } from '@nomie/client-core/plugin/store.ts'
 import type {
@@ -300,6 +301,49 @@ describe('operation の consume', () => {
         { key: 'k', value: 1 },
       ],
     ])
+  })
+})
+
+describe('参照先が未着であることの表明', () => {
+  test('WaitingError は Error の派生で、理由を message と reason に持つ', () => {
+    const error = new WaitingError('item i-1 has not arrived')
+
+    expect(error).toBeInstanceOf(Error)
+    expect(error).toBeInstanceOf(WaitingError)
+    expect(error).toMatchObject({
+      name: 'WaitingError',
+      message: 'item i-1 has not arrived',
+      reason: 'item i-1 has not arrived',
+    })
+    assertIsNotAny(error.reason).is<string>()
+    // 派生のクラスも WaitingError として見分けられる
+    class ItemWaitingError extends WaitingError {}
+    expect(new ItemWaitingError('x')).toBeInstanceOf(WaitingError)
+  })
+
+  test('consumer が投げた WaitingError は、そのまま consume の reject になる', async () => {
+    const plugin = await load(
+      definePlugin()
+        .name('x')
+        .schema(() => ({ save: { version: 1, body: {} } }))
+        .consumer(() => ({
+          async save() {
+            throw new WaitingError('not yet')
+          },
+        }))
+        .operation(() => ({ save: () => [{}] }))
+        .define()
+    )
+
+    await expect(
+      plugin.consume({
+        plugin: 'x',
+        type: 'save',
+        version: 1,
+        body: {},
+        ...stamp,
+      })
+    ).rejects.toBeInstanceOf(WaitingError)
   })
 })
 
@@ -988,5 +1032,217 @@ describe('索引の提供者の宣言と書き口', () => {
         SELECT "table", "from", "to" FROM pragma_foreign_key_list('note_children')
       `.fetch()
     ).toStrictEqual([{ table: 'notes', from: 'note_id', to: 'id' }])
+  })
+})
+
+describe('allow の定義', () => {
+  const docs = createTableDef('guardedDocs', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    owner: { type: string() },
+  }))
+
+  // editDoc だけに allow を書き、作った user だけに編集を許すプラグイン
+  function createGuardedPluginDef() {
+    const consumed: string[] = []
+    const received: { context?: object; meta?: object } = {}
+    const pluginDef = definePlugin()
+      .name('guarded')
+      .table({ docs })
+      .repository({
+        read: ({ store }) => ({
+          async fetchOwner(id: string) {
+            const [doc] = await store.table(docs).select`WHERE id = ${id}`
+            return doc?.owner
+          },
+        }),
+        write: ({ store }) => ({
+          async saveDoc(id: string, owner: string | null) {
+            await store
+              .table(docs)
+              .saveAll([{ id: docs.columns.id.as(id), owner }])
+          },
+        }),
+      })
+      .schema(({ string }) => ({
+        addDoc: { version: 1, body: { docId: string() } },
+        editDoc: { version: 1, body: { docId: string() } },
+      }))
+      .consumer(({ repo }) => ({
+        async addDoc({ user }, { docId }) {
+          consumed.push(`addDoc ${docId}`)
+          await repo.saveDoc(docId, user)
+        },
+        async editDoc(_meta, { docId }) {
+          consumed.push(`editDoc ${docId}`)
+        },
+      }))
+      .allow((context) => {
+        received.context = context
+        const { repo } = context
+        assertIsNotAny(repo.fetchOwner).is<
+          (id: string) => Promise<string | null | undefined>
+        >()
+        return {
+          async editDoc(meta, body) {
+            received.meta = meta
+            // 注釈を書かずに、schema から body の型が付く
+            assertIsNotAny(body.docId).is<string>()
+            assertIsNotAny(meta.user).is<string | null>()
+            return (await repo.fetchOwner(body.docId)) === meta.user
+          },
+        }
+      })
+      .operation(() => ({
+        addDoc: (docId: string) => [{ docId }],
+        editDoc: (docId: string) => [{ docId }],
+      }))
+      .define()
+    return { pluginDef, consumed, received }
+  }
+
+  function guardedOperation(type: string, docId: string, user: string | null) {
+    return {
+      plugin: 'guarded',
+      type,
+      version: 1,
+      body: { docId },
+      id: uuidv7(),
+      lamport: 1,
+      actor: 'X',
+      user,
+    }
+  }
+
+  test('allow を書かない type は許可され、consume される', async () => {
+    const { pluginDef, consumed } = createGuardedPluginDef()
+    const plugin = await load(pluginDef)
+
+    expect(
+      await plugin.consume(guardedOperation('addDoc', 'd1', 'alice'))
+    ).toBe('applied')
+    expect(
+      await plugin.allow(guardedOperation('addDoc', 'd2', null), null)
+    ).toBe(true)
+    expect(consumed).toEqual(['addDoc d1'])
+  })
+
+  test('allow が偽なら consumer を呼ばずに ignored を返し、真なら consume する', async () => {
+    const { pluginDef, consumed } = createGuardedPluginDef()
+    const plugin = await load(pluginDef)
+    await plugin.consume(guardedOperation('addDoc', 'd1', 'alice'))
+
+    const denied = await plugin.consume(
+      guardedOperation('editDoc', 'd1', 'bob')
+    )
+    const allowed = await plugin.consume(
+      guardedOperation('editDoc', 'd1', 'alice')
+    )
+
+    assertIsNotAny(denied).is<'applied' | 'ignored'>()
+    expect([denied, allowed]).toEqual(['ignored', 'applied'])
+    expect(consumed).toEqual(['addDoc d1', 'editDoc d1'])
+    // allow だけを評価する (consumer は呼ばない)
+    expect(
+      await plugin.allow(guardedOperation('editDoc', 'd1', null), 'bob')
+    ).toBe(false)
+    expect(
+      await plugin.allow(guardedOperation('editDoc', 'd1', null), 'alice')
+    ).toBe(true)
+    expect(consumed).toEqual(['addDoc d1', 'editDoc d1'])
+  })
+
+  test('allow の評価の前に、consume と同じく type・版・body を検査する', async () => {
+    const { pluginDef } = createGuardedPluginDef()
+    const plugin = await load(pluginDef)
+
+    await expect(
+      plugin.allow({ type: 'unknown', version: 1, body: {} }, null)
+    ).rejects.toBeInstanceOf(UnsupportedOperationError)
+    await expect(
+      plugin.allow({ type: 'editDoc', version: 1, body: { docId: 1 } }, null)
+    ).rejects.toThrowError(
+      'invalid body of guarded.editDoc at docId: expected string'
+    )
+  })
+
+  test('allow の第 1 引数は user だけを持ち、repo は読む関数だけを持つ', async () => {
+    const { pluginDef, received } = createGuardedPluginDef()
+    const plugin = await load(pluginDef)
+    await plugin.consume(guardedOperation('editDoc', 'd1', 'alice'))
+
+    expect(received.meta).toStrictEqual({ user: 'alice' })
+    expect(Object.keys(received.context!)).toEqual(['repo'])
+    // 型の上でも、user 以外の付帯情報と書く関数は参照できない
+    definePlugin()
+      .name('x')
+      .table({ docs })
+      .repository({
+        write: () => ({ async save() {} }),
+      })
+      .schema(() => ({ run: { version: 1, body: {} } }))
+      .allow(({ repo }) => {
+        // @ts-expect-error -- repo に書く関数は無い
+        void repo.save
+        return {
+          run(meta) {
+            // @ts-expect-error -- 付帯情報は user だけ
+            void meta.id
+            // @ts-expect-error -- 付帯情報は user だけ
+            void meta.lamport
+            return true
+          },
+        }
+      })
+    expect((received.context as { repo: object }).repo).not.toHaveProperty(
+      'saveDoc'
+    )
+  })
+
+  test('allow は書き口と依存先を受け取らない', async () => {
+    const received: { [key in string]: unknown } = {}
+    const pluginDef = definePlugin()
+      .name('x')
+      .dependencies({ tag: tagPluginDef })
+      .schema(() => ({ run: { version: 1, body: {} } }))
+      .consumer(() => ({ async run() {} }))
+      .allow((context) => {
+        // @ts-expect-error -- allow に書き口は無い
+        received.derived = context.derived
+        // @ts-expect-error -- allow に依存先面は無い
+        received.plugins = context.plugins
+        return {}
+      })
+      .operation(() => ({ run: () => [{}] }))
+      .define()
+
+    await load(pluginDef)
+
+    expect(received).toStrictEqual({ derived: undefined, plugins: undefined })
+  })
+
+  test('schema に無い type の allow は型エラーになり、迂回しても define() がエラーになる', () => {
+    const definer = definePlugin()
+      .name('x')
+      .schema(() => ({ run: { version: 1, body: {} } }))
+      .consumer(() => ({ async run() {} }))
+      .operation(() => ({ run: () => [{}] }))
+
+    expect(() =>
+      definer
+        .allow(() => ({
+          run: () => true,
+          // @ts-expect-error -- schema に無い type
+          missing: () => true,
+        }))
+        .define()
+    ).toThrowError(
+      'allow of x plugin must be a subset of the types of the schema (extra: [missing])'
+    )
+  })
+
+  test('allow を書かない定義の allow は空のオブジェクトを返す', () => {
+    const { pluginDef } = createRecordingPluginDef()
+
+    expect(pluginDef.allow({ repo: {} })).toStrictEqual({})
   })
 })

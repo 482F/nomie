@@ -1,8 +1,13 @@
 import { describe, expect, test, vi } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import { createTableDef } from '@my/util/sql-store/interface.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
-import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import {
+  definePlugin,
+  WaitingError,
+} from '@nomie/client-core/plugin/definer/index.ts'
+import { NotAllowedError } from '@nomie/client-core/plugin-runtime.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
 import { setupPlugins, type PluginRuntime } from '../helper/client-core.ts'
@@ -16,15 +21,18 @@ const uuidv7Pattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function recordEvents(pluginRuntime: PluginRuntime) {
-  const operated: StampedOperation[][] = []
-  const consumeFailed: { operation: StampedOperation; error: unknown }[] = []
+  const applied: {
+    operations: StampedOperation[]
+    origin: 'local' | 'received'
+  }[] = []
+  const broken: { operation: StampedOperation; error: unknown }[] = []
   const invalidOperation: { operation: unknown; error: string }[] = []
   const seqConflict: { operation: StampedOperation; existingId: string }[] = []
-  pluginRuntime.addEventListener('operated', ({ detail }) => {
-    operated.push(detail)
+  pluginRuntime.addEventListener('applied', ({ detail }) => {
+    applied.push(detail)
   })
-  pluginRuntime.addEventListener('consumeFailed', ({ detail }) => {
-    consumeFailed.push(detail)
+  pluginRuntime.addEventListener('broken', ({ detail }) => {
+    broken.push(detail)
   })
   pluginRuntime.addEventListener('invalidOperation', ({ detail }) => {
     invalidOperation.push(detail)
@@ -32,7 +40,7 @@ function recordEvents(pluginRuntime: PluginRuntime) {
   pluginRuntime.addEventListener('seqConflict', ({ detail }) => {
     seqConflict.push(detail)
   })
-  return { operated, consumeFailed, invalidOperation, seqConflict }
+  return { applied, broken, invalidOperation, seqConflict }
 }
 
 /** 他の端末 (actor Y) で生成された item プラグインの operation */
@@ -51,14 +59,76 @@ function remoteItemOperation(
   }
 }
 
+const chainTable = {
+  links: createTableDef('chainLinks', ({ string }) => ({
+    id: { type: string(), notNull: true },
+  })),
+}
+
+/** `put` の consume が、`after` のキーがまだ無ければ WaitingError を投げるプラグイン (待っている operation どうしの前後を試す) */
+const chainPluginDef = definePlugin()
+  .name('chain')
+  .table(chainTable)
+  .repository({
+    read: ({ store }) => ({
+      async fetchKeys() {
+        return (await store.table(chainTable.links).select`ORDER BY id`).map(
+          ({ id }) => id as string
+        )
+      },
+    }),
+    write: ({ store }) => ({
+      async saveKey(key: string) {
+        await store
+          .table(chainTable.links)
+          .saveAll([{ id: chainTable.links.columns.id.as(key) }])
+      },
+    }),
+  })
+  .schema(({ string, nullable }) => ({
+    put: { version: 1, body: { key: string(), after: nullable(string()) } },
+  }))
+  .consumer(({ repo }) => ({
+    async put(_meta, { key, after }) {
+      if (after !== null && !(await repo.fetchKeys()).includes(after)) {
+        throw new WaitingError(`${after} has not arrived`)
+      }
+      await repo.saveKey(key)
+    },
+  }))
+  .operation(() => ({
+    put: (key: string, after: string | null) => [{ key, after }],
+  }))
+  .core(({ repo }) => ({ getKeys: () => repo.fetchKeys() }))
+  .define()
+
+/** 他の端末 (actor Y) で生成された chain プラグインの operation */
+function chainOperation(
+  key: string,
+  after: string | null,
+  lamport: number
+): StampedOperation {
+  return {
+    id: uuidv7(),
+    plugin: 'chain',
+    type: 'put',
+    actor: 'Y',
+    seq: lamport,
+    lamport,
+    version: 1,
+    user: null,
+    body: { key, after },
+  }
+}
+
 describe('operator', () => {
-  test('operator は operation を記録して consume し、付帯情報つきの operation を operated で知らせる', async () => {
+  test('operator は operation を記録して consume し、付帯情報つきの operation を applied で知らせる', async () => {
     // c2c communicator を持たない (接続していない) 端末でも使える
     const { pluginRuntime, plugins, operationLog } = await setupPlugins(
       pluginDefs,
       { actorId: 'X' }
     )
-    const { operated } = recordEvents(pluginRuntime)
+    const { applied } = recordEvents(pluginRuntime)
     const exposed = pluginRuntime.expose(plugins)
 
     await exposed.label.operator.saveLabel('todo')
@@ -68,8 +138,11 @@ describe('operator', () => {
       name: 'todo',
       color: 'red',
     })
-    expect(operated).toHaveLength(1)
-    const [label, tag] = assertIsNotAny(operated[0]!).is<StampedOperation[]>()
+    expect(applied).toHaveLength(1)
+    expect(applied[0]!.origin).toBe('local')
+    const [label, tag] = assertIsNotAny(applied[0]!.operations).is<
+      StampedOperation[]
+    >()
     expect(label).toMatchObject({
       plugin: 'label',
       type: 'saveLabel',
@@ -90,16 +163,16 @@ describe('operator', () => {
         { plugins: ['label', 'tag'], summary: {} },
         new Set(['label', 'tag'])
       )
-    ).toEqual({ operations: operated[0], hasMore: false })
+    ).toEqual({ operations: applied[0]!.operations, hasMore: false })
     expect(await operationLog.getUnapplied()).toEqual([])
   })
 
-  test('2 つ目の consume が失敗したら、テーブルにもログにも残さずに reject し、operated を発行しない', async () => {
+  test('2 つ目の consume が失敗したら、テーブルにもログにも残さずに reject し、applied を発行しない', async () => {
     const { pluginRuntime, plugins, operationLog } = await setupPlugins(
       itemPluginDefs,
       { actorId: 'X' }
     )
-    const { operated } = recordEvents(pluginRuntime)
+    const { applied } = recordEvents(pluginRuntime)
     const exposed = pluginRuntime.expose(plugins)
 
     // item の operation のあとに、consume が失敗する failing の operation が続く
@@ -112,14 +185,33 @@ describe('operator', () => {
       item: {},
       failing: {},
     })
-    expect(operated).toEqual([])
+    expect(applied).toEqual([])
 
     // 失敗のあとも使え、ロールバックされた seq から振り直す
     await exposed.item.operator.addItem('b')
     expect(await plugins.item.core.getItemNames()).toEqual(['b'])
-    expect(operated.flat().map(({ plugin, seq }) => ({ plugin, seq }))).toEqual(
-      [{ plugin: 'item', seq: 1 }]
+    expect(
+      applied
+        .flatMap(({ operations }) => operations)
+        .map(({ plugin, seq }) => ({ plugin, seq }))
+    ).toEqual([{ plugin: 'item', seq: 1 }])
+  })
+
+  test('consume が WaitingError を投げる operator は reject し、ログにもテーブルにも何も残さない', async () => {
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins(
+      itemPluginDefs,
+      { actorId: 'X' }
     )
+    const { applied } = recordEvents(pluginRuntime)
+    const exposed = pluginRuntime.expose(plugins)
+
+    await expect(
+      exposed.item.operator.addNote(uuidv7(), 'note')
+    ).rejects.toBeInstanceOf(WaitingError)
+
+    expect(await plugins.item.core.getNotes()).toEqual([])
+    expect(await operationLog.getSummary(['item'])).toEqual({ item: {} })
+    expect(applied).toEqual([])
   })
 
   describe('版を引けない operation', () => {
@@ -155,7 +247,7 @@ describe('operator', () => {
         const { pluginRuntime, plugins, operationLog } = await setupPlugins({
           stray: strayPluginDef,
         })
-        const { operated } = recordEvents(pluginRuntime)
+        const { applied } = recordEvents(pluginRuntime)
         const exposed = pluginRuntime.expose(plugins)
 
         await expect(exposed.stray.operator.run(target)).rejects.toThrow(
@@ -167,22 +259,26 @@ describe('operator', () => {
           stray: {},
           unknown: {},
         })
-        expect(operated).toEqual([])
+        expect(applied).toEqual([])
       }
     )
   })
 })
 
 describe('公開面', () => {
-  test('expose の結果は operator / core / table だけを持ち、consume と operation を持たない', async () => {
+  test('expose の結果は operator / can / core / table だけを持ち、consume と operation を持たない', async () => {
     const { pluginRuntime, plugins } = await setupPlugins(pluginDefs)
     const exposed = pluginRuntime.expose(plugins)
 
     expect(Object.keys(exposed.tag).sort()).toEqual([
+      'can',
       'core',
       'operator',
       'table',
     ])
+    assertIsNotAny(exposed.tag.can.saveTag).is<
+      (name: string, color: string) => Promise<boolean>
+    >()
     expect(
       // @ts-expect-error -- 公開面に consume は無い
       exposed.tag.consume
@@ -216,7 +312,7 @@ describe('JSON で往復できない body', () => {
     const { pluginRuntime, plugins, operationLog } = await setupPlugins({
       unsafe: unsafePluginDef,
     })
-    const { operated } = recordEvents(pluginRuntime)
+    const { applied } = recordEvents(pluginRuntime)
     const exposed = pluginRuntime.expose(plugins)
 
     // 往復でキーが消える
@@ -229,15 +325,15 @@ describe('JSON で往復できない body', () => {
     )
 
     expect(await operationLog.getSummary(['unsafe'])).toEqual({ unsafe: {} })
-    expect(operated).toEqual([])
+    expect(applied).toEqual([])
   })
 })
 
 describe('受信した operation の適用', () => {
-  test('スキーマに合わない body の operation は未適用で残して通知し、同じ受信の後続は適用する', async () => {
+  test('スキーマに合わない body の operation は broken で残して通知し、同じ受信の後続は適用する', async () => {
     const { pluginRuntime, plugins, operationLog } =
       await setupPlugins(itemPluginDefs)
-    const { consumeFailed } = recordEvents(pluginRuntime)
+    const { broken } = recordEvents(pluginRuntime)
     const invalid = remoteItemOperation({
       type: 'addItem',
       body: { id: uuidv7(), name: 1 },
@@ -256,20 +352,18 @@ describe('受信した operation の適用', () => {
 
     expect(await plugins.item.core.getItemNames()).toEqual(['b'])
     expect(await operationLog.getUnapplied()).toEqual([invalid])
-    // 受信したときと、後続を適用できたあとの再試行で、2 回失敗する
-    expect(consumeFailed.map(({ operation }) => operation)).toEqual([
-      invalid,
-      invalid,
-    ])
-    expect((consumeFailed[0]?.error as Error).message).toBe(
+    expect(await operationLog.getStatus(invalid.id)).toBe('broken')
+    // 後続を適用できたあとの再試行は waiting だけなので、1 回だけ失敗する
+    expect(broken.map(({ operation }) => operation)).toEqual([invalid])
+    expect((broken[0]?.error as Error).message).toBe(
       'invalid body of item.addItem at name: expected string'
     )
   })
 
-  test('一部の consume が失敗しても続きを適用し、失敗したものは未適用として残して通知する', async () => {
+  test('一部の consume が失敗しても続きを適用し、失敗したものは broken で残して通知する', async () => {
     const { pluginRuntime, plugins, operationLog } =
       await setupPlugins(itemPluginDefs)
-    const { consumeFailed } = recordEvents(pluginRuntime)
+    const { applied, broken } = recordEvents(pluginRuntime)
     const operations = [
       remoteItemOperation({
         type: 'addItem',
@@ -297,19 +391,56 @@ describe('受信した operation の適用', () => {
     // 2 つ目による変更はテーブルに残らない
     expect(await plugins.item.core.getItemNames()).toEqual(['a', 'c'])
     expect(await operationLog.getUnapplied()).toEqual([operations[1]])
-    // 受信したときと、1 件以上を適用できたあとの再試行で、2 回失敗する
-    expect(consumeFailed.map(({ operation }) => operation)).toEqual([
-      operations[1],
-      operations[1],
+    expect(
+      await Promise.all(operations.map(({ id }) => operationLog.getStatus(id)))
+    ).toEqual(['applied', 'broken', 'applied'])
+    expect(broken.map(({ operation }) => operation)).toEqual([operations[1]])
+    expect(broken[0]?.error).toBeInstanceOf(Error)
+    expect((broken[0]?.error as Error).message).toBe('broken item')
+    // 受信した operation は 1 件のコミットごとに通知する
+    expect(applied).toEqual([
+      { operations: [operations[0]], origin: 'received' },
+      { operations: [operations[2]], origin: 'received' },
     ])
-    expect(consumeFailed[0]?.error).toBeInstanceOf(Error)
-    expect((consumeFailed[0]?.error as Error).message).toBe('broken item')
   })
 
-  test('参照先が後から届くと、その適用のあとで再試行されて適用済みになる', async () => {
+  test('consumer が WaitingError を投げた operation は waiting で残し、broken も applied も通知しない', async () => {
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins({
+      chain: chainPluginDef,
+    })
+    const { applied, broken } = recordEvents(pluginRuntime)
+    const operation = chainOperation('a', 'missing', 1)
+
+    await pluginRuntime.applyReceived([operation])
+
+    expect(await plugins.chain.core.getKeys()).toEqual([])
+    expect(await operationLog.getUnapplied()).toEqual([operation])
+    expect(await operationLog.getStatus(operation.id)).toBe('waiting')
+    expect(broken).toEqual([])
+    expect(applied).toEqual([])
+  })
+
+  test('WaitingError を投げずに外部キーの違反で失敗した operation は broken になる', async () => {
     const { pluginRuntime, plugins, operationLog } =
       await setupPlugins(itemPluginDefs)
-    const { consumeFailed } = recordEvents(pluginRuntime)
+    const { broken } = recordEvents(pluginRuntime)
+    const note = remoteItemOperation({
+      type: 'addUncheckedNote',
+      body: { itemId: uuidv7(), text: 'note' },
+      seq: 1,
+    })
+
+    await pluginRuntime.applyReceived([note])
+
+    expect(await plugins.item.core.getNotes()).toEqual([])
+    expect(await operationLog.getStatus(note.id)).toBe('broken')
+    expect(broken.map(({ operation }) => operation)).toEqual([note])
+  })
+
+  test('参照先が後から届くと、その適用のあとで再試行されて applied になり、1 件ずつ通知される', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupPlugins(itemPluginDefs)
+    const { applied, broken } = recordEvents(pluginRuntime)
     const itemId = uuidv7()
     const item = remoteItemOperation({
       type: 'addItem',
@@ -322,7 +453,7 @@ describe('受信した operation の適用', () => {
       seq: 2,
     })
 
-    // 参照先の item が無いので失敗する
+    // 参照先の item が無いので waiting になる
     await pluginRuntime.applyReceived([note])
     expect(await plugins.item.core.getNotes()).toEqual([])
     expect(await operationLog.getUnapplied()).toEqual([note])
@@ -333,12 +464,17 @@ describe('受信した operation の適用', () => {
       { itemId, text: 'note' },
     ])
     expect(await operationLog.getUnapplied()).toEqual([])
-    expect(consumeFailed.map(({ operation }) => operation)).toEqual([note])
+    expect(await operationLog.getStatus(note.id)).toBe('applied')
+    expect(broken).toEqual([])
+    expect(applied).toEqual([
+      { operations: [item], origin: 'received' },
+      { operations: [note], origin: 'received' },
+    ])
   })
 
   test('1 件も適用できなかったときは、未適用のものを再試行しない', async () => {
-    const { pluginRuntime } = await setupPlugins(itemPluginDefs)
-    const { consumeFailed } = recordEvents(pluginRuntime)
+    const { pluginRuntime, plugins } = await setupPlugins(itemPluginDefs)
+    const consume = vi.spyOn(plugins.item, 'consume')
     const first = remoteItemOperation({
       type: 'addNote',
       body: { itemId: uuidv7(), text: 'first' },
@@ -353,10 +489,61 @@ describe('受信した operation の適用', () => {
     await pluginRuntime.applyReceived([first])
     await pluginRuntime.applyReceived([second])
 
-    expect(consumeFailed.map(({ operation }) => operation)).toEqual([
-      first,
-      second,
+    expect(consume.mock.calls.map(([{ id }]) => id)).toEqual([
+      first.id,
+      second.id,
     ])
+  })
+
+  test('broken の operation は、別の operation を受信して適用しても再試行しない', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupPlugins(itemPluginDefs)
+    const consume = vi.spyOn(plugins.item, 'consume')
+    const brokenItem = remoteItemOperation({
+      type: 'addBrokenItem',
+      body: { id: uuidv7(), name: 'b' },
+      seq: 1,
+    })
+    await pluginRuntime.applyReceived([brokenItem])
+
+    const item = remoteItemOperation({
+      type: 'addItem',
+      body: { id: uuidv7(), name: 'a' },
+      seq: 2,
+    })
+    await pluginRuntime.applyReceived([item])
+
+    expect(consume.mock.calls.map(([{ id }]) => id)).toEqual([
+      brokenItem.id,
+      item.id,
+    ])
+    expect(await operationLog.getStatus(brokenItem.id)).toBe('broken')
+  })
+
+  test('retryUnapplied で、consume が成功するようになった broken の operation を applied にする', async () => {
+    const { pluginRuntime, plugins, operationLog, sqlStore } =
+      await setupPlugins(itemPluginDefs)
+    const { applied } = recordEvents(pluginRuntime)
+    const itemId = uuidv7()
+    const note = remoteItemOperation({
+      type: 'addUncheckedNote',
+      body: { itemId, text: 'note' },
+      seq: 1,
+    })
+    await pluginRuntime.applyReceived([note])
+    expect(await operationLog.getStatus(note.id)).toBe('broken')
+
+    // 前提が満たされた (プラグインの更新などで) ことにする
+    await sqlStore.sql`
+      INSERT INTO items (id, name) VALUES (${itemId}, ${'a'})
+    `.execute()
+    await pluginRuntime.retryUnapplied()
+
+    expect(await plugins.item.core.getNotes()).toEqual([
+      { itemId, text: 'note' },
+    ])
+    expect(await operationLog.getStatus(note.id)).toBe('applied')
+    expect(applied).toEqual([{ operations: [note], origin: 'received' }])
   })
 
   test('retryUnapplied で、未適用のものを lamport の順に再試行する', async () => {
@@ -380,7 +567,6 @@ describe('受信した operation の適用', () => {
     await pluginRuntime.applyReceived(notes)
     expect(await operationLog.getUnapplied()).toEqual([notes[1], notes[0]])
 
-    // 前提が満たされた (プラグインの更新などで) ことにする
     await sqlStore.sql`
       INSERT INTO items (id, name) VALUES (${itemId}, ${'a'})
     `.execute()
@@ -393,9 +579,27 @@ describe('受信した operation の適用', () => {
     expect(await operationLog.getUnapplied()).toEqual([])
   })
 
+  test('lamport の小さい operation が大きい operation を待つときも、同じ受信のあとの再試行で両方が applied になる', async () => {
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins({
+      chain: chainPluginDef,
+    })
+    // A は B を、B は C を待つ。lamport は A < B < C
+    const a = chainOperation('a', 'b', 1)
+    const b = chainOperation('b', 'c', 2)
+    const c = chainOperation('c', null, 3)
+    await pluginRuntime.applyReceived([a, b])
+    expect(await operationLog.getUnapplied()).toEqual([a, b])
+
+    await pluginRuntime.applyReceived([c])
+
+    // 1 周目で B が、2 周目で A が applied になる
+    expect(await plugins.chain.core.getKeys()).toEqual(['a', 'b', 'c'])
+    expect(await operationLog.getUnapplied()).toEqual([])
+  })
+
   test('同じ operation を 2 回受信しても、consume は 1 回だけ行い、重なりとして通知しない', async () => {
     const { pluginRuntime, plugins } = await setupPlugins(itemPluginDefs)
-    const { consumeFailed, seqConflict } = recordEvents(pluginRuntime)
+    const { broken, seqConflict } = recordEvents(pluginRuntime)
     const operation = remoteItemOperation({
       type: 'addItem',
       body: { id: uuidv7(), name: 'a' },
@@ -409,14 +613,14 @@ describe('受信した operation の適用', () => {
     )
 
     expect(await plugins.item.core.getItemNames()).toEqual(['a'])
-    expect(consumeFailed).toEqual([])
+    expect(broken).toEqual([])
     expect(seqConflict).toEqual([])
   })
 
   test('(plugin, actor, seq) がログにある別の operation と重なる operation は、記録も consume もせずに通知する', async () => {
     const { pluginRuntime, plugins, operationLog } =
       await setupPlugins(itemPluginDefs)
-    const { consumeFailed, seqConflict } = recordEvents(pluginRuntime)
+    const { broken, seqConflict } = recordEvents(pluginRuntime)
     const existing = remoteItemOperation({
       type: 'addItem',
       body: { id: uuidv7(), name: 'a' },
@@ -430,7 +634,7 @@ describe('受信した operation の適用', () => {
 
     expect(seqConflict).toEqual([{ operation, existingId: existing.id }])
     expect(await plugins.item.core.getItemNames()).toEqual(['a'])
-    expect(consumeFailed).toEqual([])
+    expect(broken).toEqual([])
     expect(
       (
         await operationLog.getOperationsAfter(
@@ -524,22 +728,26 @@ describe('受信した operation の適用', () => {
 
   test('手元で生成した operation を受信しても consume しない', async () => {
     const { pluginRuntime, plugins } = await setupPlugins(itemPluginDefs)
-    const { operated, consumeFailed } = recordEvents(pluginRuntime)
+    const { applied, broken } = recordEvents(pluginRuntime)
     await pluginRuntime.expose(plugins).item.operator.addItem('a')
 
-    expect(await pluginRuntime.applyReceived(operated.flat())).toEqual([])
+    expect(
+      await pluginRuntime.applyReceived(
+        applied.flatMap(({ operations }) => operations)
+      )
+    ).toEqual([])
 
     expect(await plugins.item.core.getItemNames()).toEqual(['a'])
-    expect(consumeFailed).toEqual([])
+    expect(broken).toEqual([])
   })
 
   test('導入していないプラグインの operation は、記録も consume もしない', async () => {
     const remote = await setupPlugins(pluginDefs, { actorId: 'Y' })
-    const { operated } = recordEvents(remote.pluginRuntime)
+    const { applied } = recordEvents(remote.pluginRuntime)
     await remote.pluginRuntime
       .expose(remote.plugins)
       .label.operator.saveLabel('todo')
-    const [label, tag] = operated.flat()
+    const [label, tag] = applied.flatMap(({ operations }) => operations)
 
     const { pluginRuntime, operationLog } = await setupPlugins({
       tag: tagPluginDef,
@@ -634,5 +842,287 @@ describe('expose (中継サーバ)', () => {
       expect(await receiver!.plugins.item.core.getItemNames()).toEqual(['b'])
     )
     expect(await receiver!.operationLog.getUnapplied()).toEqual([])
+  })
+})
+
+/** 現在のユーザを切り替えられる端末で、item プラグインを用意する */
+async function setupItemPlugins(initialUser: string | null) {
+  let user = initialUser
+  const setup = await setupPlugins(itemPluginDefs, {
+    actorId: 'X',
+    currentUser: () => user,
+  })
+  return {
+    ...setup,
+    exposed: setup.pluginRuntime.expose(setup.plugins),
+    setUser(next: string | null) {
+      user = next
+    },
+  }
+}
+
+/** 他の端末で `user` が作った item の operation を受信して適用し、item の id を返す */
+async function receiveItem(
+  pluginRuntime: PluginRuntime,
+  user: string | null,
+  seq: number
+) {
+  const itemId = uuidv7()
+  await pluginRuntime.applyReceived([
+    remoteItemOperation({
+      type: 'addItem',
+      body: { id: itemId, name: `item-${seq}` },
+      seq,
+      user,
+    }),
+  ])
+  return itemId
+}
+
+describe('consume の前の許可の判定', () => {
+  test('allow で拒否された受信は、consumer を呼ばずに ignored になり、失敗の通知も適用の通知も出さない', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupItemPlugins(null)
+    const itemId = await receiveItem(pluginRuntime, 'alice', 1)
+    const { applied, broken } = recordEvents(pluginRuntime)
+    const note = remoteItemOperation({
+      type: 'addNote',
+      body: { itemId, text: 'by bob' },
+      seq: 2,
+      user: 'bob',
+    })
+
+    await pluginRuntime.applyReceived([note])
+
+    expect(await plugins.item.core.getNotes()).toEqual([])
+    expect(await operationLog.getStatus(note.id)).toBe('ignored')
+    expect(await operationLog.getUnapplied()).toEqual([])
+    expect(applied).toEqual([])
+    expect(broken).toEqual([])
+  })
+
+  test('ignored の operation は、明示的な再試行でも consume しない', async () => {
+    const { pluginRuntime, plugins } = await setupItemPlugins(null)
+    const itemId = await receiveItem(pluginRuntime, 'alice', 1)
+    const note = remoteItemOperation({
+      type: 'addNote',
+      body: { itemId, text: 'by bob' },
+      seq: 2,
+      user: 'bob',
+    })
+    await pluginRuntime.applyReceived([note])
+    const consume = vi.spyOn(plugins.item, 'consume')
+
+    await pluginRuntime.retryUnapplied()
+
+    expect(consume).not.toHaveBeenCalled()
+  })
+
+  test('allow で許可された受信は consume され、applied になる', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupItemPlugins(null)
+    const itemId = await receiveItem(pluginRuntime, 'alice', 1)
+    const note = remoteItemOperation({
+      type: 'addNote',
+      body: { itemId, text: 'by alice' },
+      seq: 2,
+      user: 'alice',
+    })
+
+    await pluginRuntime.applyReceived([note])
+
+    expect(await plugins.item.core.getNotes()).toEqual([
+      { itemId, text: 'by alice' },
+    ])
+    expect(await operationLog.getStatus(note.id)).toBe('applied')
+  })
+
+  test('判定に要る record が未着なら waiting で残り、届いたあとの再試行で allow を評価し直す', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupItemPlugins(null)
+    const { broken } = recordEvents(pluginRuntime)
+    const itemId = uuidv7()
+    const notes = [
+      remoteItemOperation({
+        type: 'addNote',
+        body: { itemId, text: 'by alice' },
+        seq: 2,
+        user: 'alice',
+      }),
+      remoteItemOperation({
+        type: 'addNote',
+        body: { itemId, text: 'by bob' },
+        seq: 3,
+        user: 'bob',
+      }),
+    ]
+
+    await pluginRuntime.applyReceived(notes)
+    expect(await operationLog.getUnapplied()).toEqual(notes)
+
+    await pluginRuntime.applyReceived([
+      remoteItemOperation({
+        type: 'addItem',
+        body: { id: itemId, name: 'a' },
+        seq: 1,
+        user: 'alice',
+      }),
+    ])
+
+    expect(
+      await Promise.all(notes.map(({ id }) => operationLog.getStatus(id)))
+    ).toEqual(['applied', 'ignored'])
+    expect(await plugins.item.core.getNotes()).toEqual([
+      { itemId, text: 'by alice' },
+    ])
+    expect(broken).toEqual([])
+  })
+})
+
+describe('手元の operator の拒否', () => {
+  test('allow で拒否される operator は NotAllowedError で reject し、ログにもテーブルにも何も残さない', async () => {
+    const { pluginRuntime, plugins, operationLog, exposed } =
+      await setupItemPlugins('bob')
+    const itemId = await receiveItem(pluginRuntime, 'alice', 1)
+    const { applied } = recordEvents(pluginRuntime)
+
+    const error = await exposed.item.operator.addNote(itemId, 'by bob').then(
+      () => undefined,
+      (error: unknown) => error
+    )
+
+    expect(error).toBeInstanceOf(NotAllowedError)
+    expect(error).toMatchObject({
+      plugin: 'item',
+      type: 'addNote',
+      message: 'the operation item.addNote is not allowed',
+    })
+    expect(await plugins.item.core.getNotes()).toEqual([])
+    // 受信した item の分 (actor Y) だけが残る
+    expect(await operationLog.getSummary(['item'])).toEqual({
+      item: { Y: 1 },
+    })
+    expect(applied).toEqual([])
+  })
+
+  test('混ざった依存先のプラグインの operation が拒否されたら reject し、先頭の operation による変更も残さない', async () => {
+    const { pluginRuntime, plugins, operationLog, exposed } =
+      await setupItemPlugins('guest')
+    const { applied } = recordEvents(pluginRuntime)
+
+    // item の operation は許可され、続く failing の operation は guest なので拒否される (consume の失敗より先に判定する)
+    await expect(exposed.item.operator.addItem('a', true)).rejects.toThrowError(
+      'the operation failing.fail is not allowed'
+    )
+
+    expect(await plugins.item.core.getItemNames()).toEqual([])
+    expect(await operationLog.getSummary(['item', 'failing'])).toEqual({
+      item: {},
+      failing: {},
+    })
+    expect(applied).toEqual([])
+  })
+})
+
+describe('操作できるかの判定', () => {
+  /** ログとテーブルの今の状態 */
+  async function snapshot({
+    operationLog,
+    plugins,
+  }: Awaited<ReturnType<typeof setupItemPlugins>>) {
+    return {
+      summary: await operationLog.getSummary(['item', 'failing']),
+      unapplied: await operationLog.getUnapplied(),
+      items: await plugins.item.core.getItemNames(),
+      notes: await plugins.item.core.getNotes(),
+    }
+  }
+
+  test('現在のユーザが作った item への note は真になり、ログとテーブルは変わらない', async () => {
+    const setup = await setupItemPlugins('alice')
+    const itemId = await receiveItem(setup.pluginRuntime, 'alice', 1)
+    const before = await snapshot(setup)
+
+    expect(
+      assertIsNotAny(
+        await setup.exposed.item.can.addNote(itemId, 'text')
+      ).is<boolean>()
+    ).toBe(true)
+
+    expect(await snapshot(setup)).toEqual(before)
+  })
+
+  test('他のユーザが作った item への note は偽になる', async () => {
+    const setup = await setupItemPlugins('bob')
+    const itemId = await receiveItem(setup.pluginRuntime, 'alice', 1)
+
+    expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(false)
+    // 現在のユーザは判定のときに引く
+    setup.setUser('alice')
+    expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(true)
+  })
+
+  test('混ざった依存先のプラグインの operation だけが拒否されるときも偽になる', async () => {
+    const setup = await setupItemPlugins('guest')
+    const before = await snapshot(setup)
+
+    expect(await setup.exposed.item.can.addItem('a', true)).toBe(false)
+    expect(await setup.exposed.item.can.addItem('a')).toBe(true)
+    // consume はしないので、consume が必ず失敗する failing の operation でも真になる
+    setup.setUser('alice')
+    expect(await setup.exposed.item.can.addItem('a', true)).toBe(true)
+    expect(await snapshot(setup)).toEqual(before)
+  })
+
+  test('allow が WaitingError を投げる (判定に要る record が無い) ときは偽になる', async () => {
+    const setup = await setupItemPlugins('alice')
+
+    expect(await setup.exposed.item.can.addNote(uuidv7(), 'text')).toBe(false)
+  })
+
+  test('body の検査の失敗など、WaitingError 以外の例外は reject する', async () => {
+    const unsafePluginDef = definePlugin()
+      .name('unsafe')
+      .schema(({ real }) => ({
+        withNaN: { version: 1, body: { score: real() } },
+      }))
+      .consumer(() => ({ async withNaN() {} }))
+      .operation(() => ({ withNaN: () => [{ score: NaN }] }))
+      .define()
+    const { pluginRuntime, plugins } = await setupPlugins({
+      unsafe: unsafePluginDef,
+    })
+
+    // 受信側と同じく、JSON で往復させた body (NaN は null になる) で判定する
+    await expect(
+      pluginRuntime.expose(plugins).unsafe.can.withNaN()
+    ).rejects.toThrowError(
+      'invalid body of unsafe.withNaN at score: expected real'
+    )
+  })
+
+  test('allow を持たない tag の can は真になり、ログとテーブルは変わらない', async () => {
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins({
+      tag: tagPluginDef,
+    })
+
+    expect(
+      await pluginRuntime.expose(plugins).tag.can.saveTag('name', 'red')
+    ).toBe(true)
+
+    expect(await operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+    expect(await plugins.tag.core.getTagByName('name')).toBeUndefined()
+  })
+
+  test('can の引数の型は operator と同じ', async () => {
+    const setup = await setupItemPlugins('alice')
+
+    expect(() =>
+      setup.exposed.item.can.addNote(
+        'itemId',
+        // @ts-expect-error -- text は string
+        1
+      )
+    ).toBeDefined()
   })
 })

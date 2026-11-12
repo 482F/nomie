@@ -39,6 +39,12 @@ export type OperationMeta = Pick<
   time: number
 }
 
+/** allow の第 1 引数。operation の付帯情報のうち、許可の判定に使う `user` だけ */
+export type AllowMeta = Pick<StampedOperation, 'user'>
+
+/** 受信した operation の consume の結果。allow で拒否したら `'ignored'` (consumer は呼ばない) */
+export type ConsumeResult = 'applied' | 'ignored'
+
 /** consume に渡す operation。ログに記録した operation から、consume に使わない seq を除いたもの */
 export type ConsumedOperation = Omit<StampedOperation, 'seq'>
 
@@ -147,6 +153,10 @@ export interface PluginDefinition<T extends PluginTypes> {
   readonly consumer: (context: { repo: any; derived: any }) => {
     [type in string]: (meta: OperationMeta, body: any) => Promise<void>
   }
+  /** type ごとの許可の判定。書かない type は許可する */
+  readonly allow: (context: { repo: any }) => {
+    [type in string]?: (meta: AllowMeta, body: any) => Promisable<boolean>
+  }
   readonly operation: (context: { repo: any; plugins: any }) => {
     [type in keyof T['operationArgs']]: (
       ...args: T['operationArgs'][type]
@@ -172,9 +182,18 @@ export interface LoadedPlugin<T extends PluginTypes> {
   /**
    * `operation.version` を `operation.type` のスキーマの版と比べ、等しければ `operation.body` を body のスキーマで検査し、
    * 合えば consumer を、第 1 引数に付帯情報、第 2 引数に body を渡して呼ぶ。consumer を呼ぶ間だけ書く側の store が書ける。
+   * consumer の前に、その type の allow を付帯情報の `user` と body で評価し、偽なら consumer を呼ばずに `'ignored'` を返す。
    * type が無いか版が新しすぎれば `UnsupportedOperationError` になる
    */
-  consume: (operation: ConsumedOperation) => Promise<void>
+  consume: (operation: ConsumedOperation) => Promise<ConsumeResult>
+  /**
+   * consume と同じ検査 (type・版・body) をしてから、その type の allow を `user` と body で評価する。consumer は呼ばない。
+   * allow を書かない type は真
+   */
+  allow: (
+    operation: Pick<ConsumedOperation, 'type' | 'version' | 'body'>,
+    user: string | null
+  ) => Promise<boolean>
   query: T['query']
   operation: Operations<T['operationArgs']>
   core: T['core']
@@ -191,12 +210,20 @@ export type DependencyFace<Def> = Pick<
   'operation' | 'core' | 'table'
 >
 
-/** 公開面 (`pluginRuntime.expose` の結果)。operator は operation を記録して consume する。consume と operation を持たない */
+/**
+ * 公開面 (`pluginRuntime.expose` の結果)。operator は operation を記録して consume する。
+ * can は operator と同じ引数で、生成する operation がすべて現在のユーザに許可されるかを返す。consume と operation を持たない
+ */
 export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
   operator: {
     [type in keyof Plugin['operation']]: (
       ...args: Parameters<Plugin['operation'][type]>
     ) => Promise<void>
+  }
+  can: {
+    [type in keyof Plugin['operation']]: (
+      ...args: Parameters<Plugin['operation'][type]>
+    ) => Promise<boolean>
   }
   core: Plugin['core']
   table: Plugin['table']

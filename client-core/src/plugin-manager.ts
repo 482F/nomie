@@ -156,22 +156,26 @@ async function instantiate(
   const { derived, begin } = createDerived(sqlStore, def, () => consuming)
 
   const rawOperations = def.operation({ repo: read, plugins })
+  const { consume, allow } = createConsume(
+    name,
+    schema,
+    def.consumer({ repo: mergeRepository(name, read, write), derived }),
+    // allow は読む側のリポジトリだけを受け取る
+    def.allow({ repo: read }),
+    (meta) => {
+      const end = begin(meta)
+      consuming = true
+      return () => {
+        consuming = false
+        end()
+      }
+    }
+  )
   return {
     name,
     schema,
-    consume: createConsume(
-      name,
-      schema,
-      def.consumer({ repo: mergeRepository(name, read, write), derived }),
-      (meta) => {
-        const end = begin(meta)
-        consuming = true
-        return () => {
-          consuming = false
-          end()
-        }
-      }
-    ),
+    consume,
+    allow,
     query: def.query({ repo: read }),
     operation: Object.fromEntries(
       Object.entries(rawOperations).map(([type, operationFn]) => [

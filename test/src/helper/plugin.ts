@@ -1,10 +1,13 @@
 import { createTableDef } from '@my/util/sql-store/interface.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
-import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import {
+  definePlugin,
+  WaitingError,
+} from '@nomie/client-core/plugin/definer/index.ts'
 
 // テスト用のプラグイン
 
-/** consume が必ず失敗するプラグイン */
+/** consume が必ず失敗するプラグイン。allow は user が `'guest'` の operation を拒否する (混ざった operation の拒否を試す) */
 export const failingPluginDef = definePlugin()
   .name('failing')
   .schema(() => ({ fail: { version: 1, body: {} } }))
@@ -13,6 +16,7 @@ export const failingPluginDef = definePlugin()
       throw new Error('consume failed')
     },
   }))
+  .allow(() => ({ fail: ({ user }) => user !== 'guest' }))
   .operation(() => ({ fail: () => [{}] }))
   .define()
 
@@ -21,6 +25,8 @@ const itemTable = {
   items: createTableDef('items', ({ string }) => ({
     id: { type: string(), notNull: true },
     name: { type: string(), notNull: true },
+    // item を作った operation の user
+    createdBy: { type: string() },
   })),
 }
 const noteTable = {
@@ -35,7 +41,9 @@ const table = { ...itemTable, ...noteTable }
 
 /**
  * item と、item を参照する note を持つプラグイン。
- * - note の consume は、参照先の item が無いと失敗する
+ * - `addItem` は item を作った user を保存する
+ * - `addNote` の allow は、参照先の item が無いと `WaitingError` を投げ (waiting)、item を作った user と operation の user が同じときだけ許可する
+ * - `addUncheckedNote` の consume は、item の有無を確かめずに保存し、参照先が無いと外部キーの違反で失敗する (broken)
  * - `addItem(name, true)` は、item の operation のあとに failing の operation を生成する
  * - `addBrokenItem` の consume は、item を保存したあとで失敗する
  *
@@ -48,6 +56,13 @@ function defineItemPlugin(addItemVersion: number) {
     .table(table)
     .repository({
       read: ({ store }) => ({
+        /** item を作った user。item が無ければ undefined */
+        async fetchCreator(id: string) {
+          const [row] = await store.sql`
+            SELECT created_by FROM items WHERE id = ${id}
+          `.fetch<{ createdBy: string | null }>()
+          return row?.createdBy
+        },
         async fetchItemNames() {
           const rows = await store.sql`
             SELECT name FROM items ORDER BY name
@@ -61,10 +76,10 @@ function defineItemPlugin(addItemVersion: number) {
         },
       }),
       write: ({ store }) => ({
-        async saveItem(id: string, name: string) {
+        async saveItem(id: string, name: string, createdBy: string | null) {
           await store
             .table(table.items)
-            .saveAll([{ id: table.items.columns.id.as(id), name }])
+            .saveAll([{ id: table.items.columns.id.as(id), name, createdBy }])
         },
         async saveNote(id: string, itemId: string, text: string) {
           await store.table(table.notes).saveAll([
@@ -83,18 +98,34 @@ function defineItemPlugin(addItemVersion: number) {
         body: { id: string(), name: string() },
       },
       addNote: { version: 1, body: { itemId: string(), text: string() } },
+      addUncheckedNote: {
+        version: 1,
+        body: { itemId: string(), text: string() },
+      },
       addBrokenItem: { version: 1, body: { id: string(), name: string() } },
     }))
     .consumer(({ repo }) => ({
-      async addItem(_meta, { id, name }) {
-        await repo.saveItem(id, name)
+      async addItem({ user }, { id, name }) {
+        await repo.saveItem(id, name, user)
       },
       async addNote({ id }, { itemId, text }) {
         await repo.saveNote(id, itemId, text)
       },
-      async addBrokenItem(_meta, { id, name }) {
-        await repo.saveItem(id, name)
+      async addUncheckedNote({ id }, { itemId, text }) {
+        await repo.saveNote(id, itemId, text)
+      },
+      async addBrokenItem({ user }, { id, name }) {
+        await repo.saveItem(id, name, user)
         throw new Error('broken item')
+      },
+    }))
+    .allow(({ repo }) => ({
+      async addNote({ user }, { itemId }) {
+        const creator = await repo.fetchCreator(itemId)
+        if (creator === undefined) {
+          throw new WaitingError(`item ${itemId} has not arrived`)
+        }
+        return creator === user
       },
     }))
     .operation(({ plugins }) => ({
@@ -105,6 +136,7 @@ function defineItemPlugin(addItemVersion: number) {
         ]
       },
       addNote: (itemId: string, text: string) => [{ itemId, text }],
+      addUncheckedNote: (itemId: string, text: string) => [{ itemId, text }],
       addBrokenItem: (name: string) => [{ id: crypto.randomUUID(), name }],
     }))
     .core(({ repo }) => ({

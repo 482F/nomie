@@ -150,6 +150,31 @@ describe('リアルタイムの配布', () => {
     expect(getOperationsAfter).toHaveBeenCalledTimes(1)
   })
 
+  test('受信した operation は、他の ally に配り直さない', async () => {
+    const workspace = createWorkspace(server)
+    // probe に配布された operation の作り手 (actor) を、届いた順に記録する
+    const distributed: string[] = []
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
+      getOperationsAfter: noOperationsResponse,
+      operate: (_, { operations }) => {
+        distributed.push(...operations.map(({ actor }) => actor))
+        return null
+      },
+    })
+    const a = await workspace.join(pluginDefs)
+    const b = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await waitForTag(b, 'fromA')
+    // B が配り直していれば、B 自身の operation より先に probe に届く
+    await b.exposed.tag.operator.saveTag('fromB', 'red')
+
+    await waitFor(() => expect(distributed).toContain(b.actorId))
+    expect(distributed.sort()).toEqual([a.actorId, b.actorId].sort())
+  })
+
   test('ally が読み込んでいないプラグインの operation は送らない', async () => {
     const workspace = createWorkspace(server)
     const received: StampedOperation[][] = []
@@ -410,16 +435,16 @@ describe('新しすぎる版の operation', () => {
     // A と C は addItem の版 2、B は版 1
     const a = await workspace.join(itemV2PluginDefs)
     const b = await workspace.join(itemPluginDefs)
-    const consumeFailed: { operation: StampedOperation; error: unknown }[] = []
-    b.pluginRuntime.addEventListener('consumeFailed', ({ detail }) => {
-      consumeFailed.push(detail)
+    const broken: { operation: StampedOperation; error: unknown }[] = []
+    b.pluginRuntime.addEventListener('broken', ({ detail }) => {
+      broken.push(detail)
     })
     await workspace.waitForAllies()
 
     await a.exposed.item.operator.addItem('new')
 
-    await waitFor(() => expect(consumeFailed).toHaveLength(1))
-    const [{ operation, error } = {}] = consumeFailed
+    await waitFor(() => expect(broken).toHaveLength(1))
+    const [{ operation, error } = {}] = broken
     expect(operation).toMatchObject({
       plugin: 'item',
       type: 'addItem',
@@ -427,6 +452,7 @@ describe('新しすぎる版の operation', () => {
     })
     expect(error).toBeInstanceOf(UnsupportedOperationError)
     expect(await b.operationLog.getUnapplied()).toEqual([operation])
+    expect(await b.operationLog.getStatus(operation!.id)).toBe('broken')
     expect(await b.plugins.item.core.getItemNames()).toEqual([])
 
     // A がいない状態で C が参加し、B から取り寄せる

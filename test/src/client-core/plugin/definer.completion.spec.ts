@@ -98,6 +98,29 @@ pluginRuntime.expose(plugins).tag.operator./*|*/
     ).toEqual(expect.arrayContaining(['saveTag']))
   })
 
+  test('公開された can', { timeout }, () => {
+    expect(
+      completionsAt(`
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { setupPlugins } from './helper/client-core.ts'
+
+const { pluginRuntime, plugins } = await setupPlugins(builtinPluginDefs)
+pluginRuntime.expose(plugins).tag.can./*|*/
+`)
+    ).toEqual(expect.arrayContaining(['saveTag']))
+  })
+
+  test('allow の type と付帯情報', { timeout }, () => {
+    expect(
+      completionsAt(definition(`${schema}.allow(() => ({ /*|*/ }))`))
+    ).toEqual(expect.arrayContaining(['saveTag']))
+    expect(
+      completionsAt(
+        definition(`${schema}.allow(() => ({ saveTag: ({ /*|*/ }) => true }))`)
+      )
+    ).toEqual(['user'])
+  })
+
   test.each([
     [
       'consumer',
@@ -109,6 +132,7 @@ pluginRuntime.expose(plugins).tag.operator./*|*/
       `${schema}${consumer}.operation(({ /*|*/ }) => ({}))`,
       ['plugins', 'repo'],
     ],
+    ['allow', `${schema}.allow(({ /*|*/ }) => ({}))`, ['repo']],
     ['core', `.core(({ /*|*/ }) => ({}))`, ['plugins', 'repo']],
     ['query', `.query(({ /*|*/ }) => ({}))`, ['repo']],
   ])('%s が受け取るもの', { timeout }, (_, chain, expected) => {
