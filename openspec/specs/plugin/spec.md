@@ -24,11 +24,12 @@ operation を端末間で配布すれば、同じ operation を consume した�
 - `repository`: 自分のテーブルを読む関数 (`read`) と書く関数 (`write`) を作る関数
 - `schema`: operation の種類 (`type`) ごとの版と body のスキーマ (「schema の宣言」を参照)
 - `consumer`: type ごとに、付帯情報と body を受け取ってテーブルを更新する関数
+- `allow`: type ごとに、operation を出してよいかを判定する関数。任意 (operation-permission を参照)
 - `operation`: type ごとに、引数から body (と、他のプラグインの operation) を生成する関数
 - `core`: 自身のテーブルを読むなど、operation を介さない処理
 - `query`: 自身のレコードを検索する条件 (Queries) を返す関数
 
-`consumer`、`operation`、`core`、`query` は、受け取るもの (「各部分が受け取るもの」を参照) を引数にとり、type や名前ごとの関数を返す関数として書く。
+`consumer`、`allow`、`operation`、`core`、`query` は、受け取るもの (「各部分が受け取るもの」を参照) を引数にとり、type や名前ごとの関数を返す関数として書く。
 
 #### Scenario: name の無い定義
 
@@ -173,10 +174,11 @@ plugin-manager の `getPlugins(defs)` は、渡した定義と、その依存先
 
 ### Requirement: 画面向けの公開
 
-plugin-runtime の `expose(plugins)` は、`getPlugins` で読み込んだ各プラグインの公開面 (`operator` / `core` / `table`) を返 SHALL す。公開面は consume と `operation` を持たない。
+plugin-runtime の `expose(plugins)` は、`getPlugins` で読み込んだ各プラグインの公開面 (`operator` / `can` / `core` / `table`) を返 SHALL す。公開面は consume と `operation` を持たない。
 公開された `operator` を呼ぶと、生成された operation をログに記録して手元で consume し、その完了後に、同じワークスペースの他の端末への配布を同期の仕組みに任せる (operation-sync を参照)。
 手元で consume する body は、ログに記録する JSON の形を読み戻したもので、他の端末が受け取るものと同じ値になる。
-記録と consume は 1 つのトランザクションで行い、どれかの consume が失敗した場合は、ログへの記録も含めてすべてロールバックし、`operator` は reject して何も配布しない。
+記録と consume は 1 つのトランザクションで行い、どれかの consume が失敗するか allow で拒否された場合は、ログへの記録も含めてすべてロールバックし、`operator` は reject して何も配布しない (operation-permission を参照)。
+`can` は `operator` と同じ引数で、操作が許可されるかを返す (operation-permission の「操作できるかの判定」)。
 `expose` と `operator` は、サーバに接続していなくても使える。
 operation の `plugin` に当たるプラグインが取得されていない場合、consume はエラーになる。
 
@@ -204,6 +206,11 @@ operation の `plugin` に当たるプラグインが取得されていない場
 
 - **WHEN** `expose` の結果の `tag` の `consume` や `operation` を参照する
 - **THEN** 型エラーになり、実行時にも undefined である
+
+#### Scenario: 公開面の can
+
+- **WHEN** `expose` の結果の `tag.can.saveTag('name', 'red')` を呼ぶ
+- **THEN** tag は allow を持たないので真になり、ログとテーブルは変わらない
 
 ### Requirement: ビルトインのプラグインの一覧
 
@@ -251,8 +258,8 @@ client-core は、ビルトインのプラグインの定義の一覧と、ビ�
 
 #### Scenario: 各部分が受け取るもの
 
-- **WHEN** `.consumer(({ ` 、`.operation(({ ` 、`.core(({ ` 、`.query(({ ` の直後で補完する
-- **THEN** 候補に、それぞれが受け取るもの (consumer は `repo` と `derived`、operation と core は `repo` と `plugins`、query は `repo`) が出る
+- **WHEN** `.consumer(({ ` 、`.allow(({ ` 、`.operation(({ ` 、`.core(({ ` 、`.query(({ ` の直後で補完する
+- **THEN** 候補に、それぞれが受け取るもの (consumer は `repo` と `derived`、allow と query は `repo`、operation と core は `repo` と `plugins`) が出る
 
 #### Scenario: 読む側のリポジトリ
 
@@ -274,11 +281,22 @@ client-core は、ビルトインのプラグインの定義の一覧と、ビ�
 - **WHEN** consumer の中の `derived.searchable.` の直後で補完する
 - **THEN** 候補に `put` と `remove` が出る
 
+#### Scenario: allow の type と付帯情報
+
+- **WHEN** `.allow(() => ({ ` の直後と、allow の第 1 引数の分割代入 `{ ` の直後で補完する
+- **THEN** 前者では `schema` の type 名が、後者では `user` だけが出る
+
+#### Scenario: 公開された can
+
+- **WHEN** `expose(...)` の結果の `tag.can.` の直後で補完する
+- **THEN** 候補に `saveTag` が出る
+
 ### Requirement: 各部分が受け取るもの
 
 プラグインの各部分の関数は、次のものだけを引数のオブジェクトで受け取 SHALL る。
 
 - consumer: `repo` (自分のリポジトリの読む関数と書く関数) と `derived` (宣言した索引の提供者の書き口)
+- allow: `repo` (自分のリポジトリの読む関数)
 - operation と core: `repo` (自分のリポジトリの読む関数) と `plugins` (依存先の依存先面)
 - query: `repo` (自分のリポジトリの読む関数)
 
@@ -292,6 +310,11 @@ client-core は、ビルトインのプラグインの定義の一覧と、ビ�
 #### Scenario: 読む側だけを受け取る
 
 - **WHEN** core の引数の `repo` から、`repository` の `write` で定義した関数を参照する
+- **THEN** 型エラーになり、実行時にも undefined である
+
+#### Scenario: allow は書き口と依存先を受け取らない
+
+- **WHEN** allow の引数から `derived` や `plugins` を参照する
 - **THEN** 型エラーになり、実行時にも undefined である
 
 ### Requirement: リポジトリの読む側
@@ -356,3 +379,25 @@ plugin-manager は、プラグインを読み込むときに、`table` に宣言
 
 - **WHEN** プラグインのテーブルの列が、同じプラグインの `table` の別のテーブルの列を `references` で指す
 - **THEN** `define()` はエラーにならず、読み込むと外部キーになる
+
+### Requirement: 参照先が未着であることの表明
+
+client-core は、consumer と allow が「判定や更新に要る record がまだ届いていない」ことを示すためのエラーのクラス `WaitingError` を提供 SHALL する。
+consumer か allow が `WaitingError` (またはその派生) を投げると、受信した operation は waiting になる (operation-log の「受信した operation の適用」)。
+外部キーの制約の違反などの他の例外は、参照先が未着によるものでも waiting にしない。
+手元の operator の consume で `WaitingError` が投げられた場合は、他の consume の失敗と同じく reject する。
+
+#### Scenario: WaitingError を投げる consumer
+
+- **WHEN** 参照先の record が無いときに `throw new WaitingError(...)` する consumer に、参照先の無い operation を受信させる
+- **THEN** その operation は waiting として未適用に残り、失敗 (`broken`) の通知は出ない
+
+#### Scenario: 外部キーの違反
+
+- **WHEN** `WaitingError` を投げずに、参照先の無い note を外部キーの制約付きのテーブルに書いて失敗する consumer に、item の無い note の operation を受信させる
+- **THEN** その operation は broken になる
+
+#### Scenario: 手元の operator
+
+- **WHEN** consume が `WaitingError` を投げる operation を生成する `operator` を呼ぶ
+- **THEN** `operator` は reject し、ログにもテーブルにも何も残らない
