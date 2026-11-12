@@ -63,6 +63,12 @@ function defineItemPlugin(addItemVersion: number) {
           `.fetch<{ createdBy: string | null }>()
           return row?.createdBy
         },
+        /** 名前が name の item の ID。無ければ undefined */
+        async fetchItemIdByName(name: string) {
+          const [row] = await store.table(table.items)
+            .select`WHERE name = ${name} ORDER BY id`
+          return row?.id
+        },
         async fetchItemNames() {
           const rows = await store.sql`
             SELECT name FROM items ORDER BY name
@@ -140,6 +146,7 @@ function defineItemPlugin(addItemVersion: number) {
       addBrokenItem: (name: string) => [{ id: crypto.randomUUID(), name }],
     }))
     .core(({ repo }) => ({
+      getItemIdByName: (name: string) => repo.fetchItemIdByName(name),
       getItemNames: () => repo.fetchItemNames(),
       getNotes: () => repo.fetchNotes(),
     }))

@@ -1,0 +1,198 @@
+{
+  "format": {
+    "versions": { "attach": 1, "detach": 1, "saveTag": 1 },
+    "tables": "b1978187a5995dbb47e6f7bfa7f5270210cfc31f2ad992c555c880d75accee83"
+  },
+  "operations": [
+    {
+      "id": "019b76da-a801-7a66-af67-b0643516d628",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 1,
+      "lamport": 1,
+      "type": "saveTag",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "name": "todo",
+        "color": "red"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a802-7cf1-865b-58b739d9efbc",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 1,
+      "lamport": 1,
+      "type": "saveTag",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "name": "done",
+        "color": "green"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a803-72ed-9a9b-f581dd6a08f2",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 2,
+      "lamport": 2,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "recordId": "record-1"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a804-7173-b1a2-26af27fa9573",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 2,
+      "lamport": 2,
+      "type": "detach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "recordId": "record-1"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a805-72f0-8d4d-b31f71144e24",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 3,
+      "lamport": 3,
+      "type": "detach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "recordId": "record-2"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 3,
+      "lamport": 3,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "recordId": "record-1"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a807-7c18-843e-f8b00bb6d3b8",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 4,
+      "lamport": 4,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "recordId": "record-1"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a808-79ff-94f4-45ff1dbbbbf5",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 4,
+      "lamport": 4,
+      "type": "detach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "recordId": "record-1"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a809-719c-bfae-e03682eb755e",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 5,
+      "lamport": 5,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "recordId": "record-2"
+      },
+      "status": "applied"
+    }
+  ],
+  "rows": {
+    "tags": [
+      {
+        "color": "green",
+        "id": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "name": "done"
+      },
+      {
+        "color": "red",
+        "id": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "name": "todo"
+      }
+    ],
+    "tag_aliases": [],
+    "tag_relations": [],
+    "tag_records": [
+      {
+        "attached": false,
+        "lamport": 4,
+        "operationId": "019b76da-a808-79ff-94f4-45ff1dbbbbf5",
+        "recordId": "record-1",
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec"
+      },
+      {
+        "attached": true,
+        "lamport": 3,
+        "operationId": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
+        "recordId": "record-1",
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b"
+      },
+      {
+        "attached": true,
+        "lamport": 5,
+        "operationId": "019b76da-a809-719c-bfae-e03682eb755e",
+        "recordId": "record-2",
+        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b"
+      }
+    ],
+    "searchable_records": [
+      {
+        "createdAt": 1767225600001,
+        "id": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "source": "tag",
+        "type": "tags"
+      },
+      {
+        "createdAt": 1767225600002,
+        "id": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "source": "tag",
+        "type": "tags"
+      }
+    ]
+  }
+}

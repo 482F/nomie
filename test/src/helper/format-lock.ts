@@ -317,8 +317,8 @@ export async function writeCoreFormatLock(path: string, lock: CoreFormatLock) {
   await writeJson(path, lock)
 }
 
-/** JSON を、手で直したものと形が揃うように prettier で整形して書く */
-async function writeJson(path: string, value: Json) {
+/** JSON を、手で直したものと形が揃うように prettier で整形して書く (収束の固定ファイルも使う) */
+export async function writeJson(path: string, value: Json) {
   const options = await prettier.resolveConfig(path)
   await writeFile(
     path,

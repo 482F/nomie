@@ -217,7 +217,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - applied: 適用した
   - ignored: 許可の判定 (allow) で拒否した。失敗にはせず、適用済みにする
   - waiting: 参照先が未着。未適用のまま、新しい operation を 1 件以上適用できたときに再試行する。
-    consumer か allow が `throw new WaitingError(reason)` で示す (普通の例外を投げる誤用は、「収束のテスト」で遅れて届く順のときに結果が合わず見つかる)
+    consumer か allow が `throw new WaitingError(reason)` で示す (普通の例外を投げる誤用は、「収束のテスト」で、参照先より先に届く順の端末に broken が残ることで見つかる)
   - broken: それ以外の例外と、新しすぎる版 (「operation の形式の版」)。未適用のまま、起動時に再試行する。`broken` の event で知らせる
   - ログは状態を `status` 列 (4 値の文字列) に持つ。ignored もログで applied と区別でき、後から調べられる
 - 受信した operation の外枠 (`id`、`seq`、`lamport` など) も、body と同じく実行時のスキーマで検査し、不正なものは 1 件ずつ捨てる。
@@ -299,7 +299,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 ### テーブルは作り直す
 
 - プラグインのテーブルの定義か、いずれかの type の版が変わったら、そのプラグインのテーブルを捨ててログから replay する。マイグレーションは作らない。
-- 前提: ログの順 (`lamport`, `id`) で replay した結果が、届いた順に consume した結果と一致すること。「収束のテスト」で確かめる。
+- 前提: ログの順 (`lamport`, `id`) で replay した結果が、届いた順に consume した結果と一致すること。「収束のテスト」で確かめる
+  (ログの順の replay を基準にして届いた順の端末と比べ、プラグインごとの replay で、そのプラグインの operation だけからテーブルを作り直せることも確かめる)。
 - 状態: 未実装 ([2] の後に、[4] の DB の永続化と同時かその後で作る)。
   作り直しは [2] の派生データの書き口 (行に付く元のプラグインの名前) を前提にする。client-web はメモリ上の DB を読み込みのたびに作るので、[4] までは作り直す対象が無い。
   それまでは、テーブルの定義か版が変わったらワークスペースを捨てる。
@@ -350,11 +351,12 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - ログを書く関数を runtime の外に公開しない: 書く手段はログごとに 1 回だけ取り出せ (`takeWriter`)、runtime が用意するときに取り出す。
     受信した operation の (`plugin`, `actor`, `seq`) の重なりは、黙って捨てずに event (`seqConflict`) を出す
   - 同じ名前で別のプラグインを登録しない: `getPlugins` が、取得済みの名前の別のインスタンスをエラーにする
-  - プラグインが順不同に耐え、収束する: 「収束のテスト」
+  - プラグインが順不同に耐え、収束する: 「収束のテスト」 (ビルトインのプラグインは fixture が無いと型の検査とテストが失敗する)
 - 状態: m1 と m2 は実装済み (「operation の形式の版」)。ログと登録の検査は実装済み (`client-core/src/operation-log.ts`、
   `client-core/src/plugin-runtime.ts`、`client-core/src/plugin-manager.ts`)。読み書きを分けたリポジトリと store は実装済み
   (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は実装済み (change `derived-index-writer`。
   `client-core/src/plugin/definer/define-index.ts`、`client-core/src/plugin/store.ts` の `createIndexWriteStore`)。
+  収束のテストは実装済み (change `convergence-test`。`test/src/helper/convergence.ts`)。
 
 ### プラグインの 3 つの面
 
@@ -369,7 +371,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - operation: 自分のリポジトリ (読み取り) + 依存先面
   - core: 自分のリポジトリ (読み取り) + 依存先面
   - query: 自分のリポジトリ (読み取り)
-  - わざと持ち出すことは防げないが、「収束のテスト」で見つかる
+  - わざと持ち出すことは防げないが、「収束のテスト」で見つかる (consume が持ち出した関数や生の SQL で他のプラグインのテーブルを読むと、
+    そのプラグインの operation だけを replay した端末で結果が変わる)
 - core と query は、依存先のテーブルを SQL で読んでよい (読み取りのみ)。consume は自分のリポジトリだけを使う。
   - 理由: SQL をそのまま使うのは結合のため (message とタグを 1 回の JOIN で取る)。
   - 代償: 依存先のテーブル定義が、依存元にとっての公開 API になる (m2 で変更は検出できるが、依存元の SQL が壊れたかは分からない)。
@@ -427,9 +430,25 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
     及ぼさないなら、古い版の consumer を残す。
   - 代償: body が同じでも版が上がるので、更新していない端末はその type の新しい operation を適用しない (個人で使うなら問題ない)。
   - 比べた案: 版とは別の「作り直すだけの番号」。古い端末も適用を続けられるが、更新まで意味がずれ、仕組みが 1 つ増える。
-- 限界: fixture に無い入力での意味の変化は検出できない。
-- 状態: 未実装 ([2] の 5 つ目の、独立した change)。
-  順序に影響される consume ([3] の message) から効き、[2] でプラグインの形が変わると fixture を書き直すことになるため、[1] には入れない。
+- fixture は 2 つの端末 (a, b) の公開面と、端末ごとの user の切り替え、互いに足りない operation をすべて渡す同期を受け取る。
+  同じ lamport の並行な操作は、同期したあとの 2 端末で作れる。
+- fixture の実行中だけ、乱数 (`crypto.randomUUID`、`crypto.getRandomValues`、`Math.random`) と時刻 (`Date`。operator を呼ぶたびに 1 ms 進む) を
+  seed から決まるものに差し替え、actor を固定する。同じ fixture からは毎回同じ operation ができ、スナップショットをそのまま比べられる。
+  2 回実行して比べ、違えば違反にする (差し替えていない乱数を使ったとき)。
+  - 比べた案: 最初に作った operation を固定の入力にする (fixture の変更を見分けにくい) / ID の生成元を DI で入れる (tag と uuidv7 の呼び出し元に広がる)
+- 届ける順: ログの順の replay (基準)、逆順を 1 件ずつ、固定の seed から作ったランダムな順列とランダムな受信の区切り、fixture を実行した 2 端末、
+  プラグインごとの replay (そのプラグインの operation だけ)。seed は固定にし (CI で決定的にするため)、環境変数で変えて探せる。
+- 受信させ終えたあとで broken を再試行せず、waiting と broken が残ることを違反にする。
+  状態とテーブルは基準と比べる。プラグインごとの replay は、そのプラグインの分 (自分の表と、提供者の表のうち元がそのプラグインの行) だけを比べる。
+- スナップショットは、そのプラグインの operation と、そのプラグインだけの replay の状態とそのプラグインの分の行、固定したときの版とテーブル定義
+  (宣言した索引の提供者のものを含む) の記録を持つ。版とテーブル定義が同じまま、固定の operation の replay が固定と違えば、更新用の実行でも書かずに失敗する。
+  fixture の変更など他の差は、更新用の実行で書き直す。
+- 限界: fixture に無い入力での意味の変化は検出できない。consume の変更と同時に無関係な列を足すと、版を上げなくても通る (テーブル定義が変わるので作り直しは走る)。
+  索引の提供者の書き口の処理だけを変えると、元のプラグインの違反になる (提供者は版を持たないので、提供者のテーブル定義を変える)。
+- 状態: 実装済み (change `convergence-test`)。helper は `test/src/helper/convergence.ts` (`defineFixture` / `checkConvergence`)、
+  ビルトインの fixture は `test/src/client-core/plugin/builtin/fixture/`、検査は `test/src/client-core/plugin/builtin/convergence.spec.ts`、
+  スナップショットは `client-core/src/plugin/builtin/<名前>/convergence.json` (形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test` で更新)。
+  3 つ以上の端末と片方向の同期は、[3] の版のマージなどで要るとわかったら足す。
 
 ### 補完が効き、同じ内容を 2 度書かない
 

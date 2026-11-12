@@ -22,11 +22,11 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 
 ## [2] プラグインの面と派生データの書き口
 
-5 つの change に分けて、この順に作る (2026-11-10 の explore で決めた)。
+5 つの change に分けて、この順に作った (2026-11-10 の explore で決めた)。5 つとも済み。残りは下の箇条書きの未決事項だけ。
 1 つ目の「プラグインの面」は change `plugin-faces` で作った (3 つの面、各部分を引数をとる関数に、定義の中のリポジトリ、
 読み書きを分けたリポジトリと store による「書けるのは consume だけ」の実行時の検査、補完のテストの場所、他のパッケージで定義したプラグインの読み込みの確認)。
 2 つ目の「派生データの書き口」は change `derived-index-writer`、3 つ目の「consume の結果」は change `consume-result`、
-4 つ目の「tag の付け外し」は change `tag-attach` で作った。
+4 つ目の「tag の付け外し」は change `tag-attach`、5 つ目の「収束のテスト」は change `convergence-test` で作った。
 
 1. ~~プラグインの面~~ (済み)
 2. ~~派生データの書き口~~ (済み。change `derived-index-writer`: 索引の提供者 `defineIndex` と `.indexes` / `derived`、
@@ -44,7 +44,12 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
    タグが未着なら consumer が `WaitingError` (allow は書かない)、core の `getTagsByRecordId`、`hasTag` の条件を `tagRecords.tagId` と `attached` に修正、
    `tagRecords` は `id` 列を持たず主キーが (`recordId`, `tagId`)。tsutil は `setPrimaryKey` を消して `createTableDef` の `primaryKey` にし、`id` 列の無い表を作れるようにした。
    record の存在は検査しない。alias と親子関係の operation、folder との関係、許可 (allow)、表示中の record をまとめて取る口は扱っていない)
-5. 収束のテスト (「収束のテスト」。独立した change)。fixture が 1・2 の形に依存し、waiting の誤用の検出が 3 を前提にするので最後にする
+5. ~~収束のテスト~~ (済み。change `convergence-test`: テストの helper `test/src/helper/convergence.ts` (`defineFixture` / `checkConvergence`)、
+   fixture は 2 端末 (a, b) の公開面・`setUser`・双方向の `sync()` を受け取る関数、fixture の実行中だけ乱数と時刻を差し替えて決定的にする (2 回の実行を比べる)、
+   届ける順はログの順の replay (基準)・逆順・固定の seed のランダムな順列と区切り (`CONVERGENCE_SEED` / `CONVERGENCE_ROUNDS`)・fixture の 2 端末・プラグインごとの replay、
+   `retryUnapplied` を呼ばずに waiting と broken が残ることを違反にする (waiting の誤用の検出)、
+   ビルトインのプラグインは `builtin/<名前>/convergence.json` に固定し、版とテーブル定義が同じまま固定の operation の replay が変わると更新用の実行でも書かずに失敗する。
+   tag の fixture を作り、tag.spec.ts の手書きの収束のテストを消した。3 つ以上の端末と片方向の同期は、必要になったら足す)
 
 - tag の要件: 各プラグインから tag に依存し、検索できる (note なら上部に一覧表示) 程度で良さそう。folder との関係は未決
 - SQLite の authorizer で consume の間に書けるテーブルを限ること (テーブル名に持ち主の接頭辞が要る) は [2] ではやらない。

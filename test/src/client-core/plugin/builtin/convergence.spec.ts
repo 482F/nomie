@@ -1,0 +1,109 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, expect, test } from 'vitest'
+import { compareOperations } from '@nomie/client-core/operation-order.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import {
+  checkConvergence,
+  checkSnapshotPlugins,
+  convergenceSnapshotFile,
+  describeViolation,
+  type ConvergenceSnapshot,
+  type Fixture,
+} from '../../../helper/convergence.ts'
+import { builtinPluginDir } from '../../../helper/format-lock.ts'
+import { builtinFixtures } from './fixture/index.ts'
+
+// 収束のテスト。通常の実行は収束の固定ファイルを読んで比べるだけで、
+// `UPDATE_FORMAT=1` のときだけ、古い固定ファイルと無い固定ファイルを書く (形式の固定と同じ更新用の実行)
+const update = process.env['UPDATE_FORMAT'] === '1'
+
+const fixtures: { [name in string]?: Fixture<any> } = builtinFixtures
+
+describe('ビルトインのプラグインの収束のテスト', () => {
+  test.each(Object.keys(builtinPluginDefs))('%s', async (name) => {
+    const fixture = fixtures[name]
+    expect(
+      fixture,
+      `${name} の fixture が無い (test/src/client-core/plugin/builtin/fixture/)`
+    ).toBeDefined()
+
+    const violations = await checkConvergence(name, fixture!, {
+      snapshot: { dir: builtinPluginDir, update },
+    })
+
+    expect(violations.map(describeViolation)).toEqual([])
+  })
+
+  test('fixture の一覧は、ビルトインのプラグインの一覧と同じ名前を持つ', () => {
+    expect(Object.keys(builtinFixtures).sort()).toEqual(
+      Object.keys(builtinPluginDefs).sort()
+    )
+  })
+
+  test('収束の固定ファイルのあるプラグインは、ビルトインのプラグインの一覧にある', async () => {
+    expect(
+      (
+        await checkSnapshotPlugins(
+          Object.keys(builtinPluginDefs),
+          builtinPluginDir
+        )
+      ).map(describeViolation)
+    ).toEqual([])
+  })
+
+  test('tag の固定ファイルは、tag の 3 つの type の operation と、tags・tag_records・元が tag の searchable_records の行を持つ', async () => {
+    const snapshot = JSON.parse(
+      await readFile(
+        join(builtinPluginDir, 'tag', convergenceSnapshotFile),
+        'utf8'
+      )
+    ) as ConvergenceSnapshot
+
+    expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
+      new Set(['saveTag', 'attach', 'detach'])
+    )
+    for (const { plugin, status } of snapshot.operations) {
+      expect({ plugin, status }).toEqual({ plugin: 'tag', status: 'applied' })
+    }
+    expect(Object.keys(snapshot.rows).sort()).toEqual([
+      'searchable_records',
+      'tag_aliases',
+      'tag_records',
+      'tag_relations',
+      'tags',
+    ])
+    expect(snapshot.rows['tags']).toHaveLength(2)
+    expect(snapshot.rows['searchable_records']).toEqual([
+      expect.objectContaining({ source: 'tag', type: 'tags' }),
+      expect.objectContaining({ source: 'tag', type: 'tags' }),
+    ])
+
+    // (タグ, record) の組ごとに、(lamport, id) が最も後の operation の付け外しになっている
+    type Body = { tagId: string; recordId: string }
+    const toggles = snapshot.operations.filter(
+      ({ type }) => type === 'attach' || type === 'detach'
+    )
+    const pairs = new Map<string, typeof toggles>()
+    for (const toggle of toggles) {
+      const { tagId, recordId } = toggle.body as Body
+      const key = `${recordId} ${tagId}`
+      pairs.set(key, [...(pairs.get(key) ?? []), toggle])
+    }
+    expect(snapshot.rows['tag_records']).toHaveLength(pairs.size)
+    for (const row of snapshot.rows['tag_records']!) {
+      const { tagId, recordId, attached, operationId } = row as Body & {
+        attached: boolean
+        operationId: string
+      }
+      const last = pairs
+        .get(`${recordId} ${tagId}`)!
+        .toSorted(compareOperations)
+        .at(-1)!
+      expect({ attached, operationId }).toEqual({
+        attached: last.type === 'attach',
+        operationId: last.id,
+      })
+    }
+  })
+})

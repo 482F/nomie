@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
-import { compareOperations } from '@nomie/client-core/operation-order.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
@@ -320,85 +319,6 @@ describe('tag の付け外し', () => {
       { id: tagId, name: 'todo' },
     ])
     expect(await plugins.tag.core.getTagsByRecordId('record-2')).toEqual([])
-  })
-
-  test('同じ組の付け外しは、届く順によらず同じ tagRecords に収束する', async () => {
-    const tagId = tagTable.tags.columns.id.as(crypto.randomUUID())
-    const saveTag = remoteTagOperation({
-      type: 'saveTag',
-      body: { tagId, name: 'todo', color: 'red' },
-      seq: 1,
-    })
-    const body = { tagId, recordId: 'record-1' }
-    const otherBody = { tagId, recordId: 'record-2' }
-    // Y と Z が並行に付け外しする (lamport が同じものを含む)
-    const toggles = [
-      remoteTagOperation({ type: 'attach', body, seq: 2 }),
-      remoteTagOperation({ type: 'detach', body, seq: 3 }),
-      remoteTagOperation({ type: 'attach', body, seq: 4 }),
-      remoteTagOperation({ type: 'detach', body: otherBody, seq: 5 }),
-      remoteTagOperation({
-        type: 'attach',
-        body,
-        seq: 1,
-        actor: 'Z',
-        lamport: 3,
-      }),
-      remoteTagOperation({
-        type: 'detach',
-        body,
-        seq: 2,
-        actor: 'Z',
-        lamport: 4,
-      }),
-      remoteTagOperation({
-        type: 'attach',
-        body: otherBody,
-        seq: 3,
-        actor: 'Z',
-        lamport: 5,
-      }),
-    ]
-    const orders = [
-      [saveTag, ...toggles],
-      // タグが最後に届く (それまでの付け外しは waiting で待つ)
-      [...toggles.toReversed(), saveTag],
-      [...toggles.slice(3), saveTag, ...toggles.slice(0, 3).toReversed()],
-    ]
-
-    const results = []
-    for (const order of orders) {
-      const { pluginRuntime, operationLog, sqlStore } =
-        await setupPlugins(builtinPluginDefs)
-      // 1 件ずつ受信させる
-      for (const operation of order) {
-        await pluginRuntime.applyReceived([operation])
-      }
-      for (const operation of order) {
-        expect(await operationLog.getStatus(operation.id)).toBe('applied')
-      }
-      results.push(
-        await sqlStore.table(tagTable.tagsRecords)
-          .select`ORDER BY record_id, tag_id`
-      )
-    }
-
-    // 組ごとに、(lamport, id) が最も後の operation の付け外しになる
-    const last = (recordId: string) =>
-      toggles
-        .filter((o) => (o.body as typeof body).recordId === recordId)
-        .toSorted(compareOperations)
-        .at(-1)!
-    const expected = ['record-1', 'record-2'].map((recordId) => ({
-      tagId,
-      recordId,
-      attached: last(recordId).type === 'attach',
-      lamport: last(recordId).lamport,
-      operationId: last(recordId).id,
-    }))
-    for (const result of results) {
-      expect(result).toStrictEqual(expected)
-    }
   })
 
   test('同じ operation をもう一度 consume しても行は変わらない', async () => {
