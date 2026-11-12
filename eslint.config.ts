@@ -38,5 +38,5 @@ export default defineConfig([
       '@typescript-eslint/no-this-alias': ['off'],
     },
   },
-  globalIgnores(['**/*.d.ts']),
+  globalIgnores(['**/*.d.ts', 'client-web/dist/']),
 ])

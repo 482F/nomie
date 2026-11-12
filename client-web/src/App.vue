@@ -6,7 +6,7 @@
 </template>
 
 <script setup lang="ts">
-import { useNomie } from './usable';
+import { useNomie } from './usable'
 
 // import WorkspaceSession from './WorkspaceSession.vue'
 
