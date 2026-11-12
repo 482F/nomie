@@ -26,7 +26,7 @@ type OperationLog = ExtractAnnotatedPropTypes<typeof operationLogI>['instance']
 const uuidv7Pattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-const loadedPlugins = new Set(['tag', 'searchable'])
+const loadedPlugins = new Set(['tag', 'label'])
 
 type LogOptions = {
   actorId: string
@@ -64,8 +64,13 @@ function tagOperation(name: string): VersionedOperation {
   return { plugin: 'tag', type: 'saveTag', version: 1, body: { name } }
 }
 
-function searchableOperation(): VersionedOperation {
-  return { plugin: 'searchable', type: 'saveRecord', version: 1, body: {} }
+function labelOperation(): VersionedOperation {
+  return {
+    plugin: 'label',
+    type: 'saveLabel',
+    version: 1,
+    body: { id: 'label-1', name: 'a' },
+  }
 }
 
 /** 他の端末で生成された (受信する) operation */
@@ -180,17 +185,14 @@ describe('手元の operation の記録', () => {
   test('seq はプラグインごとに 1 から振られる', async () => {
     const log = await createOperationLog({ actorId: 'X' })
 
-    const first = await log.recordLocal([
-      tagOperation('a'),
-      searchableOperation(),
-    ])
+    const first = await log.recordLocal([tagOperation('a'), labelOperation()])
     const second = await log.recordLocal([tagOperation('b')])
 
     expect(
       [...first, ...second].map(({ plugin, seq }) => ({ plugin, seq }))
     ).toEqual([
       { plugin: 'tag', seq: 1 },
-      { plugin: 'searchable', seq: 1 },
+      { plugin: 'label', seq: 1 },
       { plugin: 'tag', seq: 2 },
     ])
   })
@@ -280,10 +282,7 @@ describe('手元の operation の記録', () => {
       currentUser: () => `user-${++calls}`,
     })
 
-    const stamped = await log.recordLocal([
-      tagOperation('a'),
-      searchableOperation(),
-    ])
+    const stamped = await log.recordLocal([tagOperation('a'), labelOperation()])
 
     expect(calls).toBe(1)
     expect(stamped.map(({ user }) => user)).toEqual(['user-1', 'user-1'])
@@ -455,23 +454,23 @@ describe('受信した operation の記録', () => {
   test('読み込んでいないプラグインの operation は記録しない', async () => {
     const log = await createOperationLog({ actorId: 'X' })
     const tag = remoteOperation({ actor: 'Y', seq: 1 })
-    const searchable = remoteOperation({
+    const label = remoteOperation({
       actor: 'Y',
       seq: 1,
-      plugin: 'searchable',
-      type: 'saveRecord',
+      plugin: 'label',
+      type: 'saveLabel',
     })
 
     const { recorded } = await log.recordReceived(
-      [tag, searchable],
-      new Set(['searchable'])
+      [tag, label],
+      new Set(['label'])
     )
 
-    expect(recorded).toEqual([searchable])
-    expect(await log.getUnapplied()).toEqual([searchable])
-    expect(await log.getSummary(['tag', 'searchable'])).toEqual({
+    expect(recorded).toEqual([label])
+    expect(await log.getUnapplied()).toEqual([label])
+    expect(await log.getSummary(['tag', 'label'])).toEqual({
       tag: {},
-      searchable: { Y: 1 },
+      label: { Y: 1 },
     })
   })
 
@@ -542,8 +541,8 @@ describe('summary', () => {
         remoteOperation({
           actor: 'Y',
           seq: 1,
-          plugin: 'searchable',
-          type: 'saveRecord',
+          plugin: 'label',
+          type: 'saveLabel',
         }),
       ],
       loadedPlugins
@@ -552,9 +551,9 @@ describe('summary', () => {
     expect(assertIsNotAny(await log.getSummary(['tag'])).is<Summary>()).toEqual(
       { tag: { X: 2, Y: 2 } }
     )
-    expect(await log.getSummary(['tag', 'searchable'])).toEqual({
+    expect(await log.getSummary(['tag', 'label'])).toEqual({
       tag: { X: 2, Y: 2 },
-      searchable: { Y: 1 },
+      label: { Y: 1 },
     })
     expect(await log.getSummary([])).toEqual({})
   })
@@ -600,29 +599,26 @@ describe('summary との差分', () => {
 
   test('相手のプラグインの一覧に無いプラグインの operation は返さない', async () => {
     const log = await createOperationLog({ actorId: 'X' })
-    const [, searchable] = await log.recordLocal([
+    const [, label] = await log.recordLocal([
       tagOperation('a'),
-      searchableOperation(),
+      labelOperation(),
     ])
 
     // summary に tag があっても、プラグインの一覧に無ければ返さない
     const { operations } = await log.getOperationsAfter(
-      { plugins: ['searchable'], summary: { tag: { X: 0 } } },
+      { plugins: ['label'], summary: { tag: { X: 0 } } },
       loadedPlugins
     )
 
-    expect(operations).toEqual([searchable])
+    expect(operations).toEqual([label])
   })
 
   test('自身が読み込んでいないプラグインの operation は返さない', async () => {
     const log = await createOperationLog({ actorId: 'X' })
-    const [tag] = await log.recordLocal([
-      tagOperation('a'),
-      searchableOperation(),
-    ])
+    const [tag] = await log.recordLocal([tagOperation('a'), labelOperation()])
 
     const { operations } = await log.getOperationsAfter(
-      { plugins: ['tag', 'searchable'], summary: {} },
+      { plugins: ['tag', 'label'], summary: {} },
       new Set(['tag'])
     )
 
@@ -683,7 +679,7 @@ describe('summary との差分', () => {
       ],
       loadedPlugins
     )
-    await source.recordLocal([tagOperation('c'), searchableOperation()])
+    await source.recordLocal([tagOperation('c'), labelOperation()])
 
     // 取り寄せる側。応答を記録して summary を計算し直し、続きを求める
     const target = await createOperationLog({ actorId: 'Z' })
@@ -691,8 +687,8 @@ describe('summary との差分', () => {
     for (let hasMore = true; hasMore; ) {
       const response = await source.getOperationsAfter(
         {
-          plugins: ['tag', 'searchable'],
-          summary: await target.getSummary(['tag', 'searchable']),
+          plugins: ['tag', 'label'],
+          summary: await target.getSummary(['tag', 'label']),
         },
         loadedPlugins
       )
@@ -707,8 +703,8 @@ describe('summary との差分', () => {
     // 全体として lamport → id の順に、すべての operation を受け取る
     expect(pages.flat()).toHaveLength(6)
     expect(pages.flat()).toEqual(pages.flat().sort(compareOperations))
-    expect(await target.getSummary(['tag', 'searchable'])).toEqual(
-      await source.getSummary(['tag', 'searchable'])
+    expect(await target.getSummary(['tag', 'label'])).toEqual(
+      await source.getSummary(['tag', 'label'])
     )
   })
 })

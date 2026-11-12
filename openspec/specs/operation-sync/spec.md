@@ -31,8 +31,8 @@
 
 #### Scenario: 導入していないプラグインの operation を送らない
 
-- **WHEN** 端末 A が tag の `saveTag` を呼び、ally の端末 B は searchable だけを読み込んでいる
-- **THEN** B には searchable の operation だけが送られ、tag の operation は送られない
+- **WHEN** 端末 A が label の `saveLabel` (label と tag の operation を生成する) を呼び、ally の端末 B は tag だけを読み込んでいる
+- **THEN** B には tag の operation だけが送られ、label の operation は送られない
 
 ### Requirement: ally のプラグインの一覧
 

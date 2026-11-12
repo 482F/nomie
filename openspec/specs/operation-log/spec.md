@@ -27,8 +27,8 @@ operation に端末間で共通の識別子と順序の情報を付け、重複�
 
 #### Scenario: プラグインごとの連番
 
-- **WHEN** 同じ端末で tag の operation を 2 つ、searchable の operation を 1 つ生成する
-- **THEN** tag の operation の `seq` は 1, 2、searchable の operation の `seq` は 1 になる
+- **WHEN** 同じ端末で tag の operation を 2 つ、別のプラグイン (label) の operation を 1 つ生成する
+- **THEN** tag の operation の `seq` は 1, 2、label の operation の `seq` は 1 になる
 
 ### Requirement: 手元で生成した operation の版
 
@@ -77,7 +77,7 @@ operation に端末間で共通の識別子と順序の情報を付け、重複�
 
 #### Scenario: 1 回の呼び出しで生成した複数の operation
 
-- **WHEN** tag の `saveTag` を呼び、tag と searchable の 2 つの operation が生成される
+- **WHEN** label の `saveLabel` を呼び、label と tag の 2 つの operation が生成される
 - **THEN** 後の operation の `lamport` は前の operation より大きい
 
 ### Requirement: operation の順序
@@ -105,8 +105,8 @@ operation の順序は、`lamport` の小さい方を先とし、`lamport` が�
 
 #### Scenario: 導入していないプラグインの operation を受信する
 
-- **WHEN** searchable だけを読み込んだ端末が、tag と searchable の operation を受信する
-- **THEN** searchable の operation だけが記録・consume され、tag の operation はログに残らない
+- **WHEN** label だけを読み込んだ端末が、tag と label の operation を受信する
+- **THEN** label の operation だけが記録・consume され、tag の operation はログに残らない
 
 ### Requirement: 受信した operation の適用
 
