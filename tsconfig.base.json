@@ -7,6 +7,10 @@
     "allowSyntheticDefaultImports": true,
     "allowImportingTsExtensions": true,
     "emitDeclarationOnly": true,
+    // 宣言ファイルはソースのツリーに混ぜず、各プロジェクトの dist-types (gitignore 済み) に出す
+    "declarationDir": "${configDir}/dist-types",
+    // 出力を消したら tsbuildinfo も一緒に消え、次の build で作り直されるように同じ場所に置く
+    "tsBuildInfoFile": "${configDir}/dist-types/tsconfig.tsbuildinfo",
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,

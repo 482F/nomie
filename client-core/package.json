@@ -6,7 +6,7 @@
   "scripts": {},
   "exports": {
     "./*.ts": {
-      "types": "./src/*.d.ts",
+      "types": "./dist-types/src/*.d.ts",
       "default": "./src/*.ts"
     }
   },

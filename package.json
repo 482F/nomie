@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "format": "prettier -w . > /dev/null",
-    "type-check": "tsc --build --force; r=$?; fd -0 --exclude node_modules --exclude 'd.ts/' --no-ignore '\\.d\\.ts' | xargs -0 -I{} rm '{}'; exit $r",
+    "type-check": "tsc --build",
     "test": "pnpm --filter @nomie/test run test",
     "lint": "eslint",
     "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run lint || r=1; exit $r"
