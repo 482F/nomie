@@ -56,6 +56,12 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - pinipi のライブラリを通さず、中継サーバへ生の WebSocket で送るテストでは `binaryType = 'arraybuffer'` にする
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
+- 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる
+  (dev サーバを立て、headless の chromium で開いてコンソールの出力とページのエラーを書く。`--wait-for` の文字列が出たら成功、
+  ページのエラーか console.error が出たら終了コード 1)
+  - ブラウザは `nix develop` の `PLAYWRIGHT_BROWSERS_PATH` (nixpkgs の `playwright-driver.browsers`) を使う。
+    client-web の devDependencies の `playwright` は、その版 (`nix eval --inputs-from . --raw nixpkgs#playwright-driver.version`) に固定する
+  - ホストの `LD_LIBRARY_PATH` (別の nixpkgs の alsa-lib) が混ざると glibc の版が合わずに落ちるので、スクリプトはブラウザの起動時に外している
 
 ## 規約
 
