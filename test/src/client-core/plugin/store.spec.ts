@@ -175,12 +175,15 @@ describe('書く側の store', () => {
 })
 
 // 索引の提供者のテーブル (createIndexTableDef が作るものと同じく、source 列と主キー (source, id) を持つ)
-const indexRecords = createTableDef('indexRecords', ({ string }) => ({
-  id: { type: string(), notNull: true },
-  source: { type: string(), notNull: true },
-  type: { type: string(), notNull: true },
-}))
-indexRecords.setPrimaryKey(indexRecords.columns.source, indexRecords.columns.id)
+const indexRecords = createTableDef(
+  'indexRecords',
+  ({ string }) => ({
+    id: { type: string(), notNull: true },
+    source: { type: string(), notNull: true },
+    type: { type: string(), notNull: true },
+  }),
+  { primaryKey: ['source', 'id'] }
+)
 
 async function setupIndex() {
   const { sqlStore, readStore } = await setup()

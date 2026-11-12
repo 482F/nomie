@@ -25,11 +25,12 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 5 つの change に分けて、この順に作る (2026-11-10 の explore で決めた)。
 1 つ目の「プラグインの面」は change `plugin-faces` で作った (3 つの面、各部分を引数をとる関数に、定義の中のリポジトリ、
 読み書きを分けたリポジトリと store による「書けるのは consume だけ」の実行時の検査、補完のテストの場所、他のパッケージで定義したプラグインの読み込みの確認)。
-2 つ目の「派生データの書き口」は change `derived-index-writer`、3 つ目の「consume の結果」は change `consume-result` で作った。
+2 つ目の「派生データの書き口」は change `derived-index-writer`、3 つ目の「consume の結果」は change `consume-result`、
+4 つ目の「tag の付け外し」は change `tag-attach` で作った。
 
 1. ~~プラグインの面~~ (済み)
 2. ~~派生データの書き口~~ (済み。change `derived-index-writer`: 索引の提供者 `defineIndex` と `.indexes` / `derived`、
-   書き口の store による `source` の付与と主キー (`source`, `id`)、tsutil の `setPrimaryKey`、searchable の提供者化、
+   書き口の store による `source` の付与と主キー (`source`, `id`)、tsutil の複合主キー (今は `createTableDef` の作成時の指定 `primaryKey`。4 を参照)、searchable の提供者化、
    tag の `saveTag` が tag の operation だけを返す形、持ち主をまたぐ `references` の禁止。thumbnail の無い type の検出は [3] に残す)
 3. ~~consume の結果~~ (済み。change `consume-result`: 4 分類 (applied / ignored / waiting / broken)、
    waiting は `throw new WaitingError(reason)` (helper の関数ではなくクラスを export。`throw` が読んで分かるため)、
@@ -38,11 +39,11 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
    公開面の `can` (今の DB の状態で評価する。同じ呼び出しの前の operation の結果は見えない)、
    event は `operated` を `applied` (`{ operations, origin }`、受信分は 1 件のコミットごと) に統合し、失敗の event を `broken` にした。
    作り直しの replay で `applied` を出さないことは [4] で守る)
-4. tag の付け外し
-   - `attach(tagId, recordId)` と `detach(tagId, recordId)` 程度の面
-   - 競合は (タグ, record) の組ごとの LWW。組ごとに最後の operation の (`lamport`, `id`) を持つ。外した組も行を残す
-   - record の存在は検査しない。alias と親子関係の operation、folder との関係は [2] では扱わない
-   - 3 の後に置くのは、付け外しが waiting と競合の解決を実物で試せる最初の consume だから
+4. ~~tag の付け外し~~ (済み。change `tag-attach`: operation `attach(tagId, recordId)` / `detach(tagId, recordId)` (body は 1 組だけ)、
+   (タグ, record) の組ごとの LWW (`tagRecords` の行に `attached` と最後に適用した operation の (`lamport`, `operationId`) を持ち、外した組も行を残す)、
+   タグが未着なら consumer が `WaitingError` (allow は書かない)、core の `getTagsByRecordId`、`hasTag` の条件を `tagRecords.tagId` と `attached` に修正、
+   `tagRecords` は `id` 列を持たず主キーが (`recordId`, `tagId`)。tsutil は `setPrimaryKey` を消して `createTableDef` の `primaryKey` にし、`id` 列の無い表を作れるようにした。
+   record の存在は検査しない。alias と親子関係の operation、folder との関係、許可 (allow)、表示中の record をまとめて取る口は扱っていない)
 5. 収束のテスト (「収束のテスト」。独立した change)。fixture が 1・2 の形に依存し、waiting の誤用の検出が 3 を前提にするので最後にする
 
 - tag の要件: 各プラグインから tag に依存し、検索できる (note なら上部に一覧表示) 程度で良さそう。folder との関係は未決
@@ -114,8 +115,8 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
   - trigram index
   - 実行計画を取って確かめる
   - query の言語に相対の語 (「自分」など) を持たせないか確かめる (「ルーティングと URL」)
-- 既知の問題: `tag` の `hasTag` は `idColumn` に `tagRecords.recordId` を、条件の列に `tags.id` を指定している。
-  結合を伴わないなら `tagRecords.tagId` が正しいと思われる。実行器を作るときに確かめる
+- `tag` の `hasTag` は条件の形だけをテストしている (`tagRecords.tagId` の `in` と `attached` の `equal true`)。実行器を作るときに実際に引いて確かめる
+  (真偽値を SQL の値にする変換、`tagId` での検索の索引を含む)
 
 ## チャンネル
 

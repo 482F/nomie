@@ -42,11 +42,26 @@ export const tagsTags = createTableDef('tagRelations', ({}) => ({
   },
 }))
 
-export const tagsRecords = createTableDef('tagRecords', ({ string }) => ({
-  tagId: {
-    notNull: true,
-    references: tags.columns.id,
-  },
-  // 他の持ち主 (元のプラグイン) のレコードの ID。持ち主をまたぐ外部キーにしない
-  recordId: { type: string(), notNull: true },
-}))
+/**
+ * (タグ, record) の組ごとの、付いているかどうか。組が主キーで、`id` 列を持たない。
+ * 外した組も行を残す (無いと、外したあとに遅れて届いた前の `attach` で付いてしまう)
+ */
+export const tagsRecords = createTableDef(
+  'tagRecords',
+  ({ string, integer, boolean }) => ({
+    tagId: {
+      notNull: true,
+      references: tags.columns.id,
+    },
+    // 他の持ち主 (元のプラグイン) のレコードの ID。持ち主をまたぐ外部キーにしない
+    recordId: { type: string(), notNull: true },
+    /** 付いているか。外した組は false で残す */
+    attached: { type: boolean(), notNull: true },
+    /** この組に最後に適用した operation の lamport と id (後勝ちの比較に使う) */
+    lamport: { type: integer(), notNull: true },
+    operationId: { type: string(), notNull: true },
+  }),
+  // record ごとの表示 (getTagsByRecordId) に主キーの索引が効くよう、recordId を先にする
+  { primaryKey: ['recordId', 'tagId'] }
+)
+export type TagRecord = ExtractRecordType<typeof tagsRecords.columns>

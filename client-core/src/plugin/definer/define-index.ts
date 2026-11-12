@@ -34,20 +34,19 @@ export function createIndexTableDef<
 ): ReturnType<
   typeof createTableDef<TableName, Columns & { source: SourceColumn }>
 > {
-  const tableDef = createTableDef(tableName, (types) => {
-    const columns = columnDefsCreator(types)
-    if (Object.hasOwn(columns, 'source')) {
-      throw new Error(
-        `${tableName} cannot declare the source column (createIndexTableDef adds it)`
-      )
-    }
-    return { ...columns, source: { type: types.string(), notNull: true } }
-  }) as unknown as AnyTableDef
-  const columns = tableDef.columns as { [name in string]: ColumnDef<string> }
-  tableDef.setPrimaryKey(
-    columns.source as ColumnDef<string> & { notNull: true },
-    columns.id as ColumnDef<string> & { notNull: true }
-  )
+  const tableDef = createTableDef(
+    tableName,
+    (types) => {
+      const columns = columnDefsCreator(types)
+      if (Object.hasOwn(columns, 'source')) {
+        throw new Error(
+          `${tableName} cannot declare the source column (createIndexTableDef adds it)`
+        )
+      }
+      return { ...columns, source: { type: types.string(), notNull: true } }
+    },
+    { primaryKey: ['source', 'id'] }
+  ) as unknown as AnyTableDef
   indexTableDefs.add(tableDef)
   return tableDef as any
 }

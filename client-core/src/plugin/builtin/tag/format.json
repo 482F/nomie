@@ -9,6 +9,24 @@
           "tagId": { "kind": "string" }
         }
       }
+    },
+    "attach": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "recordId": { "kind": "string" },
+          "tagId": { "kind": "string" }
+        }
+      }
+    },
+    "detach": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "recordId": { "kind": "string" },
+          "tagId": { "kind": "string" }
+        }
+      }
     }
   },
   "tables": {
@@ -83,26 +101,38 @@
     },
     "tag_records": {
       "columns": {
-        "id": {
+        "attached": {
+          "type": "boolean",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "lamport": {
           "type": "integer",
-          "notNull": false,
-          "primary": true,
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "operation_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
           "references": null
         },
         "record_id": {
           "type": "string",
           "notNull": true,
-          "primary": false,
+          "primary": true,
           "references": null
         },
         "tag_id": {
           "type": "string",
           "notNull": true,
-          "primary": false,
+          "primary": true,
           "references": "tags.id"
         }
       },
-      "uniques": [["id"]]
+      "uniques": [["record_id", "tag_id"]]
     }
   }
 }

@@ -161,7 +161,9 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 削除フラグ: LWW、または削除を常に優先
 - 判定に必要な情報として、consumer は第 1 引数に operation の付帯情報 `{ id, lamport, actor, user, time }` を受け取る。
   LWW にするなら、レコードに最後に書いた operation の (`lamport`, `id`) を持ち、`compareOperations` で新しい場合だけ上書きする。
-- 状態: 付帯情報と比較関数は実装済み。LWW などを使うプラグインはまだ無い (tag / searchable は作成のたびに新しい ID を使うので競合しない)。
+- 状態: 付帯情報と比較関数は実装済み。tag の付け外し (`attach` / `detach`) が、(タグ, record) の組ごとの LWW を使う
+  (`tagRecords` の行に、付いているかと最後に適用した operation の (`lamport`, `operationId`) を持つ。外した組も行を残し、遅れて届いた前の `attach` で付かないようにする)。
+  tag の `saveTag` と searchable は作成のたびに新しい ID を使うので競合しない。
 
 ### サーバは中継のみ
 
@@ -525,6 +527,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 - TODO、バッジ、双方向の依存 (TODO にしたメッセージの色を変える等) のような機能。
 - データは record の ID を参照して自分のテーブルに持つ (tag の tagRecords と同じ形。一方向)。
+  tagRecords は (`recordId`, `tagId`) の組を主キーにし、record の ID はただの文字列で持つ (record の存在は検査しない)。
 - 表示は contribution (badge / accent / action) で足し、message は相手を知らない。
   contribution は表示中の ID をまとめて受け取り (`decorate(recordIds) -> Map`)、CSS ではなく意味 (`accent: 'todo'` など) を返す。
 - 比べた案: message に外から書けるバッジの属性 (他のプラグインのデータを変えることになり、consume で自分のリポジトリだけを書くことと合わない)。

@@ -1,4 +1,6 @@
-import { definePlugin } from '../../definer/index.ts'
+import { compareOperations } from '../../../operation-order.ts'
+import { definePlugin, WaitingError } from '../../definer/index.ts'
+import type { OperationMeta } from '../../type.ts'
 import { searchableIndexDef } from '../searchable/index.ts'
 import * as table from './table.ts'
 
@@ -26,9 +28,34 @@ export const tagPluginDef = definePlugin()
         return await store.table(table.tagsTags)
           .select`WHERE parent_id IN ${parentIds}`
       },
+      async fetchTagById(tagId: table.Tag['id']) {
+        return await store.table(table.tags).select`WHERE id = ${tagId}`.then(
+          (r) => r[0]
+        )
+      },
+      /** (タグ, record) の組の行。付けたことも外したことも無ければ undefined */
+      async fetchTagRecord(tagId: table.Tag['id'], recordId: string) {
+        return await store.table(table.tagsRecords)
+          .select`WHERE record_id = ${recordId} AND tag_id = ${tagId}`.then(
+          (r) => r[0]
+        )
+      },
+      /** record に付いているタグ (外した組は含めない)。タグの名前の順 */
+      async fetchTagsByRecordId(recordId: string) {
+        return await store.sql`
+          SELECT t.id, t.name, t.color
+          FROM tag_records AS r
+          INNER JOIN tags AS t ON t.id = r.tag_id
+          WHERE r.record_id = ${recordId} AND r.attached = 1
+          ORDER BY t.name, t.id
+        `.fetch<table.Tag>()
+      },
     }),
     write: ({ store }) => ({
       saveTags: (tags: table.Tag[]) => store.table(table.tags).saveAll(tags),
+      /** 組の行を upsert する */
+      saveTagRecord: (row: table.TagRecord) =>
+        store.table(table.tagsRecords).saveAll([row]),
     }),
   })
   .schema(({ string, ref }) => ({
@@ -40,14 +67,57 @@ export const tagPluginDef = definePlugin()
         color: string(),
       },
     },
-  }))
-  .consumer(({ repo, derived }) => ({
-    async saveTag(_meta, { tagId, name, color }) {
-      await repo.saveTags([{ id: tagId, name, color }])
-      // 検索対象への登録は派生データなので、operation にせず書き口で手元に作る
-      await derived.searchable.put(table.tags, tagId)
+    attach: {
+      version: 1,
+      body: { tagId: ref(table.tags.columns.id), recordId: string() },
+    },
+    detach: {
+      version: 1,
+      body: { tagId: ref(table.tags.columns.id), recordId: string() },
     },
   }))
+  .consumer(({ repo, derived }) => {
+    /**
+     * (タグ, record) の組の付け外しを、組ごとの後勝ちで適用する。
+     * その組に適用済みの operation より前か、同じ operation (再試行や replay) なら何も書かない
+     */
+    const setAttached = async (
+      meta: OperationMeta,
+      { tagId, recordId }: { tagId: table.Tag['id']; recordId: string },
+      attached: boolean
+    ) => {
+      // タグが未着のまま書くと外部キーの違反 (broken) になり、受信では再試行されない
+      if (!(await repo.fetchTagById(tagId))) {
+        throw new WaitingError(`tag ${tagId} has not arrived`)
+      }
+      const current = await repo.fetchTagRecord(tagId, recordId)
+      if (
+        current &&
+        compareOperations(meta, {
+          lamport: current.lamport,
+          id: current.operationId,
+        }) <= 0
+      ) {
+        return
+      }
+      await repo.saveTagRecord({
+        tagId,
+        recordId,
+        attached,
+        lamport: meta.lamport,
+        operationId: meta.id,
+      })
+    }
+    return {
+      async saveTag(_meta, { tagId, name, color }) {
+        await repo.saveTags([{ id: tagId, name, color }])
+        // 検索対象への登録は派生データなので、operation にせず書き口で手元に作る
+        await derived.searchable.put(table.tags, tagId)
+      },
+      attach: (meta, body) => setAttached(meta, body, true),
+      detach: (meta, body) => setAttached(meta, body, false),
+    }
+  })
   .operation(() => ({
     saveTag(name: string, color: string) {
       // TODO: uuidv7 の生成
@@ -55,10 +125,18 @@ export const tagPluginDef = definePlugin()
       const tagId = table.tags.columns.id.as(uuid)
       return [{ tagId, name, color }]
     },
+    /** record にタグを付ける。record の存在は検査しない。複数のタグを付けるときは、組の数だけ呼んで並べる */
+    attach: (tagId: table.Tag['id'], recordId: string) => [{ tagId, recordId }],
+    /** record からタグを外す */
+    detach: (tagId: table.Tag['id'], recordId: string) => [{ tagId, recordId }],
   }))
   .core(({ repo }) => ({
     async getTagByName(name: string) {
       return await repo.fetchTagByName(name)
+    },
+    /** record に付いているタグ (タグの名前の順)。外したタグは含めない */
+    async getTagsByRecordId(recordId: string) {
+      return await repo.fetchTagsByRecordId(recordId)
     },
   }))
   .query(({ repo }) => ({
@@ -83,10 +161,21 @@ export const tagPluginDef = definePlugin()
       return [
         {
           idColumn: table.tagsRecords.columns.recordId,
+          // 外した組も行に残るので、付いている行に限る
           condition: {
-            column: table.tags.columns.id,
-            operator: 'in',
-            value: [...descendantIdSet],
+            connection: 'and',
+            conditions: [
+              {
+                column: table.tagsRecords.columns.tagId,
+                operator: 'in',
+                value: [...descendantIdSet],
+              },
+              {
+                column: table.tagsRecords.columns.attached,
+                operator: 'equal',
+                value: true,
+              },
+            ],
           },
         },
       ]

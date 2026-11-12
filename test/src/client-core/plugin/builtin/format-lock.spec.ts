@@ -44,16 +44,44 @@ describe('ビルトインのプラグインの形式の固定', () => {
     ).toEqual([])
   })
 
-  test('tag の固定ファイルは saveTag の版 1 と 4 つのテーブルを持つ', async () => {
+  test('tag の固定ファイルは attach / detach / saveTag の版 1 と 4 つのテーブルを持つ', async () => {
     const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
-    expect(Object.keys(tag?.bodies ?? {})).toEqual(['saveTag'])
-    expect(Object.keys(tag?.bodies['saveTag'] ?? {})).toEqual(['1'])
+    expect(Object.keys(tag?.bodies ?? {}).sort()).toEqual([
+      'attach',
+      'detach',
+      'saveTag',
+    ])
+    for (const type of ['attach', 'detach', 'saveTag']) {
+      expect(Object.keys(tag?.bodies[type] ?? {})).toEqual(['1'])
+    }
     expect(Object.keys(tag?.tables ?? {}).sort()).toEqual([
       'tag_aliases',
       'tag_records',
       'tag_relations',
       'tags',
     ])
+  })
+
+  test('tag の固定ファイルの tag_records は id 列を持たず、record_id と tag_id を主キーの列にする', async () => {
+    const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
+    const columns = (
+      tag?.tables['tag_records'] as {
+        columns: { [name in string]: { primary: boolean; notNull: boolean } }
+      }
+    ).columns
+    expect(Object.keys(columns).sort()).toEqual([
+      'attached',
+      'lamport',
+      'operation_id',
+      'record_id',
+      'tag_id',
+    ])
+    expect(
+      Object.entries(columns)
+        .filter(([, { primary }]) => primary)
+        .map(([name]) => name)
+        .sort()
+    ).toEqual(['record_id', 'tag_id'])
   })
 
   test('searchable の固定ファイルは body を持たず、source と id を主キーの列にした searchable_records を持つ', async () => {
