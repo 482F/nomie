@@ -1,32 +1,35 @@
-import { definePlugin } from '../../definer/index.ts'
+import { defineIndex } from '../../definer/index.ts'
+import type { AnyTableDef } from '../../store.ts'
 import * as table from './table.ts'
 
-export const searchablePluginDef = definePlugin()
+/**
+ * 検索対象のレコードの索引の提供者。元のプラグインが consume の中で、書き口の `put` / `remove` で登録する。
+ * operation を持たず、プラグインの名前の一覧と同期に現れない
+ */
+export const searchableIndexDef = defineIndex()
   .name('searchable')
   .table(table)
-  .repository({
-    write: ({ store }) => ({
-      saveRecords: (records: table.SearchableRecord[]) =>
-        store.table(table.records).saveAll(records),
-    }),
-  })
-  .schema(({ string, integer }) => ({
-    saveRecord: {
-      version: 1,
-      // recordId は他のプラグインのレコードの ID を受けるので、searchable 自身の列の ref にはしない
-      body: { recordId: string(), type: string(), createdAt: integer() },
-    },
-  }))
-  .consumer(({ repo }) => ({
-    async saveRecord(_meta, { recordId, type, createdAt }) {
-      await repo.saveRecords([
-        { id: table.records.columns.id.as(recordId), type, createdAt },
+  .writer(({ store, source, meta }) => ({
+    /**
+     * 元のプラグインのレコードを登録する。`type` は `tableDef` (元のプラグインの `table` の定義) の名前。
+     * `createdAt` の既定は consume している operation の作成時刻
+     */
+    async put(
+      tableDef: AnyTableDef,
+      recordId: string,
+      opt?: { createdAt?: number }
+    ) {
+      await store.table(table.records).saveAll([
+        {
+          id: table.records.columns.id.as(recordId),
+          type: source.typeOf(tableDef),
+          createdAt: opt?.createdAt ?? meta.time,
+        },
       ])
     },
-  }))
-  .operation(() => ({
-    saveRecord(recordId: string, type: string, createdAt: number) {
-      return [{ recordId, type, createdAt }]
+    /** 元のプラグインが登録したレコードを消す。無ければ何もしない */
+    async remove(recordId: string) {
+      await store.table(table.records).delete`id = ${recordId}`
     },
   }))
   .query(() => ({

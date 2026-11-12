@@ -1,4 +1,5 @@
 import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
 
 // テスト用のプラグイン
@@ -128,4 +129,61 @@ export const itemPluginDefs = {
 export const itemV2PluginDefs = {
   item: itemV2PluginDef,
   failing: failingPluginDef,
+}
+
+const labelTable = {
+  labels: createTableDef('labels', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    name: { type: string(), notNull: true },
+  })),
+}
+
+/**
+ * tag に依存し、label の operation のあとに tag の operation を生成するプラグイン。
+ * 1 回の operator で 2 つのプラグインの operation が出る場合 (配布、未導入のプラグイン、summary) を試す
+ */
+export const labelPluginDef = definePlugin()
+  .name('label')
+  .dependencies({ tag: tagPluginDef })
+  .table(labelTable)
+  .repository({
+    read: ({ store }) => ({
+      fetchLabelNames: async () =>
+        (await store.table(labelTable.labels).select`ORDER BY name`).map(
+          ({ name }) => name
+        ),
+    }),
+    write: ({ store }) => ({
+      async saveLabel(id: string, name: string) {
+        await store
+          .table(labelTable.labels)
+          .saveAll([{ id: labelTable.labels.columns.id.as(id), name }])
+      },
+    }),
+  })
+  .schema(({ string }) => ({
+    saveLabel: { version: 1, body: { id: string(), name: string() } },
+  }))
+  .consumer(({ repo }) => ({
+    async saveLabel(_meta, { id, name }) {
+      await repo.saveLabel(id, name)
+    },
+  }))
+  .operation(({ plugins }) => ({
+    async saveLabel(name: string) {
+      return [
+        { id: crypto.randomUUID(), name },
+        ...(await plugins.tag.operation.saveTag(name, 'red')),
+      ]
+    },
+  }))
+  .core(({ repo }) => ({
+    getLabelNames: () => repo.fetchLabelNames(),
+  }))
+  .define()
+
+/** label プラグインと、その依存 (tag) */
+export const labelPluginDefs = {
+  label: labelPluginDef,
+  tag: tagPluginDef,
 }

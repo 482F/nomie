@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { schemaTypes, type ObjectSchema } from '@my/util/json/schema.ts'
 import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { createIndexTableDef } from '@nomie/client-core/plugin/definer/index.ts'
 import {
   checkCoreFormat,
   checkLockedPlugins,
@@ -114,10 +115,48 @@ describe('形式の検査', () => {
     ])
   })
 
+  test('固定ファイルの無い索引の提供者', () => {
+    const records = createIndexTableDef('records', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    // 索引の提供者は schema を持たない
+    const current = describePluginFormat({ table: { records } })
+    expect(current.bodies).toStrictEqual({})
+    expect(checkPluginFormat('idx', current, undefined)).toStrictEqual([
+      { kind: 'missingLockFile', plugin: 'idx' },
+    ])
+  })
+
+  test('索引の提供者のテーブルに列を足す', () => {
+    const records = createIndexTableDef('records', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    const recordsWithType = createIndexTableDef('records', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      type: { type: string(), notNull: true },
+    }))
+    const lock = updatePluginLock(
+      describePluginFormat({ table: { records } }),
+      undefined
+    )
+    expect(lock.bodies).toStrictEqual({})
+    expect(
+      checkPluginFormat(
+        'idx',
+        describePluginFormat({ table: { records: recordsWithType } }),
+        lock
+      )
+    ).toStrictEqual([{ kind: 'changedTables', plugin: 'idx' }])
+  })
+
   test('一覧に無いプラグイン', () => {
     expect(checkLockedPlugins(['tag'], ['tag', 'item'])).toStrictEqual([
       { kind: 'unknownPlugin', plugin: 'item' },
     ])
+    // プラグインと索引の提供者の名前の和で比べる
+    expect(
+      checkLockedPlugins(['tag', 'searchable'], ['tag', 'searchable'])
+    ).toStrictEqual([])
   })
 
   test('違反のメッセージは、プラグイン・type・版と直し方を含む', () => {

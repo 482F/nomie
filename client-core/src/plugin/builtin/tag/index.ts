@@ -1,10 +1,10 @@
 import { definePlugin } from '../../definer/index.ts'
-import { searchablePluginDef } from '../searchable/index.ts'
+import { searchableIndexDef } from '../searchable/index.ts'
 import * as table from './table.ts'
 
 export const tagPluginDef = definePlugin()
   .name('tag')
-  .dependencies({ searchable: searchablePluginDef })
+  .indexes({ searchable: searchableIndexDef })
   .table(table)
   .repository({
     read: ({ store }) => ({
@@ -41,24 +41,19 @@ export const tagPluginDef = definePlugin()
       },
     },
   }))
-  .consumer(({ repo }) => ({
+  .consumer(({ repo, derived }) => ({
     async saveTag(_meta, { tagId, name, color }) {
       await repo.saveTags([{ id: tagId, name, color }])
+      // 検索対象への登録は派生データなので、operation にせず書き口で手元に作る
+      await derived.searchable.put(table.tags, tagId)
     },
   }))
-  .operation(({ plugins }) => ({
-    async saveTag(name: string, color: string) {
+  .operation(() => ({
+    saveTag(name: string, color: string) {
       // TODO: uuidv7 の生成
       const uuid = crypto.randomUUID()
       const tagId = table.tags.columns.id.as(uuid)
-      return [
-        { tagId, name, color },
-        ...(await plugins.searchable.operation.saveRecord(
-          tagId,
-          'tag',
-          Date.now()
-        )),
-      ]
+      return [{ tagId, name, color }]
     },
   }))
   .core(({ repo }) => ({

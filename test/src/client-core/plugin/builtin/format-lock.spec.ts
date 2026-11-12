@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import {
+  builtinIndexDefs,
+  builtinPluginDefs,
+} from '@nomie/client-core/plugin/builtin/index.ts'
 import {
   builtinPluginDir,
   checkLockedPlugins,
@@ -18,11 +21,15 @@ const update = process.env['UPDATE_FORMAT'] === '1'
 
 const locks = await readPluginFormatLocks(builtinPluginDir)
 
+// プラグインと索引の提供者の定義 (名前 -> 定義)。どちらも固定ファイルを持つ
+const builtinDefs: {
+  [name in string]: Parameters<typeof describePluginFormat>[0]
+} = { ...builtinPluginDefs, ...builtinIndexDefs }
+
 describe('ビルトインのプラグインの形式の固定', () => {
-  test.each(Object.keys(builtinPluginDefs))('%s', async (name) => {
+  test.each(Object.keys(builtinDefs))('%s', async (name) => {
     // 定義のデータ (schema と table) から直接読むので、読み込まない
-    const plugin = builtinPluginDefs[name as keyof typeof builtinPluginDefs]
-    const current = describePluginFormat(plugin)
+    const current = describePluginFormat(builtinDefs[name]!)
     let lock = locks.get(name)
     if (update) {
       const updated = updatePluginLock(current, lock)
@@ -49,9 +56,42 @@ describe('ビルトインのプラグインの形式の固定', () => {
     ])
   })
 
-  test('固定ファイルのあるプラグインは、ビルトインの一覧にある', () => {
+  test('searchable の固定ファイルは body を持たず、source と id を主キーの列にした searchable_records を持つ', async () => {
+    const searchable = (await readPluginFormatLocks(builtinPluginDir)).get(
+      'searchable'
+    )
+    expect(searchable?.bodies).toStrictEqual({})
+    expect(Object.keys(searchable?.tables ?? {})).toEqual([
+      'searchable_records',
+    ])
+    const columns = (
+      searchable?.tables['searchable_records'] as {
+        columns: { [name in string]: { primary: boolean; notNull: boolean } }
+      }
+    ).columns
+    expect(columns['source']).toMatchObject({ primary: true, notNull: true })
     expect(
-      checkLockedPlugins(Object.keys(builtinPluginDefs), [...locks.keys()]).map(
+      Object.entries(columns)
+        .filter(([, { primary }]) => primary)
+        .map(([name]) => name)
+        .sort()
+    ).toEqual(['id', 'source'])
+  })
+
+  test('tag の固定ファイルの tag_records は、record_id を外部キーにしない', async () => {
+    const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
+    const columns = (
+      tag?.tables['tag_records'] as {
+        columns: { [name in string]: { references: string | null } }
+      }
+    ).columns
+    expect(columns['record_id']?.references).toBeNull()
+    expect(columns['tag_id']?.references).toBe('tags.id')
+  })
+
+  test('固定ファイルのあるプラグインと索引の提供者は、ビルトインの一覧にある', () => {
+    expect(
+      checkLockedPlugins(Object.keys(builtinDefs), [...locks.keys()]).map(
         describeViolation
       )
     ).toEqual([])

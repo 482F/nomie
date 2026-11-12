@@ -9,7 +9,8 @@ import {
   sqlTableName,
   type TableDef,
 } from '@my/util/sql-store/interface.ts'
-import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
+import type { TableDefs } from '@nomie/client-core/plugin/store.ts'
+import type { PluginSchema } from '@nomie/client-core/plugin/type.ts'
 import * as prettier from 'prettier'
 
 /*
@@ -69,14 +70,18 @@ export const builtinPluginDir = fileURLToPath(
   new URL('../../../client-core/src/plugin/builtin/', import.meta.url)
 )
 
-/** プラグインの今の形式を直列化する */
-export function describePluginFormat(
-  plugin: Pick<PluginDefinition<any>, 'schema' | 'table'>
-): PluginFormat {
+/**
+ * プラグインか索引の提供者の今の形式を直列化する。
+ * 索引の提供者は operation を持たない (`schema` が無い) ので、`bodies` は空になる
+ */
+export function describePluginFormat(plugin: {
+  readonly schema?: PluginSchema
+  readonly table: TableDefs
+}): PluginFormat {
   const tableDefs = Object.values(plugin.table) as TableDef<string, any>[]
   return {
     bodies: Object.fromEntries(
-      Object.entries(plugin.schema).map(([type, { version, body }]) => [
+      Object.entries(plugin.schema ?? {}).map(([type, { version, body }]) => [
         type,
         { version, body: serializeSchema(body) },
       ])
@@ -207,7 +212,10 @@ export function updateCoreFormatLock(
   return updated
 }
 
-/** 固定ファイルがあって、ビルトインの一覧に無いプラグインを列挙する */
+/**
+ * 固定ファイルがあって、ビルトインの一覧に無いプラグインか索引の提供者を列挙する。
+ * `builtinPlugins` には、プラグインの一覧と索引の提供者の一覧の名前の和を渡す
+ */
 export function checkLockedPlugins(
   builtinPlugins: readonly string[],
   lockedPlugins: readonly string[]
@@ -255,7 +263,7 @@ export function describeViolation(violation: FormatViolation): string {
     case 'missingLockFile':
       return `${violation.plugin} の固定ファイルが無い。${howToUpdate}`
     case 'unknownPlugin':
-      return `${violation.plugin} の固定ファイルがあるが、ビルトインの一覧に無い。一覧に戻すか、${byHand}`
+      return `${violation.plugin} の固定ファイルがあるが、ビルトインのプラグインと索引の提供者のどちらの一覧にも無い。一覧に戻すか、${byHand}`
     case 'changedCoreFormat':
       return `コアの形式の版 ${violation.version} のメッセージのスキーマが固定と違う。コアの形式の版 (client-core/src/core-format.ts の coreFormatVersion) を上げてから、${howToUpdate}`
     case 'unlockedCoreFormat':

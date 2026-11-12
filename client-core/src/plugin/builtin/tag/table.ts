@@ -2,7 +2,6 @@ import {
   createTableDef,
   type ExtractRecordType,
 } from '@my/util/sql-store/interface.ts'
-import * as searchable from '../searchable/table.ts'
 
 export const tags = createTableDef('tags', ({ string }) => ({
   id: {
@@ -43,13 +42,11 @@ export const tagsTags = createTableDef('tagRelations', ({}) => ({
   },
 }))
 
-export const tagsRecords = createTableDef('tagRecords', ({}) => ({
+export const tagsRecords = createTableDef('tagRecords', ({ string }) => ({
   tagId: {
     notNull: true,
     references: tags.columns.id,
   },
-  recordId: {
-    notNull: true,
-    references: searchable.records.columns.id,
-  },
+  // 他の持ち主 (元のプラグイン) のレコードの ID。持ち主をまたぐ外部キーにしない
+  recordId: { type: string(), notNull: true },
 }))

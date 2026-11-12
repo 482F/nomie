@@ -7,13 +7,19 @@
 
 - `client-core/` (`@nomie/client-core`): 画面に依存しない処理
   - `plugin/definer/`: プラグインの定義の builder (`definePlugin()`)。`define()` は素のデータ (`PluginDefinition`) を返す。
-    `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面の型、`plugin/store.ts` にリポジトリが受け取る読む側・書く側の store。
-    `plugin/builtin/` にビルトインプラグイン (tag, searchable。リポジトリは定義の中の `repository`)。
-    ビルトインの一覧は `plugin/builtin/index.ts`、形式の固定ファイルは `plugin/builtin/<プラグイン名>/format.json`
+    索引の提供者 (派生データのテーブルと書き口だけを持ち、operation を持たない) の builder `defineIndex()` と、
+    提供者のテーブルを作る `createIndexTableDef` (`source` 列と主キー (`source`, `id`) を足す) は `plugin/definer/define-index.ts`。
+    プラグインは `.indexes({ ... })` で提供者を宣言し、consumer が書き口を `derived` で受け取る。
+    `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
+    `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store。
+    `plugin/builtin/` にビルトインプラグイン (tag。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
+    ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
+    形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
-  - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先を定義からたどり、テーブルの作成、store と repository の用意、
-    各部分の関数の呼び出しを行う。同じ名前の別のプラグインはエラー)
+  - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、テーブルの作成、
+    store と repository の用意、書き口の用意、各部分の関数の呼び出しを行う。同じ名前の別のプラグインか提供者はエラー。
+    提供者はプラグインの名前の一覧に出ず、`getIndexByName` で引く)
   - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume)、受信した operation の外枠の検査・適用と再試行。
     ログを書く手段 (`takeWriter`) を取り出す唯一の場所
   - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、summary と差分、処理の直列化)
@@ -29,14 +35,15 @@
     `joinProbe` で、同期の仕組みを持たず受信ハンドラをテストで与える c2c communicator も参加させられる。
     使い方の例は `test/src/client-core/operation-sync.spec.ts`
   - `test/src/helper/plugin.ts` にテスト用のプラグイン (consume が失敗する failing、前提のレコードが無いと失敗する item、
-    `addItem` の版だけが 2 の item)。item は `.table` と書く側の store で書き、note の `itemId` の外部キーで前提を表す
-  - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインの形式 (body のスキーマとテーブル定義) を
+    `addItem` の版だけが 2 の item、tag に依存して 1 回の operator で label と tag の operation を出す label)。
+    item は `.table` と書く側の store で書き、note の `itemId` の外部キーで前提を表す
+  - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインと索引の提供者の形式 (body のスキーマとテーブル定義。提供者は body が空) を
     固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
     固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。
     コアの形式の固定は `test/src/client-core/core-format.spec.ts` が同じ仕組みで検査する
   - `test/src/helper/completion.ts` で、fixture のカーソルの印の位置の補完の候補を確かめられる (LanguageService)。
     使い方の例は `test/src/client-core/plugin/definer.completion.spec.ts`
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 
@@ -74,6 +81,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - pnpm は依存を巻き上げない。型 (`@types/node` など)、eslint の globals、直接 import するパッケージは、使うワークスペースの package.json で宣言する
 - EventTarget のリスナ解除は `{ signal }` オプションに頼らず明示的に行う (Node で GC により取りこぼされることがある)
 - 他のプラグインのデータを変えるときは、consume の中で直接呼ばず、相手のプラグインの operation を生成する (architecture.md)
+  - 派生データ (検索対象の登録など、operation から計算し直せるもの) は operation にせず、consume の中で索引の提供者の書き口 (`derived`) から作る
+  - テーブルの列の `references` は自分の `table` のテーブルだけを指す (他の持ち主のレコードは、ただの文字列の ID で持つ)
 - テストでは型も検査する
   - `assertIsNotAny(v).is<Expect>()` (`@my/util/type/test.ts`): v が any でなく、Expect のサブタイプであることを確かめる
   - 引数の型が正しく検査されているかは、実行を避けつつ型エラーになることを確かめる:

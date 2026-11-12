@@ -2,7 +2,13 @@ import type { Json } from '@my/util/json/index.ts'
 import type { ObjectSchema } from '@my/util/json/schema.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import type { StampedOperation } from '../core-format.ts'
-import type { AnyTableDef, ReadStore, TableDefs, WriteStore } from './store.ts'
+import type {
+  AnyTableDef,
+  IndexWriteStore,
+  ReadStore,
+  TableDefs,
+  WriteStore,
+} from './store.ts'
 
 export type { StampedOperation }
 
@@ -106,6 +112,8 @@ export type PluginTypes = {
   name: string
   /** 依存先のプラグインの定義 */
   dependencies: { readonly [key in string]: PluginDefinition<any> }
+  /** 使う索引の提供者の定義。consumer が書き口を `derived` で受け取る */
+  indexes: { readonly [key in string]: IndexDefinition<any> }
   table: TableDefs
   /** operation の関数の、type ごとの引数の型 */
   operationArgs: { [type in string]: any[] }
@@ -125,6 +133,7 @@ export type RawOperationResult<Body = OperationBody> = Promisable<
 export interface PluginDefinition<T extends PluginTypes> {
   readonly name: T['name']
   readonly dependencies: T['dependencies']
+  readonly indexes: T['indexes']
   readonly table: T['table']
   /** operation の type ごとの版と body のスキーマ (正規化済み) */
   readonly schema: PluginSchema
@@ -135,7 +144,7 @@ export interface PluginDefinition<T extends PluginTypes> {
       read: any
     }) => {}
   }
-  readonly consumer: (context: { repo: any }) => {
+  readonly consumer: (context: { repo: any; derived: any }) => {
     [type in string]: (meta: OperationMeta, body: any) => Promise<void>
   }
   readonly operation: (context: { repo: any; plugins: any }) => {
@@ -192,3 +201,57 @@ export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
   core: Plugin['core']
   table: Plugin['table']
 }
+
+/**
+ * 索引の提供者の `writer` が受け取る、元のプラグイン (書き口を使うプラグイン)。
+ * 元のプラグインの名前は書き口の store が行に付けるので、提供者には渡さない
+ */
+export interface IndexSource {
+  /**
+   * 元のプラグインの `table` に宣言したテーブル定義から type (テーブル定義の名前) を導く。
+   * `table` の値と同じオブジェクトでなければエラー
+   */
+  typeOf: (tableDef: AnyTableDef) => string
+}
+
+/** 索引の提供者の `writer` の引数 (書き口の文脈)。元のプラグインの consume ごとに作る */
+export type IndexWriterContext<Tables extends AnyTableDef> = {
+  store: IndexWriteStore<Tables>
+  source: IndexSource
+  /** 元のプラグインが consume している operation の付帯情報 */
+  meta: OperationMeta
+}
+
+/** `defineIndex()...define()` が返す定義の型の情報 */
+export type IndexTypes = {
+  name: string
+  table: TableDefs
+  /** 書き口の関数 (`derived.<key>` の型) */
+  writer: { [name in string]: (...args: any[]) => unknown }
+  query: { [name in string]: (...args: any[]) => Promisable<Queries> }
+}
+
+/**
+ * `defineIndex()...define()` が返す、索引の提供者の定義。素のデータで、読み込みは pluginManager が行う。
+ * operation、schema、consume を持たず、プラグインの名前の一覧と同期に現れない
+ */
+export interface IndexDefinition<T extends IndexTypes> {
+  readonly name: T['name']
+  readonly table: T['table']
+  /** 書き口の関数を作る。元のプラグインの consume ごとに、その consume の `meta` で呼ぶ */
+  readonly writer: (
+    context: IndexWriterContext<T['table'][keyof T['table']]>
+  ) => T['writer']
+  readonly query: (context: { store: ReadStore }) => T['query']
+}
+
+/** 読み込んだ索引の提供者 (client-core の内部の型)。書き口は元のプラグインごとに pluginManager が作る */
+export interface LoadedIndex<T extends IndexTypes> {
+  name: T['name']
+  table: T['table']
+  query: T['query']
+}
+
+/** 定義から、読み込んだ索引の提供者の型を導く */
+export type LoadedIndexOf<Def> =
+  Def extends IndexDefinition<infer T> ? LoadedIndex<T> : never

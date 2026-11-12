@@ -154,3 +154,87 @@ export function createWriteStore<Tables extends TableDefs>(
     },
   }
 }
+
+/** テーブル定義の行から `source` 列を除いたもの (書き口の store が `source` を付ける) */
+type IndexRecordOf<Def extends AnyTableDef> = Omit<RecordOf<Def>, 'source'>
+
+/**
+ * 索引の提供者の `writer` が受け取る、書くための store。
+ * `table(def)` は提供者の `table` に宣言したテーブル定義 (`Tables`) だけを受け付ける。生 SQL は持たない
+ */
+export interface IndexWriteStore<Tables extends AnyTableDef> {
+  table: <Def extends Tables>(
+    tableDef: Def
+  ) => {
+    /** 各行の `source` 列に元のプラグインの名前を入れて upsert する */
+    saveAll: (records: IndexRecordOf<Def>[]) => Promise<IndexRecordOf<Def>[]>
+    /**
+     * 条件の断片 (`WHERE` を除いたもの) に合う行のうち、`source` が元のプラグインの名前の行だけを消す
+     * (`WHERE source = ? AND (<断片>)`)
+     */
+    delete: (strings: readonly string[], ...values: unknown[]) => Promise<void>
+  }
+}
+
+/**
+ * sqlStore を包み、索引の提供者の書き口の store を作る。元のプラグインごとに 1 つ作る。
+ * - `table(def)` は `tables` の値と同じオブジェクトだけを受け付ける (名前ではなく同一性で比べる)
+ * - `saveAll` は行の `source` に `sourceName` を入れ、`delete` は `source` が `sourceName` の行に限る。
+ *   提供者のテーブルの主キーは (`source`, `id`) なので、他のプラグインの行を上書きしない
+ * - `saveAll` と `delete` は、`isConsuming()` が真のとき (元のプラグインの consume の間) だけ書ける
+ */
+export function createIndexWriteStore<Tables extends TableDefs>(
+  sqlStore: SqlStore,
+  {
+    indexName,
+    sourceName,
+    tables,
+    isConsuming,
+  }: {
+    indexName: string
+    /** 元のプラグインの名前 */
+    sourceName: string
+    tables: Tables
+    isConsuming: () => boolean
+  }
+): IndexWriteStore<Tables[keyof Tables]> {
+  const declared = new Set<AnyTableDef>(Object.values(tables))
+  function assertConsuming(tableName: string) {
+    if (!isConsuming()) {
+      throw new Error(
+        `${sourceName} plugin can write ${tableName} of ${indexName} index only while consuming`
+      )
+    }
+  }
+  return {
+    table: (tableDef) => {
+      if (!declared.has(tableDef)) {
+        throw new Error(
+          `${tableDef.name} is not a table declared in ${indexName} index`
+        )
+      }
+      const table = sqlStore.table(tableDef as AnyTableDef)
+      return {
+        async saveAll(records) {
+          assertConsuming(tableDef.name)
+          await table.saveAll(
+            records.map((record) => ({ ...record, source: sourceName }))
+          )
+          return records
+        },
+        async delete(strings, ...values) {
+          assertConsuming(tableDef.name)
+          // WHERE source = ? AND (<断片>)
+          const fragment = [...strings]
+          fragment[0] = ` AND (${fragment[0] ?? ''}`
+          fragment[fragment.length - 1] = `${fragment.at(-1) ?? ''})`
+          await table.delete(
+            ['WHERE source = ', ...fragment],
+            sourceName,
+            ...values
+          )
+        },
+      }
+    },
+  }
+}

@@ -93,7 +93,7 @@
           "type": "string",
           "notNull": true,
           "primary": false,
-          "references": "searchable_records.id"
+          "references": null
         },
         "tag_id": {
           "type": "string",

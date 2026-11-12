@@ -19,6 +19,7 @@ import type {
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
 import { setupPlugins } from '../helper/client-core.ts'
+import { labelPluginDefs } from '../helper/plugin.ts'
 
 type OperationLog = ExtractAnnotatedPropTypes<typeof operationLogI>['instance']
 
@@ -337,17 +338,18 @@ describe('Lamport タイムスタンプ', () => {
 
   test('1 回の呼び出しで生成した複数の operation には、生成した順に大きくなる lamport を付ける', async () => {
     const log = await createOperationLog({ actorId: 'X' })
-    const { plugins } = await setupPlugins(builtinPluginDefs)
+    const { plugins } = await setupPlugins(labelPluginDefs)
     await log.recordLocal([tagOperation('before')])
 
-    const operations = await plugins.tag.operation.saveTag('todo', 'red')
-    const [tag, searchable] = await log.recordLocal(
+    // label の operation のあとに tag の operation が続く
+    const operations = await plugins.label.operation.saveLabel('todo')
+    const [label, tag] = await log.recordLocal(
       operations.map((operation) => ({ ...operation, version: 1 }))
     )
 
+    expect(label?.plugin).toBe('label')
     expect(tag?.plugin).toBe('tag')
-    expect(searchable?.plugin).toBe('searchable')
-    expect(searchable!.lamport).toBeGreaterThan(tag!.lamport)
+    expect(tag!.lamport).toBeGreaterThan(label!.lamport)
   })
 
   test('受信した operation の lamport は書き換えない', async () => {

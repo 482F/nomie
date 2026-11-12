@@ -11,6 +11,7 @@ import {
 import type {
   ConsumedOperation,
   DependencyFace,
+  IndexDefinition,
   OperationMeta,
   PluginDefinition,
   PluginSchema,
@@ -18,6 +19,14 @@ import type {
   RawOperationResult,
 } from '../type.ts'
 import type { AnyTableDef, ReadStore, TableDefs, WriteStore } from '../store.ts'
+
+export {
+  assertOwnReferences,
+  createIndexTableDef,
+  defineIndex,
+  isIndexDefinition,
+} from './define-index.ts'
+import { assertOwnReferences, isIndexDefinition } from './define-index.ts'
 
 /** `.schema` の関数が引数で受け取る型の作り手 */
 type SchemaTypes = typeof schemaTypes
@@ -80,6 +89,7 @@ type RejectExtraBodyKeys<Fn, Body> = Fn extends (
 interface DefType {
   name?: string
   dependencies?: PluginTypes['dependencies']
+  indexes?: PluginTypes['indexes']
   table?: TableDefs
   /** リポジトリの読む関数 */
   read?: {}
@@ -98,6 +108,11 @@ type DependenciesOf<Def extends DefType> = Def extends {
 }
   ? D
   : {}
+type IndexesOf<Def extends DefType> = Def extends {
+  indexes: infer I extends PluginTypes['indexes']
+}
+  ? I
+  : {}
 type TablesOf<Def extends DefType> = Def extends {
   table: infer T extends TableDefs
 }
@@ -115,9 +130,19 @@ type DependencyFaces<Def extends DefType> = {
   [key in keyof DependenciesOf<Def>]: DependencyFace<DependenciesOf<Def>[key]>
 }
 
-/** consumer が受け取るもの。自分のリポジトリの読む関数と書く関数 */
+/** 宣言した索引の提供者の書き口 (`writer` が返す関数) */
+type DerivedWriters<Def extends DefType> = {
+  [key in keyof IndexesOf<Def>]: IndexesOf<Def>[key] extends IndexDefinition<
+    infer T
+  >
+    ? T['writer']
+    : never
+}
+
+/** consumer が受け取るもの。自分のリポジトリの読む関数と書く関数、宣言した索引の提供者の書き口 */
 type ConsumerContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def> & WriteRepositoryOf<Def>
+  derived: DerivedWriters<Def>
 }
 /** operation と core が受け取るもの。自分のリポジトリの読む関数と、依存先の依存先面 */
 type OperationContext<Def extends DefType> = {
@@ -135,6 +160,13 @@ interface DefinerBase<Def extends DefType> {
   dependencies: <const Dependencies extends PluginTypes['dependencies']>(
     dependencies: Dependencies
   ) => Definer<Def & { dependencies: Dependencies }>
+  /**
+   * 使う索引の提供者の定義 (`defineIndex()` の定義)。consumer が書き口を `derived.<key>` で受け取る。
+   * `.dependencies` とは別に書く (依存先面と書き口の出どころを分ける)
+   */
+  indexes: <const Indexes extends PluginTypes['indexes']>(
+    indexes: Indexes
+  ) => Definer<Def & { indexes: Indexes }>
   /** プラグインが持つテーブルの定義。読み込むときに pluginManager が作り、書く側の store はこれだけを受け付ける */
   table: <const Table extends TableDefs>(
     table: Table
@@ -175,6 +207,7 @@ interface DefinerBase<Def extends DefType> {
     ? PluginDefinition<{
         name: N
         dependencies: DependenciesOf<Def>
+        indexes: IndexesOf<Def>
         table: TablesOf<Def>
         operationArgs: Args
         core: Def['core'] extends {} ? Def['core'] : {}
@@ -223,6 +256,7 @@ type Definer<Def extends DefType> = DefinerBase<Def> &
 type RuntimeDef = {
   name?: string
   dependencies?: PluginTypes['dependencies']
+  indexes?: PluginTypes['indexes']
   table?: TableDefs
   repository?: {
     read?: PluginDefinition<any>['repository']['read']
@@ -379,6 +413,8 @@ export function definePlugin(): Definer<{}> {
       name: (name: string) => _definePlugin({ ...def, name }),
       dependencies: (dependencies: RuntimeDef['dependencies']) =>
         _definePlugin({ ...def, dependencies }),
+      indexes: (indexes: RuntimeDef['indexes']) =>
+        _definePlugin({ ...def, indexes }),
       table: (table: RuntimeDef['table']) => _definePlugin({ ...def, table }),
       repository: (repository: RuntimeDef['repository']) =>
         _definePlugin({ ...def, repository }),
@@ -404,14 +440,33 @@ export function definePlugin(): Definer<{}> {
         if (operation == null) {
           throw new Error(`operation of ${name} plugin is not defined`)
         }
+        const dependencies = def.dependencies ?? {}
+        for (const [key, dependency] of Object.entries(dependencies)) {
+          if (isIndexDefinition(dependency)) {
+            throw new Error(
+              `dependency ${key} of ${name} plugin is an index (declare it with .indexes)`
+            )
+          }
+        }
+        const indexes = def.indexes ?? {}
+        for (const [key, index] of Object.entries(indexes)) {
+          if (!isIndexDefinition(index)) {
+            throw new Error(
+              `index ${key} of ${name} plugin is not an index definition (defineIndex)`
+            )
+          }
+        }
+        assertOwnReferences(`${name} plugin`, def.table ?? {})
         const schema = normalizeSchema(name, def.schema)
         const repo = createPlaceholder(`${name}.repo`)
         const plugins = createPlaceholder(`${name}.plugins`)
-        assertSameTypes(name, 'consumer', schema, consumer({ repo }))
+        const derived = createPlaceholder(`${name}.derived`)
+        assertSameTypes(name, 'consumer', schema, consumer({ repo, derived }))
         assertSameTypes(name, 'operation', schema, operation({ repo, plugins }))
         return {
           name,
-          dependencies: def.dependencies ?? {},
+          dependencies,
+          indexes,
           table: def.table ?? {},
           schema,
           repository: {
@@ -431,13 +486,14 @@ export function definePlugin(): Definer<{}> {
 
 /**
  * 読み込んだプラグインの consume を作る。
- * 版と body を検査してから consumer を呼び、consumer を呼ぶ間だけ `setConsuming(true)` にする (書く側の store の印)
+ * 版と body を検査してから consumer を呼ぶ。consumer を呼ぶ直前に `beginConsume(meta)` を呼び (書く側の store の印を立て、
+ * その consume の `meta` で書き口を作る)、返った関数を consumer の後で呼ぶ (印を外し、書き口を外す)
  */
 export function createConsume(
   name: string,
   schema: PluginSchema,
   consumers: ReturnType<PluginDefinition<any>['consumer']>,
-  setConsuming: (consuming: boolean) => void
+  beginConsume: (meta: OperationMeta) => () => void
 ) {
   assertSameTypes(name, 'consumer', schema, consumers)
   return async (operation: ConsumedOperation) => {
@@ -478,14 +534,12 @@ export function createConsume(
     // 付帯情報のうち、consumer に渡すものだけを渡す (version などは渡さない)。
     // id が UUIDv7 であることは、手元では生成で、受信では外枠の検査で保証されている
     const { id, lamport, actor, user } = operation
-    setConsuming(true)
+    const meta = { id, lamport, actor, user, time: uuidv7Timestamp(id) }
+    const endConsume = beginConsume(meta)
     try {
-      await consumerFn(
-        { id, lamport, actor, user, time: uuidv7Timestamp(id) },
-        operation.body
-      )
+      await consumerFn(meta, operation.body)
     } finally {
-      setConsuming(false)
+      endConsume()
     }
   }
 }

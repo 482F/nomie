@@ -8,6 +8,7 @@ import {
 import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
+  createIndexWriteStore,
   createReadStore,
   createWriteStore,
 } from '@nomie/client-core/plugin/store.ts'
@@ -169,6 +170,161 @@ describe('書く側の store', () => {
     expect(
       // @ts-expect-error -- 書く側の store に sql は無い
       writeStore.sql
+    ).toBeUndefined()
+  })
+})
+
+// 索引の提供者のテーブル (createIndexTableDef が作るものと同じく、source 列と主キー (source, id) を持つ)
+const indexRecords = createTableDef('indexRecords', ({ string }) => ({
+  id: { type: string(), notNull: true },
+  source: { type: string(), notNull: true },
+  type: { type: string(), notNull: true },
+}))
+indexRecords.setPrimaryKey(indexRecords.columns.source, indexRecords.columns.id)
+
+async function setupIndex() {
+  const { sqlStore, readStore } = await setup()
+  await sqlStore.table(indexRecords).init()
+  const states = { a: { consuming: false }, b: { consuming: false } }
+  const createStore = (sourceName: 'a' | 'b') =>
+    createIndexWriteStore(sqlStore, {
+      indexName: 'idx',
+      sourceName,
+      tables: { records: indexRecords },
+      isConsuming: () => states[sourceName].consuming,
+    })
+  return {
+    readStore,
+    storeA: createStore('a'),
+    storeB: createStore('b'),
+    states,
+  }
+}
+
+describe('書き口の store', () => {
+  test('元のプラグインの名前を source に入れて保存する', async () => {
+    const { readStore, storeA, states } = await setupIndex()
+    states.a.consuming = true
+    const saved = await storeA
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'notes' }])
+    assertIsNotAny(saved).is<{ id: string; type: string }[]>()
+    expect(saved).toStrictEqual([
+      { id: indexRecords.columns.id.as('r1'), type: 'notes' },
+    ])
+    expect(await readStore.table(indexRecords).select``).toStrictEqual([
+      { id: 'r1', source: 'a', type: 'notes' },
+    ])
+  })
+
+  test('行の型は source を含まない', async () => {
+    const { storeA } = await setupIndex()
+    const table = storeA.table(indexRecords)
+    // 型の検査だけ (consume 中でないので書かれない)
+    await expect(
+      table.saveAll([
+        // @ts-expect-error -- source は書き口の store が付ける
+        { id: indexRecords.columns.id.as('r1'), type: 'notes', source: 'b' },
+      ])
+    ).rejects.toThrowError()
+  })
+
+  test('他のプラグインの行は消せない', async () => {
+    const { readStore, storeA, storeB, states } = await setupIndex()
+    states.a.consuming = true
+    await storeA
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'notes' }])
+    states.b.consuming = true
+    await storeB.table(indexRecords).delete`id = ${'r1'}`
+    expect(await readStore.table(indexRecords).select``).toStrictEqual([
+      { id: 'r1', source: 'a', type: 'notes' },
+    ])
+    // 自分の行は消せる (値の無い断片も受け付ける)
+    await storeA.table(indexRecords).delete`id = 'r1'`
+    expect(await readStore.table(indexRecords).select``).toStrictEqual([])
+  })
+
+  test('断片の OR は source の条件の外に出ない', async () => {
+    const { readStore, storeA, storeB, states } = await setupIndex()
+    states.a.consuming = true
+    states.b.consuming = true
+    await storeA
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'notes' }])
+    await storeB
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r2'), type: 'notes' }])
+    await storeB.table(indexRecords).delete`id = ${'r1'} OR id = ${'r2'}`
+    expect(await readStore.table(indexRecords).select``).toStrictEqual([
+      { id: 'r1', source: 'a', type: 'notes' },
+    ])
+  })
+
+  test('他のプラグインの行は上書きできない', async () => {
+    const { readStore, storeA, storeB, states } = await setupIndex()
+    states.a.consuming = true
+    states.b.consuming = true
+    await storeA
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'notes' }])
+    await storeB
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'items' }])
+    expect(
+      await readStore.table(indexRecords).select`ORDER BY source`
+    ).toStrictEqual([
+      { id: 'r1', source: 'a', type: 'notes' },
+      { id: 'r1', source: 'b', type: 'items' },
+    ])
+    // 同じプラグインの同じ ID は上書きする
+    await storeA
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'others' }])
+    expect(
+      await readStore.table(indexRecords).select`ORDER BY source`
+    ).toStrictEqual([
+      { id: 'r1', source: 'a', type: 'others' },
+      { id: 'r1', source: 'b', type: 'items' },
+    ])
+  })
+
+  test('宣言していないテーブルはエラーになる', async () => {
+    const { storeA } = await setupIndex()
+    expect(() =>
+      storeA.table(
+        // @ts-expect-error -- 提供者が宣言したテーブルではない
+        notes
+      )
+    ).toThrowError('notes is not a table declared in idx index')
+  })
+
+  test('元のプラグインの consume 中でなければエラーになり、テーブルは変わらない', async () => {
+    const { readStore, storeA, storeB, states } = await setupIndex()
+    states.b.consuming = true
+    await storeB
+      .table(indexRecords)
+      .saveAll([{ id: indexRecords.columns.id.as('r1'), type: 'notes' }])
+    // b の consume 中でも、a の書き口は書けない
+    const table = storeA.table(indexRecords)
+    await expect(
+      table.saveAll([{ id: indexRecords.columns.id.as('r2'), type: 'notes' }])
+    ).rejects.toThrowError(
+      'a plugin can write indexRecords of idx index only while consuming'
+    )
+    await expect(table.delete`id = ${'r1'}`).rejects.toThrowError(
+      'a plugin can write indexRecords of idx index only while consuming'
+    )
+    expect(await readStore.table(indexRecords).select``).toStrictEqual([
+      { id: 'r1', source: 'b', type: 'notes' },
+    ])
+  })
+
+  test('生 SQL を持たない', async () => {
+    const { storeA } = await setupIndex()
+    expect(
+      // @ts-expect-error -- 書き口の store に sql は無い
+      storeA.sql
     ).toBeUndefined()
   })
 })

@@ -1,16 +1,16 @@
 import { describe, expect, test, vi } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
-import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
 import { setupPlugins, type PluginRuntime } from '../helper/client-core.ts'
-import { itemPluginDefs } from '../helper/plugin.ts'
+import { itemPluginDefs, labelPluginDefs } from '../helper/plugin.ts'
 
 const server = await startRelayServer(48700)
-const pluginDefs = builtinPluginDefs
+// label の operator は、label と tag の 2 つのプラグインの operation を生成する
+const pluginDefs = labelPluginDefs
 
 const uuidv7Pattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -61,35 +61,34 @@ describe('operator', () => {
     const { operated } = recordEvents(pluginRuntime)
     const exposed = pluginRuntime.expose(plugins)
 
-    await exposed.tag.operator.saveTag('todo', 'red')
+    await exposed.label.operator.saveLabel('todo')
 
+    expect(await plugins.label.core.getLabelNames()).toEqual(['todo'])
     expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
       name: 'todo',
       color: 'red',
     })
     expect(operated).toHaveLength(1)
-    const [tag, searchable] = assertIsNotAny(operated[0]!).is<
-      StampedOperation[]
-    >()
+    const [label, tag] = assertIsNotAny(operated[0]!).is<StampedOperation[]>()
+    expect(label).toMatchObject({
+      plugin: 'label',
+      type: 'saveLabel',
+      actor: 'X',
+      seq: 1,
+    })
     expect(tag).toMatchObject({
       plugin: 'tag',
       type: 'saveTag',
       actor: 'X',
       seq: 1,
     })
-    expect(searchable).toMatchObject({
-      plugin: 'searchable',
-      type: 'saveRecord',
-      actor: 'X',
-      seq: 1,
-    })
-    expect(tag?.id).toMatch(uuidv7Pattern)
-    expect(searchable!.lamport).toBeGreaterThan(tag!.lamport)
+    expect(label?.id).toMatch(uuidv7Pattern)
+    expect(tag!.lamport).toBeGreaterThan(label!.lamport)
     // ログにも記録されている
     expect(
       await operationLog.getOperationsAfter(
-        { plugins: ['tag', 'searchable'], summary: {} },
-        new Set(['tag', 'searchable'])
+        { plugins: ['label', 'tag'], summary: {} },
+        new Set(['label', 'tag'])
       )
     ).toEqual({ operations: operated[0], hasMore: false })
     expect(await operationLog.getUnapplied()).toEqual([])
@@ -539,18 +538,18 @@ describe('受信した operation の適用', () => {
     const { operated } = recordEvents(remote.pluginRuntime)
     await remote.pluginRuntime
       .expose(remote.plugins)
-      .tag.operator.saveTag('todo', 'red')
-    const [tag, searchable] = operated.flat()
+      .label.operator.saveLabel('todo')
+    const [label, tag] = operated.flat()
 
     const { pluginRuntime, operationLog } = await setupPlugins({
-      searchable: searchablePluginDef,
+      tag: tagPluginDef,
     })
-    const recorded = await pluginRuntime.applyReceived([tag!, searchable!])
+    const recorded = await pluginRuntime.applyReceived([label!, tag!])
 
-    expect(recorded).toEqual([searchable])
-    expect(await operationLog.getSummary(['tag', 'searchable'])).toEqual({
-      tag: {},
-      searchable: { Y: 1 },
+    expect(recorded).toEqual([tag])
+    expect(await operationLog.getSummary(['label', 'tag'])).toEqual({
+      label: {},
+      tag: { Y: 1 },
     })
     expect(await operationLog.getUnapplied()).toEqual([])
   })
@@ -566,7 +565,7 @@ describe('expose (中継サーバ)', () => {
     ])
     await workspace.waitForAllies()
 
-    await sender!.exposed.tag.operator.saveTag('todo', 'red')
+    await sender!.exposed.label.operator.saveLabel('todo')
 
     // 手元では operator の完了時点で consume されている
     expect(await sender!.plugins.tag.core.getTagByName('todo')).toMatchObject({
@@ -579,12 +578,10 @@ describe('expose (中継サーバ)', () => {
           await receiver.plugins.tag.core.getTagByName('todo')
         ).toMatchObject({ name: 'todo', color: 'red' })
       )
-      // 他のプラグイン (searchable) の operation も一緒に届く
-      expect(
-        await receiver.operationLog.getSummary(['tag', 'searchable'])
-      ).toEqual({
+      // 他のプラグイン (label) の operation も一緒に届く
+      expect(await receiver.operationLog.getSummary(['label', 'tag'])).toEqual({
+        label: { [sender!.actorId]: 1 },
         tag: { [sender!.actorId]: 1 },
-        searchable: { [sender!.actorId]: 1 },
       })
     }
   })

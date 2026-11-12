@@ -6,18 +6,23 @@ import { createCompletionService } from '../../helper/completion.ts'
 const { completionsAt } = createCompletionService()
 const timeout = 60_000
 
-/** definePlugin の定義の途中に `chain` を書いた fixture。searchable に依存し、tags のテーブルを持つ */
+/**
+ * definePlugin の定義の途中に `chain` を書いた fixture。
+ * テスト用のプラグイン (failing) に依存し、索引の提供者 searchable を宣言し、tags のテーブルを持つ
+ */
 function definition(chain: string) {
   return `
 import { createTableDef } from '@my/util/sql-store/interface.ts'
-import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
+import { searchableIndexDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import { failingPluginDef } from './helper/plugin.ts'
 
 const tags = createTableDef('tags', ({ string }) => ({ name: { type: string() } }))
 
 export const sampleDef = definePlugin()
   .name('sample')
-  .dependencies({ searchable: searchablePluginDef })
+  .dependencies({ failing: failingPluginDef })
+  .indexes({ searchable: searchableIndexDef })
   .table({ tags })
   ${chain}
   .define()
@@ -94,7 +99,11 @@ pluginRuntime.expose(plugins).tag.operator./*|*/
   })
 
   test.each([
-    ['consumer', `${schema}.consumer(({ /*|*/ }) => ({}))`, ['repo']],
+    [
+      'consumer',
+      `${schema}.consumer(({ /*|*/ }) => ({}))`,
+      ['derived', 'repo'],
+    ],
     [
       'operation',
       `${schema}${consumer}.operation(({ /*|*/ }) => ({}))`,
@@ -118,10 +127,20 @@ pluginRuntime.expose(plugins).tag.operator./*|*/
     expect(
       completionsAt(
         definition(
-          `${schema}${consumer}.operation(({ plugins }) => { plugins.searchable./*|*/ })`
+          `${schema}${consumer}.operation(({ plugins }) => { plugins.failing./*|*/ })`
         )
       ).sort()
     ).toEqual(['core', 'operation', 'table'])
+  })
+
+  test('書き口', { timeout }, () => {
+    expect(
+      completionsAt(
+        definition(
+          `${schema}.consumer(({ derived }) => { derived.searchable./*|*/ })`
+        )
+      ).sort()
+    ).toEqual(['put', 'remove'])
   })
 
   test('リポジトリの store', { timeout }, () => {

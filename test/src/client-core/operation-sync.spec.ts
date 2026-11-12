@@ -5,16 +5,20 @@ import {
   coreFormatVersion,
   type Messages,
 } from '@nomie/client-core/core-format.ts'
-import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { UnsupportedOperationError } from '@nomie/client-core/plugin/definer/index.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import type { AllyId } from '@pinipi/client/type/ally-id.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
-import { itemPluginDefs, itemV2PluginDefs } from '../helper/plugin.ts'
+import {
+  itemPluginDefs,
+  itemV2PluginDefs,
+  labelPluginDefs,
+} from '../helper/plugin.ts'
 
 const server = await startRelayServer(48701)
-const pluginDefs = builtinPluginDefs
+// label の operator は、label と tag の 2 つのプラグインの operation を生成する
+const pluginDefs = labelPluginDefs
 
 // 中継サーバを介するので、既定 (1 秒) より長く待つ
 function waitFor<T>(callback: () => T | Promise<T>) {
@@ -150,7 +154,7 @@ describe('リアルタイムの配布', () => {
     const workspace = createWorkspace(server)
     const received: StampedOperation[][] = []
     await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('searchable'),
+      getPluginNames: () => pluginNamesResponse('tag'),
       getOperationsAfter: noOperationsResponse,
       operate(_, { operations }) {
         received.push(operations)
@@ -160,11 +164,11 @@ describe('リアルタイムの配布', () => {
     const a = await workspace.join(pluginDefs)
     await workspace.waitForAllies()
 
-    await a.exposed.tag.operator.saveTag('todo', 'red')
+    await a.exposed.label.operator.saveLabel('todo')
 
     await waitFor(() => expect(received).toHaveLength(1))
     expect(received[0]?.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
-      { plugin: 'searchable', type: 'saveRecord' },
+      { plugin: 'tag', type: 'saveTag' },
     ])
   })
 
@@ -184,14 +188,14 @@ describe('リアルタイムの配布', () => {
     const a = await workspace.join(pluginDefs)
     await workspace.waitForAllies()
 
-    await a.exposed.tag.operator.saveTag('todo', 'red')
+    await a.exposed.label.operator.saveLabel('todo')
     expect(received).toEqual([])
-    pluginNames.resolve(pluginNamesResponse('tag', 'searchable'))
+    pluginNames.resolve(pluginNamesResponse('label', 'tag'))
 
     await waitFor(() => expect(received).toHaveLength(1))
     expect(received[0]?.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
+      { plugin: 'label', type: 'saveLabel' },
       { plugin: 'tag', type: 'saveTag' },
-      { plugin: 'searchable', type: 'saveRecord' },
     ])
   })
 })
@@ -222,24 +226,21 @@ describe('ally の検知時の取り寄せ', () => {
       workspace.join(pluginDefs),
     ])
     await workspace.waitForAllies()
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
-    await b.exposed.tag.operator.saveTag('fromB', 'blue')
+    await a.exposed.label.operator.saveLabel('fromA')
+    await b.exposed.label.operator.saveLabel('fromB')
     await waitForTag(a, 'fromB')
     await waitForTag(b, 'fromA')
 
     const c = await workspace.join(pluginDefs)
-    const searchableOnly = await workspace.join({
-      searchable: searchablePluginDef,
-    })
+    const tagOnly = await workspace.join({ tag: tagPluginDef })
 
     await waitForTag(c, 'fromA')
     await waitForTag(c, 'fromB')
+    await waitForTag(tagOnly, 'fromA')
     await waitFor(async () =>
-      expect(
-        await searchableOnly.operationLog.getSummary(['tag', 'searchable'])
-      ).toEqual({
-        tag: {},
-        searchable: { [a.actorId]: 1, [b.actorId]: 1 },
+      expect(await tagOnly.operationLog.getSummary(['label', 'tag'])).toEqual({
+        label: {},
+        tag: { [a.actorId]: 1, [b.actorId]: 1 },
       })
     )
   })
@@ -247,9 +248,9 @@ describe('ally の検知時の取り寄せ', () => {
   test('1 回の応答の上限より多い operation は、続きを繰り返し求めて受信する', async () => {
     const workspace = createWorkspace(server)
     const a = await workspace.join(pluginDefs, { diffLimit: 2 })
-    // tag と searchable で 6 件
+    // label と tag で 6 件
     for (const name of ['t1', 't2', 't3']) {
-      await a.exposed.tag.operator.saveTag(name, 'red')
+      await a.exposed.label.operator.saveLabel(name)
     }
     const getOperationsAfter = vi.spyOn(a.operationLog, 'getOperationsAfter')
 
@@ -259,8 +260,8 @@ describe('ally の検知時の取り寄せ', () => {
       await waitForTag(b, name)
     }
     expect(getOperationsAfter.mock.calls.length).toBeGreaterThanOrEqual(3)
-    expect(await b.operationLog.getSummary(['tag', 'searchable'])).toEqual(
-      await a.operationLog.getSummary(['tag', 'searchable'])
+    expect(await b.operationLog.getSummary(['label', 'tag'])).toEqual(
+      await a.operationLog.getSummary(['label', 'tag'])
     )
   })
 
@@ -323,7 +324,7 @@ describe('欠番の検知', () => {
     let available: StampedOperation[] = []
     const requests: OperationsAfterRequest[] = []
     const probe = await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter(_, request) {
         requests.push(request)
         return respondFrom(available, request)
@@ -348,7 +349,7 @@ describe('欠番の検知', () => {
     const workspace = createWorkspace(server)
     const requests: OperationsAfterRequest[] = []
     const probe = await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter(_, request) {
         requests.push(request)
         return noOperationsResponse()
@@ -383,7 +384,7 @@ describe('受信した operation の適用', () => {
     const workspace = createWorkspace(server)
     const operation = probeTagOperation(1, 'twice')
     const probe = await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: (_, request) => respondFrom([operation], request),
       operate: () => null,
     })
@@ -458,7 +459,7 @@ describe('メッセージの版', () => {
     const requests: unknown[] = []
     const received: unknown[] = []
     await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter(_, request) {
         requests.push(request)
         return noOperationsResponse()
@@ -479,7 +480,7 @@ describe('メッセージの版', () => {
     // summary は組の配列で送る
     expect(requests[0]).toEqual({
       version: 1,
-      plugins: expect.arrayContaining(['tag', 'searchable']),
+      plugins: expect.arrayContaining(['label', 'tag']),
       summary: [],
     })
   })
@@ -523,7 +524,7 @@ describe('版の違う ally', () => {
     const probe = await workspace.joinProbe({
       // 版 2 の端末を模す (型の検査を迂回する)
       getPluginNames: () =>
-        ({ version: 2, plugins: ['tag', 'searchable'] }) as never,
+        ({ version: 2, plugins: ['label', 'tag'] }) as never,
       getOperationsAfter(_, request) {
         requests.push(request)
         return {
@@ -576,7 +577,7 @@ describe('版の違う ally', () => {
     const received: unknown[] = []
     const probe = await workspace.joinProbe({
       // この change より前の端末を模す (名前の配列を返す)
-      getPluginNames: () => ['tag', 'searchable'] as never,
+      getPluginNames: () => ['label', 'tag'] as never,
       getOperationsAfter: noOperationsResponse,
       operate(_, request) {
         received.push(request)
@@ -614,7 +615,7 @@ describe('版の違う要求', () => {
     const workspace = createWorkspace(server)
     const b = await workspace.join(pluginDefs)
     const probe = await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: noOperationsResponse,
     })
     await workspace.waitForAllies()
@@ -646,7 +647,7 @@ describe('版の違う要求', () => {
       probe,
       probe.senderToSoleAlly().getOperationsAfter({
         version: 2,
-        plugins: ['tag', 'searchable'],
+        plugins: ['label', 'tag'],
         summary: [],
       } as never)
     )
@@ -663,7 +664,7 @@ describe('メッセージの検査', () => {
     const workspace = createWorkspace(server)
     const b = await workspace.join(pluginDefs)
     const probe = await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: noOperationsResponse,
     })
     await workspace.waitForAllies()
@@ -717,7 +718,7 @@ describe('メッセージの検査', () => {
     ]
     const invalid = { ...probeTagOperation(3, 'invalid'), lamport: 0 }
     await workspace.joinProbe({
-      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: () => ({
         version: coreFormatVersion,
         operations: [valid[0]!, invalid, valid[1]!],

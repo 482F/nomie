@@ -1,15 +1,22 @@
 import { describe, expect, test } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { jsonObject } from '@my/util/json/schema.ts'
-import { createTableDef } from '@my/util/sql-store/interface.ts'
+import {
+  createTableDef,
+  serializeTableDef,
+} from '@my/util/sql-store/interface.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import {
+  createIndexTableDef,
+  defineIndex,
   definePlugin,
+  isIndexDefinition,
   UnsupportedOperationError,
 } from '@nomie/client-core/plugin/definer/index.ts'
+import type { AnyTableDef } from '@nomie/client-core/plugin/store.ts'
 import type {
   Operation,
   OperationMeta,
@@ -528,9 +535,9 @@ describe('各部分が受け取るもの', () => {
         read: ({ store }) => ({
           fetchNotes: () => store.table(notes).select`ORDER BY text`,
           // 依存先のテーブルを読む
-          fetchSearchableTypes: async () =>
-            (await store.table(searchableTable.records).select``).map(
-              ({ type }) => type
+          fetchTagNames: async () =>
+            (await store.table(tagPluginDef.table.tags).select``).map(
+              ({ name }) => name
             ),
         }),
         write: ({ store }) => ({
@@ -542,7 +549,7 @@ describe('各部分が受け取るもの', () => {
           async saveIntoOtherTable() {
             await store
               // @ts-expect-error -- 他のプラグインのテーブルは書けない
-              .table(searchableTable.records)
+              .table(tagPluginDef.table.tags)
               .saveAll([])
           },
         }),
@@ -588,7 +595,7 @@ describe('各部分が受け取るもの', () => {
         >()
         return {
           getNotes: () => repo.fetchNotes(),
-          getSearchableTypes: () => repo.fetchSearchableTypes(),
+          getTagNames: () => repo.fetchTagNames(),
         }
       })
       .define()
@@ -611,7 +618,6 @@ describe('各部分が受け取るもの', () => {
     expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
       { plugin: 'note', type: 'addNote' },
       { plugin: 'tag', type: 'saveTag' },
-      { plugin: 'searchable', type: 'saveRecord' },
     ])
   })
 
@@ -619,12 +625,15 @@ describe('各部分が受け取るもの', () => {
     const { pluginDef, received } = createNotePluginDef()
     await setupPlugins({ note: pluginDef })
 
-    expect(Object.keys(received.consumer ?? {})).toEqual(['repo'])
+    expect(Object.keys(received.consumer ?? {}).sort()).toEqual([
+      'derived',
+      'repo',
+    ])
     expect(Object.keys(received.core ?? {}).sort()).toEqual(['plugins', 'repo'])
     const core = received.core as { repo: object; plugins: object }
     expect(Object.keys(core.repo).sort()).toEqual([
       'fetchNotes',
-      'fetchSearchableTypes',
+      'fetchTagNames',
     ])
     // 依存先面は consume を持たない
     expect(Object.keys(core.plugins)).toEqual(['tag'])
@@ -663,7 +672,7 @@ describe('各部分が受け取るもの', () => {
     await consume(await plugins.note.operation.addNote('todo'))
 
     expect(await plugins.note.core.getNotes()).toMatchObject([{ text: 'todo' }])
-    expect(await plugins.note.core.getSearchableTypes()).toEqual(['tag'])
+    expect(await plugins.note.core.getTagNames()).toEqual(['todo'])
   })
 
   test('consume の外で書く関数を呼ぶとエラーになり、テーブルは変わらない', async () => {
@@ -682,8 +691,302 @@ describe('各部分が受け取るもの', () => {
 
     await expect(
       consume(await plugins.note.operation.writeOther())
-    ).rejects.toThrowError(
-      'searchableRecords is not a table declared in note plugin'
+    ).rejects.toThrowError('tags is not a table declared in note plugin')
+  })
+})
+
+describe('索引の提供者の構成', () => {
+  const notes = createTableDef('notes', ({ string }) => ({
+    id: { type: string(), notNull: true },
+  }))
+  const createRecordsDef = () =>
+    createIndexTableDef('indexRecords', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      type: { type: string(), notNull: true },
+    }))
+
+  test('提供者のテーブルは source 列と主キー (source, id) を持つ', () => {
+    const records = createRecordsDef()
+    assertIsNotAny(records.columns.source.notNull).is<true>()
+    expect(serializeTableDef(records)).toStrictEqual({
+      columns: {
+        id: { type: 'string', notNull: true, primary: true, references: null },
+        source: {
+          type: 'string',
+          notNull: true,
+          primary: true,
+          references: null,
+        },
+        type: {
+          type: 'string',
+          notNull: true,
+          primary: false,
+          references: null,
+        },
+      },
+      uniques: [['id', 'source']],
+    })
+  })
+
+  test('writer の store は提供者のテーブルだけを受け付け、行は source を含まない', () => {
+    const records = createRecordsDef()
+    const indexDef = defineIndex()
+      .name('idx')
+      .table({ records })
+      .writer(({ store, source, meta }) => ({
+        put(tableDef: AnyTableDef, recordId: string) {
+          return store.table(records).saveAll([
+            {
+              id: records.columns.id.as(recordId),
+              type: source.typeOf(tableDef),
+            },
+          ])
+        },
+        time: () => meta.time,
+        wrong() {
+          return store.table(
+            // @ts-expect-error -- 提供者のテーブルではない
+            searchableTable.records
+          )
+        },
+      }))
+      .define()
+    assertIsNotAny(indexDef.name).is<'idx'>()
+    assertIsNotAny(indexDef.table.records).is<typeof records>()
+    expect(isIndexDefinition(indexDef)).toBe(true)
+    expect(isIndexDefinition({ ...indexDef })).toBe(false)
+  })
+
+  test('createIndexTableDef で作っていないテーブルは define() がエラーになる', () => {
+    const plain = createTableDef('plainRecords', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      source: { type: string(), notNull: true },
+    }))
+    expect(() =>
+      defineIndex()
+        .name('idx')
+        .table({ plain })
+        .writer(() => ({}))
+        .define()
+    ).toThrowError(
+      'plainRecords of idx index is not created by createIndexTableDef'
     )
+  })
+
+  test('source を含まない unique の組は define() がエラーになる', () => {
+    const records = createRecordsDef()
+    records.setUniques(records.columns.type)
+    expect(() =>
+      defineIndex()
+        .name('idx')
+        .table({ records })
+        .writer(() => ({}))
+        .define()
+    ).toThrowError(
+      'unique columns of indexRecords in idx index must include source: [type]'
+    )
+    // source を含む組は受け付ける
+    const another = createRecordsDef()
+    another.setUniques(another.columns.source, another.columns.type)
+    expect(() =>
+      defineIndex()
+        .name('idx')
+        .table({ another })
+        .writer(() => ({}))
+        .define()
+    ).not.toThrowError()
+  })
+
+  test('source 列を自分で宣言するとエラーになる', () => {
+    expect(() =>
+      createIndexTableDef('indexRecords', ({ string }) => ({
+        id: { type: string(), notNull: true },
+        source: { type: string(), notNull: true },
+      }))
+    ).toThrowError('indexRecords cannot declare the source column')
+  })
+
+  test('name と writer の無い提供者は define() がエラーになり、型は never になる', () => {
+    expect(() => {
+      const def = defineIndex()
+        .writer(() => ({}))
+        .define()
+      assertIsNotAny(def).is<never>()
+    }).toThrowError('name of the index is not defined')
+    expect(() => {
+      const def = defineIndex().name('idx').define()
+      assertIsNotAny(def).is<never>()
+    }).toThrowError('writer of idx index is not defined')
+  })
+
+  test('他の持ち主のテーブルへの参照は define() がエラーになる', () => {
+    const records = createIndexTableDef('indexRecords', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      noteId: { references: notes.columns.id, notNull: true },
+    }))
+    expect(() =>
+      defineIndex()
+        .name('idx')
+        .table({ records })
+        .writer(() => ({}))
+        .define()
+    ).toThrowError(
+      'indexRecords.noteId of idx index references notes.id, which is not a table of idx index'
+    )
+  })
+
+  test('同じ提供者のテーブルへの参照は受け付ける', () => {
+    const records = createRecordsDef()
+    const words = createIndexTableDef('indexWords', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      recordId: { references: records.columns.id, notNull: true },
+    }))
+    expect(() =>
+      defineIndex()
+        .name('idx')
+        .table({ records, words })
+        .writer(() => ({}))
+        .define()
+    ).not.toThrowError()
+  })
+})
+
+describe('索引の提供者の宣言と書き口', () => {
+  const indexRecords = createIndexTableDef('derivedRecords', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    type: { type: string(), notNull: true },
+  }))
+  const testIndexDef = defineIndex()
+    .name('testIndex')
+    .table({ records: indexRecords })
+    .writer(({ store, source }) => ({
+      put(tableDef: AnyTableDef, recordId: string) {
+        return store.table(indexRecords).saveAll([
+          {
+            id: indexRecords.columns.id.as(recordId),
+            type: source.typeOf(tableDef),
+          },
+        ])
+      },
+      remove(recordId: string) {
+        return store.table(indexRecords).delete`id = ${recordId}`
+      },
+    }))
+    .define()
+  const notes = createTableDef('notes', ({ string }) => ({
+    id: { type: string(), notNull: true },
+  }))
+
+  test('consumer は書き口を derived で受け取り、注釈なしに型が付く', () => {
+    const def = definePlugin()
+      .name('x')
+      .indexes({ searchable: testIndexDef })
+      .table({ notes })
+      .schema(({ string }) => ({ a: { version: 1, body: { id: string() } } }))
+      .consumer(({ derived }) => ({
+        async a(_meta, { id }) {
+          assertIsNotAny(derived.searchable.put).is<
+            (tableDef: AnyTableDef, recordId: string) => Promise<unknown>
+          >()
+          await derived.searchable.put(notes, id)
+          // @ts-expect-error -- 宣言していない提供者
+          void derived.other
+        },
+      }))
+      .operation(() => ({ a: (id: string) => [{ id }] }))
+      .define()
+    assertIsNotAny(def.indexes.searchable).is<typeof testIndexDef>()
+  })
+
+  test('core は書き口を受け取らない', async () => {
+    const received: { core?: object } = {}
+    const def = definePlugin()
+      .name('x')
+      .indexes({ searchable: testIndexDef })
+      .schema(() => ({ a: { version: 1, body: {} } }))
+      .consumer(() => ({ async a() {} }))
+      .operation(() => ({ a: () => [{}] }))
+      .core((context) => {
+        received.core = context
+        // @ts-expect-error -- core は書き口を受け取らない
+        void context.derived
+        return {}
+      })
+      .define()
+    await setupPlugins({ x: def })
+    expect((received.core as { derived?: unknown }).derived).toBeUndefined()
+  })
+
+  test('dependencies に索引の提供者を書くと型エラーになり、define() がエラーになる', () => {
+    expect(() =>
+      definePlugin()
+        .name('x')
+        .dependencies({
+          // @ts-expect-error -- 索引の提供者は .indexes に書く
+          searchable: testIndexDef,
+        })
+        .schema(() => ({ a: { version: 1, body: {} } }))
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{}] }))
+        .define()
+    ).toThrowError(
+      'dependency searchable of x plugin is an index (declare it with .indexes)'
+    )
+  })
+
+  test('indexes に索引の提供者でないものを書くと型エラーになり、define() がエラーになる', () => {
+    expect(() =>
+      definePlugin()
+        .name('x')
+        .indexes({
+          // @ts-expect-error -- プラグインの定義は索引の提供者ではない
+          tag: tagPluginDef,
+        })
+        .schema(() => ({ a: { version: 1, body: {} } }))
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{}] }))
+        .define()
+    ).toThrowError(
+      'index tag of x plugin is not an index definition (defineIndex)'
+    )
+  })
+
+  test('他のプラグインのテーブルへの参照は define() がエラーになる', () => {
+    const tagNotes = createTableDef('tagNotes', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      tagId: { references: tagPluginDef.table.tags.columns.id, notNull: true },
+    }))
+    expect(() =>
+      definePlugin()
+        .name('x')
+        .dependencies({ tag: tagPluginDef })
+        .table({ tagNotes })
+        .schema(() => ({ a: { version: 1, body: {} } }))
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{}] }))
+        .define()
+    ).toThrowError(
+      'tagNotes.tagId of x plugin references tags.id, which is not a table of x plugin'
+    )
+  })
+
+  test('自分のテーブルへの参照は define() がエラーにならず、読み込むと外部キーになる', async () => {
+    const children = createTableDef('noteChildren', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      noteId: { references: notes.columns.id, notNull: true },
+    }))
+    const def = definePlugin()
+      .name('x')
+      .table({ notes, children })
+      .schema(() => ({ a: { version: 1, body: {} } }))
+      .consumer(() => ({ async a() {} }))
+      .operation(() => ({ a: () => [{}] }))
+      .define()
+    const { sqlStore } = await setupPlugins({ x: def })
+    expect(
+      await sqlStore.sql`
+        SELECT "table", "from", "to" FROM pragma_foreign_key_list('note_children')
+      `.fetch()
+    ).toStrictEqual([{ table: 'notes', from: 'note_id', to: 'id' }])
   })
 })

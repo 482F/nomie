@@ -1,16 +1,5 @@
 {
-  "bodies": {
-    "saveRecord": {
-      "1": {
-        "kind": "object",
-        "entries": {
-          "createdAt": { "kind": "integer" },
-          "recordId": { "kind": "string" },
-          "type": { "kind": "string" }
-        }
-      }
-    }
-  },
+  "bodies": {},
   "tables": {
     "searchable_records": {
       "columns": {
@@ -26,6 +15,12 @@
           "primary": true,
           "references": null
         },
+        "source": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        },
         "type": {
           "type": "string",
           "notNull": true,
@@ -33,7 +28,7 @@
           "references": null
         }
       },
-      "uniques": [["id"]]
+      "uniques": [["id", "source"]]
     }
   }
 }

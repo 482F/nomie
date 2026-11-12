@@ -331,7 +331,10 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - プラグイン名と type 名を変えない: m2 (追加しか許さないので、改名は削除として落ちる)
   - consume で他のプラグインを呼ばない: consumer に、自分のリポジトリと派生データの書き口だけを渡す (「プラグインの 3 つの面」)。
     依存先面は operation・core・table だけで consume を持たない
-  - 派生データの行に元のプラグインの名前を持たせる: 派生データの書き口が自動で付ける
+  - 派生データの行に元のプラグインの名前を持たせる: 派生データの書き口の store が `source` 列に自動で付け、削除もその名前の行に限る。
+    提供者のテーブルは `createIndexTableDef` で作り、主キーを (`source`, `id`) にする (他のプラグインの行を DB の制約で上書きさせない)。
+    書き口は元のプラグインの consume の間だけ書ける
+  - 持ち主をまたぐ外部キーを作らない: `define()` が、`table` の列の `references` が自分の `table` だけを指すことを確かめる
   - 書けるのは consume だけ: リポジトリを読む関数 (`read`) と書く関数 (`write`) に分け、core / query / operation の生成には読む関数だけを渡す (型と実行時)。
     書く関数が受け取る store は、自分の `.table` に宣言した定義 (同一性で比べる) の `saveAll` / `delete` だけを持ち、
     そのプラグインの consume の間だけ書ける (consume が立てる印。外で呼ぶとエラー)。生 SQL は読む側の `fetch` だけで、読み取りの文かを軽く検査する。
@@ -343,7 +346,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - プラグインが順不同に耐え、収束する: 「収束のテスト」
 - 状態: m1 と m2 は実装済み (「operation の形式の版」)。ログと登録の検査は実装済み (`client-core/src/operation-log.ts`、
   `client-core/src/plugin-runtime.ts`、`client-core/src/plugin-manager.ts`)。読み書きを分けたリポジトリと store は実装済み
-  (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は未実装 ([2] の 2 つ目の change)。
+  (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は実装済み (change `derived-index-writer`。
+  `client-core/src/plugin/definer/define-index.ts`、`client-core/src/plugin/store.ts` の `createIndexWriteStore`)。
 
 ### プラグインの 3 つの面
 
@@ -368,7 +372,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   closure で共有するので、consume で他のプラグインを呼ばないことや、書けるのは consume だけであることを型で守れない。
   RepositoryDef は export された injectable でどのプラグインも依存に並べられ、リポジトリは sqlStore 全体を受け取るので、他のプラグインのテーブルも書ける。
 - 状態: 実装済み (change `plugin-faces`。`client-core/src/plugin/definer/index.ts`、`client-core/src/plugin-manager.ts`、`client-core/src/plugin-runtime.ts`)。
-  runtime 面の allow は [2] の 3 つ目の change、派生データの書き口 (`derived`) は 2 つ目の change、ワークスペースを開くハンドルは [4]。
+  派生データの書き口 (`derived`) は実装済み (change `derived-index-writer`)。runtime 面の allow は [2] の 3 つ目の change、ワークスペースを開くハンドルは [4]。
   公開面は今は `pluginRuntime.expose` で渡す
 
 ### 他のプラグインの実データは operation で変え、派生データは手元で作る
@@ -380,8 +384,11 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 理由: operation が倍にならず、本文もログに 2 重に残らない。導入していないプラグインの (表示できない) 行が入らない。
     将来の横断の索引と作り方が揃う。
   - 代償: searchable のテーブル定義を変えたら、索引を書く全プラグインを replay する。
-- 状態: 実データの operation は実装済み (`operation` の関数が他のプラグインの operation を返せる)。派生データの書き口は未実装 ([2])。
-  今は tag が searchable の operation を出し、その body に `Date.now()` を入れている (`client-core/src/plugin/builtin/tag/index.ts`)。
+- 派生データの書き口は、索引の提供者 (`defineIndex()`) が定義する。提供者は name・table・書き口の関数 (`writer`)・query だけを持ち、
+  operation と consume を持たず、プラグインの名前の一覧と同期に現れない。プラグインは `.indexes({ searchable })` で宣言し、
+  consumer が `derived.searchable.put(table.tags, tagId)` のように呼ぶ。作成時刻などは consume している operation の付帯情報 (`meta`) から導く
+- 状態: 実データの operation と派生データの書き口は実装済み (change `derived-index-writer`)。
+  tag は consume で searchable の書き口に登録する (`client-core/src/plugin/builtin/tag/index.ts`)。
 
 ### 複数のプラグインにまたがる操作は operation として合成する
 
@@ -489,7 +496,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - 「複数の view」は、1 件の開き方の層とする (message を chat か note (Obsidian のような編集・閲覧) で開く)。
 - 1 件の画面は開ける type を列挙し、type ごとに既定を決める。
 - thumbnail は type ごとに 1 つで、timeline と検索の結果で使う。thumbnail は table の定義で引き、
-  searchable の type は派生データの書き口が table の定義から作る (今は自由な文字列。thumbnail の無い type を起動時に検出する)。
+  searchable の type は派生データの書き口が table の定義の名前から作る (実装済み。thumbnail の無い type を起動時に検出するのは [3])。
 - 状態: 未実装 ([3])。
 
 ### note の版
