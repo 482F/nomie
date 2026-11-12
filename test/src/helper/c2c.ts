@@ -1,0 +1,327 @@
+import { expect, vi } from 'vitest'
+import * as di from '@my/util/di/injectable.ts'
+import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
+import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
+import {
+  initOperationLog,
+  operationLogI,
+} from '@nomie/client-core/operation-log.ts'
+import {
+  initOperationSync,
+  operationSyncI,
+} from '@nomie/client-core/operation-sync.ts'
+import {
+  initPluginManager,
+  pluginManagerI,
+} from '@nomie/client-core/plugin-manager.ts'
+import {
+  initPluginRuntime,
+  pluginRuntimeI,
+} from '@nomie/client-core/plugin-runtime.ts'
+import type { PluginDef } from '@nomie/client-core/plugin/definer/index.ts'
+import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
+import type { AllyId } from '@pinipi/client/type/ally-id.ts'
+import { initWebsocketServer } from '@pinipi/server/communicator/websocket.ts'
+import { controllerI, initController } from '@pinipi/server/controller.ts'
+import { createWorkspaceName } from '@pinipi/server/type/workspace-name.ts'
+import { initWorkspaceRepository } from '@pinipi/server/workspace/repository/sql.ts'
+import { initWorkspaceService } from '@pinipi/server/workspace/service.ts'
+import {
+  loadPlugins,
+  type OperationLog,
+  type PluginManager,
+  type PluginRuntime,
+} from './client-core.ts'
+
+// 複数の端末 (クライアント) の結合テスト用のハーネス。
+// pinipi の中継サーバと、DI のスコープを分けた複数のクライアントを、vitest のプロセスの中に立てる。
+// 各端末は operationLog・pluginRuntime・operationSync を持ち、接続すると operation を同期する。
+//
+// @example
+// const server = await startRelayServer(48700)
+// const workspace = createWorkspace(server)
+// const a = await workspace.join(builtinPluginDefs)
+// const b = await workspace.join(builtinPluginDefs)
+// await workspace.waitForAllies()
+// await a.exposed.tag.operator.saveTag('todo', 'red') // b にも届く
+
+export type C2cCommunicator = ExtractAnnotatedPropTypes<
+  typeof c2cCommunicatorI
+>['instance']
+type ConnectedC2cCommunicator = Extract<C2cCommunicator, { connected: true }>
+type OperationSync = ExtractAnnotatedPropTypes<
+  typeof operationSyncI
+>['instance']
+export type C2cHandlers = Parameters<C2cCommunicator['handle']>[0]
+
+/** 端末ごとの設定 */
+export type ClientOptions = {
+  /** 省略すると端末ごとにランダムに作る */
+  actorId?: string
+  /** 差分の応答の上限の件数 */
+  diffLimit?: number
+  /** ally の応答を待つ時間の上限 */
+  responseTimeoutMs?: number
+  /** 現在のユーザを返す関数。省略すると operation の user は null */
+  currentUser?: () => string | null
+}
+
+/** 接続前から ally の追加・削除を記録する。切断時には removed が届くので、切断後は空になる */
+function trackAllies(c2c: C2cCommunicator) {
+  const allyIds = new Set<AllyId>()
+  c2c.addEventListener('updateAllies', ({ detail }) => {
+    for (const { type, allyId } of detail) {
+      if (type === 'added') {
+        allyIds.add(allyId)
+      } else {
+        allyIds.delete(allyId)
+      }
+    }
+  })
+  return allyIds
+}
+
+// サーバのパスワード。hash は pass を salt / stretchingNum / hashAlgorithm でハッシュ化した値
+const serverPass = {
+  pass: 'pass',
+  hash: 'bfb2331151d805c5e7e7d737670239d74815fa655ccfb60a9bd1d8e66bdd39ea80045e3801f7ef494e1b990ee7426f52e32e5b354c7c1da649ccd81de15114df',
+  salt: 'salt',
+  stretchingNum: 2,
+  hashAlgorithm: 'SHA-512',
+} as const
+
+export type RelayServer = Awaited<ReturnType<typeof startRelayServer>>
+
+/**
+ * pinipi の中継サーバを localhost:port に立てる。サーバのデータはメモリ上にだけ持つ。
+ * vitest は spec ファイルを並列に実行するので、ポートは spec ファイルごとに分ける。
+ */
+export function startRelayServer(port: number) {
+  return new Promise<{ url: string; pass: string; close: () => void }>(
+    (resolve, reject) =>
+      di
+        .main(
+          {
+            dependencies: { controller: controllerI },
+            init(scope) {
+              scope
+                .init(initWebsocketServer, 'localhost', port, false)
+                .init(initSqlStore, ':memory:')
+                .init(initWorkspaceRepository)
+                .init(initWorkspaceService)
+                .init(initController, {
+                  hash: serverPass.hash,
+                  salt: serverPass.salt,
+                  stretchingNum: serverPass.stretchingNum,
+                  hashAlgorithm: serverPass.hashAlgorithm,
+                })
+            },
+          },
+          async ({ controller }) => {
+            const hac = await controller.launch()
+            resolve({
+              url: `ws://localhost:${port}`,
+              pass: serverPass.pass,
+              close: () => hac.abort(),
+            })
+          }
+        )
+        .catch(reject)
+  )
+}
+
+/**
+ * 中継サーバ上のワークスペースを用意する。名前とパスワードはランダムに作るので、テストごとに作ってよい。
+ * `createClient` / `join` のたびに、このワークスペースに参加する別の端末を作る。
+ */
+export function createWorkspace(server: RelayServer) {
+  const connectOptions = {
+    server: { url: server.url, pass: server.pass },
+    workspace: {
+      name: createWorkspaceName(crypto.randomUUID()),
+      pass: crypto.randomUUID(),
+      passStretchingNum: 10,
+      cryptoOpt: {
+        hashAlgorithm: 'SHA-512',
+        salt: 'nomie-test-c2c-salt',
+        stretchingNum: 10,
+      },
+    },
+  } satisfies Parameters<C2cCommunicator['connect']>[0]
+
+  // pinipi の createWorkspace は、既存の名前に対して呼ぶとパスワードの設定を上書きする。
+  // 同時に参加する端末どうしで上書きし合わないよう、ワークスペースごとに 1 回だけ作る
+  let created: Promise<void> | undefined
+  function createOnce(c2c: ConnectedC2cCommunicator) {
+    created ??= c2c.createWorkspace().catch((e: unknown) => {
+      created = undefined
+      throw e
+    })
+    return created
+  }
+
+  const clients: { c2c: C2cCommunicator; allyIds: Set<AllyId> }[] = []
+
+  /** サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する */
+  async function connect(c2c: C2cCommunicator) {
+    await c2c.connect(connectOptions)
+    if (!c2c.connected) {
+      throw new Error('invalid state')
+    }
+    if (!(await c2c.loginServer())) {
+      throw new Error('failed to log in to the server')
+    }
+    await createOnce(c2c)
+    if (!(await c2c.loginWorkspace())) {
+      throw new Error('failed to log in to the workspace')
+    }
+  }
+
+  /** 自身のセッションを終える */
+  function disconnect(c2c: C2cCommunicator) {
+    if (c2c.connected) {
+      c2c.hac.abort()
+    }
+  }
+
+  /**
+   * 端末を作る。メモリ上の sqlite・プラグイン・operationLog・pluginRuntime・c2c communicator・operationSync を、
+   * 端末ごとに別の DI スコープに持つ。プラグインを読み込むが、まだ接続しない (`connect` で接続する)。
+   *
+   * pinipi のクライアントは物理接続を URL ごとに共有するので、同じサーバの端末は 1 本の WebSocket を使う。
+   * 端末ごとの接続 (セッション) は別で、`disconnect` は自身のセッションだけを終える。
+   */
+  async function createClient<
+    const PluginDefs extends { [key in string]: PluginDef },
+  >(pluginDefs: PluginDefs, options: ClientOptions = {}) {
+    const actorId = options.actorId ?? crypto.randomUUID()
+    const injecteds = await new Promise<{
+      pluginManager: PluginManager
+      operationLog: OperationLog
+      pluginRuntime: PluginRuntime
+      operationSync: OperationSync
+      c2c: C2cCommunicator
+    }>((resolve, reject) =>
+      di
+        .main(
+          {
+            dependencies: {
+              pluginManager: pluginManagerI,
+              operationLog: operationLogI,
+              pluginRuntime: pluginRuntimeI,
+              operationSync: operationSyncI,
+              c2c: c2cCommunicatorI,
+            },
+            init(scope) {
+              // 依存されるものから順に init する
+              scope
+                .init(initSqlStore, ':memory:')
+                .init(initPluginManager, scope)
+                .init(initOperationLog, {
+                  actorId,
+                  diffLimit: options.diffLimit,
+                  currentUser: options.currentUser,
+                })
+                .init(initPluginRuntime)
+                .init(initWebsocketClient(c2cCommunicatorI))
+                .init(initOperationSync, {
+                  responseTimeoutMs: options.responseTimeoutMs,
+                })
+            },
+          },
+          resolve
+        )
+        .catch(reject)
+    )
+    // プラグインを読み込んでから接続する
+    const { plugins } = await loadPlugins(injecteds.pluginManager, pluginDefs)
+    const { c2c } = injecteds
+    const allyIds = trackAllies(c2c)
+
+    const client = {
+      ...injecteds,
+      actorId,
+      plugins,
+      /** pluginRuntime で公開したプラグイン。operator はログに記録して consume し、ally に配布する */
+      exposed: injecteds.pluginRuntime.expose(plugins),
+      /** 同じワークスペースにいる他の端末。接続中の ally の追加・削除を反映する */
+      allyIds,
+      /** サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する */
+      connect: () => connect(c2c),
+      /** 自身のセッションを終える */
+      disconnect: () => disconnect(c2c),
+    }
+    clients.push(client)
+    return client
+  }
+
+  /**
+   * nomie の同期の仕組みを持たない c2c communicator を作り、受信ハンドラを登録して接続する。
+   * 同期の相手を、テストで細かく制御したいとき (応答を遅らせる、seq の飛んだ operation を送る、など) に使う。
+   * 登録しないハンドラのメソッドは、失敗の応答を返す
+   */
+  async function joinProbe(handlers: C2cHandlers) {
+    const c2c = await new Promise<C2cCommunicator>((resolve, reject) =>
+      di
+        .main(
+          {
+            dependencies: { c2c: c2cCommunicatorI },
+            init(scope) {
+              scope.init(initWebsocketClient(c2cCommunicatorI))
+            },
+          },
+          ({ c2c }) => resolve(c2c)
+        )
+        .catch(reject)
+    )
+    c2c.handle(handlers)
+    const allyIds = trackAllies(c2c)
+    const probe = {
+      c2c,
+      allyIds,
+      /** ally (1 台) の allyId */
+      soleAllyId() {
+        const [allyId, ...rest] = allyIds
+        if (!allyId || 0 < rest.length) {
+          throw new Error(`expected exactly one ally: ${[...allyIds]}`)
+        }
+        return allyId
+      },
+      /** ally (1 台) に c2c の RPC を送るクライアント */
+      senderToSoleAlly() {
+        if (!c2c.connected) {
+          throw new Error('not connected')
+        }
+        return c2c.getSender([probe.soleAllyId()])
+      },
+      disconnect: () => disconnect(c2c),
+    }
+    clients.push(probe)
+    await connect(c2c)
+    return probe
+  }
+
+  return {
+    createClient,
+    joinProbe,
+    /** 端末を作って接続する */
+    async join<const PluginDefs extends { [key in string]: PluginDef }>(
+      pluginDefs: PluginDefs,
+      options: ClientOptions = {}
+    ) {
+      const client = await createClient(pluginDefs, options)
+      await client.connect()
+      return client
+    },
+    /** 接続中の端末が、互いを ally として認識し終えるまで待つ */
+    async waitForAllies() {
+      await vi.waitFor(() => {
+        const connected = clients.filter(({ c2c }) => c2c.connected)
+        for (const { allyIds } of connected) {
+          expect(allyIds.size).toBe(connected.length - 1)
+        }
+      })
+    },
+  }
+}

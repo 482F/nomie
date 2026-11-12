@@ -1,0 +1,97 @@
+# nomie
+
+プラグインで拡張できるナレッジ管理クライアント。
+複数の端末がオフラインでも使え、操作 (operation) を pinipi の中継サーバ経由で端末間に配布して同期する (operation-based CRDT)。
+
+## 構成
+
+- `client-core/` (`@nomie/client-core`): 画面に依存しない処理
+  - `plugin/definer/`: プラグインの定義 (builder)。`plugin/builtin/` にビルトインプラグイン (tag, searchable)。
+    ビルトインの一覧は `plugin/builtin/index.ts`、形式の固定ファイルは `plugin/builtin/<プラグイン名>/format.json`
+  - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
+    固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
+  - `plugin-manager.ts`: プラグインとリポジトリの登録・取得 (同じ名前の別のプラグインはエラー)
+  - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume)、受信した operation の外枠の検査・適用と再試行。
+    ログを書く手段 (`takeWriter`) を取り出す唯一の場所
+  - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、summary と差分、処理の直列化)
+  - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行う
+  - `operation-order.ts`: operation の順序の比較 (lamport → id)
+  - `communicator/interface.ts`: 端末間でやりとりする c2c RPC の定義
+- `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)
+- `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
+  - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に operationLog・pluginRuntime と
+    プラグインを用意して試せる (通信しない)
+  - `test/src/helper/c2c.ts` で、pinipi の中継サーバと、DI スコープを分けた複数の端末を同じプロセスに立てて試せる
+    (`startRelayServer` → `createWorkspace` → `join`)。端末は operationSync を持ち、接続すると operation を同期する。
+    `joinProbe` で、同期の仕組みを持たず受信ハンドラをテストで与える c2c communicator も参加させられる。
+    使い方の例は `test/src/client-core/operation-sync.spec.ts`
+  - `test/src/helper/plugin.ts` にテスト用のプラグイン (consume が失敗する failing、前提のレコードが無いと失敗する item、
+    `addItem` の版だけが 2 の item)
+  - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインの形式 (body のスキーマとテーブル定義) を
+    固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
+    固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。
+    コアの形式の固定は `test/src/client-core/core-format.spec.ts` が同じ仕組みで検査する
+  - `test/src/helper/completion.ts` で、fixture のカーソルの印の位置の補完の候補を確かめられる (LanguageService)。
+    使い方の例は `test/src/client-core/plugin/definer.completion.spec.ts`
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable)
+- `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
+- `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
+
+依存する pinipi (`@pinipi/*`) と tsutil (`@my/util`) は兄弟ディレクトリ `../pinipi` と `../tsutil` にある。
+pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
+
+## 開発環境と検証
+
+- `nix develop` で node 24 / pnpm / fd / openspec が入る
+- `pnpm install` で依存を入れる (兄弟ディレクトリの tsutil と pinipi も、それぞれ `pnpm install` しておく)
+- `pnpm run check`: type-check → test → lint をすべて実行し、どれかが失敗すると非 0 で終わる。完了前に必ず通す
+  - 個別には `pnpm run type-check` / `pnpm run test` / `pnpm run lint`
+  - type-check は pinipi と tsutil のソースも、各ワークスペースの設定で型検査する
+  - 中継サーバを立てるテストは localhost の 487xx 番に bind する。spec ファイルは並列に実行されるので、ファイルごとに別のポートを使う
+    (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)
+  - 同じ spec ファイルで多数の端末を接続すると `MaxListenersExceededWarning` が出る。pinipi の既知の問題
+    (セッションの終了時に、共有の物理接続のリスナが外れない。`../pinipi/document/backlog.md`) で、テストの失敗ではない
+  - node:sqlite は同期的なので、consume を await し忘れてもマイクロタスクの順で先に終わり、成功する場合のテストでは差が出ない。
+    待っていることは、失敗の伝わり方 (reject が呼び出し元に届くか) で確かめる
+  - pinipi のライブラリを通さず、中継サーバへ生の WebSocket で送るテストでは `binaryType = 'arraybuffer'` にする
+- `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
+- 画面は `pnpm --filter @nomie/client-web run dev`
+
+## 規約
+
+- TypeScript (strict, noUncheckedIndexedAccess)。ビルドせず `.ts` を直接読む。import は `.ts` 拡張子付き
+- 依存性注入は `@my/util/di/injectable.ts`、SQL は `@my/util/sql-store/interface.ts` の sqlStoreI
+  - init は依存されるものから順に行う (inject は init の時点で同期的に interface を引く。例: pluginRuntime は c2c に依存する)
+- pnpm は依存を巻き上げない。型 (`@types/node` など)、eslint の globals、直接 import するパッケージは、使うワークスペースの package.json で宣言する
+- EventTarget のリスナ解除は `{ signal }` オプションに頼らず明示的に行う (Node で GC により取りこぼされることがある)
+- 他のプラグインのデータを変えるときは、consume の中で直接呼ばず、相手のプラグインの operation を生成する (architecture.md)
+- テストでは型も検査する
+  - `assertIsNotAny(v).is<Expect>()` (`@my/util/type/test.ts`): v が any でなく、Expect のサブタイプであることを確かめる
+  - 引数の型が正しく検査されているかは、実行を避けつつ型エラーになることを確かめる:
+    ```ts
+    expect(() =>
+      dynamicFn(
+        'correctValue',
+        // @ts-expect-error -- 不正な型の引数
+        'wrongValue'
+      )
+    )
+    ```
+- コミットメッセージは `[feat]` `[fix]` `[test]` `[dev]` `[doc]` を接頭辞にする
+- `!!!no-push` で始まるコミットはローカル開発専用で、公開リポジトリに push しない
+
+## pinipi との関係
+
+- pinipi は汎用の P2P 中継ライブラリとして扱う。pinipi のコード・spec・コミットに nomie の名前や概念を持ち込まない
+- nomie の都合で pinipi の変更が必要になったら、nomie の change には含めず、pinipi 側に汎用的な要件として別の change を作る
+
+## 作業の流れ
+
+1. 依頼を受けたら、関係する `openspec/specs/`、`document/architecture.md`、`document/backlog.md` を読む
+2. 振る舞いを変える作業は OpenSpec の change として進める
+   - backlog の未決事項に触れる場合や、要件が決まっていない場合は、`openspec-explore` で論点を整理してユーザーに確認する
+   - `openspec-propose` で proposal / design / specs (差分) / tasks を作り、ユーザーの確認を待つ
+3. 承認されたら `openspec-apply-change` で実装する。テストを書き、`pnpm run check` を通す
+4. 完了したら `openspec-archive-change` で specs に反映し、backlog と architecture.md を更新してコミットする
+
+バグ修正などで振る舞いの仕様が変わらない小さな作業は、change を作らずに直接進めてよい。

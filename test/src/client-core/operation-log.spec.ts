@@ -1,0 +1,712 @@
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, test } from 'vitest'
+import * as di from '@my/util/di/injectable.ts'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
+import { assertIsNotAny } from '@my/util/type/test.ts'
+import {
+  initOperationLog,
+  operationLogI,
+  type Summary,
+} from '@nomie/client-core/operation-log.ts'
+import { compareOperations } from '@nomie/client-core/operation-order.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import type {
+  Operation,
+  StampedOperation,
+} from '@nomie/client-core/plugin/type.ts'
+import { setupPlugins } from '../helper/client-core.ts'
+
+type OperationLog = ExtractAnnotatedPropTypes<typeof operationLogI>['instance']
+
+const uuidv7Pattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+const loadedPlugins = new Set(['tag', 'searchable'])
+
+type LogOptions = {
+  actorId: string
+  diffLimit?: number
+  currentUser?: () => string | null
+}
+
+/** plugin-runtime の無い scope にログを用意する (書く手段は取り出していない) */
+function createRawOperationLog(options: LogOptions, fileName = ':memory:') {
+  return new Promise<OperationLog>((resolve, reject) =>
+    di
+      .main(
+        {
+          dependencies: { operationLog: operationLogI },
+          init(scope) {
+            scope.init(initSqlStore, fileName).init(initOperationLog, options)
+          },
+        },
+        ({ operationLog }) => resolve(operationLog)
+      )
+      .catch(reject)
+  )
+}
+
+/** ログを用意し、書く手段を取り出して、読む手段と合わせて返す */
+async function createOperationLog(options: LogOptions, fileName = ':memory:') {
+  const log = await createRawOperationLog(options, fileName)
+  return { ...log, ...log.takeWriter() }
+}
+
+/** 手元で記録する operation (版は runtime が付ける値の代わりに 1 を付ける) */
+type VersionedOperation = Operation & { version: number }
+
+function tagOperation(name: string): VersionedOperation {
+  return { plugin: 'tag', type: 'saveTag', version: 1, body: { name } }
+}
+
+function searchableOperation(): VersionedOperation {
+  return { plugin: 'searchable', type: 'saveRecord', version: 1, body: {} }
+}
+
+/** 他の端末で生成された (受信する) operation */
+function remoteOperation(
+  props: Pick<StampedOperation, 'actor' | 'seq'> & Partial<StampedOperation>
+): StampedOperation {
+  return {
+    id: uuidv7(),
+    plugin: 'tag',
+    type: 'saveTag',
+    version: 1,
+    user: null,
+    body: { name: `${props.actor}-${props.seq}` },
+    lamport: props.seq,
+    ...props,
+  }
+}
+
+describe('ログを書く手段', () => {
+  test('plugin-runtime を用意した scope では、取り出すとエラーになる', async () => {
+    const { operationLog } = await setupPlugins(builtinPluginDefs)
+
+    expect(() => operationLog.takeWriter()).toThrowError(
+      'the writer of the operation log is already taken'
+    )
+  })
+
+  test('plugin-runtime の無い scope では 1 回目は取り出せ、2 回目はエラーになる', async () => {
+    const log = await createRawOperationLog({ actorId: 'X' })
+
+    const writer = log.takeWriter()
+    expect(() => log.takeWriter()).toThrowError(
+      'the writer of the operation log is already taken'
+    )
+    // 取り出した手段で書ける
+    await writer.recordLocal([tagOperation('a')])
+    expect(await log.getSummary(['tag'])).toEqual({ tag: { X: 1 } })
+  })
+
+  test('インスタンスには読む手段だけが残る', async () => {
+    const log = await createRawOperationLog({ actorId: 'X' })
+
+    expect(Object.keys(log).sort()).toEqual([
+      'actorId',
+      'exclusive',
+      'getOperationsAfter',
+      'getSummary',
+      'getUnapplied',
+      'takeWriter',
+    ])
+  })
+})
+
+describe('exclusive', () => {
+  test('並行に呼んでも、渡した処理は呼んだ順に 1 つずつ実行される', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const events: string[] = []
+    const run = (name: string, ms: number) =>
+      log.exclusive(async () => {
+        events.push(`start ${name}`)
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        events.push(`end ${name}`)
+        return name
+      })
+
+    const results = await Promise.all([run('a', 30), run('b', 0), run('c', 10)])
+
+    expect(assertIsNotAny(results).is<string[]>()).toEqual(['a', 'b', 'c'])
+    expect(events).toEqual([
+      'start a',
+      'end a',
+      'start b',
+      'end b',
+      'start c',
+      'end c',
+    ])
+  })
+
+  test('前の処理が失敗しても、次の処理は実行される', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+
+    const failed = log.exclusive(async () => {
+      throw new Error('failed')
+    })
+    const next = log.exclusive(async () => 'next')
+
+    await expect(failed).rejects.toThrow('failed')
+    expect(await next).toBe('next')
+  })
+})
+
+describe('手元の operation の記録', () => {
+  test('手元で生成した operation は、渡した actorId・seq 1・UUIDv7 の id を持つ', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+
+    const [stamped] = await log.recordLocal([tagOperation('a')])
+
+    expect(
+      assertIsNotAny(stamped).is<StampedOperation | undefined>()
+    ).toMatchObject({
+      plugin: 'tag',
+      type: 'saveTag',
+      body: { name: 'a' },
+      actor: 'X',
+      seq: 1,
+    })
+    expect(stamped?.id).toMatch(uuidv7Pattern)
+    // 手元の operation は適用済みとして記録する
+    expect(await log.getUnapplied()).toEqual([])
+  })
+
+  test('seq はプラグインごとに 1 から振られる', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+
+    const first = await log.recordLocal([
+      tagOperation('a'),
+      searchableOperation(),
+    ])
+    const second = await log.recordLocal([tagOperation('b')])
+
+    expect(
+      [...first, ...second].map(({ plugin, seq }) => ({ plugin, seq }))
+    ).toEqual([
+      { plugin: 'tag', seq: 1 },
+      { plugin: 'searchable', seq: 1 },
+      { plugin: 'tag', seq: 2 },
+    ])
+  })
+
+  test('seq は他の actor の operation の seq に影響されない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    await log.recordReceived(
+      [
+        remoteOperation({ actor: 'Y', seq: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2 }),
+      ],
+      loadedPlugins
+    )
+
+    const [stamped] = await log.recordLocal([tagOperation('a')])
+
+    expect(stamped).toMatchObject({ actor: 'X', seq: 1 })
+  })
+
+  test('返す body は、ログに保存した JSON を読み戻したもの', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    // JSON で往復すると形が変わる値 (型の検査を迂回して渡す)
+    const body = {
+      date: new Date(0),
+      nested: { keep: 1, drop: undefined },
+    } as unknown as Operation['body']
+
+    const [stamped] = await log.recordLocal([
+      { plugin: 'tag', type: 'saveTag', version: 1, body },
+    ])
+
+    // Date は文字列になり、値が undefined のキーは消える
+    expect(stamped?.body).toStrictEqual({
+      date: '1970-01-01T00:00:00.000Z',
+      nested: { keep: 1 },
+    })
+    const { operations } = await log.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      loadedPlugins
+    )
+    expect(operations.map(({ body }) => body)).toStrictEqual([stamped?.body])
+  })
+
+  test('版: 読み込んでいるプラグインのスキーマの版を付ける', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupPlugins(builtinPluginDefs)
+    expect(plugins.tag.schema['saveTag']?.version).toBe(1)
+
+    await pluginRuntime.expose(plugins).tag.operator.saveTag('todo', 'red')
+
+    const { operations } = await operationLog.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      new Set(['tag'])
+    )
+    expect(operations.map(({ type, version }) => ({ type, version }))).toEqual([
+      { type: 'saveTag', version: 1 },
+    ])
+  })
+
+  test('user: 現在のユーザを返す関数の、記録する時点の値を付ける', async () => {
+    let user = 'alice'
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins(
+      builtinPluginDefs,
+      { currentUser: () => user }
+    )
+    const exposed = pluginRuntime.expose(plugins)
+
+    await exposed.tag.operator.saveTag('a', 'red')
+    user = 'bob'
+    await exposed.tag.operator.saveTag('b', 'red')
+
+    const { operations } = await operationLog.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      new Set(['tag'])
+    )
+    expect(
+      operations.map((operation) =>
+        assertIsNotAny(operation.user).is<string | null>()
+      )
+    ).toEqual(['alice', 'bob'])
+  })
+
+  test('1 回の記録では、現在のユーザを返す関数を 1 回だけ呼び、すべての operation に同じ値を付ける', async () => {
+    let calls = 0
+    const log = await createOperationLog({
+      actorId: 'X',
+      currentUser: () => `user-${++calls}`,
+    })
+
+    const stamped = await log.recordLocal([
+      tagOperation('a'),
+      searchableOperation(),
+    ])
+
+    expect(calls).toBe(1)
+    expect(stamped.map(({ user }) => user)).toEqual(['user-1', 'user-1'])
+  })
+
+  test('user の関数を渡さなければ null を付ける', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+
+    const [stamped] = await log.recordLocal([tagOperation('a')])
+
+    expect(stamped?.user).toBeNull()
+    expect(
+      (
+        await log.getOperationsAfter(
+          { plugins: ['tag'], summary: {} },
+          loadedPlugins
+        )
+      ).operations
+    ).toEqual([stamped])
+  })
+
+  test('actorId はワークスペース DB に保存せず、渡された値を使う', async () => {
+    const fileName = join(tmpdir(), `nomie-operation-log-${uuidv7()}.sqlite`)
+    try {
+      const first = await createOperationLog({ actorId: 'X' }, fileName)
+      await first.recordLocal([tagOperation('a')])
+
+      // 同じワークスペース DB を別の actorId で開く
+      const second = await createOperationLog({ actorId: 'Y' }, fileName)
+      const [stamped] = await second.recordLocal([tagOperation('b')])
+
+      expect(stamped).toMatchObject({ actor: 'Y', seq: 1 })
+      expect(second.actorId).toBe('Y')
+    } finally {
+      await rm(fileName, { force: true })
+    }
+  })
+})
+
+describe('Lamport タイムスタンプ', () => {
+  test('受信した operation の lamport より大きい lamport を付ける', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    await log.recordReceived(
+      [remoteOperation({ actor: 'Y', seq: 1, lamport: 10 })],
+      loadedPlugins
+    )
+
+    const [stamped] = await log.recordLocal([tagOperation('a')])
+
+    expect(stamped?.lamport).toBeGreaterThan(10)
+  })
+
+  test('1 回の呼び出しで生成した複数の operation には、生成した順に大きくなる lamport を付ける', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+    await log.recordLocal([tagOperation('before')])
+
+    const operations = await plugins.tag.operator.saveTag('todo', 'red')
+    const [tag, searchable] = await log.recordLocal(
+      operations.map((operation) => ({ ...operation, version: 1 }))
+    )
+
+    expect(tag?.plugin).toBe('tag')
+    expect(searchable?.plugin).toBe('searchable')
+    expect(searchable!.lamport).toBeGreaterThan(tag!.lamport)
+  })
+
+  test('受信した operation の lamport は書き換えない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    await log.recordLocal([tagOperation('a'), tagOperation('b')])
+
+    const operation = remoteOperation({ actor: 'Y', seq: 1, lamport: 1 })
+    await log.recordReceived([operation], loadedPlugins)
+
+    expect(await log.getUnapplied()).toEqual([operation])
+  })
+})
+
+describe('受信した operation の記録', () => {
+  test('新しく記録したものを、受け取った順に未適用として返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const operations = [
+      remoteOperation({ actor: 'Y', seq: 2 }),
+      remoteOperation({ actor: 'Y', seq: 1 }),
+    ]
+
+    const { recorded } = await log.recordReceived(operations, loadedPlugins)
+
+    expect(assertIsNotAny(recorded).is<StampedOperation[]>()).toEqual(
+      operations
+    )
+  })
+
+  test('受信した operation の version と user は書き換えない', async () => {
+    const log = await createOperationLog({
+      actorId: 'X',
+      currentUser: () => 'local-user',
+    })
+    const operations = [
+      remoteOperation({ actor: 'Y', seq: 1, version: 3, user: 'remote-user' }),
+      remoteOperation({ actor: 'Y', seq: 2, version: 1, user: null }),
+    ]
+
+    await log.recordReceived(operations, loadedPlugins)
+
+    expect(await log.getUnapplied()).toEqual(operations)
+  })
+
+  test('既にログにある id の operation は記録しない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const operation = remoteOperation({ actor: 'Y', seq: 1 })
+    const [local] = await log.recordLocal([tagOperation('a')])
+
+    expect(
+      (await log.recordReceived([operation], loadedPlugins)).recorded
+    ).toEqual([operation])
+    // 2 回目の受信、同じ受信の中での重複、手元で生成したもの
+    expect(
+      await log.recordReceived([operation, local!, operation], loadedPlugins)
+    ).toEqual({ recorded: [], conflicts: [] })
+    expect(await log.getUnapplied()).toEqual([operation])
+  })
+
+  test('(plugin, actor, seq) がログにある別の operation と重なるものは記録せず、ログにある operation の id と組にして返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const existing = remoteOperation({ actor: 'Y', seq: 1 })
+    await log.recordReceived([existing], loadedPlugins)
+
+    // id だけが違う
+    const operation = { ...existing, id: uuidv7() }
+    const result = await log.recordReceived([operation], loadedPlugins)
+
+    expect(
+      assertIsNotAny(result).is<{
+        recorded: StampedOperation[]
+        conflicts: { operation: StampedOperation; existingId: string }[]
+      }>()
+    ).toEqual({
+      recorded: [],
+      conflicts: [{ operation, existingId: existing.id }],
+    })
+    expect(await log.getUnapplied()).toEqual([existing])
+  })
+
+  test('手元で生成した operation と重なるものも、重なりとして返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const [local] = await log.recordLocal([tagOperation('a')])
+
+    // 同じ actorId を使い回した別の端末が生成した operation
+    const operation = remoteOperation({ actor: 'X', seq: 1 })
+    expect(await log.recordReceived([operation], loadedPlugins)).toEqual({
+      recorded: [],
+      conflicts: [{ operation, existingId: local!.id }],
+    })
+  })
+
+  test('同じ受信の中で重なる 2 件は、1 件目を記録し、2 件目を重なりとして返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const first = remoteOperation({ actor: 'Y', seq: 1 })
+    const second = { ...first, id: uuidv7() }
+
+    expect(await log.recordReceived([first, second], loadedPlugins)).toEqual({
+      recorded: [first],
+      conflicts: [{ operation: second, existingId: first.id }],
+    })
+  })
+
+  test('読み込んでいないプラグインの operation は記録しない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const tag = remoteOperation({ actor: 'Y', seq: 1 })
+    const searchable = remoteOperation({
+      actor: 'Y',
+      seq: 1,
+      plugin: 'searchable',
+      type: 'saveRecord',
+    })
+
+    const { recorded } = await log.recordReceived(
+      [tag, searchable],
+      new Set(['searchable'])
+    )
+
+    expect(recorded).toEqual([searchable])
+    expect(await log.getUnapplied()).toEqual([searchable])
+    expect(await log.getSummary(['tag', 'searchable'])).toEqual({
+      tag: {},
+      searchable: { Y: 1 },
+    })
+  })
+
+  test('受信した値の余分なプロパティは記録しない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const operation = remoteOperation({ actor: 'Y', seq: 1 })
+
+    const {
+      recorded: [recorded],
+    } = await log.recordReceived(
+      [{ ...operation, extra: 'value' } as StampedOperation],
+      loadedPlugins
+    )
+
+    expect(recorded).toStrictEqual(operation)
+  })
+
+  test('適用済みにした operation は未適用の一覧から消える', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const {
+      recorded: [first, second],
+    } = await log.recordReceived(
+      [
+        remoteOperation({ actor: 'Y', seq: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2 }),
+      ],
+      loadedPlugins
+    )
+
+    await log.markApplied(first!.id)
+
+    expect(await log.getUnapplied()).toEqual([second])
+  })
+
+  test('未適用の一覧は lamport → id の順に返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const ids = [uuidv7(), uuidv7()].sort()
+    const operations = [
+      remoteOperation({ actor: 'Y', seq: 1, lamport: 3 }),
+      remoteOperation({ actor: 'Z', seq: 1, lamport: 2, id: ids[1] }),
+      remoteOperation({ actor: 'W', seq: 1, lamport: 2, id: ids[0] }),
+      remoteOperation({ actor: 'Y', seq: 2, lamport: 1 }),
+    ]
+
+    await log.recordReceived(operations, loadedPlugins)
+
+    expect(await log.getUnapplied()).toEqual([
+      operations[3],
+      operations[2],
+      operations[1],
+      operations[0],
+    ])
+  })
+})
+
+describe('summary', () => {
+  test('actor ごとに、1 から欠けずに持っている seq の最大値を返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    await log.recordLocal([tagOperation('a'), tagOperation('b')])
+    await log.recordReceived(
+      [
+        // Y は 1, 2, 4 だけ持っている
+        remoteOperation({ actor: 'Y', seq: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2 }),
+        remoteOperation({ actor: 'Y', seq: 4 }),
+        // Z は seq 1 を持っていない
+        remoteOperation({ actor: 'Z', seq: 2 }),
+        remoteOperation({
+          actor: 'Y',
+          seq: 1,
+          plugin: 'searchable',
+          type: 'saveRecord',
+        }),
+      ],
+      loadedPlugins
+    )
+
+    expect(assertIsNotAny(await log.getSummary(['tag'])).is<Summary>()).toEqual(
+      { tag: { X: 2, Y: 2 } }
+    )
+    expect(await log.getSummary(['tag', 'searchable'])).toEqual({
+      tag: { X: 2, Y: 2 },
+      searchable: { Y: 1 },
+    })
+    expect(await log.getSummary([])).toEqual({})
+  })
+})
+
+describe('summary との差分', () => {
+  test('相手の summary より seq が大きいものを lamport の順に返す', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    // lamport: x1 = 1, x2 = 2, y1 = 3, x3 = 4
+    const [x1, x2] = await log.recordLocal([
+      tagOperation('a'),
+      tagOperation('b'),
+    ])
+    const {
+      recorded: [y1],
+    } = await log.recordReceived(
+      [remoteOperation({ actor: 'Y', seq: 1, lamport: 3 })],
+      loadedPlugins
+    )
+    const [x3] = await log.recordLocal([tagOperation('c')])
+
+    const { operations, hasMore } = await log.getOperationsAfter(
+      { plugins: ['tag'], summary: { tag: { X: 1 } } },
+      loadedPlugins
+    )
+
+    expect(hasMore).toBe(false)
+    expect(assertIsNotAny(operations).is<StampedOperation[]>()).toEqual([
+      x2,
+      y1,
+      x3,
+    ])
+    // 相手が何も持っていなければ、すべて返す
+    expect(
+      (
+        await log.getOperationsAfter(
+          { plugins: ['tag'], summary: {} },
+          loadedPlugins
+        )
+      ).operations
+    ).toEqual([x1, x2, y1, x3])
+  })
+
+  test('相手のプラグインの一覧に無いプラグインの operation は返さない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const [, searchable] = await log.recordLocal([
+      tagOperation('a'),
+      searchableOperation(),
+    ])
+
+    // summary に tag があっても、プラグインの一覧に無ければ返さない
+    const { operations } = await log.getOperationsAfter(
+      { plugins: ['searchable'], summary: { tag: { X: 0 } } },
+      loadedPlugins
+    )
+
+    expect(operations).toEqual([searchable])
+  })
+
+  test('自身が読み込んでいないプラグインの operation は返さない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const [tag] = await log.recordLocal([
+      tagOperation('a'),
+      searchableOperation(),
+    ])
+
+    const { operations } = await log.getOperationsAfter(
+      { plugins: ['tag', 'searchable'], summary: {} },
+      new Set(['tag'])
+    )
+
+    expect(operations).toEqual([tag])
+  })
+
+  test('欠番より後の operation は返さない', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const {
+      recorded: [y1, y2],
+    } = await log.recordReceived(
+      [
+        remoteOperation({ actor: 'Y', seq: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2 }),
+        remoteOperation({ actor: 'Y', seq: 4 }),
+      ],
+      loadedPlugins
+    )
+
+    const { operations } = await log.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      loadedPlugins
+    )
+
+    expect(operations).toEqual([y1, y2])
+  })
+
+  test('相手の summary の不正な値は 0 とみなす', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const operations = await log.recordLocal([
+      tagOperation('a'),
+      tagOperation('b'),
+    ])
+
+    for (const summary of [
+      { tag: { X: -1 } },
+      { tag: { X: 1.5 } },
+      { tag: { X: 'abc' } },
+      { tag: 'abc' },
+      null,
+    ]) {
+      expect(
+        await log.getOperationsAfter(
+          { plugins: ['tag'], summary: summary as unknown as Summary },
+          loadedPlugins
+        )
+      ).toEqual({ operations, hasMore: false })
+    }
+  })
+
+  test('上限を超える場合は上限まで返し、返したものを反映した summary で続きを求められる', async () => {
+    const source = await createOperationLog({ actorId: 'X', diffLimit: 2 })
+    await source.recordLocal([tagOperation('a'), tagOperation('b')])
+    await source.recordReceived(
+      [
+        remoteOperation({ actor: 'Y', seq: 1, lamport: 1 }),
+        remoteOperation({ actor: 'Y', seq: 2, lamport: 4 }),
+      ],
+      loadedPlugins
+    )
+    await source.recordLocal([tagOperation('c'), searchableOperation()])
+
+    // 取り寄せる側。応答を記録して summary を計算し直し、続きを求める
+    const target = await createOperationLog({ actorId: 'Z' })
+    const pages: StampedOperation[][] = []
+    for (let hasMore = true; hasMore; ) {
+      const response = await source.getOperationsAfter(
+        {
+          plugins: ['tag', 'searchable'],
+          summary: await target.getSummary(['tag', 'searchable']),
+        },
+        loadedPlugins
+      )
+      expect(response.operations.length).toBeLessThanOrEqual(2)
+      await target.recordReceived(response.operations, loadedPlugins)
+      pages.push(response.operations)
+      hasMore = response.hasMore
+      expect(pages.length).toBeLessThan(10)
+    }
+
+    expect(pages.length).toBe(3)
+    // 全体として lamport → id の順に、すべての operation を受け取る
+    expect(pages.flat()).toHaveLength(6)
+    expect(pages.flat()).toEqual(pages.flat().sort(compareOperations))
+    expect(await target.getSummary(['tag', 'searchable'])).toEqual(
+      await source.getSummary(['tag', 'searchable'])
+    )
+  })
+})

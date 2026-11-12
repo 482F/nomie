@@ -1,0 +1,380 @@
+import * as di from '@my/util/di/injectable.ts'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import { sqlStoreI } from '@my/util/sql-store/interface.ts'
+import type {
+  Operation,
+  OperationBody,
+  StampedOperation,
+} from './plugin/type.ts'
+
+/**
+ * プラグインと actor ごとに、1 から欠けずに持っている `seq` の最大値。
+ * `seq` 1 を持っていない actor は含めない (0 とみなす)。
+ */
+export type Summary = { [plugin: string]: { [actor: string]: number } }
+
+/** 差分の要求。相手 (要求した側) のプラグインの一覧と summary */
+export type OperationsAfterRequest = { plugins: string[]; summary: Summary }
+
+/** 差分の応答。`hasMore` が真なら、返した operation を反映した summary で再び求めると続きが返る */
+export type OperationsAfterResponse = {
+  operations: StampedOperation[]
+  hasMore: boolean
+}
+
+type OperationRow = {
+  id: string
+  plugin: string
+  actor: string
+  seq: number
+  lamport: number
+  type: string
+  version: number
+  user: string | null
+  body: string
+  applied: number
+}
+
+export const defaultDiffLimit = 500
+
+function fromRow(row: OperationRow): StampedOperation {
+  return {
+    id: row.id,
+    plugin: row.plugin,
+    actor: row.actor,
+    seq: row.seq,
+    lamport: row.lamport,
+    type: row.type,
+    version: row.version,
+    user: row.user,
+    body: JSON.parse(row.body) as OperationBody,
+  }
+}
+
+/** 相手の summary から (plugin, actor) の値を取り出す。不正な値は 0 とみなす */
+function seqInSummary(summary: Summary, plugin: string, actor: string) {
+  if (typeof summary !== 'object' || summary === null) {
+    return 0
+  }
+  const actors = Object.hasOwn(summary, plugin) ? summary[plugin] : undefined
+  if (typeof actors !== 'object' || actors === null) {
+    return 0
+  }
+  const seq = Object.hasOwn(actors, actor) ? actors[actor] : undefined
+  return Number.isSafeInteger(seq) && 0 < seq! ? seq! : 0
+}
+
+/**
+ * operation のログ。ワークスペース DB の `operations` テーブルに、手元で生成した operation と受信した operation を持つ。
+ *
+ * - ログに触る処理 (記録・consume・summary・差分) は `exclusive` の中で呼ぶ。
+ *   トランザクションは接続全体にかかるので、並行に走らせると別の処理の書き込みが同じトランザクションに入る
+ * - 各メソッドは自身では `exclusive` に入らない (入れ子にすると止まる)
+ * - 書く手段 (記録・適用済みにすること・トランザクション) は `takeWriter` で 1 回だけ取り出せる。
+ *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧) と `exclusive`
+ * - actorId はワークスペース DB に保存せず、初期化の引数で受け取る
+ */
+export const operationLogI = di.defineInjectable({
+  dependencies: { sqlStore: sqlStoreI },
+  async adapt(
+    { sqlStore },
+    {
+      actorId,
+      diffLimit,
+      currentUser,
+    }: {
+      actorId: string
+      diffLimit: number
+      currentUser: () => string | null
+    }
+  ) {
+    await sqlStore.sql`
+      CREATE TABLE IF NOT EXISTS operations (
+        id TEXT PRIMARY KEY NOT NULL,
+        plugin TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        lamport INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        user TEXT,
+        body TEXT NOT NULL,
+        applied INTEGER NOT NULL,
+        UNIQUE (plugin, actor, seq)
+      )
+    `.execute()
+    await sqlStore.sql`
+      CREATE INDEX IF NOT EXISTS operations_unapplied
+      ON operations (lamport, id) WHERE applied = 0
+    `.execute()
+
+    // exclusive の列の末尾
+    let tail: Promise<unknown> = Promise.resolve()
+
+    async function getSummary(plugins: readonly string[]): Promise<Summary> {
+      const summary: Summary = Object.fromEntries(plugins.map((p) => [p, {}]))
+      if (plugins.length <= 0) {
+        return summary
+      }
+      // seq 1 を持つ (plugin, actor) について、次の seq が無い最小の seq が、1 から欠けずに続く最大の seq になる
+      const rows = await sqlStore.sql`
+        SELECT o.plugin, o.actor, MIN(o.seq) AS seq
+        FROM operations AS o
+        WHERE o.plugin IN ${[...plugins]}
+          AND EXISTS (
+            SELECT 1 FROM operations AS f
+            WHERE f.plugin = o.plugin AND f.actor = o.actor AND f.seq = 1
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM operations AS n
+            WHERE n.plugin = o.plugin AND n.actor = o.actor AND n.seq = o.seq + 1
+          )
+        GROUP BY o.plugin, o.actor
+      `.fetch<{ plugin: string; actor: string; seq: number }>()
+      for (const { plugin, actor, seq } of rows) {
+        summary[plugin]![actor] = seq
+      }
+      return summary
+    }
+
+    // ログを書く手段。takeWriter で 1 回だけ取り出せる
+    const writer = {
+      /** fn をトランザクションの中で実行する。fn が reject したらロールバックする */
+      transaction<T>(fn: () => Promise<T>): Promise<T> {
+        return sqlStore.transaction(() => fn())
+      },
+      /**
+       * 手元で生成した operation に付帯情報を付けて、適用済みとして記録する。
+       * `lamport` はログの最大値の次から生成した順に、`seq` は (plugin, 自分) ごとのログの最大値の次から付ける。
+       * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` は現在のユーザを返す関数を呼び出しごとに 1 回だけ呼んだ値を付ける
+       * (1 回の操作が生成した operation の user が食い違わないように)。
+       * 返す operation の body は、ログに保存した JSON を読み戻したもの
+       */
+      async recordLocal(
+        operations: readonly (Operation & { version: number })[]
+      ): Promise<StampedOperation[]> {
+        const user = currentUser()
+        const [{ maxLamport } = { maxLamport: 0 }] = await sqlStore.sql`
+          SELECT COALESCE(MAX(lamport), 0) AS max_lamport FROM operations
+        `.fetch<{ maxLamport: number }>()
+
+        let lamport = maxLamport
+        const seqs = new Map<string, number>()
+        const stampedOperations: StampedOperation[] = []
+        for (const { plugin, type, version, body } of operations) {
+          let seq = seqs.get(plugin)
+          if (seq === undefined) {
+            const [{ maxSeq } = { maxSeq: 0 }] = await sqlStore.sql`
+              SELECT COALESCE(MAX(seq), 0) AS max_seq FROM operations
+              WHERE plugin = ${plugin} AND actor = ${actorId}
+            `.fetch<{ maxSeq: number }>()
+            seq = maxSeq
+          }
+          seq++
+          lamport++
+          seqs.set(plugin, seq)
+
+          // body は 1 回だけ文字列にし、返す body はそれを読み戻したものにする。
+          // 保存・手元の consume・配布の値の出所を 1 つにし、JSON で往復できない値を手元でも通さない
+          const bodyJson = JSON.stringify(body)
+          const stamped: StampedOperation = {
+            id: uuidv7(),
+            plugin,
+            actor: actorId,
+            seq,
+            lamport,
+            type,
+            version,
+            user,
+            body: JSON.parse(bodyJson) as OperationBody,
+          }
+          await sqlStore.sql`
+            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, applied)
+            VALUES (
+              ${stamped.id}, ${plugin}, ${actorId}, ${seq}, ${lamport},
+              ${type}, ${version}, ${user}, ${bodyJson}, 1
+            )
+          `.execute()
+          stampedOperations.push(stamped)
+        }
+        return stampedOperations
+      },
+      /**
+       * 受信した operation を、未適用として受け取った順に記録し、新しく記録したもの (`recorded`) を返す。
+       * 既にログにある `id` のもの (重複) と、`loadedPlugins` に無いプラグインのものは黙って記録しない。
+       * (`plugin`, `actor`, `seq`) がログにある別の `id` の operation と重なるものは記録せず、
+       * ログにある operation の `id` と組にして `conflicts` で返す (actorId の使い回しなど、起きないはずの状態)。
+       * 外枠は検査済みであること (`core-format.ts` の `checkStampedOperation`)
+       */
+      async recordReceived(
+        operations: readonly StampedOperation[],
+        loadedPlugins: ReadonlySet<string>
+      ): Promise<{
+        recorded: StampedOperation[]
+        conflicts: { operation: StampedOperation; existingId: string }[]
+      }> {
+        const recorded: StampedOperation[] = []
+        const conflicts: { operation: StampedOperation; existingId: string }[] =
+          []
+        for (const operation of operations) {
+          if (!loadedPlugins.has(operation.plugin)) {
+            continue
+          }
+          // 受信した値の余分なプロパティは持ち込まない
+          const { id, plugin, actor, seq, lamport, type, version, user, body } =
+            operation
+          const stamped: StampedOperation = {
+            id,
+            plugin,
+            actor,
+            seq,
+            lamport,
+            type,
+            version,
+            user,
+            body,
+          }
+          const inserted = await sqlStore.sql`
+            INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, applied)
+            VALUES (
+              ${id}, ${plugin}, ${actor}, ${seq}, ${lamport},
+              ${type}, ${version}, ${user}, ${JSON.stringify(body)}, 0
+            )
+            ON CONFLICT DO NOTHING
+            RETURNING id
+          `.fetch<{ id: string }>()
+          if (0 < inserted.length) {
+            recorded.push(stamped)
+            continue
+          }
+          // 記録できなかった: id が既にあれば重複、無ければ (plugin, actor, seq) の重なり
+          const [duplicate] = await sqlStore.sql`
+            SELECT id FROM operations WHERE id = ${id}
+          `.fetch<{ id: string }>()
+          if (duplicate) {
+            continue
+          }
+          const [existing] = await sqlStore.sql`
+            SELECT id FROM operations
+            WHERE plugin = ${plugin} AND actor = ${actor} AND seq = ${seq}
+          `.fetch<{ id: string }>()
+          if (!existing) {
+            throw new Error(`failed to record the operation ${id}`)
+          }
+          conflicts.push({ operation: stamped, existingId: existing.id })
+        }
+        return { recorded, conflicts }
+      },
+      /** operation を適用済みにする。consume と同じトランザクションの中で呼ぶ */
+      async markApplied(id: string) {
+        await sqlStore.sql`
+          UPDATE operations SET applied = 1 WHERE id = ${id}
+        `.execute()
+      },
+    }
+    let writerTaken = false
+
+    return {
+      actorId,
+      /**
+       * ログを書く手段 (記録、適用済みにすること、トランザクション) を取り出す。ログごとに 1 回だけ取り出せ、2 回目は例外を投げる。
+       * plugin-runtime が用意されるときに取り出すので、同じ scope の他の処理はログを書けない
+       */
+      takeWriter() {
+        if (writerTaken) {
+          throw new Error('the writer of the operation log is already taken')
+        }
+        writerTaken = true
+        return writer
+      },
+      /** ログに触る処理を 1 本の列で順に実行する。前の処理が失敗しても、次の処理は実行する */
+      exclusive<T>(fn: () => Promise<T>): Promise<T> {
+        const result = tail.then(() => fn())
+        tail = result.catch(() => {})
+        return result
+      },
+      /** 未適用の operation を (`lamport`, `id`) の順に返す */
+      async getUnapplied(): Promise<StampedOperation[]> {
+        const rows = await sqlStore.sql`
+          SELECT * FROM operations WHERE applied = 0 ORDER BY lamport, id
+        `.fetch<OperationRow>()
+        return rows.map(fromRow)
+      },
+      getSummary,
+      /**
+       * 相手が持っていない operation を、(`lamport`, `id`) の順に上限の件数まで返す。
+       * 対象は、相手のプラグインの一覧と `loadedPlugins` の両方にあるプラグインの、
+       * 自身が (plugin, actor) ごとに欠けずに持っている範囲のうち、相手の summary より `seq` が大きいもの。
+       */
+      async getOperationsAfter(
+        request: OperationsAfterRequest,
+        loadedPlugins: ReadonlySet<string>
+      ): Promise<OperationsAfterResponse> {
+        const plugins = [
+          ...new Set(
+            Array.isArray(request.plugins) ? request.plugins : []
+          ).values(),
+        ].filter((p) => typeof p === 'string' && loadedPlugins.has(p))
+        const own = await getSummary(plugins)
+
+        const ranges: {
+          plugin: string
+          actor: string
+          from: number
+          to: number
+        }[] = []
+        for (const plugin of plugins) {
+          for (const [actor, to] of Object.entries(own[plugin] ?? {})) {
+            const from = seqInSummary(request.summary, plugin, actor)
+            if (from < to) {
+              ranges.push({ plugin, actor, from, to })
+            }
+          }
+        }
+        if (ranges.length <= 0) {
+          return { operations: [], hasMore: false }
+        }
+
+        const rows = await sqlStore.sql`
+          SELECT o.* FROM json_each(${JSON.stringify(ranges)}) AS r
+          INNER JOIN operations AS o
+            ON o.plugin = json_extract(r.value, '$.plugin')
+            AND o.actor = json_extract(r.value, '$.actor')
+            AND json_extract(r.value, '$.from') < o.seq
+            AND o.seq <= json_extract(r.value, '$.to')
+          ORDER BY o.lamport, o.id
+          LIMIT ${diffLimit + 1}
+        `.fetch<OperationRow>()
+        return {
+          operations: rows.slice(0, diffLimit).map(fromRow),
+          hasMore: diffLimit < rows.length,
+        }
+      },
+    }
+  },
+})
+
+/**
+ * @param options.actorId この端末の actorId。アプリが端末固有の保存先に持ち、ワークスペース DB を新しく作ったら新しくする
+ * @param options.diffLimit 差分の応答の上限の件数
+ * @param options.currentUser 現在のユーザの ID を返す関数。手元で生成した operation の `user` になる。省略すると null を付ける
+ */
+export const initOperationLog = operationLogI.register({
+  createInternal(
+    {},
+    {
+      actorId,
+      diffLimit = defaultDiffLimit,
+      currentUser = () => null,
+    }: {
+      actorId: string
+      diffLimit?: number
+      currentUser?: () => string | null
+    }
+  ) {
+    if (!Number.isSafeInteger(diffLimit) || diffLimit <= 0) {
+      throw new Error(`invalid diffLimit: ${diffLimit}`)
+    }
+    return { actorId, diffLimit, currentUser }
+  },
+})

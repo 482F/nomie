@@ -58,13 +58,11 @@
       :disabled="!enable"
       @keydown.ctrl.enter="
         async () => {
-          if (!c2c) {
-            return
-          }
-          const { relayedDatetime } =
-            (await c2c.getSender([...allyIds]).message(msg)) ?? {}
+          // tag として保存し、接続中の ally に配布する
+          const { plugins } = await nomie
+          await plugins.tag.operator.saveTag(msg, 'lightblue')
           messages.push({
-            rdt: relayedDatetime,
+            rdt: Date.now(),
             msg,
           })
         }
@@ -82,6 +80,7 @@
 import type { WorkspaceName } from '@pinipi/server/type/workspace-name.ts'
 import { ref, watch } from 'vue'
 import { useC2c } from './c2c-usable'
+import { provideNewNomie } from './usable'
 
 const enable = ref(false)
 
@@ -92,7 +91,12 @@ const serverPass = ref('asdf')
 const wsName = ref<WorkspaceName>('asdf' as WorkspaceName)
 const wsPass = ref('asdf')
 
-const { messages, c2c, allyIds } = useC2c(
+// セッションごとに別の端末 (DI スコープ) を作る
+const nomie = provideNewNomie()
+const messages = ref<{ rdt: number; msg: string }[]>([])
+
+const { c2c, allyIds } = useC2c(
+  nomie,
   enable,
   serverUrl,
   serverPass,

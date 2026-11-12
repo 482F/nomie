@@ -4,7 +4,7 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import * as searchable from '../searchable/table.ts'
 
-export const tags = createTableDef('tagRecords', ({ string }) => ({
+export const tags = createTableDef('tags', ({ string }) => ({
   id: {
     type: string(),
     notNull: true,

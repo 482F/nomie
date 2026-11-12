@@ -1,6 +1,12 @@
 import * as injectable from '@my/util/di/injectable.ts'
-import { sqlStoreI } from '@my/util/sql-store/interface.ts'
 import { initSqlStore } from '@my/util/sql-store/sqlite-wasm.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
+import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
+import { initOperationLog } from '@nomie/client-core/operation-log.ts'
+import {
+  initOperationSync,
+  operationSyncI,
+} from '@nomie/client-core/operation-sync.ts'
 import {
   initPluginManager,
   pluginManagerI,
@@ -9,16 +15,17 @@ import {
   initPluginRuntime,
   pluginRuntimeI,
 } from '@nomie/client-core/plugin-runtime.ts'
-import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
-import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
 import { inject, provide, type InjectionKey } from 'vue'
 
-const key: InjectionKey<ReturnType<typeof createNomie>> = Symbol(
-  'nomie-injection-key-symbol'
-)
+export type Nomie = Awaited<ReturnType<typeof createNomie>>
 
+const key: InjectionKey<Promise<Nomie>> = Symbol('nomie-injection-key-symbol')
+
+/** 祖先が provide した nomie を返す。無ければ作って provide する */
 export function useNomie() {
-  let injected = inject(key)
+  let injected = inject(key, undefined)
   if (injected) {
     return injected
   }
@@ -28,36 +35,72 @@ export function useNomie() {
   return injected
 }
 
-function createNomie() {
-  injectable.main(
-    {
-      dependencies: {
-        sqlStore: sqlStoreI,
-        pluginManager: pluginManagerI,
-        pluginRuntime: pluginRuntimeI,
-      },
-      init(scope) {
-        scope
-          .init(initSqlStore, ':memory:')
-          .init(initPluginManager, scope)
-          .init(initPluginRuntime)
-      },
-    },
-    async ({ pluginManager, pluginRuntime }) => {
-      ;[searchablePluginDef, tagPluginDef].forEach((plugin) =>
-        pluginManager.registerPlugin(plugin)
-      )
+/** 別の端末として新しい nomie を作り、子孫に provide する (1 つの画面で複数の端末を試すとき) */
+export function provideNewNomie() {
+  const nomie = createNomie()
+  provide(key, nomie)
+  return nomie
+}
 
-      const plugins = pluginRuntime.expose(
-        await pluginManager.getPlugins({
-          tag: tagPluginDef,
-          searchable: searchablePluginDef,
-        })
-      )
+/**
+ * 1 つのワークスペース (端末) の DI スコープを作り、プラグインを読み込む。まだ接続しない (`useC2c` で接続する)。
+ * ワークスペース DB はメモリ上にあり読み込みのたびに新しく作るので、actorId も新しく作る。
+ */
+async function createNomie() {
+  const { pluginManager, pluginRuntime, c2cCommunicator, operationSync } =
+    await new Promise<{
+      pluginManager: ExtractAnnotatedPropTypes<
+        typeof pluginManagerI
+      >['instance']
+      pluginRuntime: ExtractAnnotatedPropTypes<
+        typeof pluginRuntimeI
+      >['instance']
+      c2cCommunicator: ExtractAnnotatedPropTypes<
+        typeof c2cCommunicatorI
+      >['instance']
+      operationSync: ExtractAnnotatedPropTypes<
+        typeof operationSyncI
+      >['instance']
+    }>((resolve, reject) =>
+      injectable
+        .main(
+          {
+            dependencies: {
+              pluginManager: pluginManagerI,
+              pluginRuntime: pluginRuntimeI,
+              c2cCommunicator: c2cCommunicatorI,
+              operationSync: operationSyncI,
+            },
+            init(scope) {
+              // 依存されるものから順に init する
+              scope
+                .init(initSqlStore, ':memory:')
+                .init(initPluginManager, scope)
+                .init(initOperationLog, { actorId: crypto.randomUUID() })
+                .init(initPluginRuntime)
+                .init(initWebsocketClient(c2cCommunicatorI))
+                .init(initOperationSync)
+            },
+          },
+          resolve
+        )
+        .catch(reject)
+    )
 
-      await plugins.tag.operator.saveTag('tagSample', 'lightblue')
+  pluginRuntime.addEventListener('consumeFailed', ({ detail }) => {
+    console.error('failed to consume the received operation', detail)
+  })
+  operationSync.addEventListener('failed', ({ detail }) => {
+    console.warn('failed to communicate with the ally', detail)
+  })
 
-      console.log(await plugins.tag.core.getTagByName('tagSample'))
-    }
+  // プラグインを読み込んでから接続する
+  for (const pluginDef of Object.values(builtinPluginDefs)) {
+    await pluginManager.registerPlugin(pluginDef)
+  }
+  const plugins = pluginRuntime.expose(
+    await pluginManager.getPlugins(builtinPluginDefs)
   )
+
+  return { plugins, c2c: c2cCommunicator }
 }

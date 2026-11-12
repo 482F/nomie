@@ -1,0 +1,108 @@
+{
+  "bodies": {
+    "saveTag": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "color": { "kind": "string" },
+          "name": { "kind": "string" },
+          "tagId": { "kind": "string" }
+        }
+      }
+    }
+  },
+  "tables": {
+    "tags": {
+      "columns": {
+        "color": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        },
+        "name": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        }
+      },
+      "uniques": [["id"]]
+    },
+    "tag_aliases": {
+      "columns": {
+        "alias": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "id": {
+          "type": "integer",
+          "notNull": false,
+          "primary": true,
+          "references": null
+        },
+        "tag_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "tags.id"
+        }
+      },
+      "uniques": [["alias"], ["id"]]
+    },
+    "tag_relations": {
+      "columns": {
+        "child_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "tags.id"
+        },
+        "id": {
+          "type": "integer",
+          "notNull": false,
+          "primary": true,
+          "references": null
+        },
+        "parent_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "tags.id"
+        }
+      },
+      "uniques": [["id"]]
+    },
+    "tag_records": {
+      "columns": {
+        "id": {
+          "type": "integer",
+          "notNull": false,
+          "primary": true,
+          "references": null
+        },
+        "record_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "searchable_records.id"
+        },
+        "tag_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "tags.id"
+        }
+      },
+      "uniques": [["id"]]
+    }
+  }
+}

@@ -8,11 +8,13 @@ export const initTagRepository = tagRepositoryI.register({
     const tagsTable = store.table(tagTable.tags)
     const aliasTable = store.table(tagTable.aliases)
     const tagTagsTable = store.table(tagTable.tagsTags)
+    const tagRecordsTable = store.table(tagTable.tagsRecords)
 
     await Promise.all([
       tagsTable.init(),
       aliasTable.init(),
       tagTagsTable.init(),
+      tagRecordsTable.init(),
     ])
 
     return {

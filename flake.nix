@@ -1,22 +1,23 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11-small";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11-small";
+    openspec.url = "github:Fission-AI/OpenSpec";
+  };
 
-  outputs = inputs @ {
-    self,
+  outputs = {
     nixpkgs,
+    openspec,
     ...
   }: let
-    system = "x86_64-linux";
-    pkgs = nixpkgs.legacyPackages.${system};
-
-    dependencies = with pkgs.vimPlugins; [plenary-nvim];
+    systems = ["x86_64-linux" "aarch64-darwin"];
+    forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
   in {
-    devShells.${system}.default = pkgs.mkShell {
-      buildInputs = let
-        yarn = pkgs.yarn.override {
-          nodejs = pkgs.nodejs_24;
-        };
-      in [yarn];
-    };
+    devShells = forAllSystems (system: pkgs: {
+      default = pkgs.mkShell {
+        # fd: type-check スクリプトで生成された .d.ts を削除するのに使う
+        buildInputs = [pkgs.nodejs_24 pkgs.pnpm pkgs.fd openspec.packages.${system}.default];
+        OPENSPEC_TELEMETRY = "0";
+      };
+    });
   };
 }

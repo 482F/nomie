@@ -4,12 +4,16 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "test": "yarn run vitest run"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@nomie/client-core": "*"
+    "@my/util": "link:../../tsutil",
+    "@nomie/client-core": "workspace:*",
+    "@pinipi/client": "link:../../pinipi/client",
+    "@pinipi/server": "link:../../pinipi/server"
   },
   "devDependencies": {
+    "@types/node": "^24.10.1",
     "vitest": "^4.0.17"
   }
 }

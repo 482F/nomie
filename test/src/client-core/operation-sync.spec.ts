@@ -1,0 +1,783 @@
+import { describe, expect, test, vi } from 'vitest'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import type { RawResult } from '@my/util/result/index.ts'
+import {
+  coreFormatVersion,
+  type Messages,
+} from '@nomie/client-core/core-format.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
+import { UnsupportedOperationError } from '@nomie/client-core/plugin/definer/index.ts'
+import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
+import type { AllyId } from '@pinipi/client/type/ally-id.ts'
+import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
+import { itemPluginDefs, itemV2PluginDefs } from '../helper/plugin.ts'
+
+const server = await startRelayServer(48701)
+const pluginDefs = builtinPluginDefs
+
+// 中継サーバを介するので、既定 (1 秒) より長く待つ
+function waitFor<T>(callback: () => T | Promise<T>) {
+  return vi.waitFor(callback, { timeout: 5000, interval: 20 })
+}
+
+type TagClient = {
+  plugins: {
+    tag: {
+      core: { getTagByName: (name: string) => Promise<unknown> }
+    }
+  }
+}
+
+/** 端末が tag を consume するまで待つ */
+function waitForTag(client: TagClient, name: string) {
+  return waitFor(async () =>
+    expect(await client.plugins.tag.core.getTagByName(name)).toMatchObject({
+      name,
+    })
+  )
+}
+
+/** probe (actor P) が生成した tag の operation */
+function probeTagOperation(seq: number, name: string): StampedOperation {
+  return {
+    id: uuidv7(),
+    plugin: 'tag',
+    type: 'saveTag',
+    version: 1,
+    user: null,
+    body: { tagId: uuidv7(), name, color: 'red' },
+    actor: 'P',
+    seq,
+    lamport: seq,
+  }
+}
+
+type OperationsAfterRequest = Messages['getOperationsAfter']['request']
+
+/** probe の getPluginNames の応答 */
+function pluginNamesResponse(
+  ...plugins: string[]
+): Messages['getPluginNames']['response'] {
+  return { version: coreFormatVersion, plugins }
+}
+
+/** probe の getOperationsAfter の、operation を返さない応答 */
+function noOperationsResponse(): Messages['getOperationsAfter']['response'] {
+  return { version: coreFormatVersion, operations: [], hasMore: false }
+}
+
+/** probe の配布のメッセージ */
+function operateRequest(
+  operations: StampedOperation[]
+): Messages['operate']['request'] {
+  return { version: coreFormatVersion, operations }
+}
+
+/** probe の getOperationsAfter の応答。持っている operation のうち、相手が持っていないものを返す */
+function respondFrom(
+  operations: StampedOperation[],
+  { plugins, summary }: OperationsAfterRequest
+): Messages['getOperationsAfter']['response'] {
+  const seqOf = (plugin: string, actor: string) => {
+    const seqs = summary
+      .filter((entry) => entry.plugin === plugin && entry.actor === actor)
+      .map(({ seq }) => seq)
+    return 0 < seqs.length ? Math.min(...seqs) : 0
+  }
+  return {
+    version: coreFormatVersion,
+    operations: operations.filter(
+      ({ plugin, actor, seq }) =>
+        plugins.includes(plugin) && seqOf(plugin, actor) < seq
+    ),
+    hasMore: false,
+  }
+}
+
+describe('接続はアプリが行う', () => {
+  test('接続していない端末でも operator を使える', async () => {
+    const client = await createWorkspace(server).createClient(pluginDefs)
+
+    await client.exposed.tag.operator.saveTag('todo', 'red')
+
+    expect(await client.plugins.tag.core.getTagByName('todo')).toMatchObject({
+      name: 'todo',
+    })
+    expect(await client.operationLog.getSummary(['tag'])).toEqual({
+      tag: { [client.actorId]: 1 },
+    })
+  })
+
+  test('切断して再び接続すると、ally が生成した operation を受信する', async () => {
+    const workspace = createWorkspace(server)
+    const [a, b] = await Promise.all([
+      workspace.join(pluginDefs),
+      workspace.join(pluginDefs),
+    ])
+    await workspace.waitForAllies()
+
+    a.disconnect()
+    await workspace.waitForAllies()
+    await a.connect()
+    await workspace.waitForAllies()
+    await b.exposed.tag.operator.saveTag('afterReconnect', 'red')
+
+    await waitForTag(a, 'afterReconnect')
+  })
+})
+
+describe('リアルタイムの配布', () => {
+  test('先に接続していた ally に、あとで expose した operator の operation を配布する', async () => {
+    const workspace = createWorkspace(server)
+    const a = await workspace.join(pluginDefs)
+    const getOperationsAfter = vi.spyOn(a.operationLog, 'getOperationsAfter')
+    const b = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+    // B が A を検知したときの取り寄せに、A が応答し終えるのを待つ
+    await waitFor(() => expect(getOperationsAfter).toHaveBeenCalledTimes(1))
+    await getOperationsAfter.mock.results[0]?.value
+
+    const exposed = a.pluginRuntime.expose(a.plugins)
+    await exposed.tag.operator.saveTag('todo', 'red')
+
+    await waitForTag(b, 'todo')
+    // 取り寄せではなく、配布で届いた
+    expect(getOperationsAfter).toHaveBeenCalledTimes(1)
+  })
+
+  test('ally が読み込んでいないプラグインの operation は送らない', async () => {
+    const workspace = createWorkspace(server)
+    const received: StampedOperation[][] = []
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('searchable'),
+      getOperationsAfter: noOperationsResponse,
+      operate(_, { operations }) {
+        received.push(operations)
+        return null
+      },
+    })
+    const a = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+
+    await a.exposed.tag.operator.saveTag('todo', 'red')
+
+    await waitFor(() => expect(received).toHaveLength(1))
+    expect(received[0]?.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
+      { plugin: 'searchable', type: 'saveRecord' },
+    ])
+  })
+
+  test('プラグインの一覧の応答の前に生成した operation は、応答のあとで送る', async () => {
+    const workspace = createWorkspace(server)
+    const pluginNames =
+      Promise.withResolvers<Messages['getPluginNames']['response']>()
+    const received: StampedOperation[][] = []
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNames.promise,
+      getOperationsAfter: noOperationsResponse,
+      operate(_, { operations }) {
+        received.push(operations)
+        return null
+      },
+    })
+    const a = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+
+    await a.exposed.tag.operator.saveTag('todo', 'red')
+    expect(received).toEqual([])
+    pluginNames.resolve(pluginNamesResponse('tag', 'searchable'))
+
+    await waitFor(() => expect(received).toHaveLength(1))
+    expect(received[0]?.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
+      { plugin: 'tag', type: 'saveTag' },
+      { plugin: 'searchable', type: 'saveRecord' },
+    ])
+  })
+})
+
+describe('ally の検知時の取り寄せ', () => {
+  test('切断中に生成した operation を、再び接続したときに双方向に受け渡す', async () => {
+    const workspace = createWorkspace(server)
+    const [a, b] = await Promise.all([
+      workspace.join(pluginDefs),
+      workspace.join(pluginDefs),
+    ])
+    await workspace.waitForAllies()
+
+    a.disconnect()
+    await workspace.waitForAllies()
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await b.exposed.tag.operator.saveTag('fromB', 'blue')
+    await a.connect()
+
+    await waitForTag(b, 'fromA')
+    await waitForTag(a, 'fromB')
+  })
+
+  test('後から参加した端末は、読み込んでいるプラグインのすべての operation を受信する', async () => {
+    const workspace = createWorkspace(server)
+    const [a, b] = await Promise.all([
+      workspace.join(pluginDefs),
+      workspace.join(pluginDefs),
+    ])
+    await workspace.waitForAllies()
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await b.exposed.tag.operator.saveTag('fromB', 'blue')
+    await waitForTag(a, 'fromB')
+    await waitForTag(b, 'fromA')
+
+    const c = await workspace.join(pluginDefs)
+    const searchableOnly = await workspace.join({
+      searchable: searchablePluginDef,
+    })
+
+    await waitForTag(c, 'fromA')
+    await waitForTag(c, 'fromB')
+    await waitFor(async () =>
+      expect(
+        await searchableOnly.operationLog.getSummary(['tag', 'searchable'])
+      ).toEqual({
+        tag: {},
+        searchable: { [a.actorId]: 1, [b.actorId]: 1 },
+      })
+    )
+  })
+
+  test('1 回の応答の上限より多い operation は、続きを繰り返し求めて受信する', async () => {
+    const workspace = createWorkspace(server)
+    const a = await workspace.join(pluginDefs, { diffLimit: 2 })
+    // tag と searchable で 6 件
+    for (const name of ['t1', 't2', 't3']) {
+      await a.exposed.tag.operator.saveTag(name, 'red')
+    }
+    const getOperationsAfter = vi.spyOn(a.operationLog, 'getOperationsAfter')
+
+    const b = await workspace.join(pluginDefs)
+
+    for (const name of ['t1', 't2', 't3']) {
+      await waitForTag(b, name)
+    }
+    expect(getOperationsAfter.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(await b.operationLog.getSummary(['tag', 'searchable'])).toEqual(
+      await a.operationLog.getSummary(['tag', 'searchable'])
+    )
+  })
+
+  test('応答しない ally からの取り寄せをタイムアウトで打ち切り、次の ally から取り寄せる', async () => {
+    const workspace = createWorkspace(server)
+    const requested = Promise.withResolvers<void>()
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter() {
+        requested.resolve()
+        return new Promise(() => {})
+      },
+    })
+    const b = await workspace.join(pluginDefs, { responseTimeoutMs: 300 })
+    const failed: string[] = []
+    b.operationSync.addEventListener('failed', ({ detail }) => {
+      failed.push(detail.method)
+    })
+    // B が probe への取り寄せの応答を待っている間に、A が参加する
+    await requested.promise
+    const a = await workspace.createClient(pluginDefs)
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await a.connect()
+
+    await waitForTag(b, 'fromA')
+    expect(failed).toContain('getOperationsAfter')
+  })
+
+  test('応答を待っている ally が離れたら打ち切り、次の ally から取り寄せる', async () => {
+    const workspace = createWorkspace(server)
+    const requested = Promise.withResolvers<void>()
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter() {
+        requested.resolve()
+        return new Promise(() => {})
+      },
+    })
+    const b = await workspace.join(pluginDefs)
+    await requested.promise
+    const a = await workspace.createClient(pluginDefs)
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await a.connect()
+    await workspace.waitForAllies()
+    expect(await b.plugins.tag.core.getTagByName('fromA')).toBeUndefined()
+
+    probe.disconnect()
+
+    await waitForTag(b, 'fromA')
+  })
+})
+
+describe('欠番の検知', () => {
+  test('seq の飛んだ operation を受信したら、取り逃した operation を ally から取り寄せる', async () => {
+    const workspace = createWorkspace(server)
+    const operations = [
+      probeTagOperation(1, 'first'),
+      probeTagOperation(2, 'second'),
+    ]
+    let available: StampedOperation[] = []
+    const requests: OperationsAfterRequest[] = []
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter(_, request) {
+        requests.push(request)
+        return respondFrom(available, request)
+      },
+      operate: () => null,
+    })
+    const b = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+    // B が probe を検知したときの取り寄せ (この時点では何も返さない) を待つ
+    await waitFor(() => expect(requests).toHaveLength(1))
+
+    available = operations
+    // seq 1 を飛ばして seq 2 だけを送る
+    await probe.senderToSoleAlly().operate(operateRequest([operations[1]!]))
+
+    await waitForTag(b, 'second')
+    await waitForTag(b, 'first')
+    expect(requests).toHaveLength(2)
+  })
+
+  test('外枠の不正な operation の seq では、取り寄せを起こさない', async () => {
+    const workspace = createWorkspace(server)
+    const requests: OperationsAfterRequest[] = []
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter(_, request) {
+        requests.push(request)
+        return noOperationsResponse()
+      },
+      operate: () => null,
+    })
+    const b = await workspace.join(pluginDefs)
+    const invalid: unknown[] = []
+    b.pluginRuntime.addEventListener('invalidOperation', ({ detail }) => {
+      invalid.push(detail.operation)
+    })
+    await workspace.waitForAllies()
+    await waitFor(() => expect(requests).toHaveLength(1))
+    const getSummary = vi.spyOn(b.operationLog, 'getSummary')
+
+    // seq が文字列 (受け取った値で欠番を見ると、0 < '5' で欠番とみなす)
+    const operation = { ...probeTagOperation(5, 'invalid'), seq: '5' }
+    await probe
+      .senderToSoleAlly()
+      .operate(operateRequest([operation as unknown as StampedOperation]))
+    // ログの処理は 1 本の列なので、次の配布の応答が返った時点で、取り寄せが起きていれば summary を求めている
+    await probe.senderToSoleAlly().operate(operateRequest([]))
+
+    expect(invalid).toEqual([operation])
+    expect(getSummary).not.toHaveBeenCalled()
+    expect(requests).toHaveLength(1)
+  })
+})
+
+describe('受信した operation の適用', () => {
+  test('同じ operation を取り寄せと配布の両方で受信しても、consume は 1 回だけ行う', async () => {
+    const workspace = createWorkspace(server)
+    const operation = probeTagOperation(1, 'twice')
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter: (_, request) => respondFrom([operation], request),
+      operate: () => null,
+    })
+    const b = await workspace.createClient(pluginDefs)
+    const consume = vi.spyOn(b.pluginManager.getPluginByName('tag')!, 'consume')
+    await b.connect()
+    await workspace.waitForAllies()
+
+    // 取り寄せで届く
+    await waitForTag(b, 'twice')
+    // 配布でも届く (応答は、B が受信の処理を終えたあとで返る)
+    await probe.senderToSoleAlly().operate(operateRequest([operation]))
+
+    expect(
+      consume.mock.calls.filter(([{ id }]) => id === operation.id)
+    ).toHaveLength(1)
+  })
+})
+
+describe('新しすぎる版の operation', () => {
+  test('読み込んでいるスキーマより新しい版の operation は、未適用で残して中継し、その版を読み込んだ端末が適用する', async () => {
+    const workspace = createWorkspace(server)
+    // A と C は addItem の版 2、B は版 1
+    const a = await workspace.join(itemV2PluginDefs)
+    const b = await workspace.join(itemPluginDefs)
+    const consumeFailed: { operation: StampedOperation; error: unknown }[] = []
+    b.pluginRuntime.addEventListener('consumeFailed', ({ detail }) => {
+      consumeFailed.push(detail)
+    })
+    await workspace.waitForAllies()
+
+    await a.exposed.item.operator.addItem('new')
+
+    await waitFor(() => expect(consumeFailed).toHaveLength(1))
+    const [{ operation, error } = {}] = consumeFailed
+    expect(operation).toMatchObject({
+      plugin: 'item',
+      type: 'addItem',
+      version: 2,
+    })
+    expect(error).toBeInstanceOf(UnsupportedOperationError)
+    expect(await b.operationLog.getUnapplied()).toEqual([operation])
+    expect(await b.plugins.item.core.getItemNames()).toEqual([])
+
+    // A がいない状態で C が参加し、B から取り寄せる
+    a.disconnect()
+    await workspace.waitForAllies()
+    const c = await workspace.join(itemV2PluginDefs)
+    await workspace.waitForAllies()
+
+    await waitFor(async () =>
+      expect(await c.plugins.item.core.getItemNames()).toEqual(['new'])
+    )
+    expect(await c.operationLog.getUnapplied()).toEqual([])
+    // B では未適用のまま
+    expect(await b.operationLog.getUnapplied()).toEqual([operation])
+  })
+})
+
+/** probe から ally (1 台) に送った RPC の、その ally の結果 */
+async function resultFrom<T>(
+  probe: { soleAllyId: () => AllyId },
+  call: Promise<{ responses: { [allyId in AllyId]: RawResult<T, string> } }>
+) {
+  const { responses } = await call
+  return responses[probe.soleAllyId()]
+}
+
+describe('メッセージの版', () => {
+  test('配布と取り寄せの要求は、最上位にコアの形式の版を持つ', async () => {
+    const workspace = createWorkspace(server)
+    const requests: unknown[] = []
+    const received: unknown[] = []
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter(_, request) {
+        requests.push(request)
+        return noOperationsResponse()
+      },
+      operate(_, request) {
+        received.push(request)
+        return null
+      },
+    })
+    const a = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+
+    await a.exposed.tag.operator.saveTag('todo', 'red')
+
+    await waitFor(() => expect(received).toHaveLength(1))
+    expect(received[0]).toMatchObject({ version: 1 })
+    expect(Object.keys(received[0]!).sort()).toEqual(['operations', 'version'])
+    // summary は組の配列で送る
+    expect(requests[0]).toEqual({
+      version: 1,
+      plugins: expect.arrayContaining(['tag', 'searchable']),
+      summary: [],
+    })
+  })
+
+  test('取り寄せの要求の summary は組の配列で、同じ (plugin, actor) の組が重なれば最も小さい seq を使う', async () => {
+    const workspace = createWorkspace(server)
+    const b = await workspace.join(pluginDefs)
+    for (const name of ['t1', 't2', 't3']) {
+      await b.exposed.tag.operator.saveTag(name, 'red')
+    }
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter: noOperationsResponse,
+    })
+    await workspace.waitForAllies()
+
+    const result = await resultFrom(
+      probe,
+      probe.senderToSoleAlly().getOperationsAfter({
+        version: coreFormatVersion,
+        plugins: ['tag'],
+        summary: [
+          { plugin: 'tag', actor: b.actorId, seq: 2 },
+          { plugin: 'tag', actor: b.actorId, seq: 1 },
+        ],
+      })
+    )
+
+    expect(result?.succeeded).toBe(true)
+    expect(
+      result?.succeeded && result.value.operations.map(({ seq }) => seq)
+    ).toEqual([2, 3])
+  })
+})
+
+describe('版の違う ally', () => {
+  test('プラグインの一覧の応答の版が違う ally とは同期せず、1 回だけ通知する', async () => {
+    const workspace = createWorkspace(server)
+    const requests: unknown[] = []
+    const received: unknown[] = []
+    const probe = await workspace.joinProbe({
+      // 版 2 の端末を模す (型の検査を迂回する)
+      getPluginNames: () =>
+        ({ version: 2, plugins: ['tag', 'searchable'] }) as never,
+      getOperationsAfter(_, request) {
+        requests.push(request)
+        return {
+          version: 2,
+          operations: [probeTagOperation(1, 'fromV2')],
+          hasMore: true,
+        } as never
+      },
+      operate(_, request) {
+        received.push(request)
+        return null
+      },
+    })
+    const a = await workspace.createClient(pluginDefs)
+    const incompatible: { allyId: AllyId; version: unknown }[] = []
+    const failed: string[] = []
+    a.operationSync.addEventListener('incompatibleAlly', ({ detail }) => {
+      incompatible.push(detail)
+    })
+    a.operationSync.addEventListener('failed', ({ detail }) => {
+      failed.push(detail.method)
+    })
+    await a.connect()
+    await workspace.waitForAllies()
+    // プラグインの一覧と取り寄せの両方の応答で版の違いを知る
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await waitFor(() => expect(incompatible).toHaveLength(1))
+
+    await a.exposed.tag.operator.saveTag('todo', 'red')
+    // A の送信の列が進む時間をとる (probe からの要求への応答が返った時点で、送るなら送っている)
+    await resultFrom(
+      probe,
+      probe.senderToSoleAlly().getOperationsAfter({
+        version: coreFormatVersion,
+        plugins: [],
+        summary: [],
+      })
+    )
+
+    expect(incompatible).toEqual([{ allyId: [...a.allyIds][0], version: 2 }])
+    expect(received).toEqual([])
+    // 取り寄せの応答を適用せず、続きも求めない
+    expect(requests).toHaveLength(1)
+    expect(await a.plugins.tag.core.getTagByName('fromV2')).toBeUndefined()
+    expect(failed).toEqual([])
+  })
+
+  test('プラグインの一覧の応答に版を持たない ally は、版の違う ally として扱う', async () => {
+    const workspace = createWorkspace(server)
+    const received: unknown[] = []
+    const probe = await workspace.joinProbe({
+      // この change より前の端末を模す (名前の配列を返す)
+      getPluginNames: () => ['tag', 'searchable'] as never,
+      getOperationsAfter: noOperationsResponse,
+      operate(_, request) {
+        received.push(request)
+        return null
+      },
+    })
+    const a = await workspace.createClient(pluginDefs)
+    const incompatible: { allyId: AllyId; version: unknown }[] = []
+    a.operationSync.addEventListener('incompatibleAlly', ({ detail }) => {
+      incompatible.push(detail)
+    })
+    await a.connect()
+    await workspace.waitForAllies()
+    await waitFor(() => expect(incompatible).toHaveLength(1))
+
+    await a.exposed.tag.operator.saveTag('todo', 'red')
+    await resultFrom(
+      probe,
+      probe.senderToSoleAlly().getOperationsAfter({
+        version: coreFormatVersion,
+        plugins: [],
+        summary: [],
+      })
+    )
+
+    expect(incompatible).toEqual([
+      { allyId: [...a.allyIds][0], version: undefined },
+    ])
+    expect(received).toEqual([])
+  })
+})
+
+describe('版の違う要求', () => {
+  test('版の違う配布は、記録も consume もしない', async () => {
+    const workspace = createWorkspace(server)
+    const b = await workspace.join(pluginDefs)
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter: noOperationsResponse,
+    })
+    await workspace.waitForAllies()
+
+    const result = await resultFrom(
+      probe,
+      probe.senderToSoleAlly().operate({
+        version: 2,
+        operations: [probeTagOperation(1, 'fromV2')],
+      } as never)
+    )
+
+    expect(result).toEqual({ succeeded: true, value: null })
+    expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+    expect(await b.plugins.tag.core.getTagByName('fromV2')).toBeUndefined()
+  })
+
+  test('版の違う取り寄せの要求には、自身の版と空の operation の並びを、続きが無いものとして応答する', async () => {
+    const workspace = createWorkspace(server)
+    const b = await workspace.join(pluginDefs)
+    await b.exposed.tag.operator.saveTag('todo', 'red')
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter: noOperationsResponse,
+    })
+    await workspace.waitForAllies()
+
+    const result = await resultFrom(
+      probe,
+      probe.senderToSoleAlly().getOperationsAfter({
+        version: 2,
+        plugins: ['tag', 'searchable'],
+        summary: [],
+      } as never)
+    )
+
+    expect(result).toEqual({
+      succeeded: true,
+      value: { version: 1, operations: [], hasMore: false },
+    })
+  })
+})
+
+describe('メッセージの検査', () => {
+  test('operation の並びが配列でない配布は、何も記録せずに失敗を応答する', async () => {
+    const workspace = createWorkspace(server)
+    const b = await workspace.join(pluginDefs)
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter: noOperationsResponse,
+    })
+    await workspace.waitForAllies()
+    const operation = probeTagOperation(1, 'invalid')
+
+    for (const request of [
+      { version: 1, operations: { 0: operation } },
+      { version: 1, operations: [operation], extra: 1 },
+    ]) {
+      const result = await resultFrom(
+        probe,
+        probe.senderToSoleAlly().operate(request as never)
+      )
+      expect(result?.succeeded).toBe(false)
+    }
+
+    expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+  })
+
+  test('形の合わない取り寄せの要求には、失敗を応答する', async () => {
+    const workspace = createWorkspace(server)
+    await workspace.join(pluginDefs)
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter: noOperationsResponse,
+    })
+    await workspace.waitForAllies()
+
+    const result = await resultFrom(
+      probe,
+      probe.senderToSoleAlly().getOperationsAfter({
+        version: 1,
+        plugins: ['tag'],
+        summary: { tag: {} },
+      } as never)
+    )
+
+    expect(result).toMatchObject({
+      succeeded: false,
+      error: expect.stringContaining(
+        'invalid getOperationsAfter request at summary: expected array'
+      ),
+    })
+  })
+
+  test('取り寄せの応答に含まれる外枠の不正な operation だけを捨て、他の operation は記録・適用する', async () => {
+    const workspace = createWorkspace(server)
+    const valid = [
+      probeTagOperation(1, 'first'),
+      probeTagOperation(2, 'second'),
+    ]
+    const invalid = { ...probeTagOperation(3, 'invalid'), lamport: 0 }
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag', 'searchable'),
+      getOperationsAfter: () => ({
+        version: coreFormatVersion,
+        operations: [valid[0]!, invalid, valid[1]!],
+        hasMore: false,
+      }),
+    })
+    const b = await workspace.createClient(pluginDefs)
+    const invalidOperations: unknown[] = []
+    b.pluginRuntime.addEventListener('invalidOperation', ({ detail }) => {
+      invalidOperations.push(detail.operation)
+    })
+    await b.connect()
+
+    await waitForTag(b, 'first')
+    await waitForTag(b, 'second')
+    expect(invalidOperations).toEqual([invalid])
+    expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: { P: 2 } })
+  })
+
+  test('形の合わない応答は、その ally とのやりとりの失敗にする', async () => {
+    const workspace = createWorkspace(server)
+    const received: unknown[] = []
+    await workspace.joinProbe({
+      getPluginNames: () => ({ version: 1, plugins: 'tag' }) as never,
+      getOperationsAfter: () =>
+        ({ version: 1, operations: {}, hasMore: false }) as never,
+      operate(_, request) {
+        received.push(request)
+        return null
+      },
+    })
+    const b = await workspace.createClient(pluginDefs)
+    const failed: { method: string; error: unknown }[] = []
+    const incompatible: unknown[] = []
+    b.operationSync.addEventListener('failed', ({ detail }) => {
+      failed.push(detail)
+    })
+    b.operationSync.addEventListener('incompatibleAlly', ({ detail }) => {
+      incompatible.push(detail)
+    })
+    await b.connect()
+
+    await waitFor(() => expect(failed).toHaveLength(2))
+    expect(
+      failed
+        .map(({ method, error }) => [method, (error as Error).message])
+        .sort()
+    ).toEqual([
+      [
+        'getOperationsAfter',
+        'invalid getOperationsAfter response at operations: expected array',
+      ],
+      [
+        'getPluginNames',
+        'invalid getPluginNames response at plugins: expected array',
+      ],
+    ])
+    expect(incompatible).toEqual([])
+    // プラグインの一覧が分からないので送らない
+    await b.exposed.tag.operator.saveTag('todo', 'red')
+    expect(received).toEqual([])
+  })
+})

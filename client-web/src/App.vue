@@ -1,15 +1,22 @@
 <template>
   <div class="main">
-    <!-- <session /> -->
-    <!-- <session /> -->
+    <!-- <WorkspaceSession /> -->
+    <!-- <WorkspaceSession /> -->
   </div>
 </template>
 
 <script setup lang="ts">
 import { useNomie } from './usable';
 
-// import Session from './session.vue'
+// import WorkspaceSession from './WorkspaceSession.vue'
+
+// 動作確認: プラグインを読み込んで operator を呼ぶ (接続していなくても使える)
 useNomie()
+  .then(async ({ plugins }) => {
+    await plugins.tag.operator.saveTag('tagSample', 'lightblue')
+    console.log(await plugins.tag.core.getTagByName('tagSample'))
+  })
+  .catch((e: unknown) => console.error(e))
 </script>
 
 <style scoped>

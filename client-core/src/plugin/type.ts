@@ -1,11 +1,39 @@
 import type { Json } from '@my/util/json/index.ts'
+import type { ObjectSchema } from '@my/util/json/schema.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
+import type { StampedOperation } from '../core-format.ts'
+
+export type { StampedOperation }
+
+/** operation の body。キーに名前を持つ JSON のオブジェクトで、形は type ごとの body のスキーマが決める */
+export type OperationBody = { [key in string]: Json }
 
 export type Operation = {
   plugin: string
   type: string
-  body: Json[]
+  body: OperationBody
 }
+
+/** プラグインが宣言した、operation の type ごとの版と body のスキーマ */
+export type PluginSchema = {
+  readonly [type in string]: {
+    /** body の版。1 以上の整数 */
+    readonly version: number
+    readonly body: ObjectSchema
+  }
+}
+
+/** consumer の第 1 引数。operation の付帯情報のうち consumer に渡すものと、id から導いた作成時刻 */
+export type OperationMeta = Pick<
+  StampedOperation,
+  'id' | 'lamport' | 'actor' | 'user'
+> & {
+  /** 作成時刻 (unix 時刻のミリ秒)。id (UUIDv7) の先頭 48 bit から導く */
+  time: number
+}
+
+/** consume に渡す operation。ログに記録した operation から、consume に使わない seq を除いたもの */
+export type ConsumedOperation = Omit<StampedOperation, 'seq'>
 
 export type Column = {
   name: string
@@ -88,7 +116,14 @@ export interface Plugin<
   },
 > {
   name: Name
-  consume: (operation: Operation) => Promise<void>
+  /** operation の type ごとの版と body のスキーマ */
+  schema: PluginSchema
+  /**
+   * `operation.version` を `operation.type` のスキーマの版と比べ、等しければ `operation.body` を body のスキーマで検査し、
+   * 合えば consumer を、第 1 引数に付帯情報、第 2 引数に body を渡して呼ぶ。
+   * type が無いか版が新しすぎれば `UnsupportedOperationError` になる
+   */
+  consume: (operation: ConsumedOperation) => Promise<void>
   operator: OperatorDef
   core: CoreDef
   query: QueryDef

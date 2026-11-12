@@ -1,0 +1,502 @@
+import * as di from '@my/util/di/injectable.ts'
+import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
+import { formatSchemaPath, type ObjectSchema } from '@my/util/json/schema.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
+import type { AllyId } from '@pinipi/client/type/ally-id.ts'
+import { c2cCommunicatorI } from './communicator/interface.ts'
+import {
+  coreFormatVersion,
+  findMessageMismatch,
+  messageSchemas,
+  messageVersion,
+  type Messages,
+} from './core-format.ts'
+import { operationLogI, type Summary } from './operation-log.ts'
+import { pluginManagerI } from './plugin-manager.ts'
+import { pluginRuntimeI } from './plugin-runtime.ts'
+
+export const defaultResponseTimeoutMs = 30_000
+
+type C2cCommunicator = ExtractAnnotatedPropTypes<
+  typeof c2cCommunicatorI
+>['instance']
+type Sender = ReturnType<
+  Extract<C2cCommunicator, { connected: true }>['getSender']
+>
+
+type Method = 'getPluginNames' | 'getOperationsAfter' | 'operate'
+
+/** 接続中の ally ごとの状態 */
+type Ally = {
+  id: AllyId
+  /** ally が読み込んでいるプラグインの一覧。問い合わせに失敗したか、版の違う ally なら undefined */
+  plugins: Promise<ReadonlySet<string> | undefined>
+  /** 応答の版が自身のコアの形式の版と違った (この ally とは同期しない) */
+  incompatible: boolean
+  /** removed で中断する */
+  abortController: AbortController
+  /** この ally への送信の列の末尾 */
+  sendTail: Promise<void>
+}
+
+/** summary を通信の形 (組の配列) にする */
+function toSummaryEntries(
+  summary: Summary
+): Messages['getOperationsAfter']['request']['summary'] {
+  return Object.entries(summary).flatMap(([plugin, actors]) =>
+    Object.entries(actors).map(([actor, seq]) => ({ plugin, actor, seq }))
+  )
+}
+
+/** 受け取った組の配列を summary にする。同じ (plugin, actor) の組が複数あれば、最も小さい seq を使う (多めに返すだけで済む) */
+function fromSummaryEntries(
+  entries: Messages['getOperationsAfter']['request']['summary']
+): Summary {
+  const summary = new Map<string, Map<string, number>>()
+  for (const { plugin, actor, seq } of entries) {
+    let actors = summary.get(plugin)
+    if (!actors) {
+      actors = new Map()
+      summary.set(plugin, actors)
+    }
+    actors.set(actor, Math.min(seq, actors.get(actor) ?? seq))
+  }
+  // Map を経由するので、`__proto__` などの名前も自身のプロパティになる
+  return Object.fromEntries(
+    [...summary].map(([plugin, actors]) => [plugin, Object.fromEntries(actors)])
+  )
+}
+
+/** 版が一致した要求の形を検査する。合わなければ例外を投げ、要求した側への応答を失敗にする */
+function assertRequest<S extends ObjectSchema>(
+  method: Method,
+  schema: S,
+  request: unknown
+): asserts request is S extends ObjectSchema<infer T> ? T : never {
+  const mismatch = findMessageMismatch(schema, request)
+  if (mismatch) {
+    throw new Error(
+      `invalid ${method} request at ${formatSchemaPath(mismatch.path)}: expected ${mismatch.expected}`
+    )
+  }
+}
+
+/** signal の中断かタイムアウトで reject する */
+function withAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  timeoutMs: number
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const settle = (fn: () => void) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      fn()
+    }
+    const onAbort = () =>
+      settle(() => reject(new Error('the ally was removed')))
+    const timer = setTimeout(
+      () => settle(() => reject(new Error(`timed out after ${timeoutMs}ms`))),
+      timeoutMs
+    )
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => settle(() => resolve(value)),
+      (error: unknown) => settle(() => reject(error))
+    )
+  })
+}
+
+/**
+ * 同じワークスペースの端末間で operation を同期する (composition root)。
+ *
+ * - c2c の受信ハンドラ (`getPluginNames` / `getOperationsAfter` / `operate`) を登録する
+ * - ally を検知したら、プラグインの一覧を問い合わせ、持っていない operation を取り寄せる (1 台ずつ順に)
+ * - 手元の operator が operation を記録したら (`operated`)、そのプラグインを読み込んでいる ally に送る
+ * - 受信した operation に欠番があれば、接続中の ally から取り寄せる
+ *
+ * メッセージは最上位にコアの形式の版 `version` を持つ。受信したメッセージは、版、形の順に検査してから使う。
+ * - 応答の版が違う ally とは、接続している間は同期せず、`incompatibleAlly` を 1 回だけ発行する
+ * - 要求の版が違えば中身を使わずに返す (送り主は分からないので、相手は応答の版で気付く)
+ * - 版が一致して形が合わなければ、要求なら失敗を応答し、応答ならそのやりとりの失敗 (`failed`) にする
+ *
+ * 接続・ログイン・再接続はアプリが行う。ally の検知を取りこぼさないよう、接続より前に作る。
+ * プラグインは接続より前に読み込んでおく。
+ */
+export const operationSyncI = di.defineInjectable({
+  dependencies: {
+    c2cCommunicator: c2cCommunicatorI,
+    pluginManager: pluginManagerI,
+    operationLog: operationLogI,
+    pluginRuntime: pluginRuntimeI,
+  },
+  adapt(
+    { c2cCommunicator: c2c, pluginManager, operationLog, pluginRuntime },
+    { responseTimeoutMs }: { responseTimeoutMs: number }
+  ) {
+    const events = createTypedEventTarget<{
+      /** ally とのやりとりに失敗した (再送はしない。取り逃しは欠番の検知か次の接続で取り戻す) */
+      failed: {
+        allyId: AllyId
+        method: Method
+        error: unknown
+      }
+      /**
+       * ally の応答のコアの形式の版が自身と違うので、その ally とは接続している間は同期しない。接続ごとに 1 回だけ発行する。
+       * `version` は受け取った値のまま (無ければ undefined)
+       */
+      incompatibleAlly: { allyId: AllyId; version: unknown }
+    }>()
+
+    const allies = new Map<AllyId, Ally>()
+
+    function loadedPlugins() {
+      return new Set(pluginManager.getPluginNames())
+    }
+
+    function markIncompatible(ally: Ally, version: unknown) {
+      if (ally.incompatible) {
+        return
+      }
+      ally.incompatible = true
+      events.dispatchEvent('incompatibleAlly', {
+        detail: { allyId: ally.id, version },
+      })
+    }
+
+    /**
+     * ally に 1 件の RPC を送り、その ally の結果を `check` に通して返す。removed とタイムアウトで打ち切る。
+     * 失敗 (`check` の例外を含む) は `failed` で通知して reject する
+     */
+    async function request<T>(
+      ally: Ally,
+      method: Method,
+      call: (sender: Sender) => Promise<{
+        responses: { [allyId in AllyId]: unknown }
+      }>,
+      check: (value: unknown) => T
+    ): Promise<T> {
+      try {
+        if (!c2c.connected) {
+          throw new Error('not connected')
+        }
+        const { responses } = await withAbort(
+          call(c2c.getSender([ally.id])),
+          ally.abortController.signal,
+          responseTimeoutMs
+        )
+        const result = responses[ally.id] as
+          | { succeeded: true; value: unknown }
+          | { succeeded: false; error: string }
+          | undefined
+        if (!result) {
+          throw new Error('no response')
+        }
+        if (!result.succeeded) {
+          throw new Error(result.error)
+        }
+        return check(result.value)
+      } catch (error) {
+        events.dispatchEvent('failed', {
+          detail: { allyId: ally.id, method, error },
+        })
+        throw error
+      }
+    }
+
+    /**
+     * 応答のメッセージの版と形を確かめる。版が違えば ally を版の違う ally にして undefined を返し、
+     * 版が一致して形が合わなければ例外を投げる
+     */
+    function checkResponse<S extends ObjectSchema>(
+      ally: Ally,
+      method: Method,
+      schema: S
+    ) {
+      return (
+        value: unknown
+      ): (S extends ObjectSchema<infer T> ? T : never) | undefined => {
+        const version = messageVersion(value)
+        if (version !== coreFormatVersion) {
+          markIncompatible(ally, version)
+          return undefined
+        }
+        const mismatch = findMessageMismatch(schema, value)
+        if (mismatch) {
+          throw new Error(
+            `invalid ${method} response at ${formatSchemaPath(mismatch.path)}: expected ${mismatch.expected}`
+          )
+        }
+        return value as S extends ObjectSchema<infer T> ? T : never
+      }
+    }
+
+    // 取り寄せの列 (1 台ずつ順に取り寄せる)
+    const fetchQueue: AllyId[] = []
+    let fetching = false
+
+    function enqueueFetch(allyId: AllyId) {
+      if (fetchQueue.includes(allyId)) {
+        return
+      }
+      fetchQueue.push(allyId)
+      if (!fetching) {
+        void runFetchQueue()
+      }
+    }
+
+    async function runFetchQueue() {
+      fetching = true
+      try {
+        for (
+          let allyId = fetchQueue.shift();
+          allyId !== undefined;
+          allyId = fetchQueue.shift()
+        ) {
+          const ally = allies.get(allyId)
+          if (!ally) {
+            continue
+          }
+          // 失敗したらその ally からの取り寄せをやめる (failed で通知済み)
+          await fetchFrom(ally).catch(() => {})
+        }
+      } finally {
+        fetching = false
+      }
+    }
+
+    /**
+     * 自身の summary を送って、ally から持っていない operation を取り寄せる。続きがあれば繰り返す。
+     * 応答の版が違えば (版の違う ally なら) そこで止める
+     */
+    async function fetchFrom(ally: Ally) {
+      for (;;) {
+        if (ally.abortController.signal.aborted || ally.incompatible) {
+          return
+        }
+        const plugins = pluginManager.getPluginNames()
+        const summary = await operationLog.exclusive(() =>
+          operationLog.getSummary(plugins)
+        )
+        const response = await request(
+          ally,
+          'getOperationsAfter',
+          (sender) =>
+            sender.getOperationsAfter({
+              version: coreFormatVersion,
+              plugins,
+              summary: toSummaryEntries(summary),
+            }),
+          checkResponse(
+            ally,
+            'getOperationsAfter',
+            messageSchemas.getOperationsAfter.response
+          )
+        )
+        if (!response) {
+          return
+        }
+        const { operations, hasMore } = response
+        const recorded = await pluginRuntime.applyReceived(operations)
+        // 新しいものが無ければ summary が進まないので、続きを求めない (無限に繰り返さない)
+        if (!hasMore || recorded.length <= 0) {
+          return
+        }
+      }
+    }
+
+    /**
+     * 受信した operation を適用し、欠番があれば接続中の ally から取り寄せる。
+     * 欠番は新しく記録した operation で見る (外枠の不正な値の seq で取り寄せを起こさない)
+     */
+    async function receive(operations: readonly unknown[]) {
+      const recorded = await pluginRuntime.applyReceived(operations)
+      if (recorded.length <= 0) {
+        return
+      }
+      const summary = await operationLog.exclusive(() =>
+        operationLog.getSummary([...new Set(recorded.map((o) => o.plugin))])
+      )
+      const hasGap = recorded.some(
+        ({ plugin, actor, seq }) => (summary[plugin]?.[actor] ?? 0) < seq
+      )
+      if (hasGap) {
+        for (const allyId of allies.keys()) {
+          enqueueFetch(allyId)
+        }
+      }
+    }
+
+    /**
+     * ally への送信の列に入れる。プラグインの一覧の応答を待ち、読み込んでいるプラグインの分だけ送る。
+     * 版の違う ally には送らない
+     */
+    function enqueueSend(
+      ally: Ally,
+      operations: Messages['operate']['request']['operations']
+    ) {
+      ally.sendTail = ally.sendTail.then(async () => {
+        const plugins = await ally.plugins
+        if (
+          !plugins ||
+          ally.incompatible ||
+          ally.abortController.signal.aborted
+        ) {
+          return
+        }
+        const targets = operations.filter(({ plugin }) => plugins.has(plugin))
+        if (targets.length <= 0) {
+          return
+        }
+        // 失敗は failed で通知済み。再送しない。応答は中身を運ばない (null) ので検査しない
+        await request(
+          ally,
+          'operate',
+          (sender) =>
+            sender.operate({ version: coreFormatVersion, operations: targets }),
+          () => null
+        ).catch(() => {})
+      })
+    }
+
+    function addAlly(allyId: AllyId) {
+      removeAlly(allyId)
+      const ally: Ally = {
+        id: allyId,
+        plugins: Promise.resolve(undefined),
+        incompatible: false,
+        abortController: new AbortController(),
+        sendTail: Promise.resolve(),
+      }
+      ally.plugins = request(
+        ally,
+        'getPluginNames',
+        (sender) => sender.getPluginNames(),
+        checkResponse(
+          ally,
+          'getPluginNames',
+          messageSchemas.getPluginNames.response
+        )
+      ).then(
+        (response) => (response ? new Set(response.plugins) : undefined),
+        () => undefined
+      )
+      allies.set(allyId, ally)
+      enqueueFetch(allyId)
+    }
+
+    function removeAlly(allyId: AllyId) {
+      const ally = allies.get(allyId)
+      if (!ally) {
+        return
+      }
+      allies.delete(allyId)
+      ally.abortController.abort()
+      const i = fetchQueue.indexOf(allyId)
+      if (0 <= i) {
+        fetchQueue.splice(i, 1)
+      }
+    }
+
+    // 受信した要求は型のとおりとは限らないので、unknown として版と形を検査してから使う
+    c2c.handle({
+      getPluginNames() {
+        return {
+          version: coreFormatVersion,
+          plugins: pluginManager.getPluginNames(),
+        }
+      },
+      async getOperationsAfter(_, received) {
+        const request: unknown = received
+        if (messageVersion(request) !== coreFormatVersion) {
+          // 版の違う要求には operation を返さない。相手は応答の版で気付く
+          return { version: coreFormatVersion, operations: [], hasMore: false }
+        }
+        assertRequest(
+          'getOperationsAfter',
+          messageSchemas.getOperationsAfter.request,
+          request
+        )
+        const loaded = loadedPlugins()
+        const { operations, hasMore } = await operationLog.exclusive(() =>
+          operationLog.getOperationsAfter(
+            {
+              plugins: request.plugins,
+              summary: fromSummaryEntries(request.summary),
+            },
+            loaded
+          )
+        )
+        return { version: coreFormatVersion, operations, hasMore }
+      },
+      async operate(_, received) {
+        const request: unknown = received
+        if (messageVersion(request) !== coreFormatVersion) {
+          // 版の違う配布は記録しない
+          return null
+        }
+        assertRequest('operate', messageSchemas.operate.request, request)
+        await receive(request.operations)
+        return null
+      },
+    })
+
+    c2c.addEventListener('updateAllies', ({ detail }) => {
+      for (const { type, allyId } of detail) {
+        switch (type) {
+          case 'added': {
+            addAlly(allyId)
+            break
+          }
+          case 'removed': {
+            removeAlly(allyId)
+            break
+          }
+          default: {
+            const neverType: never = type
+            throw new Error(`invalid type: ${neverType}`)
+          }
+        }
+      }
+    })
+    // 自身の切断の前に、すべての ally の removed が届く。念のためここでも打ち切る
+    c2c.addEventListener('disconnect', () => {
+      for (const allyId of [...allies.keys()]) {
+        removeAlly(allyId)
+      }
+    })
+
+    pluginRuntime.addEventListener('operated', ({ detail: operations }) => {
+      for (const ally of allies.values()) {
+        enqueueSend(ally, operations)
+      }
+    })
+
+    return {
+      addEventListener: events.addEventListener,
+    }
+  },
+})
+
+/**
+ * @param options.responseTimeoutMs ally の応答を待つ時間の上限
+ */
+export const initOperationSync = operationSyncI.register({
+  createInternal(
+    {},
+    {
+      responseTimeoutMs = defaultResponseTimeoutMs,
+    }: { responseTimeoutMs?: number } = {}
+  ) {
+    return { responseTimeoutMs }
+  },
+})

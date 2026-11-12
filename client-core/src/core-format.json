@@ -1,0 +1,82 @@
+{
+  "1": {
+    "getPluginNames": {
+      "response": {
+        "kind": "object",
+        "entries": {
+          "plugins": { "kind": "array", "of": { "kind": "string" } },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    },
+    "getOperationsAfter": {
+      "request": {
+        "kind": "object",
+        "entries": {
+          "plugins": { "kind": "array", "of": { "kind": "string" } },
+          "summary": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "actor": { "kind": "string" },
+                "plugin": { "kind": "string" },
+                "seq": { "kind": "integer" }
+              }
+            }
+          },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      },
+      "response": {
+        "kind": "object",
+        "entries": {
+          "hasMore": { "kind": "boolean" },
+          "operations": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "actor": { "kind": "string" },
+                "body": { "kind": "jsonObject" },
+                "id": { "kind": "string" },
+                "lamport": { "kind": "integer" },
+                "plugin": { "kind": "string" },
+                "seq": { "kind": "integer" },
+                "type": { "kind": "string" },
+                "user": { "kind": "nullable", "of": { "kind": "string" } },
+                "version": { "kind": "integer" }
+              }
+            }
+          },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    },
+    "operate": {
+      "request": {
+        "kind": "object",
+        "entries": {
+          "operations": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "actor": { "kind": "string" },
+                "body": { "kind": "jsonObject" },
+                "id": { "kind": "string" },
+                "lamport": { "kind": "integer" },
+                "plugin": { "kind": "string" },
+                "seq": { "kind": "integer" },
+                "type": { "kind": "string" },
+                "user": { "kind": "nullable", "of": { "kind": "string" } },
+                "version": { "kind": "integer" }
+              }
+            }
+          },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+schema: spec-driven
+
+context: |
+  Language: ja
+  All artifacts must be written in ja.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  ## プロジェクト
+  nomie は、プラグインで拡張できるナレッジ管理クライアント (Slack のようなメッセージを中心に、タグ・検索などを扱う)。
+  - 複数の端末がオフラインでも使え、操作 (operation) を pinipi の中継サーバ経由で端末間に配布して同期する (operation-based CRDT)
+  - サーバは中継のみで永続化せず、端末間の通信内容を復号できない
+  - 各端末は自分の sqlite に operation と、それを consume して作った参照用のテーブルを持つ
+  - 確定した設計判断は document/architecture.md、未着手の機能と未決事項は document/backlog.md にある。
+    提案の前に該当箇所を読み、未決事項に触れる場合はユーザーに確認する
+
+  ## 構成 (pnpm workspaces)
+  - client-core (`@nomie/client-core`): 画面に依存しない処理。プラグインの定義・管理・実行、通信の定義
+  - client-web (`@nomie/client-web`): Vue 3 + Vite の画面。sqlite-wasm を使う
+  - test (`@nomie/test`): vitest のテスト。node-sqlite のメモリ DB を使う (test/src/helper/client-core.ts)
+
+  ## 依存
+  - pinipi (`@pinipi/client` / `@pinipi/server`): P2P 中継の汎用ライブラリ。兄弟ディレクトリ ../pinipi
+  - tsutil (`@my/util`): 共通ユーティリティ。兄弟ディレクトリ ../tsutil
+  - pinipi の振る舞いは ../pinipi/openspec/specs を読み取り専用で参照する。
+    pinipi の変更が必要になった場合は、nomie の change に含めず、pinipi 側に汎用的な要件として別の change を作る
+    (pinipi には nomie の名前や概念を持ち込まない)
+
+  ## 技術スタックと規約
+  - TypeScript (strict, noUncheckedIndexedAccess)。ビルドせず .ts を直接読む。import は `.ts` 拡張子付き
+  - 依存性注入は `@my/util/di/injectable.ts`。SQL は `@my/util/sql-store/interface.ts` の sqlStoreI
+  - テストは test/src 以下に、対象のパス構成に合わせて `*.spec.ts` で置く。
+    型も検査する (`assertIsNotAny(v).is<Expect>()`、不正な引数は `// @ts-expect-error -- 理由` で型エラーになることを確かめる)
+  - 検証: リポジトリのルートで `pnpm run check` (type-check, test, lint をまとめて実行し、どれかが失敗すると非 0 で終わる)
+  - コミットメッセージの接頭辞: [feat] [fix] [test] [dev] [doc]
+
+rules:
+  proposal:
+    - 対応する document/backlog.md の項目と、そこに書かれた未決事項をどう決めたかを書く
+  design:
+    - operation や同期に関わる場合は、冪等性・順序 (Lamport と tie-break)・競合の解決方法・未導入プラグインの扱いを検討する
+  tasks:
+    - 各タスクに、完了を確かめるテストまたはコマンドを書く
+    - 完了時に document/backlog.md と document/architecture.md の該当箇所を更新するタスクを含める

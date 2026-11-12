@@ -12,8 +12,15 @@ export const searchablePluginDef = definePlugin({
     createDefiner()
       .name('searchable')
       .table(table)
+      .schema(({ string, integer }) => ({
+        saveRecord: {
+          version: 1,
+          // recordId は他のプラグインのレコードの ID を受けるので、searchable 自身の列の ref にはしない
+          body: { recordId: string(), type: string(), createdAt: integer() },
+        },
+      }))
       .consumer({
-        async saveRecord(recordId: string, type: string, createdAt: number) {
+        async saveRecord(_meta, { recordId, type, createdAt }) {
           await repositories.searchable.saveAll([
             { id: table.records.columns.id.as(recordId), type, createdAt },
           ])
@@ -21,7 +28,7 @@ export const searchablePluginDef = definePlugin({
       })
       .operation({
         saveRecord(recordId: string, type: string, createdAt: number) {
-          return [[recordId, type, createdAt]]
+          return [{ recordId, type, createdAt }]
         },
       })
       .query({

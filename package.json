@@ -3,21 +3,12 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
-  "workspaces": [
-    "client-core",
-    "client-web",
-    "test"
-  ],
   "scripts": {
     "format": "prettier -w . > /dev/null",
-    "type-check": "tsc --build --force; fd -0 --exclude node_modules --exclude 'd.ts/' --no-ignore '\\.d\\.ts' | xargs -0 -I{} rm '{}'",
-    "test": "yarn workspace @nomie/test run test",
-    "check": "yarn run type-check; yarn run test; yarn run eslint"
-  },
-  "dependencies": {
-    "@pinipi/client": "link:../pinipi/client",
-    "@pinipi/server": "link:../pinipi/server",
-    "@my/util": "link:../tsutil"
+    "type-check": "tsc --build --force; r=$?; fd -0 --exclude node_modules --exclude 'd.ts/' --no-ignore '\\.d\\.ts' | xargs -0 -I{} rm '{}'; exit $r",
+    "test": "pnpm --filter @nomie/test run test",
+    "lint": "eslint",
+    "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run lint || r=1; exit $r"
   },
   "devDependencies": {
     "@vue/eslint-config-prettier": "^10.2.0",

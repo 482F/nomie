@@ -4,6 +4,9 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "types": ["vite/client"],
+    // pinipi / tsutil のソースも型検査されるため、それらと同じ ES の機能を使えるようにする
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
 
     /* Linting */
     "strict": true,

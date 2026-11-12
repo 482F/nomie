@@ -16,8 +16,18 @@ export const tagPluginDef = definePlugin({
     return createDefiner()
       .name('tag')
       .table(table)
+      .schema(({ string, ref }) => ({
+        saveTag: {
+          version: 1,
+          body: {
+            tagId: ref(table.tags.columns.id),
+            name: string(),
+            color: string(),
+          },
+        },
+      }))
       .consumer({
-        async saveTag(tagId: table.Tag['id'], name: string, color: string) {
+        async saveTag(_meta, { tagId, name, color }) {
           await repositories.tag.saveAll([{ id: tagId, name, color }])
         },
       })
@@ -27,7 +37,7 @@ export const tagPluginDef = definePlugin({
           const uuid = crypto.randomUUID()
           const tagId = table.tags.columns.id.as(uuid)
           return [
-            [tagId, name, color],
+            { tagId, name, color },
             ...(await plugins.searchable.operator.saveRecord(
               tagId,
               'tag',
