@@ -19,6 +19,7 @@ operation を端末間で配布すれば、同じ operation を consume した�
 
 - `name`: プラグインの名前。operation の `plugin` に入り、consume 時の振り分けに使う
 - `dependencies`: 依存先のプラグインの定義
+- `indexes`: 使う索引の提供者の定義 (plugin-index を参照)
 - `table`: プラグインが持つテーブルの定義
 - `repository`: 自分のテーブルを読む関数 (`read`) と書く関数 (`write`) を作る関数
 - `schema`: operation の種類 (`type`) ごとの版と body のスキーマ (「schema の宣言」を参照)
@@ -39,6 +40,16 @@ operation を端末間で配布すれば、同じ operation を consume した�
 - **WHEN** consumer のキーが schema の type と合わない定義で `define()` を呼ぶ
 - **THEN** 読み込む前の `define()` の呼び出しがエラーになる
 
+#### Scenario: dependencies に索引の提供者
+
+- **WHEN** `.dependencies` に索引の提供者の定義を渡す
+- **THEN** 型エラーになり、型の検査を迂回しても `define()` がエラーになる
+
+#### Scenario: indexes に索引の提供者でないもの
+
+- **WHEN** `.indexes` にプラグインの定義を渡す
+- **THEN** 型エラーになり、型の検査を迂回しても `define()` がエラーになる
+
 ### Requirement: schema の宣言
 
 `schema` は、operation の type ごとに版と body のスキーマ (body-schema を参照) を宣言 SHALL する。
@@ -53,7 +64,7 @@ operation を端末間で配布すれば、同じ operation を consume した�
 
 `consumer` と `operation` は `schema` の後でしか書けず、返すオブジェクトのキーは `schema` の type と過不足なく一致 SHALL する。
 consumer が受け取る body と operation が返す body の型は `schema` から導かれ、型引数や引数の型の注釈を書かずに型が付く。
-各部分が受け取るもの (リポジトリと依存先面) の型も、それより前に書いた `dependencies`、`table`、`repository` から導かれ、注釈を書かずに型が付く。
+各部分が受け取るもの (リポジトリ、依存先面、書き口) の型も、それより前に書いた `dependencies`、`indexes`、`table`、`repository` から導かれ、注釈を書かずに型が付く。
 
 #### Scenario: schema より前の consumer
 
@@ -135,7 +146,7 @@ type がプラグインに無いか、版がスキーマの版より大きい場
 ### Requirement: プラグインの登録と取得
 
 plugin-manager の `getPlugins(defs)` は、渡した定義と、その依存先を定義からたどったすべてのプラグインを読み込み、渡したキーごとに、読み込んだプラグイン (runtime 面と依存先面を合わせたもの) を返 SHALL す。
-読み込むときに、`table` に宣言したテーブルを作り、`repository` と各部分の関数を呼ぶ。プラグインは、宣言した依存先のプラグインの依存先面だけを受け取る。
+読み込むときに、`table` に宣言したテーブルを作り、`indexes` に宣言した索引の提供者を読み込み (plugin-index を参照)、`repository` と各部分の関数を呼ぶ。プラグインは、宣言した依存先のプラグインの依存先面だけを受け取る。
 読み込んだプラグインは、`getPluginByName(name)` で名前から引ける。読み込んでいないプラグインは undefined になる。
 既に読み込んだプラグインと同じ名前の、別の定義を読み込もうとすると、`getPlugins` はエラーになり、名前から引けるプラグインは置き換わらない。
 同じ定義を再び読み込むのはエラーにならず、同じインスタンスが返る。
@@ -147,8 +158,8 @@ plugin-manager の `getPlugins(defs)` は、渡した定義と、その依存先
 
 #### Scenario: 依存先の読み込み
 
-- **WHEN** searchable に依存する tag の定義だけを `getPlugins` に渡す
-- **THEN** searchable も読み込まれ、`getPluginByName('searchable')` で引ける
+- **WHEN** プラグイン B に依存するプラグイン A の定義だけを `getPlugins` に渡す
+- **THEN** B も読み込まれ、`getPluginByName('<B の名前>')` で引ける
 
 #### Scenario: 同じ名前の別のプラグイン
 
@@ -196,13 +207,13 @@ operation の `plugin` に当たるプラグインが取得されていない場
 
 ### Requirement: ビルトインのプラグインの一覧
 
-client-core は、ビルトインのプラグインの定義の一覧を 1 か所に持 SHALL つ。
-画面、テスト、形式の検査 (format-lock を参照) は、この一覧からビルトインのプラグインを得る。
+client-core は、ビルトインのプラグインの定義の一覧と、ビルトインの索引の提供者の定義の一覧を 1 か所に持 SHALL つ。
+画面、テスト、形式の検査 (format-lock を参照) は、これらの一覧からビルトインのプラグインと索引の提供者を得る。
 
 #### Scenario: 一覧の中身
 
-- **WHEN** ビルトインのプラグインの一覧を読む
-- **THEN** tag と searchable の定義があり、キーはそれぞれのプラグインの名前と等しい
+- **WHEN** ビルトインのプラグインの一覧と索引の提供者の一覧を読む
+- **THEN** プラグインの一覧には tag の定義が、索引の提供者の一覧には searchable の定義があり、キーはそれぞれの名前と等しい
 
 ### Requirement: 定義と公開面の補完
 
@@ -241,7 +252,7 @@ client-core は、ビルトインのプラグインの定義の一覧を 1 か�
 #### Scenario: 各部分が受け取るもの
 
 - **WHEN** `.consumer(({ ` 、`.operation(({ ` 、`.core(({ ` 、`.query(({ ` の直後で補完する
-- **THEN** 候補に、それぞれが受け取るもの (consumer は `repo`、operation と core は `repo` と `plugins`、query は `repo`) が出る
+- **THEN** 候補に、それぞれが受け取るもの (consumer は `repo` と `derived`、operation と core は `repo` と `plugins`、query は `repo`) が出る
 
 #### Scenario: 読む側のリポジトリ
 
@@ -250,7 +261,7 @@ client-core は、ビルトインのプラグインの定義の一覧を 1 か�
 
 #### Scenario: 依存先面
 
-- **WHEN** `operation` の中の `plugins.searchable.` の直後で補完する
+- **WHEN** `operation` の中の `plugins.<依存先>.` の直後で補完する
 - **THEN** 候補に `operation` `core` `table` が出て、`consume` は出ない
 
 #### Scenario: リポジトリの store
@@ -258,11 +269,16 @@ client-core は、ビルトインのプラグインの定義の一覧を 1 か�
 - **WHEN** `.repository({ read: ({ store }) => ` の中の `store.` の直後と、`write` の中の `store.` の直後で補完する
 - **THEN** 読む側では `table` と `sql` が、書く側では `table` が出る
 
+#### Scenario: 書き口
+
+- **WHEN** consumer の中の `derived.searchable.` の直後で補完する
+- **THEN** 候補に `put` と `remove` が出る
+
 ### Requirement: 各部分が受け取るもの
 
 プラグインの各部分の関数は、次のものだけを引数のオブジェクトで受け取 SHALL る。
 
-- consumer: `repo` (自分のリポジトリの読む関数と書く関数)
+- consumer: `repo` (自分のリポジトリの読む関数と書く関数) と `derived` (宣言した索引の提供者の書き口)
 - operation と core: `repo` (自分のリポジトリの読む関数) と `plugins` (依存先の依存先面)
 - query: `repo` (自分のリポジトリの読む関数)
 
@@ -324,3 +340,19 @@ plugin-manager は、プラグインを読み込むときに、`table` に宣言
 
 - **WHEN** `table` を宣言したプラグインを読み込み、何も consume せずに core で読む
 - **THEN** エラーにならず、空の結果が返る
+
+### Requirement: 持ち主をまたぐ参照の禁止
+
+プラグインの `table` の列の `references` は、同じプラグインの `table` に宣言したテーブル (定義オブジェクトの同一性で比べる) の列だけを指 SHALL す。
+それ以外 (依存先のプラグインや索引の提供者のテーブル) を指す列があれば、`define()` はエラーになる。
+他の持ち主のレコードを指す列は、外部キーにせず、ただの文字列の ID として持つ。
+
+#### Scenario: 他のプラグインのテーブルへの参照
+
+- **WHEN** プラグインのテーブルの列が、依存先のプラグインのテーブルの列を `references` で指す
+- **THEN** `define()` がエラーになる
+
+#### Scenario: 自分のテーブルへの参照
+
+- **WHEN** プラグインのテーブルの列が、同じプラグインの `table` の別のテーブルの列を `references` で指す
+- **THEN** `define()` はエラーにならず、読み込むと外部キーになる
