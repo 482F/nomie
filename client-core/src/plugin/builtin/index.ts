@@ -1,3 +1,4 @@
+import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
 import { tagPluginDef } from './tag/index.ts'
 
@@ -8,6 +9,7 @@ import { tagPluginDef } from './tag/index.ts'
  */
 export const builtinPluginDefs = {
   tag: tagPluginDef,
+  message: messagePluginDef,
 }
 
 /**

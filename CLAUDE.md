@@ -13,7 +13,7 @@
     `.allow` で type ごとの許可の判定を書き、参照先が未着であることは consumer か allow が `throw new WaitingError(reason)` で示す。
     `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
     `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store。
-    `plugin/builtin/` にビルトインプラグイン (tag。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
+    `plugin/builtin/` にビルトインプラグイン (tag と message。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
@@ -55,7 +55,7 @@
       `test/src/client-core/plugin/builtin/convergence.spec.ts` が、結果を `client-core/src/plugin/builtin/<名前>/convergence.json` と比べる。
       固定ファイルの更新は形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test`。版とテーブル定義を変えずに consume の結果を変えると、更新でも書かずに失敗する
     - helper 自体のテスト (誤用の検出、固定の規則、テスト用のプラグイン) は `test/src/helper/convergence.spec.ts`
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, operation-permission, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, operation-permission, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-message, builtin-searchable, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

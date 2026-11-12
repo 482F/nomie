@@ -57,11 +57,13 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   (`time` は項目ではなく id から導く。「operation の識別と冪等性」)。使うかどうかはプラグインが決める。
   - 理由: actor と user は 1 対 1 ではなく (端末でユーザを切り替えられる)、後から割り出せない。
   - user の型は文字列か null。値はアプリが関数で渡し (ログインで切り替わるため)、渡さなければ null を付ける。
+  - ログイン前の操作や自動の取り込みで作る operation の user は null のままにする。「人のユーザが居ない」を null で表し、予約の handle が要らない。
+    画面はログインするまで投稿欄を出さない (backlog の [3] の 4)。
 - ユーザの一覧も operation で作る、同期されるデータにする (メンションの候補にするため)。
-- ユーザ ID は人が決める handle にする (仮置き)。オフラインで最初にログインしても重複を作らず、一覧を読み込んでいない端末でも ID のままで分かるため。
-- 状態: 付帯情報の user は実装済み (`client-core/src/operation-log.ts` の `initOperationLog` の `currentUser`)。一覧とログインは未実装 ([3])。
+- ユーザ ID は人が決める handle にする。オフラインで最初にログインしても重複を作らず、一覧を読み込んでいない端末でも ID のままで分かるため。
+  handle は変えられず、表示名は別の項目で変えられる。
+- 状態: 付帯情報の user は実装済み (`client-core/src/operation-log.ts` の `initOperationLog` の `currentUser`)。一覧とログインは未実装 ([3] の 2)。
   client-web は関数を渡していないので、ログインを作るまではどの operation の user も null になる。
-  ログイン前の操作や自動の取り込みで作る operation の user (null か system か) は未決 (backlog の [3]。型はどちらの案も受ける)。
 
 ### 許可と表示の判定を分ける
 
@@ -75,8 +77,10 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
     同じ呼び出しの前の operation が作るものを読む allow は偽になる)。
   - 表示 (record を U の画面に出すか): 画面だけで判定する (後で検索の実行器も)。consume は使わない。
 - 見えるが編集できないもの (他人の message など) は「表示は可、許可は不可」になる。
+  - message では、`edit` と `delete` の allow が、operation の user と投稿者 (`post` の user) が等しいときだけ許可する (null どうしも等しい)。
+    投稿者を読むので、`post` が未着なら `WaitingError` を投げる (受信したものは waiting)。投稿者は `post` の後で変わらないので、判定は届く順によらない。
 - 状態: allow と `can` は実装済み (change `consume-result`。`client-core/src/plugin/definer/index.ts` の `createConsume`、`client-core/src/plugin-runtime.ts`)。
-  message での使い方は [3]。
+  message の allow も実装済み (change `builtin-message`。`client-core/src/plugin/builtin/message/index.ts`)。
 
 ### プライベートなデータは画面で絞り込む
 
@@ -147,7 +151,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 - 物理削除はしない。削除後も編集やリアクションの operation は受け付ける (画面での制御は別に行う)。
 - ログの外に置く blob に限った物理削除 (purge) は未決 (backlog の「遅延読み込みと添付ファイル」)。
-- 状態: 削除を扱うプラグインはまだ無い。
+- 状態: message の `delete` が使う (change `builtin-message`)。`messages.deleted` の真偽値で表し、取り消しは作らない。
+  削除すると searchable から外し、削除後の `edit` も版を増やす (削除済みのまま)。
 
 ### 競合の解決はプラグインごとに決める
 
@@ -164,6 +169,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - 状態: 付帯情報と比較関数は実装済み。tag の付け外し (`attach` / `detach`) が、(タグ, record) の組ごとの LWW を使う
   (`tagRecords` の行に、付いているかと最後に適用した operation の (`lamport`, `operationId`) を持つ。外した組も行を残し、遅れて届いた前の `attach` で付かないようにする)。
   tag の `saveTag` と searchable は作成のたびに新しい ID を使うので競合しない。
+  message は、削除が「削除を常に優先」(削除済みの真偽値だけを持ち、LWW の比較が要らない)、本文の編集が「note の版」の版と heads を使う (change `builtin-message`)。
 
 ### サーバは中継のみ
 
@@ -540,7 +546,11 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - 理由: オフラインの複数端末で同じ note を編集することがある。
   比べた案: 文字単位のテキスト CRDT (キー入力ごとに operation ができ、全履歴の保持と cleanup をしないことでログが膨らむ) /
   consume の中での 3-way マージ (結果がアルゴリズムに依存し、「収束のテスト」のスナップショットが揺れる)。
-- 状態: 未実装 ([3])。
+- 状態: 版と heads は実装済み (change `builtin-message`。`client-core/src/plugin/builtin/message/`)。
+  版の ID は版を作った operation の id、bases は別の表 `messageVersionBases`、heads は表に持たず読むときに SQL の `NOT EXISTS` で求める。
+  表示する版は heads のうち (`lamport`, `id`) が最も後の版。heads が 0 件 (bases が循環した受信分) なら、版のうち最も後の版を heads とみなす。
+  core の `getVersions` が版と bases を返す。
+  マージの画面と共通の祖先の計算は [3] の 5、下書き・note のリンクとバックリンクは未実装。
 
 ### 任意の record に使える汎用的な機能
 

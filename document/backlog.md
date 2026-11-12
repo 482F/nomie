@@ -57,18 +57,31 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 
 ## [3] message の縦の一本
 
-- message プラグイン: 投稿 (`post(text, tagIds)`。tag の operation を混ぜて返す)、編集 (LWW + bases / heads。architecture.md の「note の版」)、削除
-- user の一覧とログイン (「ユーザとログイン」)
-- 画面: 全投稿が流れる timeline 1 つ、note の画面、競合のマージの画面。1 件の開き方 (chat / note) と thumbnail (「1 件の開き方 (view) と thumbnail」)
-- 変更の通知と、それによる取り直し (「変更の通知」)
-- ルーティング (hash history) と URL (「ルーティングと URL」)
-- UI 側のプラグイン (`defineUi`)
+5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。1 つ目は済み。
+message の allow が使うのは operation の付帯情報の user (文字列か null) だけなので、message を user の一覧とログインより先に作った。
+
+1. ~~message プラグイン~~ (済み。change `builtin-message`: 投稿 `post(text, tagIds)` (message の ID は operation の関数で UUIDv7 にし、tag の `attach` を tagIds の数だけ続けて返す)、
+   編集 `edit(messageId, bases, text)` (版の ID は版を作った operation の id、bases は別の表 `messageVersionBases`、heads は読むときに SQL の `NOT EXISTS` で求め、
+   表示する版は heads のうち (`lamport`, `id`) が最も後の版、heads が 2 つ以上なら競合。手元の `edit` は、bases が空か手元のその message の版でない ID を含めば reject)、
+   論理削除 `delete(messageId)` (取り消しは無く、削除が常に勝つ。searchable から外し、削除後の `edit` も受け付ける)、
+   `edit` と `delete` の allow (operation の user と投稿者が等しいときだけ。`post` が未着なら `WaitingError`)、
+   core の `getMessage` / `getTimeline` (`before` / `after` のカーソル。返す順は古い順) / `getVersions`。
+   timeline の各件に付いたタグをまとめて取る口は 4 で、画面の要る形を見てから決める)
+2. user の一覧とログイン (architecture.md の「ユーザとログイン」)。ユーザ ID は人が決める handle (不変。表示名は別の項目で変えられる)
+3. 変更の通知と、それによる取り直し (「変更の通知」)
+4. 画面の土台: UI 側のプラグイン (`defineUi`)、ルーティング (hash history) と URL (「ルーティングと URL」)、ログインの画面、
+   全投稿が流れる timeline と投稿欄 (ログインするまで投稿欄を出さない)、thumbnail (「1 件の開き方 (view) と thumbnail」。thumbnail の無い type の起動時の検出を含む)
+5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)
+
+- 決めた未決事項 (2026-11-12、explore でユーザーと確認)
+  - ログイン前の操作や自動の取り込みで作る operation の user は null のまま (「人のユーザが居ない」を null で表す。予約の handle が要らない)
+  - ユーザ ID は人が決める handle で確定 (2)
+  - 他人の message: 表示は全員に可、編集と削除は投稿者だけ (「表示は可、許可は不可」)。
+    投稿者が null の message は、user が null の operation だけが編集・削除できる (等しさで比べる)。自動の取り込みを作るときに見直す
+  - 削除は取り消しの無い論理削除 (削除が常に勝つので、LWW の比較が要らない)
 - 未決事項
-  - ログイン前の操作や自動の取り込みで作られる operation の user (null か system か)。型は文字列か null で、ログインを作るまではすべて null ([1])
-  - 許可と表示の判定の詳細 (他人の message など)
-  - route の細かい形
-  - ユーザ ID を人が決める handle にすること (仮置き) を確かめる
-  - 未読: message を試用してから決める。候補は U1 (既読を operation にする既読プラグイン)
+  - route の細かい形 (4 で決める)
+  - 未読: message を試用してから決める ([3] の 5 つの change には含めない)。候補は U1 (既読を operation にする既読プラグイン)
     - 理由: ワークスペース DB には全端末で同一の情報だけを置くので、`@unread` を SQL の検索条件にするなら U1 が素直。
       U2 (端末固有の保存先) は端末間で揃わず、検索と結合しにくい。U3 (ログとは別の CvRDT) は同期の仕組みが増える
     - Slack はユーザ × チャンネルの位置 (last_read) で持つ。nomie はチャンネルが無いので record ごと (メールの既読フラグに近い)。

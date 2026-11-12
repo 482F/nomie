@@ -20,7 +20,7 @@ describe('getPluginNames', () => {
 
     expect(
       assertIsNotAny(pluginManager.getPluginNames()).is<string[]>().sort()
-    ).toEqual(['tag'])
+    ).toEqual(['message', 'tag'])
   })
 
   test('他のプラグインの依存として読み込んだプラグインも含む', async () => {
@@ -69,7 +69,7 @@ describe('同じ名前のプラグイン', () => {
     ).rejects.toThrowError("another plugin named 'tag' is already loaded")
 
     expect(pluginManager.getPluginByName('tag')).toBe(plugins.tag)
-    expect(pluginManager.getPluginNames()).toEqual(['tag'])
+    expect(pluginManager.getPluginNames().sort()).toEqual(['message', 'tag'])
   })
 
   test('同じ getPlugins で同じ名前の別のプラグインを取得すると、エラーになり、どちらも名前から引けない', async () => {

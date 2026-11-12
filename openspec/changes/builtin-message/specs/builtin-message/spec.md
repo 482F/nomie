@@ -1,0 +1,183 @@
+# Spec Delta
+
+## Purpose
+
+Slack のようなメッセージを投稿・編集・削除できるようにするビルトインプラグイン (`message`)。
+編集は版と heads で表し、オフラインの複数端末で同じ message を編集しても、届く順によらず同じ版の集合と競合の有無になる。
+
+## ADDED Requirements
+
+### Requirement: 投稿の operation
+
+依存先面の `operation.post(text, tagIds)` は、新しい message の ID (UUIDv7) で message の `post` operation を 1 つ生成し、その後に tagIds の順で tag の `attach(tagId, messageId)` の operation を続けて返 SHALL す。
+`post` の body は `messageId` と `text` だけを持つ。公開面の `operator.post(text, tagIds)` は、それらを 1 回の記録と consume (1 つのトランザクション) で行う。
+
+#### Scenario: 生成される operation
+
+- **WHEN** 依存先面の `operation.post('hello', [tagA, tagB])` を呼ぶ
+- **THEN** message の `post` の operation と、tag の `attach` の operation が 2 つ、この順に返り、`attach` の `recordId` はどれも `post` の `messageId` である
+
+#### Scenario: タグを付けない投稿
+
+- **WHEN** 依存先面の `operation.post('hello', [])` を呼ぶ
+- **THEN** message の `post` の operation が 1 つだけ返る
+
+#### Scenario: 手元に無いタグを付けた投稿
+
+- **WHEN** 手元に無いタグの ID を含めて `operator.post('hello', [unknownTagId])` を呼ぶ
+- **THEN** reject し、ログにも message のテーブルにも何も残らない
+
+### Requirement: 投稿の consume
+
+`post` を consume すると、message が保存 SHALL される。投稿者は operation の user、作成時刻は operation の作成時刻で、`post` の operation の id を ID とする版 (本文は `text`) が 1 つできる。
+あわせて searchable の書き口で、message を検索対象 (type `messages`、作成時刻は operation の作成時刻) に登録する。`post` に許可の判定は無い。
+
+#### Scenario: 投稿した message の取得
+
+- **WHEN** user `alice` で `operator.post('hello', [])` を呼び、`core.getMessage(messageId)` を呼ぶ
+- **THEN** 本文が `hello`、投稿者が `alice`、削除されておらず、編集されておらず、heads が `post` の operation の id だけの message が返る
+
+#### Scenario: 検索対象への登録
+
+- **WHEN** `post` の operation を consume する
+- **THEN** `searchableRecords` に、`id` が message の ID、`type` が `messages`、`createdAt` が operation の作成時刻、`source` が `message` の行がある
+
+#### Scenario: ログインしていない投稿
+
+- **WHEN** user が null のまま `operator.post('hello', [])` を呼ぶ
+- **THEN** 投稿者が null の message ができる
+
+### Requirement: 編集の operation
+
+依存先面の `operation.edit(messageId, bases, text)` は、message の `edit` operation を 1 つだけ生成 SHALL する。body は `messageId`、`bases` (元にした版の ID の配列)、`text` だけを持つ。
+`bases` が空のとき、または手元にあるその message の版でない ID を含むときは、operation を生成せずに reject する。
+
+#### Scenario: 生成される operation
+
+- **WHEN** 投稿した message の heads を `bases` にして `operation.edit(messageId, heads, 'hello!')` を呼ぶ
+- **THEN** message の `edit` の operation が 1 つだけ返り、body は `messageId`、`bases`、`text` だけを持つ
+
+#### Scenario: 空の bases
+
+- **WHEN** `operation.edit(messageId, [], 'hello!')` を呼ぶ
+- **THEN** reject する
+
+#### Scenario: 他の message の版を bases にする
+
+- **WHEN** 別の message の版の ID を `bases` に入れて `operation.edit(messageId, [otherVersionId], 'hello!')` を呼ぶ
+- **THEN** reject する
+
+### Requirement: 版と heads
+
+`edit` を consume すると、その operation の id を ID とする版が `bases` とともに保存 SHALL される。
+message の heads は、その message の版のうち、同じ message のどの版の `bases` にも入っていないものとする。表示する版は heads のうち (`lamport`, `id`) が最も後の版で、heads が 2 つ以上なら競合とする。
+heads が 0 件になったとき (`bases` が循環した受信分でだけ起きる) は、版のうち (`lamport`, `id`) が最も後の版を heads とみなす。
+
+#### Scenario: 編集のあとの表示
+
+- **WHEN** 投稿した message の heads を `bases` にして `operator.edit(messageId, heads, 'hello!')` を呼ぶ
+- **THEN** `core.getMessage(messageId)` は本文が `hello!`、編集済みで、heads が `edit` の operation の id だけの message を返す
+
+#### Scenario: 並行な編集の競合
+
+- **WHEN** 2 つの端末が同じ heads を `bases` にして別々に `edit` を出し、同期する
+- **THEN** 両方の端末で heads は 2 つの `edit` の版で競合とされ、表示する版は (`lamport`, `id`) が後の方である
+
+#### Scenario: 競合のマージ
+
+- **WHEN** 競合している 2 つの heads を両方とも `bases` にして `edit` を出す
+- **THEN** heads はその `edit` の版だけになり、競合ではなくなる
+
+#### Scenario: 元にした版より先に届いた編集
+
+- **WHEN** `edit` の版 V を `bases` に持つ別の `edit` が、V の `edit` より先に届き (`post` は届いている)、そのあとで V の `edit` が届く
+- **THEN** V が届いたあと、V は heads に入らず、heads は先に届いた `edit` の版だけである
+
+#### Scenario: bases が循環した編集
+
+- **WHEN** 自分の id と `post` の版を `bases` に持つ `edit` を受信し、heads が 0 件になる
+- **THEN** `core.getMessage` と `core.getTimeline` は、その `edit` の版を表示する版で、heads がその版だけの message を返す。その heads を `bases` にして `edit` を出すと、heads はその `edit` の版だけになる
+
+### Requirement: 編集と削除の許可
+
+`edit` と `delete` は、operation の user が message の投稿者と等しいときだけ許可 SHALL される (null どうしも等しい)。許可されない受信した operation は ignored になり、手元の operator は reject する。
+message がまだ無ければ、許可の判定は `WaitingError` を投げる (受信した operation は waiting になる)。公開面の `can.edit` と `can.delete` は、ログイン中のユーザでこの判定を返す。
+
+#### Scenario: 他のユーザの編集
+
+- **WHEN** user `alice` が投稿した message に、user `bob` で `operator.edit` を呼ぶ
+- **THEN** `NotAllowedError` で reject し、版は増えない
+
+#### Scenario: 他のユーザの編集の受信
+
+- **WHEN** user `alice` が投稿した message への、user が `bob` の `edit` を受信する
+- **THEN** その operation の状態は ignored で、版は増えない
+
+#### Scenario: 投稿より先に届いた編集
+
+- **WHEN** message の `edit` を、その message の `post` より先に受信し、そのあとで `post` を受信する
+- **THEN** `edit` は先に waiting になり、`post` の受信のあとで applied になる
+
+#### Scenario: 画面向けの判定
+
+- **WHEN** user `alice` が投稿した message について、ログイン中のユーザが `alice` と `bob` のときに `can.edit` と `can.delete` を呼ぶ
+- **THEN** `alice` では真、`bob` では偽が返る
+
+### Requirement: 論理削除
+
+依存先面の `operation.delete(messageId)` は、body が `messageId` だけの message の `delete` operation を 1 つだけ生成 SHALL する。consume すると message は削除済みになり、searchable から外れる。
+削除の取り消しは無く、削除済みの message にもその後の `edit` を受け付ける (版は増えるが、削除済みのまま)。
+
+#### Scenario: 削除した message
+
+- **WHEN** 投稿した message に `operator.delete(messageId)` を呼ぶ
+- **THEN** `core.getMessage(messageId)` は削除済みの message を返し、timeline に出ず、`searchableRecords` にその message の行が無い
+
+#### Scenario: 削除と並行な編集
+
+- **WHEN** 2 つの端末で、同じ message への `delete` と `edit` を別々に出し、同期する
+- **THEN** 両方の端末で message は削除済みで、`edit` の版も持つ
+
+### Requirement: timeline の読み取り
+
+`core.getTimeline({ limit, before?, after? })` は、削除されていない message を (作成時刻, ID) の順で返 SHALL す。
+`before` も `after` も無ければ最新の `limit` 件、`before` (作成時刻と ID の組) があればそれより前の最新の `limit` 件、`after` があればそれより後の最古の `limit` 件を返す。返す順はどれも古い順で、各件は表示する版の本文と、編集済みか・競合かを持つ。
+
+#### Scenario: 最新の件
+
+- **WHEN** 作成時刻の違う message を 3 件投稿し、`getTimeline({ limit: 2 })` を呼ぶ
+- **THEN** 新しい方の 2 件が古い順に返る
+
+#### Scenario: カーソルより前と後
+
+- **WHEN** 3 件の message の真ん中の件の (作成時刻, ID) を `before` と `after` にして `getTimeline` を呼ぶ
+- **THEN** `before` では最も古い 1 件が、`after` では最も新しい 1 件が返る
+
+#### Scenario: 同じ作成時刻
+
+- **WHEN** 作成時刻が同じ 2 件の message があり、`getTimeline({ limit: 10 })` を呼ぶ
+- **THEN** ID の小さい方が先に返る
+
+### Requirement: 版の一覧
+
+`core.getVersions(messageId)` は、その message のすべての版を (`lamport`, `id`) の順で返 SHALL す。各版は ID、本文、作った operation の user と作成時刻と `lamport`、`bases` を持つ。message が無ければ空の配列を返す。
+
+#### Scenario: 編集した message の版
+
+- **WHEN** 投稿した message を 1 回編集し、`getVersions(messageId)` を呼ぶ
+- **THEN** `post` の版 (`bases` が空) と `edit` の版 (`bases` が `post` の版の ID だけ) が、この順に返る
+
+### Requirement: 形式と収束の固定
+
+message は、形式の固定ファイル (`message/format.json`) と収束の固定ファイル (`message/convergence.json`) を持ち、収束のテストの fixture を持 SHALL つ。
+fixture は、並行な編集の競合とマージ、削除と並行な編集、他のユーザの message を含む。
+
+#### Scenario: message の形式の固定ファイル
+
+- **WHEN** message の形式の固定ファイルを読む
+- **THEN** `post`、`edit`、`delete` の版 1 の body のスキーマと、message のテーブル定義がある
+
+#### Scenario: message の収束のテスト
+
+- **WHEN** message の fixture を収束のテストで検査する
+- **THEN** 違反が無く、逆順やランダムな順では `post` より先に届いた `edit` と `delete` が waiting から applied になる

@@ -1,0 +1,48 @@
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { defineFixture } from '../../../../helper/convergence.ts'
+
+/**
+ * message の収束のテストの fixture。
+ * タグを付けた投稿、同じ heads を元にした並行な編集 (同じ lamport の競合) とそのマージ、マージと並行な削除、
+ * 削除のあとの編集、他のユーザ (bob) の message の編集を含む。
+ * 逆順やランダムな順では、post より先に edit と delete が届き、waiting から applied になる
+ */
+export const messageFixture = defineFixture(
+  { message: messagePluginDef, tag: tagPluginDef },
+  async ({ a, b, sync }) => {
+    a.setUser('alice')
+    b.setUser('bob')
+    await a.plugins.tag.operator.saveTag('todo', 'red')
+    await sync()
+    const todo = (await a.plugins.tag.core.getTagByName('todo'))!
+    await a.plugins.message.operator.post('hello', [todo.id])
+    await b.plugins.message.operator.post('from bob')
+    await sync()
+    const timeline = await a.plugins.message.core.getTimeline({ limit: 10 })
+    const alice = timeline.find(({ author }) => author === 'alice')!
+    const bob = timeline.find(({ author }) => author === 'bob')!
+
+    // 同じ heads を元にした並行な編集 (同期のあとなので同じ lamport。競合する)
+    b.setUser('alice')
+    await a.plugins.message.operator.edit(alice.id, alice.heads, 'from a')
+    await b.plugins.message.operator.edit(alice.id, alice.heads, 'from b')
+    await sync()
+
+    // 競合した 2 つの heads を元にしたマージと、並行な削除
+    const conflicted = (await a.plugins.message.core.getMessage(alice.id))!
+    await a.plugins.message.operator.edit(alice.id, conflicted.heads, 'merged')
+    await b.plugins.message.operator.delete(alice.id)
+    await sync()
+
+    // 削除のあとの編集と、bob の message の bob による編集
+    const deleted = (await a.plugins.message.core.getMessage(alice.id))!
+    await a.plugins.message.operator.edit(
+      alice.id,
+      deleted.heads,
+      'after delete'
+    )
+    b.setUser('bob')
+    await b.plugins.message.operator.edit(bob.id, bob.heads, 'edited by bob')
+  }
+)

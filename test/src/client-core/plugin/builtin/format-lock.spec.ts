@@ -117,6 +117,41 @@ describe('ビルトインのプラグインの形式の固定', () => {
     expect(columns['tag_id']?.references).toBe('tags.id')
   })
 
+  test('message の固定ファイルは post / edit / delete の版 1 と 3 つのテーブルを持ち、message_version_bases.base_id を外部キーにしない', async () => {
+    const message = (await readPluginFormatLocks(builtinPluginDir)).get(
+      'message'
+    )
+    expect(Object.keys(message?.bodies ?? {}).sort()).toEqual([
+      'delete',
+      'edit',
+      'post',
+    ])
+    for (const type of ['delete', 'edit', 'post']) {
+      expect(Object.keys(message?.bodies[type] ?? {})).toEqual(['1'])
+    }
+    expect(Object.keys(message?.tables ?? {}).sort()).toEqual([
+      'message_version_bases',
+      'message_versions',
+      'messages',
+    ])
+    const columns = (
+      message?.tables['message_version_bases'] as {
+        columns: {
+          [name in string]: { primary: boolean; references: string | null }
+        }
+      }
+    ).columns
+    expect(columns['base_id']?.references).toBeNull()
+    expect(columns['message_id']?.references).toBe('messages.id')
+    expect(columns['version_id']?.references).toBe('message_versions.id')
+    expect(
+      Object.entries(columns)
+        .filter(([, { primary }]) => primary)
+        .map(([name]) => name)
+        .sort()
+    ).toEqual(['base_id', 'message_id', 'version_id'])
+  })
+
   test('固定ファイルのあるプラグインと索引の提供者は、ビルトインの一覧にある', () => {
     expect(
       checkLockedPlugins(Object.keys(builtinDefs), [...locks.keys()]).map(

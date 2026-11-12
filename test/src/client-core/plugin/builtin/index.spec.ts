@@ -6,10 +6,10 @@ import {
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 describe('ビルトインのプラグインの一覧', () => {
-  test('プラグインの一覧には tag が、索引の提供者の一覧には searchable があり、キーはそれぞれの名前と等しい', async () => {
+  test('プラグインの一覧には message と tag が、索引の提供者の一覧には searchable があり、キーはそれぞれの名前と等しい', async () => {
     const { plugins, pluginManager } = await setupPlugins(builtinPluginDefs)
 
-    expect(Object.keys(plugins).sort()).toEqual(['tag'])
+    expect(Object.keys(plugins).sort()).toEqual(['message', 'tag'])
     for (const [key, plugin] of Object.entries(plugins)) {
       expect(plugin.name).toBe(key)
     }

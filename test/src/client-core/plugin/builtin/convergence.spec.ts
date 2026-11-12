@@ -106,4 +106,46 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       })
     }
   })
+
+  test('message の固定ファイルは、message の 3 つの type の operation と、messages・message_versions・message_version_bases・元が message の searchable_records の行を持つ', async () => {
+    const snapshot = JSON.parse(
+      await readFile(
+        join(builtinPluginDir, 'message', convergenceSnapshotFile),
+        'utf8'
+      )
+    ) as ConvergenceSnapshot
+
+    expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
+      new Set(['post', 'edit', 'delete'])
+    )
+    for (const { plugin, status } of snapshot.operations) {
+      expect({ plugin, status }).toEqual({
+        plugin: 'message',
+        status: 'applied',
+      })
+    }
+    expect(Object.keys(snapshot.rows).sort()).toEqual([
+      'message_version_bases',
+      'message_versions',
+      'messages',
+      'searchable_records',
+    ])
+    // 版は post と edit の operation ごとに 1 つ
+    expect(snapshot.rows['message_versions']).toHaveLength(
+      snapshot.operations.filter(({ type }) => type !== 'delete').length
+    )
+    // 削除した message は検索対象から外れ、残りの message だけが元が message の行として残る
+    const messages = snapshot.rows['messages'] as {
+      id: string
+      deleted: boolean
+    }[]
+    expect(messages.filter(({ deleted }) => deleted)).toHaveLength(1)
+    expect(snapshot.rows['searchable_records']).toEqual(
+      messages
+        .filter(({ deleted }) => !deleted)
+        .map(({ id }) =>
+          expect.objectContaining({ id, source: 'message', type: 'messages' })
+        )
+    )
+  })
 })

@@ -1,0 +1,118 @@
+{
+  "bodies": {
+    "post": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "messageId": { "kind": "string" },
+          "text": { "kind": "string" }
+        }
+      }
+    },
+    "edit": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "bases": { "kind": "array", "of": { "kind": "string" } },
+          "messageId": { "kind": "string" },
+          "text": { "kind": "string" }
+        }
+      }
+    },
+    "delete": {
+      "1": {
+        "kind": "object",
+        "entries": { "messageId": { "kind": "string" } }
+      }
+    }
+  },
+  "tables": {
+    "messages": {
+      "columns": {
+        "author": {
+          "type": "string",
+          "notNull": false,
+          "primary": false,
+          "references": null
+        },
+        "created_at": {
+          "type": "integer",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "deleted": {
+          "type": "boolean",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        }
+      },
+      "uniques": [["id"]]
+    },
+    "message_versions": {
+      "columns": {
+        "id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        },
+        "lamport": {
+          "type": "integer",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "message_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": "messages.id"
+        },
+        "text": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "user": {
+          "type": "string",
+          "notNull": false,
+          "primary": false,
+          "references": null
+        }
+      },
+      "uniques": [["id"]]
+    },
+    "message_version_bases": {
+      "columns": {
+        "base_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        },
+        "message_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": "messages.id"
+        },
+        "version_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": "message_versions.id"
+        }
+      },
+      "uniques": [["base_id", "message_id", "version_id"]]
+    }
+  }
+}
