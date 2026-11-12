@@ -33,12 +33,18 @@ consume すると、`tags` テーブルにタグが保存され、searchable の
 ### Requirement: タグによる検索条件
 
 `query.hasTag(tagName)` は、名前または別名が `tagName` であるタグと、その子孫のタグを集め、それらのタグが付いたレコードを表す検索条件 (Queries) を返 SHALL す。
+条件は `tagRecords` の `recordId` を対象とし、`tagId` が集めたタグのどれかで、かつ付いている (外していない) 行に限る。
 該当するタグが無い場合は空の配列を返す。
 
 #### Scenario: 存在しないタグ
 
 - **WHEN** 存在しない名前で `hasTag` を呼ぶ
 - **THEN** 空の配列が返る
+
+#### Scenario: 条件の形
+
+- **WHEN** 作ったタグの名前で `hasTag` を呼ぶ
+- **THEN** 対象の列が `tagRecords.recordId` で、`tagRecords.tagId` がそのタグの ID を含むことと、`tagRecords` の行が付いていることを and でつないだ条件が 1 つ返る
 
 ### Requirement: タグの付いたレコードの ID
 
@@ -49,3 +55,70 @@ consume すると、`tags` テーブルにタグが保存され、searchable の
 
 - **WHEN** tag の固定ファイルの `tag_records` のテーブル定義を読む
 - **THEN** `record_id` の `references` は null で、`tag_id` の `references` は `tags.id` である
+
+### Requirement: タグの付け外しの operation
+
+依存先面の `operation.attach(tagId, recordId)` は tag の `attach` operation を 1 つだけ、`operation.detach(tagId, recordId)` は tag の `detach` operation を 1 つだけ生成 SHALL する。
+どちらの body も `tagId` と `recordId` だけを持つ。公開面の `operator.attach` / `operator.detach` は、同じ operation を生成してログに記録し、consume する。
+record の存在は検査しない。
+
+#### Scenario: 生成される operation
+
+- **WHEN** 依存先面の `operation.attach(tagId, 'record-1')` と `operation.detach(tagId, 'record-1')` を呼ぶ
+- **THEN** それぞれ tag の `attach`、`detach` の operation が 1 つだけ返り、body は `tagId` と `recordId` だけを持つ
+
+#### Scenario: 付けて外す
+
+- **WHEN** タグを作り、`operator.attach(tagId, 'record-1')` のあとで `operator.detach(tagId, 'record-1')` を呼ぶ
+- **THEN** attach のあとは `core.getTagsByRecordId('record-1')` がそのタグを返し、detach のあとは空の配列を返す
+
+#### Scenario: 存在しない record
+
+- **WHEN** どのプラグインにも無い record の ID で `operator.attach` を呼ぶ
+- **THEN** 失敗せず、その ID にタグが付く
+
+### Requirement: 付け外しの競合の解決
+
+tag は、(タグ, record) の組ごとに、最後の operation (`lamport` → `id` の順で最も後のもの) の付け外しを採用 SHALL する。
+consume した operation が、その組にすでに適用した operation より前なら、`tagRecords` を変えない。そのときも operation の状態は applied である。
+外した組は、外したことを表す行として `tagRecords` に残す。付いていない組の `detach` も、その行を作る。
+
+#### Scenario: 遅れて届いた古い operation
+
+- **WHEN** 同じ組の `attach` (前) と `detach` (後) を、後の `detach` から先に consume する
+- **THEN** タグは外れたままで、どちらの operation の状態も applied である
+
+#### Scenario: 届く順によらない収束
+
+- **WHEN** 同じ組への `attach` と `detach` の operation の集まりを、2 つの端末に別々の順で受信させる
+- **THEN** 両方の端末の `tagRecords` が同じになり、最も後の operation が `attach` ならタグが付き、`detach` なら外れている
+
+#### Scenario: 付いていない組の detach
+
+- **WHEN** 付けたことの無い組の `detach` を consume し、そのあとでそれより前の `attach` を consume する
+- **THEN** タグは付かない
+
+### Requirement: 未着のタグへの付け外し
+
+`attach` と `detach` の consume は、`tagId` のタグが `tags` に無ければ `WaitingError` を投げ SHALL る。
+受信した operation は waiting になり、タグの `saveTag` を適用したあとの再試行で適用される。手元の operator では reject し、何も記録しない。
+
+#### Scenario: タグより先に届いた attach
+
+- **WHEN** 別の端末で作ったタグの `attach` の operation を、そのタグの `saveTag` より先に受信し、そのあとで `saveTag` を受信する
+- **THEN** `attach` は先に waiting になり、`saveTag` の適用のあとで applied になって、タグが付いている
+
+#### Scenario: 手元の無いタグ
+
+- **WHEN** どのタグにも無い ID で `operator.attach` を呼ぶ
+- **THEN** reject し、ログにも `tagRecords` にも何も残らない
+
+### Requirement: record に付いたタグの取得
+
+core の `getTagsByRecordId(recordId)` は、その record に付いているタグ (`tags` の行) を返 SHALL す。外した組のタグは含めない。
+付いているタグが無ければ空の配列を返す。
+
+#### Scenario: 複数のタグ
+
+- **WHEN** 2 つのタグを同じ record に付け、片方を外して `getTagsByRecordId` を呼ぶ
+- **THEN** 付いている方のタグだけが返る
