@@ -55,7 +55,7 @@
       `test/src/client-core/plugin/builtin/convergence.spec.ts` が、結果を `client-core/src/plugin/builtin/<名前>/convergence.json` と比べる。
       固定ファイルの更新は形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test`。版とテーブル定義を変えずに consume の結果を変えると、更新でも書かずに失敗する
     - helper 自体のテスト (誤用の検出、固定の規則、テスト用のプラグイン) は `test/src/helper/convergence.spec.ts`
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, operation-permission, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, operation-permission, body-schema, format-lock, operation-log, operation-sync, builtin-tag, builtin-searchable, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 
