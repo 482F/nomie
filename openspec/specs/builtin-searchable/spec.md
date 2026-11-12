@@ -11,7 +11,7 @@
 
 ### Requirement: 検索対象の登録
 
-`operator.saveRecord(recordId, type, createdAt)` は、レコードの ID・種類・作成時刻を登録する operation を生成 SHALL する。
+依存先面の `operation.saveRecord(recordId, type, createdAt)` は、レコードの ID・種類・作成時刻を登録する operation を生成 SHALL する。
 consume すると、`searchableRecords` テーブルに保存される。
 
 #### Scenario: 他のプラグインからの登録

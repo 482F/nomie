@@ -1,42 +1,49 @@
 import { describe, expect, test } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { jsonObject } from '@my/util/json/schema.ts'
+import { createTableDef } from '@my/util/sql-store/interface.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import {
-  createDefiner,
   definePlugin,
   UnsupportedOperationError,
 } from '@nomie/client-core/plugin/definer/index.ts'
 import type {
   Operation,
   OperationMeta,
+  PluginDefinition,
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
 import { setupPlugins } from '../../helper/client-core.ts'
 
+/** 定義を 1 つ読み込む */
+async function load<const Def extends PluginDefinition<any>>(def: Def) {
+  const { plugins } = await setupPlugins({ def })
+  return plugins.def
+}
+
 // consumer が受け取った引数を記録するプラグイン
 function createRecordingPluginDef() {
   const received: unknown[][] = []
-  const pluginDef = definePlugin({
-    definer: (createDefiner) =>
-      createDefiner()
-        .name('recording')
-        .schema(({ string, integer }) => ({
-          save: { version: 1, body: { key: string(), value: integer() } },
-        }))
-        .consumer({
-          // 引数に注釈を書かずに、schema から型が付く
-          async save(meta, body) {
-            assertIsNotAny(meta).is<OperationMeta>()
-            assertIsNotAny(body).is<{ key: string; value: number }>()
-            received.push([meta, body])
-          },
-        })
-        .operation({
-          save: (key: string, value: number) => [{ key, value }],
-        })
-        .define(),
-  })
+  const pluginDef = definePlugin()
+    .name('recording')
+    .schema(({ string, integer }) => ({
+      save: { version: 1, body: { key: string(), value: integer() } },
+    }))
+    .consumer(() => ({
+      // 引数に注釈を書かずに、schema から型が付く
+      async save(meta, body) {
+        assertIsNotAny(meta).is<OperationMeta>()
+        assertIsNotAny(body).is<{ key: string; value: number }>()
+        received.push([meta, body])
+      },
+    }))
+    .operation(() => ({
+      save: (key: string, value: number) => [{ key, value }],
+    }))
+    .define()
   return { pluginDef, received }
 }
 
@@ -47,73 +54,65 @@ const stamp = { id: uuidv7(time), lamport: 5, actor: 'X', user: 'U' }
 describe('プラグインの構成', () => {
   test('name の無い定義は define() がエラーになる', () => {
     expect(() =>
-      createDefiner()
+      definePlugin()
         .schema(({ string }) => ({ a: { version: 1, body: { s: string() } } }))
-        .consumer({ async a() {} })
-        .operation({ a: () => [{ s: '' }] })
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{ s: '' }] }))
         .define()
     ).toThrowError('name of the plugin is not defined')
   })
 
   test('schema、consumer、operation の無い定義は define() がエラーになる', () => {
-    expect(() => createDefiner().name('x').define()).toThrowError(
+    expect(() => definePlugin().name('x').define()).toThrowError(
       'schema of x plugin is not defined'
     )
     expect(() =>
-      createDefiner()
+      definePlugin()
         .name('x')
         .schema(({ string }) => ({ a: { version: 1, body: { s: string() } } }))
-        .operation({ a: () => [{ s: '' }] })
+        .operation(() => ({ a: () => [{ s: '' }] }))
         .define()
     ).toThrowError('consumer of x plugin is not defined')
     expect(() =>
-      createDefiner()
+      definePlugin()
         .name('x')
         .schema(({ string }) => ({ a: { version: 1, body: { s: string() } } }))
-        .consumer({ async a() {} })
+        .consumer(() => ({ async a() {} }))
         .define()
     ).toThrowError('operation of x plugin is not defined')
   })
 
-  test('define() のエラーは getPlugins の失敗になる', async () => {
-    const pluginDef = definePlugin({
-      definer: (createDefiner) =>
-        createDefiner()
-          .name('invalid')
-          .schema(({ string }) => ({
-            a: { version: 0, body: { s: string() } },
-          }))
-          .consumer({ async a() {} })
-          .operation({ a: () => [{ s: '' }] })
-          .define(),
-    })
-    const error: unknown = await setupPlugins({ invalid: pluginDef }).then(
-      () => undefined,
-      (error: unknown) => error
-    )
-    // DI が `injection error: <名前>` で包み、cause に元のエラーを持つ
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toBe('injection error: invalid')
-    expect((error as Error).cause).toBeInstanceOf(Error)
-    expect(((error as Error).cause as Error).message).toBe(
-      'version of invalid.a must be a positive integer: 0'
+  test('定義の誤りは、読み込む前の define() の呼び出しでエラーになる', () => {
+    const definer = definePlugin()
+      .name('invalid')
+      .schema(({ string }) => ({ a: { version: 1, body: { s: string() } } }))
+      .operation(() => ({ a: () => [{ s: '' }] }))
+    const consumer = { async b() {} }
+
+    expect(() =>
+      definer
+        // @ts-expect-error -- consumer のキーが schema の type と合わない
+        .consumer(() => consumer)
+        .define()
+    ).toThrowError(
+      'consumer of invalid plugin must match the types of the schema (missing: [a], extra: [b])'
     )
   })
 
   test('schema より前の consumer と operation は型エラー', () => {
-    const definer = createDefiner().name('x')
+    const definer = definePlugin().name('x')
     expect(() =>
       // @ts-expect-error -- schema の前は consumer を書けない
-      definer.consumer({})
+      definer.consumer(() => ({}))
     )
     expect(() =>
       // @ts-expect-error -- schema の前は operation を書けない
-      definer.operation({})
+      definer.operation(() => ({}))
     )
   })
 
   test('consumer のキーの過不足は型エラーになり、型を迂回しても define() がエラーになる', () => {
-    const definer = createDefiner()
+    const definer = definePlugin()
       .name('x')
       .schema(({ string }) => ({
         a: { version: 1, body: { s: string() } },
@@ -123,21 +122,21 @@ describe('プラグインの構成', () => {
     expect(() =>
       definer
         // @ts-expect-error -- b の consumer が無い
-        .consumer({ async a() {} })
-        .operation({ a: () => [{ s: '' }], b: () => [{ s: '' }] })
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{ s: '' }], b: () => [{ s: '' }] }))
         .define()
     ).toThrowError(
       'consumer of x plugin must match the types of the schema (missing: [b], extra: [])'
     )
     expect(() =>
       definer
-        .consumer({
+        .consumer(() => ({
           async a() {},
           async b() {},
           // @ts-expect-error -- schema に無い type の consumer
           async c() {},
-        })
-        .operation({ a: () => [{ s: '' }], b: () => [{ s: '' }] })
+        }))
+        .operation(() => ({ a: () => [{ s: '' }], b: () => [{ s: '' }] }))
         .define()
     ).toThrowError(
       'consumer of x plugin must match the types of the schema (missing: [], extra: [c])'
@@ -145,30 +144,30 @@ describe('プラグインの構成', () => {
   })
 
   test('operation のキーの過不足は型エラーになり、型を迂回しても define() がエラーになる', () => {
-    const definer = createDefiner()
+    const definer = definePlugin()
       .name('x')
       .schema(({ string }) => ({
         a: { version: 1, body: { s: string() } },
         b: { version: 1, body: { s: string() } },
       }))
-      .consumer({ async a() {}, async b() {} })
+      .consumer(() => ({ async a() {}, async b() {} }))
 
     expect(() =>
       definer
         // @ts-expect-error -- b の operation が無い
-        .operation({ a: () => [{ s: '' }] })
+        .operation(() => ({ a: () => [{ s: '' }] }))
         .define()
     ).toThrowError(
       'operation of x plugin must match the types of the schema (missing: [b], extra: [])'
     )
     expect(() =>
       definer
-        .operation({
+        .operation(() => ({
           a: () => [{ s: '' }],
           b: () => [{ s: '' }],
           // @ts-expect-error -- schema に無い type の operation
           c: () => [{ s: '' }],
-        })
+        }))
         .define()
     ).toThrowError(
       'operation of x plugin must match the types of the schema (missing: [], extra: [c])'
@@ -178,35 +177,35 @@ describe('プラグインの構成', () => {
   test('不正な版は define() がエラーになる', () => {
     for (const version of [0, 1.5, -1, 2 ** 53]) {
       expect(() =>
-        createDefiner()
+        definePlugin()
           .name('x')
           .schema(({ string }) => ({ a: { version, body: { s: string() } } }))
-          .consumer({ async a() {} })
-          .operation({ a: () => [{ s: '' }] })
+          .consumer(() => ({ async a() {} }))
+          .operation(() => ({ a: () => [{ s: '' }] }))
           .define()
       ).toThrowError(`version of x.a must be a positive integer: ${version}`)
     }
   })
 
   test('body は object のスキーマかキーのレコードで書き、object でないスキーマは define() がエラーになる', () => {
-    const plugin = createDefiner()
+    const plugin = definePlugin()
       .name('x')
       .schema(({ string, object }) => ({
         record: { version: 1, body: { s: string() } },
         object: { version: 2, body: object({ s: string() }) },
       }))
-      .consumer({
+      .consumer(() => ({
         async record(_meta, { s }) {
           assertIsNotAny(s).is<string>()
         },
         async object(_meta, { s }) {
           assertIsNotAny(s).is<string>()
         },
-      })
-      .operation({
+      }))
+      .operation(() => ({
         record: () => [{ s: '' }],
         object: () => [{ s: '' }],
-      })
+      }))
       .define()
     expect(plugin.schema).toStrictEqual({
       record: {
@@ -220,19 +219,19 @@ describe('プラグインの構成', () => {
     })
 
     expect(() =>
-      createDefiner()
+      definePlugin()
         .name('x')
         // @ts-expect-error -- body は object でなければならない
         .schema(({ string }) => ({ a: { version: 1, body: string() } }))
-        .consumer({ async a() {} })
-        .operation({ a: () => [{}] })
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{}] }))
         .define()
     ).toThrowError('body of x.a must be an object')
   })
 
   test('body のスキーマに jsonObject を含む定義は define() がエラーになる', () => {
     expect(() =>
-      createDefiner()
+      definePlugin()
         .name('x')
         .schema(({ string, nullable, array, object }) => ({
           a: {
@@ -243,8 +242,8 @@ describe('プラグインの構成', () => {
             },
           },
         }))
-        .consumer({ async a() {} })
-        .operation({ a: () => [{ name: '', nested: { items: null } }] })
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{ name: '', nested: { items: null } }] }))
         .define()
     ).toThrowError('body of x.a cannot use jsonObject (at nested.items)')
   })
@@ -300,17 +299,17 @@ describe('operation の consume', () => {
 describe('consume の前の版の検査', () => {
   // 版 2 の type を持つプラグイン
   function createVersionedPlugin(received: unknown[]) {
-    return createDefiner()
+    return definePlugin()
       .name('x')
       .schema(({ string }) => ({
         save: { version: 2, body: { name: string() } },
       }))
-      .consumer({
+      .consumer(() => ({
         async save(_meta, body) {
           received.push(body)
         },
-      })
-      .operation({ save: (name: string) => [{ name }] })
+      }))
+      .operation(() => ({ save: (name: string) => [{ name }] }))
       .define()
   }
 
@@ -325,7 +324,7 @@ describe('consume の前の版の検査', () => {
 
   test('存在しない type は、新しすぎる operation のエラーになり、consumer は呼ばれない', async () => {
     const received: unknown[] = []
-    const plugin = createVersionedPlugin(received)
+    const plugin = await load(createVersionedPlugin(received))
 
     for (const type of ['unknown', 'constructor', '__proto__']) {
       const error = await rejectionOf(
@@ -350,7 +349,7 @@ describe('consume の前の版の検査', () => {
 
   test('スキーマより新しい版は、新しすぎる operation のエラーになり、consumer は呼ばれない', async () => {
     const received: unknown[] = []
-    const plugin = createVersionedPlugin(received)
+    const plugin = await load(createVersionedPlugin(received))
 
     const error = await rejectionOf(
       plugin.consume({
@@ -372,7 +371,7 @@ describe('consume の前の版の検査', () => {
 
   test('スキーマより古い版は、新しすぎる operation とは見分けられるエラーになり、consumer は呼ばれない', async () => {
     const received: unknown[] = []
-    const plugin = createVersionedPlugin(received)
+    const plugin = await load(createVersionedPlugin(received))
 
     const error = await rejectionOf(
       plugin.consume({
@@ -392,7 +391,7 @@ describe('consume の前の版の検査', () => {
 
   test('版が等しければ consumer が呼ばれる', async () => {
     const received: unknown[] = []
-    const plugin = createVersionedPlugin(received)
+    const plugin = await load(createVersionedPlugin(received))
 
     await plugin.consume({
       plugin: 'x',
@@ -409,7 +408,7 @@ describe('consume の前の版の検査', () => {
 describe('consume の前の body の検査', () => {
   test('スキーマに合わない body の consume はエラーになり、エラーは合わなかった位置を含み、consumer は呼ばれない', async () => {
     const received: unknown[] = []
-    const plugin = createDefiner()
+    const pluginDef = definePlugin()
       .name('x')
       .schema(({ string, array, integer }) => ({
         save: {
@@ -417,13 +416,14 @@ describe('consume の前の body の検査', () => {
           body: { name: string(), scores: array(integer()) },
         },
       }))
-      .consumer({
+      .consumer(() => ({
         async save(_meta, body) {
           received.push(body)
         },
-      })
-      .operation({ save: (name: string) => [{ name, scores: [] }] })
+      }))
+      .operation(() => ({ save: (name: string) => [{ name, scores: [] }] }))
       .define()
+    const plugin = await load(pluginDef)
     const consume = (body: unknown) =>
       plugin.consume({
         plugin: 'x',
@@ -461,7 +461,7 @@ describe('operation の生成', () => {
     const { plugins } = await setupPlugins({ recording: pluginDef })
 
     const operations = assertIsNotAny(
-      await plugins.recording.operator.save('k', 1)
+      await plugins.recording.operation.save('k', 1)
     ).is<Operation[]>()
 
     expect(operations).toStrictEqual([
@@ -474,7 +474,7 @@ describe('operation の生成', () => {
     const { plugins } = await setupPlugins({ recording: pluginDef })
 
     expect(() =>
-      plugins.recording.operator.save(
+      plugins.recording.operation.save(
         'k',
         // @ts-expect-error -- value は number
         'wrong'
@@ -483,28 +483,207 @@ describe('operation の生成', () => {
   })
 
   test('スキーマと合わない body は型エラー', () => {
-    const definer = createDefiner()
+    const definer = definePlugin()
       .name('x')
       .schema(({ string, integer }) => ({
         save: { version: 1, body: { key: string(), value: integer() } },
       }))
-      .consumer({ async save() {} })
+      .consumer(() => ({ async save() {} }))
 
-    definer.operation({
+    definer.operation(() => ({
       // @ts-expect-error -- body に schema に無いキーがある
       save: (key: string, value: number) => [{ key, value, extra: 1 }],
-    })
-    definer.operation({
+    }))
+    definer.operation(() => ({
       // @ts-expect-error -- body のキーの値の型が違う
       save: (_key: string, value: number) => [{ key: value, value }],
-    })
-    definer.operation({
+    }))
+    definer.operation(() => ({
       // @ts-expect-error -- body のキーが足りない
       save: (key: string) => [{ key }],
-    })
-    definer.operation({
+    }))
+    definer.operation(() => ({
       // @ts-expect-error -- body は位置の配列ではない
       save: (key: string, value: number) => [[key, value]],
-    })
+    }))
+  })
+})
+
+describe('各部分が受け取るもの', () => {
+  const notes = createTableDef('notes', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    text: { type: string(), notNull: true },
+  }))
+
+  // note を保存し、書く関数を consume の外へ持ち出せるプラグイン
+  function createNotePluginDef() {
+    const leaked: { saveNote?: (id: string, text: string) => Promise<void> } =
+      {}
+    const received: { consumer?: object; core?: object } = {}
+    const pluginDef = definePlugin()
+      .name('note')
+      .dependencies({ tag: tagPluginDef })
+      .table({ notes })
+      .repository({
+        read: ({ store }) => ({
+          fetchNotes: () => store.table(notes).select`ORDER BY text`,
+          // 依存先のテーブルを読む
+          fetchSearchableTypes: async () =>
+            (await store.table(searchableTable.records).select``).map(
+              ({ type }) => type
+            ),
+        }),
+        write: ({ store }) => ({
+          async saveNote(id: string, text: string) {
+            await store
+              .table(notes)
+              .saveAll([{ id: notes.columns.id.as(id), text }])
+          },
+          async saveIntoOtherTable() {
+            await store
+              // @ts-expect-error -- 他のプラグインのテーブルは書けない
+              .table(searchableTable.records)
+              .saveAll([])
+          },
+        }),
+      })
+      .schema(({ string }) => ({
+        addNote: { version: 1, body: { text: string() } },
+        writeOther: { version: 1, body: {} },
+      }))
+      .consumer((context) => {
+        received.consumer = context
+        const { repo } = context
+        // 書く関数と読む関数の両方を受け取る
+        assertIsNotAny(repo.saveNote).is<
+          (id: string, text: string) => Promise<void>
+        >()
+        assertIsNotAny(repo.fetchNotes).is<() => Promise<unknown[]>>()
+        leaked.saveNote = repo.saveNote
+        return {
+          async addNote({ id }, { text }) {
+            await repo.saveNote(id, text)
+          },
+          async writeOther() {
+            await repo.saveIntoOtherTable()
+          },
+        }
+      })
+      .operation(({ plugins }) => ({
+        // 依存先面の operation の結果を続けて返す
+        async addNote(text: string) {
+          return [
+            { text },
+            ...(await plugins.tag.operation.saveTag(text, 'red')),
+          ]
+        },
+        writeOther: () => [{}],
+      }))
+      .core((context) => {
+        received.core = context
+        const { repo, plugins } = context
+        assertIsNotAny(repo.fetchNotes).is<() => Promise<unknown[]>>()
+        assertIsNotAny(plugins.tag.core.getTagByName).is<
+          (name: string) => Promise<unknown>
+        >()
+        return {
+          getNotes: () => repo.fetchNotes(),
+          getSearchableTypes: () => repo.fetchSearchableTypes(),
+        }
+      })
+      .define()
+    return { pluginDef, leaked, received }
+  }
+
+  test('repository の read で定義した関数に、注釈を書かずに core の repo から型が付く', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+    assertIsNotAny(plugins.tag.core.getTagByName).is<
+      (name: string) => Promise<{ name: string; color: string } | undefined>
+    >()
+  })
+
+  test('依存先面の operation を混ぜると、自分の operation のあとに依存先の operation が続く', async () => {
+    const { pluginDef } = createNotePluginDef()
+    const { plugins } = await setupPlugins({ note: pluginDef })
+
+    const operations = await plugins.note.operation.addNote('todo')
+
+    expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
+      { plugin: 'note', type: 'addNote' },
+      { plugin: 'tag', type: 'saveTag' },
+      { plugin: 'searchable', type: 'saveRecord' },
+    ])
+  })
+
+  test('consumer は他のプラグインを受け取らず、core の repo は読む関数だけを持つ', async () => {
+    const { pluginDef, received } = createNotePluginDef()
+    await setupPlugins({ note: pluginDef })
+
+    expect(Object.keys(received.consumer ?? {})).toEqual(['repo'])
+    expect(Object.keys(received.core ?? {}).sort()).toEqual(['plugins', 'repo'])
+    const core = received.core as { repo: object; plugins: object }
+    expect(Object.keys(core.repo).sort()).toEqual([
+      'fetchNotes',
+      'fetchSearchableTypes',
+    ])
+    // 依存先面は consume を持たない
+    expect(Object.keys(core.plugins)).toEqual(['tag'])
+    expect(Object.keys((core.plugins as { tag: object }).tag).sort()).toEqual([
+      'core',
+      'operation',
+      'table',
+    ])
+  })
+
+  test('consumer の引数の plugins と、core の repo の書く関数は型エラー', () => {
+    definePlugin()
+      .name('x')
+      .dependencies({ tag: tagPluginDef })
+      .repository({
+        read: () => ({ read: () => 1 }),
+        write: () => ({ write: () => 2 }),
+      })
+      .schema(() => ({ a: { version: 1, body: {} } }))
+      .consumer((context) => {
+        // @ts-expect-error -- consumer は他のプラグインを受け取らない
+        void context.plugins
+        return { async a() {} }
+      })
+      .core(({ repo }) => {
+        // @ts-expect-error -- core は書く関数を受け取らない
+        void repo.write
+        return {}
+      })
+  })
+
+  test('consume の中で書く関数で書くと、完了後に読む関数で読め、依存先のテーブルも読める', async () => {
+    const { pluginDef } = createNotePluginDef()
+    const { plugins, consume } = await setupPlugins({ note: pluginDef })
+
+    await consume(await plugins.note.operation.addNote('todo'))
+
+    expect(await plugins.note.core.getNotes()).toMatchObject([{ text: 'todo' }])
+    expect(await plugins.note.core.getSearchableTypes()).toEqual(['tag'])
+  })
+
+  test('consume の外で書く関数を呼ぶとエラーになり、テーブルは変わらない', async () => {
+    const { pluginDef, leaked } = createNotePluginDef()
+    const { plugins } = await setupPlugins({ note: pluginDef })
+
+    await expect(leaked.saveNote?.('a', 'leaked')).rejects.toThrowError(
+      'note plugin can write notes only while consuming'
+    )
+    expect(await plugins.note.core.getNotes()).toEqual([])
+  })
+
+  test('書く側の store に他のプラグインのテーブル定義を渡すと、consume がエラーになる', async () => {
+    const { pluginDef } = createNotePluginDef()
+    const { plugins, consume } = await setupPlugins({ note: pluginDef })
+
+    await expect(
+      consume(await plugins.note.operation.writeOther())
+    ).rejects.toThrowError(
+      'searchableRecords is not a table declared in note plugin'
+    )
   })
 })

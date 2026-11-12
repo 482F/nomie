@@ -19,7 +19,7 @@ import {
   initPluginRuntime,
   pluginRuntimeI,
 } from '@nomie/client-core/plugin-runtime.ts'
-import type { PluginDef } from '@nomie/client-core/plugin/definer/index.ts'
+import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
 import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
 import type { AllyId } from '@pinipi/client/type/ally-id.ts'
 import { initWebsocketServer } from '@pinipi/server/communicator/websocket.ts'
@@ -193,7 +193,7 @@ export function createWorkspace(server: RelayServer) {
    * 端末ごとの接続 (セッション) は別で、`disconnect` は自身のセッションだけを終える。
    */
   async function createClient<
-    const PluginDefs extends { [key in string]: PluginDef },
+    const PluginDefs extends { [key in string]: PluginDefinition<any> },
   >(pluginDefs: PluginDefs, options: ClientOptions = {}) {
     const actorId = options.actorId ?? crypto.randomUUID()
     const injecteds = await new Promise<{
@@ -217,7 +217,7 @@ export function createWorkspace(server: RelayServer) {
               // 依存されるものから順に init する
               scope
                 .init(initSqlStore, ':memory:')
-                .init(initPluginManager, scope)
+                .init(initPluginManager)
                 .init(initOperationLog, {
                   actorId,
                   diffLimit: options.diffLimit,
@@ -306,10 +306,9 @@ export function createWorkspace(server: RelayServer) {
     createClient,
     joinProbe,
     /** 端末を作って接続する */
-    async join<const PluginDefs extends { [key in string]: PluginDef }>(
-      pluginDefs: PluginDefs,
-      options: ClientOptions = {}
-    ) {
+    async join<
+      const PluginDefs extends { [key in string]: PluginDefinition<any> },
+    >(pluginDefs: PluginDefs, options: ClientOptions = {}) {
       const client = await createClient(pluginDefs, options)
       await client.connect()
       return client

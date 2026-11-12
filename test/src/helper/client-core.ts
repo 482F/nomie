@@ -15,8 +15,10 @@ import {
   initPluginRuntime,
   pluginRuntimeI,
 } from '@nomie/client-core/plugin-runtime.ts'
-import type { PluginDef } from '@nomie/client-core/plugin/definer/index.ts'
-import type { Operation } from '@nomie/client-core/plugin/type.ts'
+import type {
+  Operation,
+  PluginDefinition,
+} from '@nomie/client-core/plugin/type.ts'
 
 export type PluginManager = ExtractAnnotatedPropTypes<
   typeof pluginManagerI
@@ -29,7 +31,7 @@ export type PluginRuntime = ExtractAnnotatedPropTypes<
 >['instance']
 
 /**
- * メモリ上の sqlite (sqlStore)・pluginManager・operationLog・pluginRuntime を持つ scope にプラグインを登録し、インスタンスを得る。
+ * メモリ上の sqlite (sqlStore)・pluginManager・operationLog・pluginRuntime を持つ scope でプラグインを読み込む。
  * 通信 (c2c) は使わない。複数の端末で試すときは `./c2c.ts` を使う。
  *
  * - `pluginRuntime.expose(plugins)` の operator は、ログに記録して consume する
@@ -37,10 +39,10 @@ export type PluginRuntime = ExtractAnnotatedPropTypes<
  *
  * @example
  * const { plugins, consume } = await setupPlugins(builtinPluginDefs)
- * await consume(await plugins.tag.operator.saveTag('name', 'red'))
+ * await consume(await plugins.tag.operation.saveTag('name', 'red'))
  */
 export async function setupPlugins<
-  const PluginDefs extends { [key in string]: PluginDef },
+  const PluginDefs extends { [key in string]: PluginDefinition<any> },
 >(
   pluginDefs: PluginDefs,
   options: {
@@ -70,7 +72,7 @@ export async function setupPlugins<
             // 依存されるものから順に init する
             scope
               .init(initSqlStore, ':memory:')
-              .init(initPluginManager, scope)
+              .init(initPluginManager)
               .init(initOperationLog, {
                 actorId,
                 diffLimit: options.diffLimit,
@@ -90,13 +92,10 @@ export async function setupPlugins<
   }
 }
 
-/** プラグインを登録してインスタンスを得る。consume は operation を手元で順に適用する */
+/** プラグインを読み込む。consume は operation を手元で順に適用する */
 export async function loadPlugins<
-  const PluginDefs extends { [key in string]: PluginDef },
+  const PluginDefs extends { [key in string]: PluginDefinition<any> },
 >(pluginManager: PluginManager, pluginDefs: PluginDefs) {
-  await Promise.all(
-    Object.values(pluginDefs).map((def) => pluginManager.registerPlugin(def))
-  )
   const plugins = await pluginManager.getPlugins(pluginDefs)
 
   // ログを介さないので、付帯情報は仮の値 (ランダムな id、増えていく lamport、null の user) と、読み込んだスキーマの版を付ける

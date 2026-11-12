@@ -125,22 +125,19 @@ describe('operator', () => {
 
   describe('版を引けない operation', () => {
     // 自身の operation のあとに、取得していないプラグインの operation か、自身に無い type の operation を生成する
-    const strayPluginDef = definePlugin({
-      definer: (createDefiner) =>
-        createDefiner()
-          .name('stray')
-          .schema(() => ({ run: { version: 1, body: {} } }))
-          .consumer({ async run() {} })
-          .operation({
-            run: (target: 'unloaded' | 'missingType') => [
-              {},
-              target === 'unloaded'
-                ? { plugin: 'unknown', type: 'run', body: {} }
-                : { plugin: 'stray', type: 'missing', body: {} },
-            ],
-          })
-          .define(),
-    })
+    const strayPluginDef = definePlugin()
+      .name('stray')
+      .schema(() => ({ run: { version: 1, body: {} } }))
+      .consumer(() => ({ async run() {} }))
+      .operation(() => ({
+        run: (target: 'unloaded' | 'missingType') => [
+          {},
+          target === 'unloaded'
+            ? { plugin: 'unknown', type: 'run', body: {} }
+            : { plugin: 'stray', type: 'missing', body: {} },
+        ],
+      }))
+      .define()
 
     test.each([
       [
@@ -177,23 +174,44 @@ describe('operator', () => {
   })
 })
 
+describe('公開面', () => {
+  test('expose の結果は operator / core / table だけを持ち、consume と operation を持たない', async () => {
+    const { pluginRuntime, plugins } = await setupPlugins(pluginDefs)
+    const exposed = pluginRuntime.expose(plugins)
+
+    expect(Object.keys(exposed.tag).sort()).toEqual([
+      'core',
+      'operator',
+      'table',
+    ])
+    expect(
+      // @ts-expect-error -- 公開面に consume は無い
+      exposed.tag.consume
+    ).toBeUndefined()
+    expect(
+      // @ts-expect-error -- 公開面に operation は無い
+      exposed.tag.operation
+    ).toBeUndefined()
+    assertIsNotAny(exposed.tag.operator.saveTag).is<
+      (name: string, color: string) => Promise<void>
+    >()
+  })
+})
+
 describe('JSON で往復できない body', () => {
   // 型の検査を迂回して、JSON で往復すると形が変わる body を返すプラグイン
-  const unsafePluginDef = definePlugin({
-    definer: (createDefiner) =>
-      createDefiner()
-        .name('unsafe')
-        .schema(({ string, nullable, real }) => ({
-          withUndefined: { version: 1, body: { note: nullable(string()) } },
-          withNaN: { version: 1, body: { score: real() } },
-        }))
-        .consumer({ async withUndefined() {}, async withNaN() {} })
-        .operation({
-          withUndefined: () => [{ note: undefined as unknown as null }],
-          withNaN: () => [{ score: NaN }],
-        })
-        .define(),
-  })
+  const unsafePluginDef = definePlugin()
+    .name('unsafe')
+    .schema(({ string, nullable, real }) => ({
+      withUndefined: { version: 1, body: { note: nullable(string()) } },
+      withNaN: { version: 1, body: { score: real() } },
+    }))
+    .consumer(() => ({ async withUndefined() {}, async withNaN() {} }))
+    .operation(() => ({
+      withUndefined: () => [{ note: undefined as unknown as null }],
+      withNaN: () => [{ score: NaN }],
+    }))
+    .define()
 
   test('値が undefined のキーや real() の位置の NaN を含む body の operator は reject し、何も記録・配布しない', async () => {
     const { pluginRuntime, plugins, operationLog } = await setupPlugins({
@@ -365,7 +383,7 @@ describe('受信した operation の適用', () => {
 
     // 前提が満たされた (プラグインの更新などで) ことにする
     await sqlStore.sql`
-      INSERT INTO test_items (id, name) VALUES (${itemId}, ${'a'})
+      INSERT INTO items (id, name) VALUES (${itemId}, ${'a'})
     `.execute()
     await pluginRuntime.retryUnapplied()
 

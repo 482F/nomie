@@ -6,11 +6,14 @@
 ## 構成
 
 - `client-core/` (`@nomie/client-core`): 画面に依存しない処理
-  - `plugin/definer/`: プラグインの定義 (builder)。`plugin/builtin/` にビルトインプラグイン (tag, searchable)。
+  - `plugin/definer/`: プラグインの定義の builder (`definePlugin()`)。`define()` は素のデータ (`PluginDefinition`) を返す。
+    `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面の型、`plugin/store.ts` にリポジトリが受け取る読む側・書く側の store。
+    `plugin/builtin/` にビルトインプラグイン (tag, searchable。リポジトリは定義の中の `repository`)。
     ビルトインの一覧は `plugin/builtin/index.ts`、形式の固定ファイルは `plugin/builtin/<プラグイン名>/format.json`
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
-  - `plugin-manager.ts`: プラグインとリポジトリの登録・取得 (同じ名前の別のプラグインはエラー)
+  - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先を定義からたどり、テーブルの作成、store と repository の用意、
+    各部分の関数の呼び出しを行う。同じ名前の別のプラグインはエラー)
   - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume)、受信した operation の外枠の検査・適用と再試行。
     ログを書く手段 (`takeWriter`) を取り出す唯一の場所
   - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、summary と差分、処理の直列化)
@@ -26,7 +29,7 @@
     `joinProbe` で、同期の仕組みを持たず受信ハンドラをテストで与える c2c communicator も参加させられる。
     使い方の例は `test/src/client-core/operation-sync.spec.ts`
   - `test/src/helper/plugin.ts` にテスト用のプラグイン (consume が失敗する failing、前提のレコードが無いと失敗する item、
-    `addItem` の版だけが 2 の item)
+    `addItem` の版だけが 2 の item)。item は `.table` と書く側の store で書き、note の `itemId` の外部キーで前提を表す
   - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインの形式 (body のスキーマとテーブル定義) を
     固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
     固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。

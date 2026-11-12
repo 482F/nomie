@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, test } from 'vitest'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import { setupPlugins } from '../../../helper/client-core.ts'
 import {
   builtinPluginDir,
   checkLockedPlugins,
@@ -17,12 +16,12 @@ import {
 // `UPDATE_FORMAT=1` のときだけ、固定されていない (type, 版) の追加・固定ファイルの作成・テーブル定義の上書きを書く
 const update = process.env['UPDATE_FORMAT'] === '1'
 
-const { plugins } = await setupPlugins(builtinPluginDefs)
 const locks = await readPluginFormatLocks(builtinPluginDir)
 
 describe('ビルトインのプラグインの形式の固定', () => {
   test.each(Object.keys(builtinPluginDefs))('%s', async (name) => {
-    const plugin = plugins[name as keyof typeof plugins]
+    // 定義のデータ (schema と table) から直接読むので、読み込まない
+    const plugin = builtinPluginDefs[name as keyof typeof builtinPluginDefs]
     const current = describePluginFormat(plugin)
     let lock = locks.get(name)
     if (update) {

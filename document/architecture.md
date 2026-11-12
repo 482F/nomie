@@ -329,17 +329,21 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - body は JSON で往復できる値だけ: m1 と、手元の body の JSON の往復 (「operation の形式の版」)。型もスキーマから導く
   - body の形を変えない: m1 + m2
   - プラグイン名と type 名を変えない: m2 (追加しか許さないので、改名は削除として落ちる)
-  - consume で他のプラグインを呼ばない: consumer に、自分のリポジトリと派生データの書き口だけを渡す (「プラグインの 3 つの面」)
+  - consume で他のプラグインを呼ばない: consumer に、自分のリポジトリと派生データの書き口だけを渡す (「プラグインの 3 つの面」)。
+    依存先面は operation・core・table だけで consume を持たない
   - 派生データの行に元のプラグインの名前を持たせる: 派生データの書き口が自動で付ける
-  - 書けるのは consume だけ: core / query / operation の生成には読み取り専用のリポジトリを渡す。主に型で守る。
-    実行時の検査は、並行した書き込みが consume のトランザクションに紛れ込む穴があるので、足すかどうかを [2] で決める
+  - 書けるのは consume だけ: リポジトリを読む関数 (`read`) と書く関数 (`write`) に分け、core / query / operation の生成には読む関数だけを渡す (型と実行時)。
+    書く関数が受け取る store は、自分の `.table` に宣言した定義 (同一性で比べる) の `saveAll` / `delete` だけを持ち、
+    そのプラグインの consume の間だけ書ける (consume が立てる印。外で呼ぶとエラー)。生 SQL は読む側の `fetch` だけで、読み取りの文かを軽く検査する。
+    これで、並行した書き込みが consume のトランザクションに紛れ込む穴も塞がる。わざと持ち出した書く関数を、自分の別の consume の間に呼ぶことは防げない
   - consume は DB の外に作用しない (再試行や作り直しの replay で繰り返されるため): 通知は runtime がコミット後に出す (「通知は consume の外で決める」)
   - ログを書く関数を runtime の外に公開しない: 書く手段はログごとに 1 回だけ取り出せ (`takeWriter`)、runtime が用意するときに取り出す。
     受信した operation の (`plugin`, `actor`, `seq`) の重なりは、黙って捨てずに event (`seqConflict`) を出す
   - 同じ名前で別のプラグインを登録しない: `getPlugins` が、取得済みの名前の別のインスタンスをエラーにする
   - プラグインが順不同に耐え、収束する: 「収束のテスト」
 - 状態: m1 と m2 は実装済み (「operation の形式の版」)。ログと登録の検査は実装済み (`client-core/src/operation-log.ts`、
-  `client-core/src/plugin-runtime.ts`、`client-core/src/plugin-manager.ts`)。書き口と読み取り専用のリポジトリは未実装 ([2])。
+  `client-core/src/plugin-runtime.ts`、`client-core/src/plugin-manager.ts`)。読み書きを分けたリポジトリと store は実装済み
+  (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は未実装 ([2] の 2 つ目の change)。
 
 ### プラグインの 3 つの面
 
@@ -348,6 +352,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 依存先面 (依存元のプラグインが使う): operation (Operation[] を返すだけ)、core、table
   - 公開面 (アプリが使う): 記録して consume する operator、core、table。query はアプリが直接呼ばず、検索の実行器が使う
 - 各部分は、受け取るものを引数にとる関数にする (例 `.consumer(({ repo, derived }) => ({ ... }))`)。
+  定義 (`definePlugin()...define()`) は素のデータで、依存先の定義・テーブル・リポジトリを中に持ち、読み込みは pluginManager の `getPlugins` が行う。
   - consumer: 自分のリポジトリ (読み書き) + 派生データの書き口
   - operation: 自分のリポジトリ (読み取り) + 依存先面
   - core: 自分のリポジトリ (読み取り) + 依存先面
@@ -362,7 +367,9 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - 理由: 今は依存元のプラグインに完全な形 (consume を含む) が渡り、consumer・operation・core・query が同じ plugins と repositories を
   closure で共有するので、consume で他のプラグインを呼ばないことや、書けるのは consume だけであることを型で守れない。
   RepositoryDef は export された injectable でどのプラグインも依存に並べられ、リポジトリは sqlStore 全体を受け取るので、他のプラグインのテーブルも書ける。
-- 状態: 未実装 ([2])。
+- 状態: 実装済み (change `plugin-faces`。`client-core/src/plugin/definer/index.ts`、`client-core/src/plugin-manager.ts`、`client-core/src/plugin-runtime.ts`)。
+  runtime 面の allow は [2] の 3 つ目の change、派生データの書き口 (`derived`) は 2 つ目の change、ワークスペースを開くハンドルは [4]。
+  公開面は今は `pluginRuntime.expose` で渡す
 
 ### 他のプラグインの実データは operation で変え、派生データは手元で作る
 
@@ -406,7 +413,7 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 代償: body が同じでも版が上がるので、更新していない端末はその type の新しい operation を適用しない (個人で使うなら問題ない)。
   - 比べた案: 版とは別の「作り直すだけの番号」。古い端末も適用を続けられるが、更新まで意味がずれ、仕組みが 1 つ増える。
 - 限界: fixture に無い入力での意味の変化は検出できない。
-- 状態: 未実装 ([2]。大きすぎれば [2] と [3] の間の独立した change にする)。
+- 状態: 未実装 ([2] の 5 つ目の、独立した change)。
   順序に影響される consume ([3] の message) から効き、[2] でプラグインの形が変わると fixture を書き直すことになるため、[1] には入れない。
 
 ### 補完が効き、同じ内容を 2 度書かない
@@ -423,14 +430,15 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 確かめる場所: [1] で `.schema(({ ` の後、`.consumer({ ` の後、consumer の body の分割代入、`meta.` の後、operation の戻り値の `[{ ` の後、
     `expose(...).tag.operator.` の後。後の段で table の列、`defineUi` の `plugins` の後などを足す。
 - 状態: 仕組み (`test/src/helper/completion.ts`) と [1] の場所 (`test/src/client-core/plugin/definer.completion.spec.ts`) は実装済み。
-  [2] でプラグインの面を分けるときに場所を足す。
+  [2] の面を分けた後の場所 (各部分が受け取るもの、読む側の `repo.`、依存先面の `plugins.searchable.`、リポジトリの `store.`) も実装済みで、
+  出てはいけない候補 (書く関数、`consume`) が無いことも確かめる
 
 ### 変更の通知
 
 - プラグイン単位で始める。runtime がコミット後に、consume したプラグインの名前 (と、テーブルの作り直し) を event で出す。
 - `handle.plugins.X.core` を通した読み取りは、X か X の依存先が変わったら取り直す (購読先を人が書かない)。検索の結果は派生データの変更で取り直す。
   - 漏れ (core が依存先でないテーブルを SQL で読む) は、開発中とテストで、core に渡す読み取り専用の store が SQL のテーブル名を確かめて例外にする
-    (テーブル名に持ち主の接頭辞を付ける案と組む。backlog の [2])。
+    (テーブル名に持ち主の接頭辞を付ける案と組む。[2] ではやらず、[3] で再検討する)。
 - timeline は表示中の record を取り直し、新着はカーソルより後ろを末尾に足す。検索の結果は並びを動かさず「新しい結果 N 件」を出す。
 - record 単位の購読 (`useRecord(table, id)`) は、遅くなってから最適化として足す。
 - 状態: 未実装 ([3])。

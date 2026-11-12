@@ -6,25 +6,36 @@ import { createCompletionService } from '../../helper/completion.ts'
 const { completionsAt } = createCompletionService()
 const timeout = 60_000
 
-/** definePlugin の定義の途中に `chain` を書いた fixture */
+/** definePlugin の定義の途中に `chain` を書いた fixture。searchable に依存し、tags のテーブルを持つ */
 function definition(chain: string) {
   return `
+import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { searchablePluginDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
 
-export const sampleDef = definePlugin({
-  definer: (createDefiner) =>
-    createDefiner()
-      .name('sample')
-      ${chain}
-      .define(),
-})
+const tags = createTableDef('tags', ({ string }) => ({ name: { type: string() } }))
+
+export const sampleDef = definePlugin()
+  .name('sample')
+  .dependencies({ searchable: searchablePluginDef })
+  .table({ tags })
+  ${chain}
+  .define()
 `
 }
 
+const repository = `
+  .repository({
+    read: ({ store }) => ({ fetchTags: () => store.table(tags).select\`\` }),
+    write: ({ store }) => ({ saveTags: () => store.table(tags).saveAll([]) }),
+  })`
+
 const schema = `
-      .schema(({ string }) => ({
-        saveTag: { version: 1, body: { tagId: string(), name: string() } },
-      }))`
+  .schema(({ string }) => ({
+    saveTag: { version: 1, body: { tagId: string(), name: string() } },
+  }))`
+
+const consumer = `.consumer(() => ({ async saveTag() {} }))`
 
 describe('定義と公開面の補完', () => {
   test('スキーマの型の作り手', { timeout }, () => {
@@ -34,15 +45,17 @@ describe('定義と公開面の補完', () => {
   })
 
   test('consumer の type', { timeout }, () => {
-    expect(completionsAt(definition(`${schema}.consumer({ /*|*/ })`))).toEqual(
-      expect.arrayContaining(['saveTag'])
-    )
+    expect(
+      completionsAt(definition(`${schema}.consumer(() => ({ /*|*/ }))`))
+    ).toEqual(expect.arrayContaining(['saveTag']))
   })
 
   test('consumer の body のキー', { timeout }, () => {
     expect(
       completionsAt(
-        definition(`${schema}.consumer({ async saveTag(meta, { /*|*/ }) {} })`)
+        definition(
+          `${schema}.consumer(() => ({ async saveTag(meta, { /*|*/ }) {} }))`
+        )
       )
     ).toEqual(expect.arrayContaining(['tagId', 'name']))
   })
@@ -50,7 +63,9 @@ describe('定義と公開面の補完', () => {
   test('付帯情報', { timeout }, () => {
     expect(
       completionsAt(
-        definition(`${schema}.consumer({ async saveTag(meta) { meta./*|*/ } })`)
+        definition(
+          `${schema}.consumer(() => ({ async saveTag(meta) { meta./*|*/ } }))`
+        )
       ).sort()
       // seq と version は consumer に渡さない
     ).toEqual(['actor', 'id', 'lamport', 'time', 'user'])
@@ -60,7 +75,7 @@ describe('定義と公開面の補完', () => {
     expect(
       completionsAt(
         definition(
-          `${schema}.consumer({ async saveTag() {} }).operation({ saveTag: (name: string) => [{ /*|*/ }] })`
+          `${schema}${consumer}.operation(() => ({ saveTag: (name: string) => [{ /*|*/ }] }))`
         )
       )
     ).toEqual(expect.arrayContaining(['tagId', 'name']))
@@ -76,5 +91,49 @@ const { pluginRuntime, plugins } = await setupPlugins(builtinPluginDefs)
 pluginRuntime.expose(plugins).tag.operator./*|*/
 `)
     ).toEqual(expect.arrayContaining(['saveTag']))
+  })
+
+  test.each([
+    ['consumer', `${schema}.consumer(({ /*|*/ }) => ({}))`, ['repo']],
+    [
+      'operation',
+      `${schema}${consumer}.operation(({ /*|*/ }) => ({}))`,
+      ['plugins', 'repo'],
+    ],
+    ['core', `.core(({ /*|*/ }) => ({}))`, ['plugins', 'repo']],
+    ['query', `.query(({ /*|*/ }) => ({}))`, ['repo']],
+  ])('%s が受け取るもの', { timeout }, (_, chain, expected) => {
+    expect(completionsAt(definition(chain)).sort()).toEqual(expected)
+  })
+
+  test('読む側のリポジトリ', { timeout }, () => {
+    const candidates = completionsAt(
+      definition(`${repository}.core(({ repo }) => { repo./*|*/ })`)
+    )
+    expect(candidates).toEqual(expect.arrayContaining(['fetchTags']))
+    expect(candidates).not.toContain('saveTags')
+  })
+
+  test('依存先面', { timeout }, () => {
+    expect(
+      completionsAt(
+        definition(
+          `${schema}${consumer}.operation(({ plugins }) => { plugins.searchable./*|*/ })`
+        )
+      ).sort()
+    ).toEqual(['core', 'operation', 'table'])
+  })
+
+  test('リポジトリの store', { timeout }, () => {
+    expect(
+      completionsAt(
+        definition(`.repository({ read: ({ store }) => { store./*|*/ } })`)
+      ).sort()
+    ).toEqual(['sql', 'table'])
+    expect(
+      completionsAt(
+        definition(`.repository({ write: ({ store }) => { store./*|*/ } })`)
+      )
+    ).toEqual(['table'])
   })
 })

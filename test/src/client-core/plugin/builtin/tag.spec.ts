@@ -7,7 +7,7 @@ describe('tag', () => {
   test('saveTag produces tag and searchable operations', async () => {
     const { plugins } = await setupPlugins(builtinPluginDefs)
 
-    const operations = await plugins.tag.operator.saveTag('todo', 'red')
+    const operations = await plugins.tag.operation.saveTag('todo', 'red')
 
     expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
       { plugin: 'tag', type: 'saveTag' },
@@ -22,7 +22,7 @@ describe('tag', () => {
     const { plugins, consume } = await setupPlugins(builtinPluginDefs)
 
     // operation を生成しただけでは保存されない
-    const operations = await plugins.tag.operator.saveTag('todo', 'red')
+    const operations = await plugins.tag.operation.saveTag('todo', 'red')
     expect(await plugins.tag.core.getTagByName('todo')).toBeUndefined()
 
     await consume(operations)

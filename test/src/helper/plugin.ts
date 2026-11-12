@@ -1,86 +1,36 @@
-import { defineInjectable } from '@my/util/di/injectable.ts'
-import { sqlStoreI } from '@my/util/sql-store/interface.ts'
-import {
-  definePlugin,
-  type RepositoryDef,
-} from '@nomie/client-core/plugin/definer/index.ts'
+import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
 
 // テスト用のプラグイン
 
 /** consume が必ず失敗するプラグイン */
-export const failingPluginDef = definePlugin({
-  definer: (createDefiner) =>
-    createDefiner()
-      .name('failing')
-      .schema(() => ({ fail: { version: 1, body: {} } }))
-      .consumer({
-        async fail() {
-          throw new Error('consume failed')
-        },
-      })
-      .operation({ fail: () => [{}] })
-      .define(),
-})
+export const failingPluginDef = definePlugin()
+  .name('failing')
+  .schema(() => ({ fail: { version: 1, body: {} } }))
+  .consumer(() => ({
+    async fail() {
+      throw new Error('consume failed')
+    },
+  }))
+  .operation(() => ({ fail: () => [{}] }))
+  .define()
 
-interface ItemRepository {
-  saveItem(id: string, name: string): Promise<void>
-  saveNote(itemId: string, text: string): Promise<void>
-  fetchItemNames(): Promise<string[]>
-  fetchNotes(): Promise<{ itemId: string; text: string }[]>
+const itemTable = {
+  // 参照先のテーブル名は SQL のテーブル名と同じ形 (1 語) にする (外部キーは定義の名前で参照先を書くため)
+  items: createTableDef('items', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    name: { type: string(), notNull: true },
+  })),
 }
-
-const itemRepositoryI = defineInjectable({
-  adapt({}, internal: ItemRepository) {
-    return internal
-  },
-})
-
-const itemRepositoryDef = {
-  interface: itemRepositoryI,
-  initters: {
-    sql: itemRepositoryI.register({
-      dependencies: { store: sqlStoreI },
-      async createInternal({ store }): Promise<ItemRepository> {
-        await store.sql`
-          CREATE TABLE IF NOT EXISTS test_items (
-            id TEXT PRIMARY KEY NOT NULL,
-            name TEXT NOT NULL
-          )
-        `.execute()
-        // 外部キーの制約により、参照先の item が無いと note を保存できない
-        await store.sql`
-          CREATE TABLE IF NOT EXISTS test_item_notes (
-            item_id TEXT NOT NULL REFERENCES test_items (id),
-            text TEXT NOT NULL
-          )
-        `.execute()
-        return {
-          async saveItem(id, name) {
-            await store.sql`
-              INSERT INTO test_items (id, name) VALUES (${id}, ${name})
-            `.execute()
-          },
-          async saveNote(itemId, text) {
-            await store.sql`
-              INSERT INTO test_item_notes (item_id, text) VALUES (${itemId}, ${text})
-            `.execute()
-          },
-          async fetchItemNames() {
-            const rows = await store.sql`
-              SELECT name FROM test_items ORDER BY name
-            `.fetch<{ name: string }>()
-            return rows.map(({ name }) => name)
-          },
-          async fetchNotes() {
-            return await store.sql`
-              SELECT item_id, text FROM test_item_notes ORDER BY text
-            `.fetch<{ itemId: string; text: string }>()
-          },
-        }
-      },
-    }),
-  },
-} satisfies RepositoryDef
+const noteTable = {
+  // 外部キーの制約により、参照先の item が無いと note を保存できない
+  notes: createTableDef('itemNotes', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    itemId: { notNull: true, references: itemTable.items.columns.id },
+    text: { type: string(), notNull: true },
+  })),
+}
+const table = { ...itemTable, ...noteTable }
 
 /**
  * item と、item を参照する note を持つプラグイン。
@@ -91,50 +41,76 @@ const itemRepositoryDef = {
  * @param addItemVersion `addItem` の版。body の形は版によらず同じ (新しい版のプラグインを読み込んだ端末を模す)
  */
 function defineItemPlugin(addItemVersion: number) {
-  return definePlugin({
-    dependencies: {
-      plugins: { failing: failingPluginDef },
-      repositories: { item: itemRepositoryDef },
-    },
-    definer: (createDefiner, { plugins, repositories }) =>
-      createDefiner()
-        .name('item')
-        .schema(({ string }) => ({
-          addItem: {
-            version: addItemVersion,
-            body: { id: string(), name: string() },
-          },
-          addNote: { version: 1, body: { itemId: string(), text: string() } },
-          addBrokenItem: { version: 1, body: { id: string(), name: string() } },
-        }))
-        .consumer({
-          async addItem(_meta, { id, name }) {
-            await repositories.item.saveItem(id, name)
-          },
-          async addNote(_meta, { itemId, text }) {
-            await repositories.item.saveNote(itemId, text)
-          },
-          async addBrokenItem(_meta, { id, name }) {
-            await repositories.item.saveItem(id, name)
-            throw new Error('broken item')
-          },
-        })
-        .operation({
-          async addItem(name: string, thenFail = false) {
-            return [
-              { id: crypto.randomUUID(), name },
-              ...(thenFail ? await plugins.failing.operator.fail() : []),
-            ]
-          },
-          addNote: (itemId: string, text: string) => [{ itemId, text }],
-          addBrokenItem: (name: string) => [{ id: crypto.randomUUID(), name }],
-        })
-        .core({
-          getItemNames: () => repositories.item.fetchItemNames(),
-          getNotes: () => repositories.item.fetchNotes(),
-        })
-        .define(),
-  })
+  return definePlugin()
+    .name('item')
+    .dependencies({ failing: failingPluginDef })
+    .table(table)
+    .repository({
+      read: ({ store }) => ({
+        async fetchItemNames() {
+          const rows = await store.sql`
+            SELECT name FROM items ORDER BY name
+          `.fetch<{ name: string }>()
+          return rows.map(({ name }) => name)
+        },
+        async fetchNotes() {
+          return await store.sql`
+            SELECT item_id, text FROM item_notes ORDER BY text
+          `.fetch<{ itemId: string; text: string }>()
+        },
+      }),
+      write: ({ store }) => ({
+        async saveItem(id: string, name: string) {
+          await store
+            .table(table.items)
+            .saveAll([{ id: table.items.columns.id.as(id), name }])
+        },
+        async saveNote(id: string, itemId: string, text: string) {
+          await store.table(table.notes).saveAll([
+            {
+              id: table.notes.columns.id.as(id),
+              itemId: table.items.columns.id.as(itemId),
+              text,
+            },
+          ])
+        },
+      }),
+    })
+    .schema(({ string }) => ({
+      addItem: {
+        version: addItemVersion,
+        body: { id: string(), name: string() },
+      },
+      addNote: { version: 1, body: { itemId: string(), text: string() } },
+      addBrokenItem: { version: 1, body: { id: string(), name: string() } },
+    }))
+    .consumer(({ repo }) => ({
+      async addItem(_meta, { id, name }) {
+        await repo.saveItem(id, name)
+      },
+      async addNote({ id }, { itemId, text }) {
+        await repo.saveNote(id, itemId, text)
+      },
+      async addBrokenItem(_meta, { id, name }) {
+        await repo.saveItem(id, name)
+        throw new Error('broken item')
+      },
+    }))
+    .operation(({ plugins }) => ({
+      async addItem(name: string, thenFail = false) {
+        return [
+          { id: crypto.randomUUID(), name },
+          ...(thenFail ? await plugins.failing.operation.fail() : []),
+        ]
+      },
+      addNote: (itemId: string, text: string) => [{ itemId, text }],
+      addBrokenItem: (name: string) => [{ id: crypto.randomUUID(), name }],
+    }))
+    .core(({ repo }) => ({
+      getItemNames: () => repo.fetchItemNames(),
+      getNotes: () => repo.fetchNotes(),
+    }))
+    .define()
 }
 
 export const itemPluginDef = defineItemPlugin(1)

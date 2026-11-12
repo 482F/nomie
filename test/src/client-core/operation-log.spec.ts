@@ -340,7 +340,7 @@ describe('Lamport タイムスタンプ', () => {
     const { plugins } = await setupPlugins(builtinPluginDefs)
     await log.recordLocal([tagOperation('before')])
 
-    const operations = await plugins.tag.operator.saveTag('todo', 'red')
+    const operations = await plugins.tag.operation.saveTag('todo', 'red')
     const [tag, searchable] = await log.recordLocal(
       operations.map((operation) => ({ ...operation, version: 1 }))
     )

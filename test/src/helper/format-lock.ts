@@ -9,7 +9,7 @@ import {
   sqlTableName,
   type TableDef,
 } from '@my/util/sql-store/interface.ts'
-import type { Plugin } from '@nomie/client-core/plugin/type.ts'
+import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
 import * as prettier from 'prettier'
 
 /*
@@ -71,7 +71,7 @@ export const builtinPluginDir = fileURLToPath(
 
 /** プラグインの今の形式を直列化する */
 export function describePluginFormat(
-  plugin: Pick<Plugin<string, {}, {}, {}, {}>, 'schema' | 'table'>
+  plugin: Pick<PluginDefinition<any>, 'schema' | 'table'>
 ): PluginFormat {
   const tableDefs = Object.values(plugin.table) as TableDef<string, any>[]
   return {

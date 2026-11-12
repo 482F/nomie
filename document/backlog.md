@@ -22,28 +22,44 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 
 ## [2] プラグインの面と派生データの書き口
 
-- プラグインを 3 つの面に分け、各部分を、受け取るものを引数にとる関数にする。リポジトリをプラグインの定義の中に置く (「プラグインの 3 つの面」)
-- consumer に渡すのは、自分のリポジトリと派生データの書き口だけ。派生データの行に元のプラグインの名前を自動で付ける
-  (「他のプラグインの実データは operation で変え、派生データは手元で作る」)
-- searchable を operation を出さない形にする。tag を直す (consumer から plugins と repositories をすべて呼べる、searchable の operation を出す、
-  `Date.now()` を body に入れる。`client-core/src/plugin/builtin/tag/index.ts`)
-- consume の結果の 4 分類 (applied / ignored / waiting / broken) と、それに応じた再試行 (「consume の失敗の扱い」)
-- core / query / operation の生成に読み取り専用のリポジトリを渡す。consume は DB の外に作用しない
-- 許可の判定 (allow) と、画面向けの `can.<type>` (「許可と表示の判定を分ける」)
-- runtime が「初めて適用した operation」を知らせる口 (「通知は consume の外で決める」)
-- 補完のテストの場所を足す (プラグインの面を分けた後の各部分。仕組みは [1] で作った `test/src/helper/completion.ts`。「補完が効き、同じ内容を 2 度書かない」)
-- 収束のテスト (「収束のテスト」)。大きすぎれば [2] と [3] の間の独立した change にする ([2] の explore で決める)
+5 つの change に分けて、この順に作る (2026-11-10 の explore で決めた)。
+1 つ目の「プラグインの面」は change `plugin-faces` で作った (3 つの面、各部分を引数をとる関数に、定義の中のリポジトリ、
+読み書きを分けたリポジトリと store による「書けるのは consume だけ」の実行時の検査、補完のテストの場所、他のパッケージで定義したプラグインの読み込みの確認)。
+
+1. ~~プラグインの面~~ (済み)
+2. 派生データの書き口
+   - operation を持たない searchable や全文検索は「索引の提供者」(`defineIndex`。table、書き口の関数、query だけを持つ) にする。
+     `openspec/specs/plugin` の「operation は必須」は変えない。同期 (プラグインの一覧、seq、summary) に現れない
+   - 書き口の関数は提供者が定義する (`.writer(({ store, source, meta }) => ({ put, remove }))`)。汎用の saveAll の口にはしない。
+     使う側は `derived.searchable.put(table.tags, tagId)` の形で呼ぶ
+   - 元のプラグイン名は、書き口に渡す store が付ける (saveAll で列を足し、delete を自分の名前の行に限る)
+   - `createdAt` の既定は `meta.time` (`opt.createdAt` で上書きできる)。`type` は table の定義から導く。thumbnail の無い type の検出は 3 に残す
+   - tag を直す: `saveTag` は tag の operation だけを返す (searchable の operation と `Date.now()` を body に入れない。
+     `client-core/src/plugin/builtin/tag/index.ts`)。`builtin-searchable` の spec は、operation の要件が書き口と query の要件に置き換わる
+   - 持ち主をまたぐ `references` は禁止し、`define()` で検査する。`tagRecords.recordId` はただの文字列の ID にする
+3. consume の結果 (「consume の失敗の扱い」「許可と表示の判定を分ける」「通知は consume の外で決める」)
+   - 4 分類 (applied / ignored / waiting / broken)。waiting は consumer が専用のエラーを投げて示す (helper を用意)。FK 違反を自動で waiting にはしない
+   - ログの `applied` (0 / 1) を、未適用の理由 (waiting / broken) を区別できる形にする。applied と ignored は適用済み
+   - waiting は新しい operation を 1 件以上適用できたときに再試行、broken は `retryUnapplied` (起動時) だけ
+   - event は `consumeFailed` を `broken` に置き換える。waiting では出さない
+   - allow: `.allow(({ repo }) => ({ <type>: ({ user }, body) => boolean }))`。type ごとに任意で、書かなければ許可。
+     第 1 引数は `{ user }` だけ、repo は読み取り専用。判定に要る record が未着なら waiting を投げられる。
+     受信した operation が拒否されたら ignored、手元の operator が拒否されたら記録せずに reject する
+   - `can.<type>(...引数)` は operation を作り、混ざった他のプラグインの分も含めて全部が許可なら真。waiting は偽
+   - runtime がコミット後に `applied` の event を出す (適用した operation の一覧と、手元か受信かの区別)。
+     waiting から後で適用されたものは出す。ignored と作り直しの replay では出さない
+4. tag の付け外し
+   - `attach(tagId, recordId)` と `detach(tagId, recordId)` 程度の面
+   - 競合は (タグ, record) の組ごとの LWW。組ごとに最後の operation の (`lamport`, `id`) を持つ。外した組も行を残す
+   - record の存在は検査しない。alias と親子関係の operation、folder との関係は [2] では扱わない
+   - 3 の後に置くのは、付け外しが waiting と競合の解決を実物で試せる最初の consume だから
+5. 収束のテスト (「収束のテスト」。独立した change)。fixture が 1・2 の形に依存し、waiting の誤用の検出が 3 を前提にするので最後にする
+
 - tag の要件: 各プラグインから tag に依存し、検索できる (note なら上部に一覧表示) 程度で良さそう。folder との関係は未決
 - 先に作る理由: 派生データを手元で作ると、出る operation の集合が変わる (tag が searchable の operation を出さなくなる)。
   message を今の形で作ると、要らない operation が溜まる
-- 未決事項
-  - operation を持たない searchable や全文検索を、「プラグインの一種」とするか「索引の提供者」とするか
-    (`openspec/specs/plugin` は operation を必須にしている)。message より前に決める
-  - 書けるのは consume だけであることの実行時の検査を足すか (並行した書き込みが consume のトランザクションに紛れ込む穴がある)
-  - SQLite の authorizer で、consume の間に書けるテーブルを自分のものと派生データに限るか
-    (テーブル名に持ち主の接頭辞が要る。sqlite-wasm の作り直しと関わる。「変更の通知」の漏れの検出と組む)
-  - 他のパッケージから plugin を import したとき、injectable の内部の Symbol が異なって動かないかもしれない
-    (`client-core/src/plugin/definer/index.ts` の TODO)。definePlugin を素のデータにすれば消える見込み。実装時に動かして確かめる
+- SQLite の authorizer で consume の間に書けるテーブルを限ること (テーブル名に持ち主の接頭辞が要る) は [2] ではやらない。
+  [3] の「変更の通知」の漏れの検出のときに再検討する
 
 ## [3] message の縦の一本
 
@@ -97,7 +113,7 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
   - `@created_at` のような prefix は各プラグインが定義し、prefix を提供するプラグインすべての条件を or でつなぐ。頻出の条件は util にする
   - 同じ prefix でもテーブルごとに実装は異なる (file の `@size` と music の `@size`)
   - 全文検索用の検索 prefix だけを提供するプラグイン (textSearch) をビルトインに含め、各プラグインはそれを呼んでインデックスを作る
-    (派生データの書き口で作る形に合わせる。[2] の「プラグインの一種か索引の提供者か」と関わる)
+    (派生データの書き口で作る形に合わせる。[2] で「索引の提供者」(`defineIndex`) にすると決めた)
 - ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)
 - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (「チャンネルは query と投稿時のタグ」)
 - 要件 (仮置き)

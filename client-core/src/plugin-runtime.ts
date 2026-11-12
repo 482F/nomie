@@ -1,34 +1,14 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
-import type { Promisable } from '@my/util/type/utility.ts'
 import { checkStampedOperation } from './core-format.ts'
 import { operationLogI } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
-import type { Operation, Plugin, StampedOperation } from './plugin/type.ts'
-
-type ExposedPlugins<
-  Plugins extends {
-    [key in string]: Plugin<
-      string,
-      { [name in string]: (...args: any[]) => Promisable<Operation[]> },
-      {},
-      {},
-      {}
-    >
-  },
-> = {
-  [key in keyof Plugins]: {
-    operator: {
-      [opName in keyof Plugins[key]['operator']]: Plugins[key]['operator'][opName] extends (
-        ...args: infer Args
-      ) => unknown
-        ? (...args: Args) => Promise<void>
-        : never
-    }
-    core: Plugins[key]['core']
-    table: Plugins[key]['table']
-  }
-}
+import type {
+  ExposedFace,
+  LoadedPlugin,
+  Operation,
+  StampedOperation,
+} from './plugin/type.ts'
 
 /**
  * operation の実行と適用。
@@ -132,26 +112,19 @@ export const pluginRuntimeI = di.defineInjectable({
 
     return {
       addEventListener: events.addEventListener,
-      expose<
-        const Plugins extends {
-          [key in string]: Plugin<
-            string,
-            { [name in string]: (...args: any[]) => Promisable<Operation[]> },
-            {},
-            {},
-            {}
-          >
-        },
-      >(plugins: Plugins) {
+      /** 読み込んだプラグインの公開面 (operator / core / table) を返す。operator は operation をログに記録して consume する */
+      expose<const Plugins extends { [key in string]: LoadedPlugin<any> }>(
+        plugins: Plugins
+      ) {
         return Object.fromEntries(
           Object.entries(plugins).map(([key, plugin]) => [
             key,
             {
               operator: Object.fromEntries(
-                Object.entries(plugin.operator).map(([opName, operatorFn]) => [
-                  opName,
+                Object.entries(plugin.operation).map(([type, operationFn]) => [
+                  type,
                   async (...args: any[]) => {
-                    await operate(await operatorFn(...args))
+                    await operate(await operationFn(...args))
                   },
                 ])
               ),
@@ -159,7 +132,7 @@ export const pluginRuntimeI = di.defineInjectable({
               table: plugin.table,
             },
           ])
-        ) as ExposedPlugins<Plugins>
+        ) as { [key in keyof Plugins]: ExposedFace<Plugins[key]> }
       },
       /**
        * 受信した operation を 1 件ずつ外枠の検査にかけ、通ったものを記録して、受け取った順に 1 件ずつ適用する。

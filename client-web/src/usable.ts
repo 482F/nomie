@@ -75,7 +75,7 @@ async function createNomie() {
               // 依存されるものから順に init する
               scope
                 .init(initSqlStore, ':memory:')
-                .init(initPluginManager, scope)
+                .init(initPluginManager)
                 .init(initOperationLog, { actorId: crypto.randomUUID() })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))
@@ -95,9 +95,6 @@ async function createNomie() {
   })
 
   // プラグインを読み込んでから接続する
-  for (const pluginDef of Object.values(builtinPluginDefs)) {
-    await pluginManager.registerPlugin(pluginDef)
-  }
   const plugins = pluginRuntime.expose(
     await pluginManager.getPlugins(builtinPluginDefs)
   )

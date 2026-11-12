@@ -1,4 +1,3 @@
-import { defineInjectable } from '@my/util/di/injectable.ts'
 import { uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import {
   findMismatch,
@@ -10,18 +9,15 @@ import {
   type SchemaNode,
 } from '@my/util/json/schema.ts'
 import type {
-  Column,
-  Operation,
-  OperationBody,
+  ConsumedOperation,
+  DependencyFace,
   OperationMeta,
-  Plugin,
+  PluginDefinition,
   PluginSchema,
-  Queries,
-  Table,
+  PluginTypes,
+  RawOperationResult,
 } from '../type.ts'
-import { pluginManagerI } from '../../plugin-manager.ts'
-import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
-import type { Promisable } from '@my/util/type/utility.ts'
+import type { AnyTableDef, ReadStore, TableDefs, WriteStore } from '../store.ts'
 
 /** `.schema` の関数が引数で受け取る型の作り手 */
 type SchemaTypes = typeof schemaTypes
@@ -57,9 +53,6 @@ type Consumers<S extends SchemaDef> = {
   ) => Promise<void>
 }
 
-/** operation の関数が返すもの。先頭がその type の body で、他のプラグインの operation が続く */
-type RawOperationResult<Body> = Promisable<[Body, ...Operation[]]>
-
 /** schema の type ごとの operation の関数 */
 type RawOperations<S extends SchemaDef> = {
   [type in keyof S]: (
@@ -86,32 +79,79 @@ type RejectExtraBodyKeys<Fn, Body> = Fn extends (
 /** プラグインの定義の途中の状態 */
 interface DefType {
   name?: string
+  dependencies?: PluginTypes['dependencies']
+  table?: TableDefs
+  /** リポジトリの読む関数 */
+  read?: {}
+  /** リポジトリの書く関数 */
+  write?: {}
   schema?: SchemaDef
-  consumer?: {}
+  consumer?: true
   /** operation の関数の、type ごとの引数の型 */
-  operationArgs?: { [type in string]: any[] }
-  core?: {
-    [name in string]: (...args: any[]) => unknown
-  }
-  table?: {
-    [name in string]: Table<{ [name in string]: Column }>
-  }
-  query?: {
-    [name in string]: (...args: any[]) => Promise<Queries> | Queries
-  }
+  operationArgs?: PluginTypes['operationArgs']
+  core?: PluginTypes['core']
+  query?: PluginTypes['query']
+}
+
+type DependenciesOf<Def extends DefType> = Def extends {
+  dependencies: infer D extends PluginTypes['dependencies']
+}
+  ? D
+  : {}
+type TablesOf<Def extends DefType> = Def extends {
+  table: infer T extends TableDefs
+}
+  ? T
+  : {}
+type ReadRepositoryOf<Def extends DefType> = Def extends { read: infer R }
+  ? R
+  : {}
+type WriteRepositoryOf<Def extends DefType> = Def extends { write: infer W }
+  ? W
+  : {}
+
+/** 依存先の依存先面 */
+type DependencyFaces<Def extends DefType> = {
+  [key in keyof DependenciesOf<Def>]: DependencyFace<DependenciesOf<Def>[key]>
+}
+
+/** consumer が受け取るもの。自分のリポジトリの読む関数と書く関数 */
+type ConsumerContext<Def extends DefType> = {
+  repo: ReadRepositoryOf<Def> & WriteRepositoryOf<Def>
+}
+/** operation と core が受け取るもの。自分のリポジトリの読む関数と、依存先の依存先面 */
+type OperationContext<Def extends DefType> = {
+  repo: ReadRepositoryOf<Def>
+  plugins: DependencyFaces<Def>
+}
+/** query が受け取るもの。自分のリポジトリの読む関数 */
+type QueryContext<Def extends DefType> = {
+  repo: ReadRepositoryOf<Def>
 }
 
 interface DefinerBase<Def extends DefType> {
-  name: <Name extends string>(name: Name) => Definer<Def & { name: Name }>
-  core: <Core extends NonNullable<DefType['core']>>(
-    core: Core
-  ) => Definer<Def & { core: Core }>
-  table: <Table extends NonNullable<DefType['table']>>(
+  name: <const Name extends string>(name: Name) => Definer<Def & { name: Name }>
+  /** 依存先のプラグインの定義。operation と core が、依存先面を `plugins` で受け取る */
+  dependencies: <const Dependencies extends PluginTypes['dependencies']>(
+    dependencies: Dependencies
+  ) => Definer<Def & { dependencies: Dependencies }>
+  /** プラグインが持つテーブルの定義。読み込むときに pluginManager が作り、書く側の store はこれだけを受け付ける */
+  table: <const Table extends TableDefs>(
     table: Table
   ) => Definer<Def & { table: Table }>
-  query: <Query extends NonNullable<DefType['query']>>(
-    query: Query
-  ) => Definer<Def & { query: Query }>
+  /**
+   * 自分のテーブルを読む関数 (`read`) と書く関数 (`write`) を作る。`table` の後に書く。
+   * `write` は書く側の store と、`read` が返した関数を受け取る
+   */
+  repository: <Read extends {} = {}, Write extends {} = {}>(repository: {
+    read?: (context: { store: ReadStore }) => Read
+    write?: (context: {
+      store: WriteStore<
+        Extract<TablesOf<Def>[keyof TablesOf<Def>], AnyTableDef>
+      >
+      read: NoInfer<Read>
+    }) => Write
+  }) => Definer<Def & { read: Read; write: Write }>
   /**
    * operation の type ごとに、版と body のスキーマを宣言する。`consumer` と `operation` はこの後でしか書けない。
    * body は `object(...)` か、一番外側の `object` を省いたキーのレコードで書く
@@ -119,33 +159,45 @@ interface DefinerBase<Def extends DefType> {
   schema: <S extends SchemaDef>(
     schema: (types: SchemaTypes) => S
   ) => Definer<Def & { schema: S }>
+  /** 自身のテーブルを読むなど、operation を介さない処理 */
+  core: <Core extends PluginTypes['core']>(
+    core: (context: OperationContext<Def>) => Core
+  ) => Definer<Def & { core: Core }>
+  /** 自身のレコードを検索する条件 (Queries) を返す関数 */
+  query: <Query extends PluginTypes['query']>(
+    query: (context: QueryContext<Def>) => Query
+  ) => Definer<Def & { query: Query }>
   define: () => [Def['name'], Def['consumer'], Def['operationArgs']] extends [
     infer N extends string,
-    {},
-    infer Args extends { [type in string]: any[] },
+    true,
+    infer Args extends PluginTypes['operationArgs'],
   ]
-    ? Plugin<
-        N,
-        {
-          [type in keyof Args]: (...args: Args[type]) => Promise<Operation[]>
-        },
-        Def['core'] extends {} ? Def['core'] : {},
-        Def['table'] extends {} ? Def['table'] : {},
-        Def['query'] extends {} ? Def['query'] : {}
-      >
+    ? PluginDefinition<{
+        name: N
+        dependencies: DependenciesOf<Def>
+        table: TablesOf<Def>
+        operationArgs: Args
+        core: Def['core'] extends {} ? Def['core'] : {}
+        query: Def['query'] extends {} ? Def['query'] : {}
+      }>
     : never
 }
 
 /** `.schema` の後で書けるもの */
 interface SchemaDefiner<Def extends DefType, S extends SchemaDef> {
   /** schema の type ごとに、付帯情報と body を受け取ってテーブルを更新する関数 */
-  consumer: (consumer: Consumers<S>) => Definer<Def & { consumer: {} }>
+  consumer: <C extends Consumers<S>>(
+    consumer: (context: ConsumerContext<Def>) => C & {
+      // schema に無い type を落とす (関数の戻り値では余分なキーの検査が効かないため)
+      [type in Exclude<keyof NoInfer<C>, keyof S>]: never
+    }
+  ) => Definer<Def & { consumer: true }>
   /**
    * schema の type ごとに、引数から body (と、他のプラグインの operation) を生成する関数。
    * 引数の型は type ごとに推論し、operator の引数になる
    */
   operation: <Ops extends RawOperations<S>>(
-    rawOperation: Ops & {
+    operation: (context: OperationContext<Def>) => Ops & {
       [type in keyof NoInfer<Ops>]: type extends keyof S
         ? RejectExtraBodyKeys<NoInfer<Ops>[type], BodyOf<S[type]['body']>>
         : // schema に無い type を落とす (型引数の推論では余分なキーの検査が効かないため)
@@ -170,18 +222,17 @@ type Definer<Def extends DefType> = DefinerBase<Def> &
 /** 実行時に持つ、定義の途中の状態 */
 type RuntimeDef = {
   name?: string
+  dependencies?: PluginTypes['dependencies']
+  table?: TableDefs
+  repository?: {
+    read?: PluginDefinition<any>['repository']['read']
+    write?: PluginDefinition<any>['repository']['write']
+  }
   schema?: { [type in string]: { version?: unknown; body?: unknown } }
-  consumer?: {
-    [type in string]: (meta: OperationMeta, body: any) => Promise<void>
-  }
-  rawOperation?: {
-    [type in string]: (
-      ...args: any[]
-    ) => Promisable<[OperationBody, ...Operation[]]>
-  }
-  core?: NonNullable<DefType['core']>
-  table?: NonNullable<DefType['table']>
-  query?: NonNullable<DefType['query']>
+  consumer?: PluginDefinition<any>['consumer']
+  operation?: PluginDefinition<any>['operation']
+  core?: PluginDefinition<any>['core']
+  query?: PluginDefinition<any>['query']
 }
 
 function isSchemaNode(value: unknown): value is SchemaNode {
@@ -307,22 +358,40 @@ function assertSameTypes(
   }
 }
 
-/** プラグインの定義の builder。通常は `definePlugin` の `definer` が引数で受け取る */
-export function createDefiner(): Definer<{}> {
-  function _createDefiner(def: RuntimeDef): unknown {
+/**
+ * `define()` で各部分の関数を呼んで type の過不足を確かめるときに、`repo` と `plugins` の代わりに渡すもの。
+ * プロパティはどこまでもたどれ (外側での分割代入を許す)、呼ぶとエラーになる
+ */
+function createPlaceholder(path: string): unknown {
+  return new Proxy(() => {}, {
+    get: (_target, key) =>
+      typeof key === 'symbol' ? undefined : createPlaceholder(`${path}.${key}`),
+    apply: () => {
+      throw new Error(`${path} cannot be called while defining the plugin`)
+    },
+  })
+}
+
+/** プラグインの定義の builder。`define()` で検査を済ませた素のデータ (`PluginDefinition`) を返す */
+export function definePlugin(): Definer<{}> {
+  function _definePlugin(def: RuntimeDef): unknown {
     return {
-      name: (name: string) => _createDefiner({ ...def, name }),
-      core: (core: RuntimeDef['core']) => _createDefiner({ ...def, core }),
-      table: (table: RuntimeDef['table']) => _createDefiner({ ...def, table }),
-      query: (query: RuntimeDef['query']) => _createDefiner({ ...def, query }),
+      name: (name: string) => _definePlugin({ ...def, name }),
+      dependencies: (dependencies: RuntimeDef['dependencies']) =>
+        _definePlugin({ ...def, dependencies }),
+      table: (table: RuntimeDef['table']) => _definePlugin({ ...def, table }),
+      repository: (repository: RuntimeDef['repository']) =>
+        _definePlugin({ ...def, repository }),
       schema: (schema: (types: SchemaTypes) => RuntimeDef['schema']) =>
-        _createDefiner({ ...def, schema: schema(schemaTypes) }),
+        _definePlugin({ ...def, schema: schema(schemaTypes) }),
       consumer: (consumer: RuntimeDef['consumer']) =>
-        _createDefiner({ ...def, consumer }),
-      operation: (rawOperation: RuntimeDef['rawOperation']) =>
-        _createDefiner({ ...def, rawOperation }),
-      define() {
-        const { name, consumer, rawOperation } = def
+        _definePlugin({ ...def, consumer }),
+      operation: (operation: RuntimeDef['operation']) =>
+        _definePlugin({ ...def, operation }),
+      core: (core: RuntimeDef['core']) => _definePlugin({ ...def, core }),
+      query: (query: RuntimeDef['query']) => _definePlugin({ ...def, query }),
+      define(): PluginDefinition<any> {
+        const { name, consumer, operation } = def
         if (typeof name !== 'string') {
           throw new Error('name of the plugin is not defined')
         }
@@ -332,158 +401,91 @@ export function createDefiner(): Definer<{}> {
         if (consumer == null) {
           throw new Error(`consumer of ${name} plugin is not defined`)
         }
-        if (rawOperation == null) {
+        if (operation == null) {
           throw new Error(`operation of ${name} plugin is not defined`)
         }
         const schema = normalizeSchema(name, def.schema)
-        assertSameTypes(name, 'consumer', schema, consumer)
-        assertSameTypes(name, 'operation', schema, rawOperation)
-
-        const plugin: Plugin<string, {}, {}, {}, {}> = {
+        const repo = createPlaceholder(`${name}.repo`)
+        const plugins = createPlaceholder(`${name}.plugins`)
+        assertSameTypes(name, 'consumer', schema, consumer({ repo }))
+        assertSameTypes(name, 'operation', schema, operation({ repo, plugins }))
+        return {
           name,
-          schema,
-          core: def.core ?? {},
-          query: def.query ?? {},
+          dependencies: def.dependencies ?? {},
           table: def.table ?? {},
-          operator: Object.fromEntries(
-            Object.entries(rawOperation).map(([type, operationFn]) => [
-              type,
-              async (...args: any[]): Promise<Operation[]> => {
-                const [body, ...otherOperations] = await operationFn(...args)
-                return [{ plugin: name, type, body }, ...otherOperations]
-              },
-            ])
-          ),
-          async consume(operation) {
-            const { type, version } = operation
-            const consumerFn = Object.hasOwn(consumer, type)
-              ? consumer[type]
-              : undefined
-            const entry = Object.hasOwn(schema, type) ? schema[type] : undefined
-            if (!consumerFn || !entry) {
-              throw new UnsupportedOperationError({
-                plugin: name,
-                type,
-                version,
-                reason: `there is no type named '${type}' in ${name} plugin`,
-              })
-            }
-            if (entry.version < version) {
-              throw new UnsupportedOperationError({
-                plugin: name,
-                type,
-                version,
-                reason: `the loaded schema is version ${entry.version}`,
-              })
-            }
-            // 古い版を最新の形にする仕組み (upcaster) は、最初に版を上げるときに作る
-            if (version !== entry.version) {
-              throw new Error(
-                `no upcaster for ${name}.${type} version ${String(version)}`
-              )
-            }
-            // body を schema で検査してから consumer に渡す (m1)
-            const mismatch = findMismatch(entry.body, operation.body)
-            if (mismatch) {
-              throw new Error(
-                `invalid body of ${name}.${type} at ${formatSchemaPath(mismatch.path)}: expected ${mismatch.expected}`
-              )
-            }
-            // 付帯情報のうち、consumer に渡すものだけを渡す (version などは渡さない)。
-            // id が UUIDv7 であることは、手元では生成で、受信では外枠の検査で保証されている
-            const { id, lamport, actor, user } = operation
-            await consumerFn(
-              { id, lamport, actor, user, time: uuidv7Timestamp(id) },
-              operation.body
-            )
+          schema,
+          repository: {
+            read: def.repository?.read ?? (() => ({})),
+            write: def.repository?.write ?? (() => ({})),
           },
+          consumer,
+          operation,
+          core: def.core ?? (() => ({})),
+          query: def.query ?? (() => ({})),
         }
-        return plugin
       },
     }
   }
-  return _createDefiner({}) as Definer<{}>
+  return _definePlugin({}) as Definer<{}>
 }
 
-export type PluginDef = {
-  interface: ReturnType<
-    typeof defineInjectable<Plugin<any, any, any, any, any>, unknown, {}>
-  >
-  repositoryDependencies: undefined | { [key in string]: RepositoryDef }
-}
-
-export type RepositoryDef = {
-  // Internal は実装ごとに異なる (register の createInternal は反変) ため any で受ける
-  interface: ReturnType<typeof defineInjectable<unknown, any, {}>>
-  initters: {
-    sql: ReturnType<RepositoryDef['interface']['register']>
-  }
-}
-
-// TODO: defineInjectable や pluginManagerI は、別でバンドルするとインスタンスが異なって動かなくなるかも
-export function definePlugin<
-  const Name extends string,
-  const OperatorDef extends {
-    [name in string]: (...args: any[]) => Promisable<Operation[]>
-  },
-  const CoreDef extends {
-    [name in string]: (...args: any[]) => unknown
-  },
-  const TableDef extends {
-    [name in string]: Table<{}>
-  },
-  const QueryDef extends {
-    [name in string]: (...args: any[]) => Promisable<Queries>
-  },
-  const PluginDependencies extends {
-    [name in string]: PluginDef
-  },
-  const RepositoryDependencies extends {
-    [name in string]: RepositoryDef
-  },
->({
-  dependencies,
-  definer,
-}: {
-  dependencies?: {
-    plugins?: PluginDependencies
-    repositories?: RepositoryDependencies
-  }
-  definer: (
-    definer: typeof createDefiner,
-    dependencies: {
-      plugins: {
-        [key in keyof PluginDependencies]: ExtractAnnotatedPropTypes<
-          PluginDependencies[key]['interface']
-        >['instance']
-      }
-      repositories: {
-        [key in keyof RepositoryDependencies]: ExtractAnnotatedPropTypes<
-          RepositoryDependencies[key]['interface']
-        >['instance']
-      }
-    }
-  ) => Promisable<Plugin<Name, OperatorDef, CoreDef, TableDef, QueryDef>>
-}) {
-  const pluginI = defineInjectable({
-    dependencies: { pluginManager: pluginManagerI },
-    async adapt({ pluginManager }) {
-      const [plugins, repositories] = await Promise.all([
-        pluginManager.getPlugins(
-          dependencies?.plugins ?? ({} as PluginDependencies)
-        ),
-        pluginManager.getRepositories(
-          dependencies?.repositories ?? ({} as RepositoryDependencies)
-        ),
-      ])
-      return await definer(createDefiner, {
-        plugins,
-        repositories,
+/**
+ * 読み込んだプラグインの consume を作る。
+ * 版と body を検査してから consumer を呼び、consumer を呼ぶ間だけ `setConsuming(true)` にする (書く側の store の印)
+ */
+export function createConsume(
+  name: string,
+  schema: PluginSchema,
+  consumers: ReturnType<PluginDefinition<any>['consumer']>,
+  setConsuming: (consuming: boolean) => void
+) {
+  assertSameTypes(name, 'consumer', schema, consumers)
+  return async (operation: ConsumedOperation) => {
+    const { type, version } = operation
+    const consumerFn = Object.hasOwn(consumers, type)
+      ? consumers[type]
+      : undefined
+    const entry = Object.hasOwn(schema, type) ? schema[type] : undefined
+    if (!consumerFn || !entry) {
+      throw new UnsupportedOperationError({
+        plugin: name,
+        type,
+        version,
+        reason: `there is no type named '${type}' in ${name} plugin`,
       })
-    },
-  })
-  return {
-    interface: pluginI,
-    repositoryDependencies: dependencies?.repositories,
-  } satisfies PluginDef
+    }
+    if (entry.version < version) {
+      throw new UnsupportedOperationError({
+        plugin: name,
+        type,
+        version,
+        reason: `the loaded schema is version ${entry.version}`,
+      })
+    }
+    // 古い版を最新の形にする仕組み (upcaster) は、最初に版を上げるときに作る
+    if (version !== entry.version) {
+      throw new Error(
+        `no upcaster for ${name}.${type} version ${String(version)}`
+      )
+    }
+    // body を schema で検査してから consumer に渡す (m1)
+    const mismatch = findMismatch(entry.body, operation.body)
+    if (mismatch) {
+      throw new Error(
+        `invalid body of ${name}.${type} at ${formatSchemaPath(mismatch.path)}: expected ${mismatch.expected}`
+      )
+    }
+    // 付帯情報のうち、consumer に渡すものだけを渡す (version などは渡さない)。
+    // id が UUIDv7 であることは、手元では生成で、受信では外枠の検査で保証されている
+    const { id, lamport, actor, user } = operation
+    setConsuming(true)
+    try {
+      await consumerFn(
+        { id, lamport, actor, user, time: uuidv7Timestamp(id) },
+        operation.body
+      )
+    } finally {
+      setConsuming(false)
+    }
+  }
 }
