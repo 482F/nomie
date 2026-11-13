@@ -49,7 +49,7 @@ operation に端末間で共通の識別子と順序の情報を付け、重複�
 - **WHEN** ログイン中のユーザを `alice` にして operation を生成し、`bob` に切り替えてから、もう 1 つ operation を生成する
 - **THEN** 1 つ目の operation の `user` は `alice`、2 つ目は `bob` である
 
-#### Scenario: user の関数を渡さない
+#### Scenario: ログインしていない
 
 - **WHEN** ログイン中のユーザの初期値を渡さずにスコープを用意し、設定もせずに operation を生成する
 - **THEN** その operation の `user` は null である
