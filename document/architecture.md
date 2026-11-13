@@ -12,6 +12,7 @@ client-web (Vue)                       ← 画面。接続・再接続を行う
       ├ plugin (tag, searchable, ...)  ← operation の生成と consume、自身のテーブル
       ├ pluginRuntime                  ← operator の実行 (記録 + consume)、受信した operation の適用と再試行
       ├ operationLog                   ← operation のログ (付帯情報の付与、重複の除外、summary と差分)
+      ├ currentUser                    ← ログイン中のユーザ (handle か null)。手元の operation の user と can の判定に使う
       ├ operationSync                  ← 端末間の同期 (取り寄せ、配布、欠番の検知)
       ├ sqlite (sqlStoreI)             ← ワークスペース DB。参照用のテーブルと operation のログ
       └ c2c communicator (pinipi)      ← 同じワークスペースの他の端末 (ally) との RPC
@@ -19,7 +20,7 @@ client-web (Vue)                       ← 画面。接続・再接続を行う
             pinipi 中継サーバ             ← 中継のみ。永続化しない。c2c の内容は復号できない
 ```
 
-依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog)、operationLog → sqlStore。
+依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog, currentUser)、operationLog → (sqlStore, currentUser)。
 pluginRuntime は operation を適用したことを `applied` の event (出どころ `origin` 付き) で知らせ、operationSync は手元の分 (`origin: 'local'`) を受けて配布する。
 
 操作の流れ: 画面がプラグインの `operator` を呼ぶ → operation を生成 → 付帯情報を付けてログに記録し、手元で consume してテーブルを更新 (1 つのトランザクション)
@@ -39,8 +40,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - 秘匿したいものは別のワークスペースに置く。ワークスペースをまたいだ参照は保存しない。
 - 不特定多数には公開しない。メンバーの中の悪意のある ally (actor や seq の偽装を含む) は許容する。
 - 理由: 同期した端末の間では状態が共通で、プラグインの作り次第でなりすましもできるので、ユーザごとの本気の認証は意味が薄い。
-- 状態: ワークスペースとそのパスワードは pinipi で実装済み。ユーザの概念は、operation の付帯情報の user だけ実装済み (「ユーザとログイン」)。
-  一覧とログインは未実装 ([3])。
+- 状態: ワークスペースとそのパスワードは pinipi で実装済み。ユーザの一覧とログイン (operation の付帯情報の user、ログイン中のユーザの部品、user プラグイン) も
+  実装済み (「ユーザとログイン」)。ログイン中のユーザの永続化は未実装 ([4])。
 
 ### メンバーを外すときはパスワードを変える
 
@@ -52,18 +53,43 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 ### ユーザとログイン
 
-- ワークスペースごとの userId を、端末固有の保存先に持つ。ログインは自己申告でよい (パスワードの検証は表面上でよい)。
+- ログインは自己申告だけで、ユーザごとのパスワードは持たない。
+  - 理由: ワークスペース DB は全メンバーが読めるので、ハッシュを置いても画面の上でしか遮れない。本当の境界はワークスペースのパスワード
+    (「ワークスペースは公開範囲の最小単位」)。要れば後から type を足して後付けできる。
+- ログイン中のユーザ (handle か null) は、ワークスペースの DI スコープごとの部品 `currentUser` に持つ。値はワークスペース DB に保存せず、初期値を init の引数で渡す
+  (保存は端末固有の保存先で、[4])。`set` で切り替え、`set(null)` でログアウトし、変化は `changed` の event (新しい値と前の値) で知らせる。
+  - 理由: 手元で作る operation の user (operationLog) と `can` の判定 (pluginRuntime) が同じ値を読み、通知 ([3] の 3) や端末の層 ([4]) が Vue に依存せずに変化を知れる。
+    `set` が handle の規則を検査するので、「手元で作る operation の user は null か規則に合う handle」を、アプリの書き方によらずコアで守れる。
+- ログインの関数 `login` は、handle の規則の検査 → ログイン中のユーザを handle にする → 一覧に無ければ `register` を出す。登録済みなら表示名は変えない。
+  `register` が失敗したら、ログイン中のユーザを前の値に戻して reject する (ログインが失敗したのにログイン中、という状態を残さない)。
+  - 部品は operationLog より先に用意するので、部品のメソッドにはせず、部品と user プラグインの公開面を受け取る関数にする。
 - コアが operation の付帯情報に user を付ける。consumer には `{ id, lamport, actor, user, time }` を渡す
   (`time` は項目ではなく id から導く。「operation の識別と冪等性」)。使うかどうかはプラグインが決める。
   - 理由: actor と user は 1 対 1 ではなく (端末でユーザを切り替えられる)、後から割り出せない。
-  - user の型は文字列か null。値はアプリが関数で渡し (ログインで切り替わるため)、渡さなければ null を付ける。
+  - user の型は文字列か null。手元で作る operation には、記録する時点のログイン中のユーザを付ける (1 回の記録で作る operation には同じ値)。
   - ログイン前の操作や自動の取り込みで作る operation の user は null のままにする。「人のユーザが居ない」を null で表し、予約の handle が要らない。
     画面はログインするまで投稿欄を出さない (backlog の [3] の 4)。
-- ユーザの一覧も operation で作る、同期されるデータにする (メンションの候補にするため)。
+  - 受信した operation の user が handle の規則に合うかは検査しない (コアの形式は変えない)。悪意のある ally は許容し、
+    ユーザの一覧が乱されないことだけを user プラグインの allow で守る。
+- ユーザの一覧も operation で作る、同期されるデータにする (ビルトインの user プラグイン。メンションの候補にするため)。
 - ユーザ ID は人が決める handle にする。オフラインで最初にログインしても重複を作らず、一覧を読み込んでいない端末でも ID のままで分かるため。
   handle は変えられず、表示名は別の項目で変えられる。
-- 状態: 付帯情報の user は実装済み (`client-core/src/operation-log.ts` の `initOperationLog` の `currentUser`)。一覧とログインは未実装 ([3] の 2)。
-  client-web は関数を渡していないので、ログインを作るまではどの operation の user も null になる。
+  - 同じ handle は同じ人として併合する。別の人が偶然同じ handle を選んでも見分けない (自己申告なので、なりすましと同じ扱い)。
+- handle の規則は `^[a-z0-9][a-z0-9_-]{0,31}$` (ASCII の小文字・数字で始まり、小文字・数字・`_`・`-` が続く、32 文字以下)。
+  大文字を小文字に変えるなどの正規化はせずに拒否する (変換は画面の役目)。表示名には制限を付けない (空文字なら画面は handle を出す)。
+  - 理由: 日本語の本文には語の区切りが無いので、メンション `@alice` の終わりを決めるには ASCII に限る必要がある。
+    紛らわしい文字を避けられ、URL と query でエスケープが要らない。
+  - body-schema に文字の制限を書く手段が無いので、検査は部品の `set` と user プラグインの allow に置く。
+- user プラグインの operation は `register(handle, displayName)` と `rename(handle, displayName)` の 2 種類。
+  表示名は、その handle の `rename` があれば (`lamport`, `id`) が最も後のもの (後勝ち)、無ければ `register` のうち最も先のもの (先勝ち) にする。
+  `rename` は `register` の (`lamport`, `id`) によらず勝つ。登録時刻は勝っている `register` の作成時刻。
+  - 理由: 1 種類の LWW だと、オフラインが長い端末 (lamport が大きい) が一覧の届く前に再登録したとき、他の端末で意図して変えた表示名を上書きする。
+    先勝ちと後勝ちは、どちらも届いた operation の集合の最小と最大なので、届く順によらない。
+  - `register` より先に `rename` を受信したら待つ (waiting。message の `edit` が `post` を待つのと同じ形)。users の行は常に `register` から作る。
+  - 許可は本人だけ (body の handle が規則に合い、operation の user と等しい)。ログインはログイン中のユーザを先に設定してから `register` を出すので、そのまま通る。
+- 状態: 実装済み (change `builtin-user`。`client-core/src/current-user.ts`、`client-core/src/plugin/builtin/user/`)。
+  ログイン中のユーザの永続化は未実装 ([4])、ログインの画面は未実装 ([3] の 4)。
+  client-web は部品を初期値 null で用意するだけなので、ログインの画面を作るまではどの operation の user も null になる。
 
 ### 許可と表示の判定を分ける
 
@@ -246,10 +272,12 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - ワークスペース DB を新しく作ったら、actorId も新しく作る。自身の `seq` はログの最大値から求めるので、
     ログを失ったまま同じ actorId を使うと、配布済みの operation と `seq` が重複するため
   - 端末固有の保存先は他の端末に複製しない (複製すると actorId が重複し、`seq` が食い違う)
+- ワークスペースごとの userId (ログイン中のユーザ) もワークスペース DB に保存せず、ログイン中のユーザの部品 (`currentUser`) に初期値として渡す。
+  保存はアプリ (端末の層) が行い、`changed` の event で変化を知る。
 - 未適用の印はワークスペース DB のログに持つ。「どの端末か」ではなく、そのワークスペース DB のテーブルがログをどこまで反映しているかを表す状態で、
   consume と同じトランザクションで更新する必要があるため。全端末ですべて適用できれば、印も同一になる。
-- 状態: actorId を外から渡すことは実装済み。端末固有の保存先そのものは未実装 ([4])。
-  client-web はメモリ上の DB を読み込みのたびに作るので、actorId も読み込みのたびに作る。
+- 状態: actorId とログイン中のユーザの初期値を外から渡すことは実装済み。端末固有の保存先そのものは未実装 ([4])。
+  client-web はメモリ上の DB を読み込みのたびに作るので、actorId も読み込みのたびに作り、ログイン中のユーザは null から始める。
 
 ### operation の形式の版
 

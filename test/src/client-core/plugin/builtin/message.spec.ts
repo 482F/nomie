@@ -15,19 +15,13 @@ import { setupPlugins } from '../../../helper/client-core.ts'
 
 type MessageId = messageTable.Message['id']
 
-/** ビルトインのプラグインを読み込んだ端末。operation の user は `setUser` で変える (既定は `user`) */
+/** ビルトインのプラグインを読み込んだ端末。operation の user は `currentUser.set` で変える (既定は `user`) */
 async function setup({ user = null }: { user?: string | null } = {}) {
-  let currentUser = user
-  const context = await setupPlugins(builtinPluginDefs, {
-    currentUser: () => currentUser,
-  })
+  const context = await setupPlugins(builtinPluginDefs, { user })
   const exposed = context.pluginRuntime.expose(context.plugins)
   return {
     ...context,
     exposed,
-    setUser(value: string | null) {
-      currentUser = value
-    },
     /** ログの operation を (lamport, id) の順に返す。body は JSON から戻す */
     async fetchOperations(): Promise<StampedOperation[]> {
       const rows = await context.sqlStore.sql`
@@ -483,7 +477,7 @@ describe('message', () => {
       const { messageId, postId } = await post(context, 'hello')
       const before = await fetchVersionRows(context)
 
-      context.setUser('bob')
+      context.currentUser.set('bob')
       await expect(
         context.exposed.message.operator.edit(
           messageId,
@@ -556,7 +550,7 @@ describe('message', () => {
       expect(await can.edit(messageId, heads, 'hello!')).toBe(true)
       expect(await can.delete(messageId)).toBe(true)
 
-      context.setUser('bob')
+      context.currentUser.set('bob')
       expect(await can.edit(messageId, heads, 'hello!')).toBe(false)
       expect(await can.delete(messageId)).toBe(false)
     })
@@ -566,12 +560,12 @@ describe('message', () => {
       const { messageId, postId } = await post(context, 'hello')
       const bases = [messageTable.messageVersions.columns.id.as(postId)]
 
-      context.setUser('alice')
+      context.currentUser.set('alice')
       await expect(
         context.exposed.message.operator.edit(messageId, bases, 'by alice')
       ).rejects.toThrow(NotAllowedError)
 
-      context.setUser(null)
+      context.currentUser.set(null)
       await context.exposed.message.operator.edit(messageId, bases, 'by null')
 
       expect(

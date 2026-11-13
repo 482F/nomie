@@ -57,7 +57,7 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 
 ## [3] message の縦の一本
 
-5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。1 つ目は済み。
+5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。2 つ目まで済み。
 message の allow が使うのは operation の付帯情報の user (文字列か null) だけなので、message を user の一覧とログインより先に作った。
 
 1. ~~message プラグイン~~ (済み。change `builtin-message`: 投稿 `post(text, tagIds)` (message の ID は operation の関数で UUIDv7 にし、tag の `attach` を tagIds の数だけ続けて返す)、
@@ -67,7 +67,9 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    `edit` と `delete` の allow (operation の user と投稿者が等しいときだけ。`post` が未着なら `WaitingError`)、
    core の `getMessage` / `getTimeline` (`before` / `after` のカーソル。返す順は古い順) / `getVersions`。
    timeline の各件に付いたタグをまとめて取る口は 4 で、画面の要る形を見てから決める)
-2. user の一覧とログイン (architecture.md の「ユーザとログイン」)。ユーザ ID は人が決める handle (不変。表示名は別の項目で変えられる)
+2. ~~user の一覧とログイン~~ (済み。change `builtin-user`: DI スコープごとのログイン中のユーザの部品 `currentUser` (handle の規則 `^[a-z0-9][a-z0-9_-]{0,31}$` を検査) を operationLog と `can` が読み、
+   user プラグインの `register` (先勝ち) と `rename` (後勝ち。`register` を待つ)、本人だけの allow、core の `getUser` / `getUsers` (handle の順)、ログインの関数 `login`。
+   ログインは自己申告だけで、同じ handle は同じ人として併合する。永続化は [4]、退会は「他のビルトインプラグイン」)
 3. 変更の通知と、それによる取り直し (「変更の通知」)
 4. 画面の土台: UI 側のプラグイン (`defineUi`)、ルーティング (hash history) と URL (「ルーティングと URL」)、ログインの画面、
    全投稿が流れる timeline と投稿欄 (ログインするまで投稿欄を出さない)、thumbnail (「1 件の開き方 (view) と thumbnail」。thumbnail の無い type の起動時の検出を含む)
@@ -100,7 +102,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   replay では plugin-runtime の `applied` の event を出さない (「通知は consume の外で決める」)
 - 端末固有の保存先 (architecture.md の「端末固有の情報をワークスペース DB に持たない」)
   - actorId (ワークスペースごと)。ワークスペース DB を新しく作ったら新しくする。他の端末に複製しない
-  - userId (ワークスペースごと)、パスワード、ワークスペースの一覧 (DB のパス)
+  - userId (ワークスペースごと。起動時にログイン中のユーザの部品 `currentUser` の初期値として渡し、`changed` の event で保存する)、パスワード、ワークスペースの一覧 (DB のパス)
   - DB ファイルはワークスペースごとに作られるため、ワークスペースの一覧やパスワードのキャッシュなどは共通の JSON ファイルに持つ
 - 保存したパスワードを入れ直す画面 (「メンバーを外すときはパスワードを変える」。pinipi 側の、パスワードを変える change が先に要る)
 - 中継サーバの配置
@@ -162,6 +164,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - リアクションは、ファイルと同じ構造 (登録した絵文字を参照する) にもできるが、特別扱いした方が良さそう
   - 付け外しの連打は画面でまとめる (architecture.md の「UI 側のプラグインと描画用プラグイン」)
   - 未決: 依存の向き (message → reaction / file) を、汎用的な機能を contribution で足す形 (「任意の record に使える汎用的な機能」) と合わせて見直すか
+- user の退会 (一覧から外す)。change `builtin-user` の範囲外にした。外したあとに遅れて届いた `register` で戻らないよう、行を残して印を付ける形
+  (tag の付け外しと同じ) と、退会したユーザの message の表示を決める
 - 任意の record に使える汎用的な機能 (TODO、バッジなど)。形は architecture.md の「任意の record に使える汎用的な機能」
 
 ## 同期の改善

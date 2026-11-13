@@ -1,6 +1,7 @@
 import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
 import { tagPluginDef } from './tag/index.ts'
+import { userPluginDef } from './user/index.ts'
 
 /**
  * ビルトインのプラグインの定義の一覧。キーはプラグインの名前と等しい
@@ -10,6 +11,7 @@ import { tagPluginDef } from './tag/index.ts'
 export const builtinPluginDefs = {
   tag: tagPluginDef,
   message: messagePluginDef,
+  user: userPluginDef,
 }
 
 /**

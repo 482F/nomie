@@ -845,19 +845,15 @@ describe('expose (中継サーバ)', () => {
   })
 })
 
-/** 現在のユーザを切り替えられる端末で、item プラグインを用意する */
+/** ログイン中のユーザが initialUser の端末で、item プラグインを用意する。ユーザは `currentUser.set` で切り替える */
 async function setupItemPlugins(initialUser: string | null) {
-  let user = initialUser
   const setup = await setupPlugins(itemPluginDefs, {
     actorId: 'X',
-    currentUser: () => user,
+    user: initialUser,
   })
   return {
     ...setup,
     exposed: setup.pluginRuntime.expose(setup.plugins),
-    setUser(next: string | null) {
-      user = next
-    },
   }
 }
 
@@ -1057,9 +1053,31 @@ describe('操作できるかの判定', () => {
     const itemId = await receiveItem(setup.pluginRuntime, 'alice', 1)
 
     expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(false)
-    // 現在のユーザは判定のときに引く
-    setup.setUser('alice')
+    // ログイン中のユーザは判定のときに引く
+    setup.currentUser.set('alice')
     expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(true)
+  })
+
+  test('ログイン中のユーザを切り替えたあとは、切り替えたユーザで判定する', async () => {
+    const setup = await setupItemPlugins('alice')
+    const itemId = await receiveItem(setup.pluginRuntime, 'alice', 1)
+
+    expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(true)
+    setup.currentUser.set('bob')
+    expect(await setup.exposed.item.can.addNote(itemId, 'text')).toBe(false)
+  })
+
+  test('前の処理を待つ間に切り替わっても、呼んだ時点のユーザで判定する', async () => {
+    const setup = await setupItemPlugins('alice')
+    const itemId = await receiveItem(setup.pluginRuntime, 'alice', 1)
+
+    // 判定は exclusive の列で前の処理のあとに行う
+    const asAlice = setup.exposed.item.can.addNote(itemId, 'text')
+    setup.currentUser.set('bob')
+    const asBob = setup.exposed.item.can.addNote(itemId, 'text')
+
+    expect(await asAlice).toBe(true)
+    expect(await asBob).toBe(false)
   })
 
   test('混ざった依存先のプラグインの operation だけが拒否されるときも偽になる', async () => {
@@ -1069,7 +1087,7 @@ describe('操作できるかの判定', () => {
     expect(await setup.exposed.item.can.addItem('a', true)).toBe(false)
     expect(await setup.exposed.item.can.addItem('a')).toBe(true)
     // consume はしないので、consume が必ず失敗する failing の operation でも真になる
-    setup.setUser('alice')
+    setup.currentUser.set('alice')
     expect(await setup.exposed.item.can.addItem('a', true)).toBe(true)
     expect(await snapshot(setup)).toEqual(before)
   })

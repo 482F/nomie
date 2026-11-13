@@ -2,6 +2,7 @@ import type { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.
 import type { Fixture } from '../../../../helper/convergence.ts'
 import { messageFixture } from './message.ts'
 import { tagFixture } from './tag.ts'
+import { userFixture } from './user.ts'
 
 /**
  * ビルトインのプラグインの、収束のテストの fixture。キーはプラグインの名前で、`builtinPluginDefs` のキーと過不足なく揃える
@@ -10,4 +11,5 @@ import { tagFixture } from './tag.ts'
 export const builtinFixtures = {
   tag: tagFixture,
   message: messageFixture,
+  user: userFixture,
 } satisfies { [name in keyof typeof builtinPluginDefs]: Fixture<any> }

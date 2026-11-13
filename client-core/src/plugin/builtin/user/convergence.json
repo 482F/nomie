@@ -1,0 +1,102 @@
+{
+  "format": {
+    "versions": { "register": 1, "rename": 1 },
+    "tables": "a2d75c53667b6f4fce17c6131fd4ef01c7e6e2276a3a25fa51356cd43daabe84"
+  },
+  "operations": [
+    {
+      "id": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+      "plugin": "user",
+      "actor": "actor-a",
+      "seq": 1,
+      "lamport": 1,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": { "handle": "alice", "displayName": "Alice" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a802-7a66-af67-b0643516d628",
+      "plugin": "user",
+      "actor": "actor-b",
+      "seq": 1,
+      "lamport": 1,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": { "handle": "alice", "displayName": "アリス" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a803-715c-9e23-a0ea225e520b",
+      "plugin": "user",
+      "actor": "actor-a",
+      "seq": 2,
+      "lamport": 2,
+      "type": "rename",
+      "version": 1,
+      "user": "alice",
+      "body": { "handle": "alice", "displayName": "Alice A" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a804-7cf1-865b-58b739d9efbc",
+      "plugin": "user",
+      "actor": "actor-b",
+      "seq": 2,
+      "lamport": 2,
+      "type": "rename",
+      "version": 1,
+      "user": "alice",
+      "body": { "handle": "alice", "displayName": "Alice B" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a805-72ed-9a9b-f581dd6a08f2",
+      "plugin": "user",
+      "actor": "actor-b",
+      "seq": 3,
+      "lamport": 3,
+      "type": "register",
+      "version": 1,
+      "user": "bob",
+      "body": { "handle": "bob", "displayName": "Bob" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a806-7173-b1a2-26af27fa9573",
+      "plugin": "user",
+      "actor": "actor-b",
+      "seq": 4,
+      "lamport": 4,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": { "handle": "alice", "displayName": "old" },
+      "status": "applied"
+    }
+  ],
+  "rows": {
+    "users": [
+      {
+        "handle": "alice",
+        "registerLamport": 1,
+        "registerOperationId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "registeredName": "Alice",
+        "renameLamport": 2,
+        "renameOperationId": "019b76da-a804-7cf1-865b-58b739d9efbc",
+        "renamedName": "Alice B"
+      },
+      {
+        "handle": "bob",
+        "registerLamport": 3,
+        "registerOperationId": "019b76da-a805-72ed-9a9b-f581dd6a08f2",
+        "registeredName": "Bob",
+        "renameLamport": null,
+        "renameOperationId": null,
+        "renamedName": null
+      }
+    ]
+  }
+}

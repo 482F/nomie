@@ -1,6 +1,7 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import { checkStampedOperation } from './core-format.ts'
+import { currentUserI } from './current-user.ts'
 import {
   operationLogI,
   type OperationStatus,
@@ -41,8 +42,9 @@ export const pluginRuntimeI = di.defineInjectable({
   dependencies: {
     pluginManager: pluginManagerI,
     operationLog: operationLogI,
+    currentUser: currentUserI,
   },
-  adapt({ pluginManager, operationLog }) {
+  adapt({ pluginManager, operationLog, currentUser }) {
     const writer = operationLog.takeWriter()
     const events = createTypedEventTarget<{
       /**
@@ -173,14 +175,15 @@ export const pluginRuntimeI = di.defineInjectable({
     }
 
     /**
-     * operation の関数で operation を生成し、すべてが現在のユーザに許可されるかを、今の DB の状態で評価する。記録も consume もしない。
+     * operation の関数で operation を生成し、すべてがログイン中のユーザ (呼んだ時点の値) に許可されるかを、今の DB の状態で評価する。記録も consume もしない。
      * allow が `WaitingError` を投げたら偽、他の例外は reject。
      * 他の処理のトランザクションの途中の状態を読まないよう、exclusive の中で行う
      */
     function can(operationFn: () => Promise<Operation[]>) {
+      // 前の処理を待つ間にユーザが切り替わっても、呼んだ時点のユーザで判定する
+      const user = currentUser.get()
       return operationLog.exclusive(async () => {
         const operations = (await operationFn()).map(withVersion)
-        const user = operationLog.currentUser()
         for (const operation of operations) {
           // 受信側と同じく、JSON で往復させた body で判定する
           const body = JSON.parse(

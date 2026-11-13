@@ -4,6 +4,11 @@ import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
 import {
+  currentUserI,
+  initCurrentUser,
+  type CurrentUser,
+} from '@nomie/client-core/current-user.ts'
+import {
   initOperationLog,
   operationLogI,
 } from '@nomie/client-core/operation-log.ts'
@@ -36,7 +41,7 @@ import {
 
 // 複数の端末 (クライアント) の結合テスト用のハーネス。
 // pinipi の中継サーバと、DI のスコープを分けた複数のクライアントを、vitest のプロセスの中に立てる。
-// 各端末は operationLog・pluginRuntime・operationSync を持ち、接続すると operation を同期する。
+// 各端末は currentUser・operationLog・pluginRuntime・operationSync を持ち、接続すると operation を同期する。
 //
 // @example
 // const server = await startRelayServer(48700)
@@ -63,8 +68,8 @@ export type ClientOptions = {
   diffLimit?: number
   /** ally の応答を待つ時間の上限 */
   responseTimeoutMs?: number
-  /** 現在のユーザを返す関数。省略すると operation の user は null */
-  currentUser?: () => string | null
+  /** ログイン中のユーザの初期値。省略すると null。端末の `currentUser.set` で変える */
+  user?: string | null
 }
 
 /** 接続前から ally の追加・削除を記録する。切断時には removed が届くので、切断後は空になる */
@@ -198,6 +203,7 @@ export function createWorkspace(server: RelayServer) {
     const actorId = options.actorId ?? crypto.randomUUID()
     const injecteds = await new Promise<{
       pluginManager: PluginManager
+      currentUser: CurrentUser
       operationLog: OperationLog
       pluginRuntime: PluginRuntime
       operationSync: OperationSync
@@ -208,6 +214,7 @@ export function createWorkspace(server: RelayServer) {
           {
             dependencies: {
               pluginManager: pluginManagerI,
+              currentUser: currentUserI,
               operationLog: operationLogI,
               pluginRuntime: pluginRuntimeI,
               operationSync: operationSyncI,
@@ -218,10 +225,10 @@ export function createWorkspace(server: RelayServer) {
               scope
                 .init(initSqlStore, ':memory:')
                 .init(initPluginManager)
+                .init(initCurrentUser, { initial: options.user })
                 .init(initOperationLog, {
                   actorId,
                   diffLimit: options.diffLimit,
-                  currentUser: options.currentUser,
                 })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))

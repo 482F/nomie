@@ -2,6 +2,7 @@ import * as injectable from '@my/util/di/injectable.ts'
 import { initSqlStore } from '@my/util/sql-store/sqlite-wasm.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
+import { initCurrentUser } from '@nomie/client-core/current-user.ts'
 import { initOperationLog } from '@nomie/client-core/operation-log.ts'
 import {
   initOperationSync,
@@ -76,6 +77,8 @@ async function createNomie() {
               scope
                 .init(initSqlStore, ':memory:')
                 .init(initPluginManager)
+                // ログイン中のユーザの初期値は null (永続化はまだ無い)
+                .init(initCurrentUser)
                 .init(initOperationLog, { actorId: crypto.randomUUID() })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))

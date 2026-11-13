@@ -1,6 +1,7 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { sqlStoreI } from '@my/util/sql-store/interface.ts'
+import { currentUserI } from './current-user.ts'
 import type {
   Operation,
   OperationBody,
@@ -83,22 +84,15 @@ function seqInSummary(summary: Summary, plugin: string, actor: string) {
  *   トランザクションは接続全体にかかるので、並行に走らせると別の処理の書き込みが同じトランザクションに入る
  * - 各メソッドは自身では `exclusive` に入らない (入れ子にすると止まる)
  * - 書く手段 (記録・状態の書き換え・トランザクション) は `takeWriter` で 1 回だけ取り出せる。
- *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧、状態、現在のユーザ) と `exclusive`
+ *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧、状態) と `exclusive`
  * - actorId はワークスペース DB に保存せず、初期化の引数で受け取る
+ * - 手元で生成した operation の user は、同じ scope のログイン中のユーザ (`currentUser`) の、記録する時点の値
  */
 export const operationLogI = di.defineInjectable({
-  dependencies: { sqlStore: sqlStoreI },
+  dependencies: { sqlStore: sqlStoreI, currentUser: currentUserI },
   async adapt(
-    { sqlStore },
-    {
-      actorId,
-      diffLimit,
-      currentUser,
-    }: {
-      actorId: string
-      diffLimit: number
-      currentUser: () => string | null
-    }
+    { sqlStore, currentUser },
+    { actorId, diffLimit }: { actorId: string; diffLimit: number }
   ) {
     await sqlStore.sql`
       CREATE TABLE IF NOT EXISTS operations (
@@ -159,14 +153,14 @@ export const operationLogI = di.defineInjectable({
       /**
        * 手元で生成した operation に付帯情報を付けて、applied として記録する。
        * `lamport` はログの最大値の次から生成した順に、`seq` は (plugin, 自分) ごとのログの最大値の次から付ける。
-       * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` は現在のユーザを返す関数を呼び出しごとに 1 回だけ呼んだ値を付ける
+       * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` はログイン中のユーザを呼び出しごとに 1 回だけ読んだ値を付ける
        * (1 回の操作が生成した operation の user が食い違わないように)。
        * 返す operation の body は、ログに保存した JSON を読み戻したもの
        */
       async recordLocal(
         operations: readonly (Operation & { version: number })[]
       ): Promise<StampedOperation[]> {
-        const user = currentUser()
+        const user = currentUser.get()
         const [{ maxLamport } = { maxLamport: 0 }] = await sqlStore.sql`
           SELECT COALESCE(MAX(lamport), 0) AS max_lamport FROM operations
         `.fetch<{ maxLamport: number }>()
@@ -306,10 +300,6 @@ export const operationLogI = di.defineInjectable({
         tail = result.catch(() => {})
         return result
       },
-      /** 現在のユーザ (初期化の引数の関数を呼んだ値) */
-      currentUser(): string | null {
-        return currentUser()
-      },
       /** 未適用の operation のうち、状態が `statuses` のどれかのものを (`lamport`, `id`) の順に返す */
       async getUnapplied(
         statuses: readonly UnappliedStatus[] = ['waiting', 'broken']
@@ -388,7 +378,6 @@ export const operationLogI = di.defineInjectable({
 /**
  * @param options.actorId この端末の actorId。アプリが端末固有の保存先に持ち、ワークスペース DB を新しく作ったら新しくする
  * @param options.diffLimit 差分の応答の上限の件数
- * @param options.currentUser 現在のユーザの ID を返す関数。手元で生成した operation の `user` になる。省略すると null を付ける
  */
 export const initOperationLog = operationLogI.register({
   createInternal(
@@ -396,16 +385,14 @@ export const initOperationLog = operationLogI.register({
     {
       actorId,
       diffLimit = defaultDiffLimit,
-      currentUser = () => null,
     }: {
       actorId: string
       diffLimit?: number
-      currentUser?: () => string | null
     }
   ) {
     if (!Number.isSafeInteger(diffLimit) || diffLimit <= 0) {
       throw new Error(`invalid diffLimit: ${diffLimit}`)
     }
-    return { actorId, diffLimit, currentUser }
+    return { actorId, diffLimit }
   },
 })

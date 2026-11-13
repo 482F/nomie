@@ -148,4 +148,45 @@ describe('ビルトインのプラグインの収束のテスト', () => {
         )
     )
   })
+
+  test('user の固定ファイルは、user の 2 つの type の operation と users の行を持ち、alice の表示名は後の方の rename の表示名', async () => {
+    const snapshot = JSON.parse(
+      await readFile(
+        join(builtinPluginDir, 'user', convergenceSnapshotFile),
+        'utf8'
+      )
+    ) as ConvergenceSnapshot
+
+    expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
+      new Set(['register', 'rename'])
+    )
+    for (const { plugin, status } of snapshot.operations) {
+      expect({ plugin, status }).toEqual({ plugin: 'user', status: 'applied' })
+    }
+    expect(Object.keys(snapshot.rows)).toEqual(['users'])
+
+    // 登録は handle ごとに (lamport, id) が最も先の register、変更は最も後の rename
+    type Body = { handle: string; displayName: string }
+    const ofAlice = (type: string) =>
+      snapshot.operations
+        .filter((o) => o.type === type && (o.body as Body).handle === 'alice')
+        .toSorted(compareOperations)
+    const registers = ofAlice('register')
+    const renames = ofAlice('rename')
+    expect(registers.length).toBeGreaterThan(1)
+    expect(renames.length).toBeGreaterThan(1)
+    const alice = (
+      snapshot.rows['users'] as {
+        handle: string
+        registerOperationId: string
+        renamedName: string | null
+        renameOperationId: string | null
+      }[]
+    ).find(({ handle }) => handle === 'alice')
+    expect(alice).toMatchObject({
+      registerOperationId: registers[0]!.id,
+      renamedName: (renames.at(-1)!.body as Body).displayName,
+      renameOperationId: renames.at(-1)!.id,
+    })
+  })
 })

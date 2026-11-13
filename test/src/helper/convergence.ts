@@ -38,7 +38,7 @@ export type FixturePlugins<Defs extends AnyPluginDefs> = {
 /** fixture の端末 */
 export interface FixtureTerminal<Defs extends AnyPluginDefs> {
   readonly plugins: FixturePlugins<Defs>
-  /** この端末で、次から生成する operation の user を変える。既定は null */
+  /** この端末のログイン中のユーザ (次から生成する operation の user) を変える。既定は null。規則に合わない handle は throw する */
   setUser(user: string | null): void
 }
 
@@ -199,11 +199,9 @@ async function createTerminal(
   pluginDefs: AnyPluginDefs,
   actorId?: string
 ): Promise<Terminal> {
-  let user: string | null = null
   const context = await setupPlugins(pluginDefs, {
     actorId,
     diffLimit: maxOperations,
-    currentUser: () => user,
   })
   const errors = new Map<string, unknown>()
   // 端末は検査の間だけ使うので、リスナは外さない
@@ -214,7 +212,8 @@ async function createTerminal(
     context,
     errors,
     setUser(value) {
-      user = value
+      // 規則に合わない handle は throw する
+      context.currentUser.set(value)
     },
   }
 }

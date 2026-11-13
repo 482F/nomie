@@ -1,0 +1,71 @@
+{
+  "bodies": {
+    "register": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "displayName": { "kind": "string" },
+          "handle": { "kind": "string" }
+        }
+      }
+    },
+    "rename": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "displayName": { "kind": "string" },
+          "handle": { "kind": "string" }
+        }
+      }
+    }
+  },
+  "tables": {
+    "users": {
+      "columns": {
+        "handle": {
+          "type": "string",
+          "notNull": true,
+          "primary": true,
+          "references": null
+        },
+        "register_lamport": {
+          "type": "integer",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "register_operation_id": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "registered_name": {
+          "type": "string",
+          "notNull": true,
+          "primary": false,
+          "references": null
+        },
+        "rename_lamport": {
+          "type": "integer",
+          "notNull": false,
+          "primary": false,
+          "references": null
+        },
+        "rename_operation_id": {
+          "type": "string",
+          "notNull": false,
+          "primary": false,
+          "references": null
+        },
+        "renamed_name": {
+          "type": "string",
+          "notNull": false,
+          "primary": false,
+          "references": null
+        }
+      },
+      "uniques": [["handle"]]
+    }
+  }
+}

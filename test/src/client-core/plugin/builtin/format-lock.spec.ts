@@ -152,6 +152,43 @@ describe('ビルトインのプラグインの形式の固定', () => {
     ).toEqual(['base_id', 'message_id', 'version_id'])
   })
 
+  test('user の固定ファイルは register / rename の版 1 と users を持ち、handle を主キーにして、変更の 3 列を nullable にする', async () => {
+    const user = (await readPluginFormatLocks(builtinPluginDir)).get('user')
+    expect(Object.keys(user?.bodies ?? {}).sort()).toEqual([
+      'register',
+      'rename',
+    ])
+    for (const type of ['register', 'rename']) {
+      expect(Object.keys(user?.bodies[type] ?? {})).toEqual(['1'])
+    }
+    expect(Object.keys(user?.tables ?? {})).toEqual(['users'])
+    const columns = (
+      user?.tables['users'] as {
+        columns: { [name in string]: { primary: boolean; notNull: boolean } }
+      }
+    ).columns
+    expect(Object.keys(columns).sort()).toEqual([
+      'handle',
+      'register_lamport',
+      'register_operation_id',
+      'registered_name',
+      'rename_lamport',
+      'rename_operation_id',
+      'renamed_name',
+    ])
+    expect(
+      Object.entries(columns)
+        .filter(([, { primary }]) => primary)
+        .map(([name]) => name)
+    ).toEqual(['handle'])
+    expect(
+      Object.entries(columns)
+        .filter(([, { notNull }]) => !notNull)
+        .map(([name]) => name)
+        .sort()
+    ).toEqual(['rename_lamport', 'rename_operation_id', 'renamed_name'])
+  })
+
   test('固定ファイルのあるプラグインと索引の提供者は、ビルトインの一覧にある', () => {
     expect(
       checkLockedPlugins(Object.keys(builtinDefs), [...locks.keys()]).map(

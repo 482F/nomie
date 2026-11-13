@@ -4,6 +4,11 @@ import { sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
 import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import {
+  currentUserI,
+  initCurrentUser,
+  type CurrentUser,
+} from '@nomie/client-core/current-user.ts'
+import {
   initOperationLog,
   operationLogI,
 } from '@nomie/client-core/operation-log.ts'
@@ -31,11 +36,12 @@ export type PluginRuntime = ExtractAnnotatedPropTypes<
 >['instance']
 
 /**
- * メモリ上の sqlite (sqlStore)・pluginManager・operationLog・pluginRuntime を持つ scope でプラグインを読み込む。
+ * メモリ上の sqlite (sqlStore)・pluginManager・ログイン中のユーザ (currentUser)・operationLog・pluginRuntime を持つ scope でプラグインを読み込む。
  * 通信 (c2c) は使わない。複数の端末で試すときは `./c2c.ts` を使う。
  *
  * - `pluginRuntime.expose(plugins)` の operator は、ログに記録して consume する
  * - `consume` は、ログを介さずに operation を手元で consume する (プラグイン単体のテスト用)
+ * - operator が生成する operation の user は、`currentUser` の記録する時点の値 (`currentUser.set` で変える)
  *
  * @example
  * const { plugins, consume } = await setupPlugins(builtinPluginDefs)
@@ -48,14 +54,15 @@ export async function setupPlugins<
   options: {
     actorId?: string
     diffLimit?: number
-    /** 現在のユーザを返す関数。省略すると operation の user は null */
-    currentUser?: () => string | null
+    /** ログイン中のユーザの初期値。省略すると null */
+    user?: string | null
   } = {}
 ) {
   const actorId = options.actorId ?? crypto.randomUUID()
   const injecteds = await new Promise<{
     sqlStore: SqlStore
     pluginManager: PluginManager
+    currentUser: CurrentUser
     operationLog: OperationLog
     pluginRuntime: PluginRuntime
   }>((resolve, reject) =>
@@ -65,6 +72,7 @@ export async function setupPlugins<
           dependencies: {
             sqlStore: sqlStoreI,
             pluginManager: pluginManagerI,
+            currentUser: currentUserI,
             operationLog: operationLogI,
             pluginRuntime: pluginRuntimeI,
           },
@@ -73,10 +81,10 @@ export async function setupPlugins<
             scope
               .init(initSqlStore, ':memory:')
               .init(initPluginManager)
+              .init(initCurrentUser, { initial: options.user })
               .init(initOperationLog, {
                 actorId,
                 diffLimit: options.diffLimit,
-                currentUser: options.currentUser,
               })
               .init(initPluginRuntime)
           },

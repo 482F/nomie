@@ -7,6 +7,7 @@ import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { initCurrentUser } from '@nomie/client-core/current-user.ts'
 import {
   initOperationLog,
   operationLogI,
@@ -32,18 +33,25 @@ const loadedPlugins = new Set(['tag', 'label'])
 type LogOptions = {
   actorId: string
   diffLimit?: number
-  currentUser?: () => string | null
+  /** ログイン中のユーザの初期値。省略すると null */
+  user?: string | null
 }
 
 /** plugin-runtime の無い scope にログを用意する (書く手段は取り出していない) */
-function createRawOperationLog(options: LogOptions, fileName = ':memory:') {
+function createRawOperationLog(
+  { user, ...options }: LogOptions,
+  fileName = ':memory:'
+) {
   return new Promise<OperationLog>((resolve, reject) =>
     di
       .main(
         {
           dependencies: { operationLog: operationLogI },
           init(scope) {
-            scope.init(initSqlStore, fileName).init(initOperationLog, options)
+            scope
+              .init(initSqlStore, fileName)
+              .init(initCurrentUser, { initial: user })
+              .init(initOperationLog, options)
           },
         },
         ({ operationLog }) => resolve(operationLog)
@@ -116,7 +124,6 @@ describe('ログを書く手段', () => {
 
     expect(Object.keys(log).sort()).toEqual([
       'actorId',
-      'currentUser',
       'exclusive',
       'getOperationsAfter',
       'getStatus',
@@ -255,16 +262,13 @@ describe('手元の operation の記録', () => {
     ])
   })
 
-  test('user: 現在のユーザを返す関数の、記録する時点の値を付ける', async () => {
-    let user = 'alice'
-    const { pluginRuntime, plugins, operationLog } = await setupPlugins(
-      builtinPluginDefs,
-      { currentUser: () => user }
-    )
+  test('user: ログイン中のユーザの、記録する時点の値を付ける', async () => {
+    const { pluginRuntime, plugins, operationLog, currentUser } =
+      await setupPlugins(builtinPluginDefs, { user: 'alice' })
     const exposed = pluginRuntime.expose(plugins)
 
     await exposed.tag.operator.saveTag('a', 'red')
-    user = 'bob'
+    currentUser.set('bob')
     await exposed.tag.operator.saveTag('b', 'red')
 
     const { operations } = await operationLog.getOperationsAfter(
@@ -278,35 +282,27 @@ describe('手元の operation の記録', () => {
     ).toEqual(['alice', 'bob'])
   })
 
-  test('1 回の記録では、現在のユーザを返す関数を 1 回だけ呼び、すべての operation に同じ値を付ける', async () => {
-    let calls = 0
-    const log = await createOperationLog({
-      actorId: 'X',
-      currentUser: () => `user-${++calls}`,
-    })
+  test('1 回の呼び出しで生成した複数の operation には、同じ user を付ける', async () => {
+    const { pluginRuntime, plugins, operationLog } = await setupPlugins(
+      labelPluginDefs,
+      { user: 'alice' }
+    )
 
-    const stamped = await log.recordLocal([tagOperation('a'), labelOperation()])
+    await pluginRuntime.expose(plugins).label.operator.saveLabel('a')
 
-    expect(calls).toBe(1)
-    expect(stamped.map(({ user }) => user)).toEqual(['user-1', 'user-1'])
-  })
-
-  test('currentUser は、初期化に渡した関数の呼び出した時点の値を返す', async () => {
-    let user: string | null = 'alice'
-    const log = await createRawOperationLog({
-      actorId: 'X',
-      currentUser: () => user,
-    })
-
-    expect(assertIsNotAny(log.currentUser()).is<string | null>()).toBe('alice')
-    user = 'bob'
-    expect(log.currentUser()).toBe('bob')
+    const { operations } = await operationLog.getOperationsAfter(
+      { plugins: ['label', 'tag'], summary: {} },
+      loadedPlugins
+    )
     expect(
-      (await createRawOperationLog({ actorId: 'X' })).currentUser()
-    ).toBeNull()
+      operations.map(({ plugin, type, user }) => ({ plugin, type, user }))
+    ).toEqual([
+      { plugin: 'label', type: 'saveLabel', user: 'alice' },
+      { plugin: 'tag', type: 'saveTag', user: 'alice' },
+    ])
   })
 
-  test('user の関数を渡さなければ null を付ける', async () => {
+  test('ログイン中のユーザの初期値を渡さず、設定もしなければ null を付ける', async () => {
     const log = await createOperationLog({ actorId: 'X' })
 
     const [stamped] = await log.recordLocal([tagOperation('a')])
@@ -396,10 +392,7 @@ describe('受信した operation の記録', () => {
   })
 
   test('受信した operation の version と user は書き換えない', async () => {
-    const log = await createOperationLog({
-      actorId: 'X',
-      currentUser: () => 'local-user',
-    })
+    const log = await createOperationLog({ actorId: 'X', user: 'local-user' })
     const operations = [
       remoteOperation({ actor: 'Y', seq: 1, version: 3, user: 'remote-user' }),
       remoteOperation({ actor: 'Y', seq: 2, version: 1, user: null }),
