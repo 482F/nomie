@@ -10,7 +10,9 @@ import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
   createIndexWriteStore,
   createReadStore,
+  createReadTableFinder,
   createWriteStore,
+  type AnyTableDef,
 } from '@nomie/client-core/plugin/store.ts'
 
 const notes = createTableDef('notes', ({ string }) => ({
@@ -119,6 +121,187 @@ describe('読む側の store', () => {
       // @ts-expect-error -- 読む側の store に execute は無い
       readStore.sql`SELECT 1`.execute
     ).toBeUndefined()
+  })
+})
+
+describe('文の読むテーブル', () => {
+  test('生 SQL の JOIN・サブクエリ・WITH は、読むすべてのテーブルを求める', async () => {
+    const { sqlStore } = await setup()
+    const finder = createReadTableFinder(sqlStore)
+
+    expect(
+      assertIsNotAny(
+        await finder.sql(
+          ['SELECT n.id FROM notes AS n JOIN others AS o ON n.id = o.id'],
+          []
+        )
+      ).is<ReadonlySet<string>>()
+    ).toStrictEqual(new Set(['notes', 'others']))
+    expect(
+      await finder.sql(
+        ['SELECT id FROM notes WHERE id IN (SELECT id FROM others)'],
+        []
+      )
+    ).toStrictEqual(new Set(['notes', 'others']))
+    expect(
+      await finder.sql(
+        [
+          `
+            -- コメント
+            WITH o AS (SELECT id FROM others WHERE id = `,
+          `)
+            SELECT notes.id FROM notes JOIN o ON notes.id = o.id
+          `,
+        ],
+        ['a']
+      )
+    ).toStrictEqual(new Set(['notes', 'others']))
+  })
+
+  test('索引だけを通した読み取りは、索引の元のテーブルとして求める', async () => {
+    const { sqlStore } = await setup()
+    await sqlStore.sql`CREATE INDEX notes_text ON notes (text)`.execute()
+    const finder = createReadTableFinder(sqlStore)
+    // テーブルを開かずに索引だけを読むこと
+    const plan = await sqlStore.sql`
+      EXPLAIN QUERY PLAN SELECT text FROM notes WHERE text = ${'A'}
+    `.fetch<{ detail: string }>()
+    expect(plan.map(({ detail }) => detail).join('\n')).toContain(
+      'COVERING INDEX notes_text'
+    )
+
+    expect(
+      await finder.sql(['SELECT text FROM notes WHERE text = ', ''], ['A'])
+    ).toStrictEqual(new Set(['notes']))
+  })
+
+  test('select の文は、テーブル定義のテーブルと、断片の中のサブクエリのテーブルを求める', async () => {
+    const { sqlStore } = await setup()
+    const finder = createReadTableFinder(sqlStore)
+
+    expect(await finder.select(notes, [''], [])).toStrictEqual(
+      new Set(['notes'])
+    )
+    expect(
+      await finder.select(
+        notes,
+        ['WHERE id IN (SELECT id FROM others WHERE id IN ', ')'],
+        [['a', 'b']]
+      )
+    ).toStrictEqual(new Set(['notes', 'others']))
+  })
+
+  test('テーブルを読まない文は空になる', async () => {
+    const { sqlStore } = await setup()
+    const finder = createReadTableFinder(sqlStore)
+
+    expect(await finder.sql(['SELECT 1'], [])).toStrictEqual(new Set())
+  })
+
+  test('後から作ったテーブルも求まり、main 以外のデータベースのテーブルはどの定義にも無い名前になる', async () => {
+    const { sqlStore } = await setup()
+    const finder = createReadTableFinder(sqlStore)
+    expect(await finder.sql(['SELECT id FROM notes'], [])).toStrictEqual(
+      new Set(['notes'])
+    )
+
+    await sqlStore.sql`CREATE TABLE later (id TEXT)`.execute()
+    await sqlStore.sql`CREATE TEMP TABLE scratch (id TEXT)`.execute()
+
+    expect(await finder.sql(['SELECT id FROM later'], [])).toStrictEqual(
+      new Set(['later'])
+    )
+    const [name, ...rest] = await finder.sql(
+      ['SELECT id FROM temp.scratch'],
+      []
+    )
+    expect(rest).toEqual([])
+    expect(name).toMatch(/^\(root page \d+ of database 1\)$/)
+  })
+})
+
+describe('読む側の store の範囲の検査', () => {
+  /** 実行した文 (EXPLAIN と sqlite_schema の読み取りを除く) を記録する sqlStore */
+  function recordStatements(sqlStore: SqlStore) {
+    const executed: string[] = []
+    const isOwn = (statement: string) =>
+      !/^\s*EXPLAIN\b/.test(statement) && !statement.includes('sqlite_schema')
+    const recording: SqlStore = {
+      ...sqlStore,
+      sql: (strings, ...values) => {
+        if (isOwn(strings.join('?'))) {
+          executed.push(strings.join('?').trim())
+        }
+        return sqlStore.sql(strings, ...values)
+      },
+      table: ((tableDef: AnyTableDef) => {
+        const table = sqlStore.table(tableDef)
+        return {
+          ...table,
+          select: (strings: readonly string[], ...values: unknown[]) => {
+            executed.push(`select ${tableDef.name}`)
+            return table.select(strings, ...values)
+          },
+        }
+      }) as SqlStore['table'],
+    }
+    return { recording, executed }
+  }
+
+  test('同じ文を繰り返し実行すると、そのたびに読むテーブルを比べる', async () => {
+    const { sqlStore } = await setup()
+    const compared: ReadonlySet<string>[] = []
+    let captured = 0
+    const readStore = createReadStore(sqlStore, {
+      finder: createReadTableFinder(sqlStore),
+      capture: () => {
+        captured++
+        return (tables) => {
+          compared.push(tables)
+        }
+      },
+    })
+
+    for (let i = 0; i < 2; i++) {
+      await readStore.sql`SELECT id FROM others`.fetch()
+      await readStore.table(notes).select`WHERE id = ${'a'}`
+    }
+
+    expect(captured).toBe(4)
+    expect(compared).toStrictEqual([
+      new Set(['others']),
+      new Set(['notes']),
+      new Set(['others']),
+      new Set(['notes']),
+    ])
+  })
+
+  test('範囲の外のテーブルを読む文は、実行せずに例外を投げる', async () => {
+    const { sqlStore } = await setup()
+    const { recording, executed } = recordStatements(sqlStore)
+    const readStore = createReadStore(recording, {
+      finder: createReadTableFinder(recording),
+      capture: () => (tables) => {
+        if (tables.has('others')) {
+          throw new Error('others is out of scope')
+        }
+      },
+    })
+
+    await expect(
+      readStore.sql`SELECT n.id FROM notes AS n JOIN others AS o ON n.id = o.id`.fetch()
+    ).rejects.toThrowError('others is out of scope')
+    await expect(
+      readStore.table(notes)
+        .select`WHERE id IN (SELECT id FROM others WHERE id = ${'a'})`
+    ).rejects.toThrowError('others is out of scope')
+    expect(executed).toEqual([])
+
+    // 範囲の中なら実行する
+    expect(
+      await readStore.sql`SELECT text FROM notes WHERE id = ${'a'}`.fetch()
+    ).toStrictEqual([{ text: 'A' }])
+    expect(executed).toEqual(['SELECT text FROM notes WHERE id = ?'])
   })
 })
 

@@ -709,7 +709,7 @@ describe('各部分が受け取るもの', () => {
       })
   })
 
-  test('consume の中で書く関数で書くと、完了後に読む関数で読め、依存先のテーブルも読める', async () => {
+  test('consume の中で書く関数で書くと完了後に読む関数で読め、tag に依存する note の core から tag のテーブル定義で select すると tag の行が返る', async () => {
     const { pluginDef } = createNotePluginDef()
     const { plugins, consume } = await setupPlugins({ note: pluginDef })
 

@@ -211,8 +211,19 @@ export type DependencyFace<Def> = Pick<
 >
 
 /**
+ * 公開面の core。読み込んだプラグインの core の関数を、1 回の呼び出しごとに operationLog の `exclusive` の中で行うもの。
+ * 戻り値は、同期の関数も含めて Promise になる
+ */
+export type ExposedCore<Plugin extends LoadedPlugin<any>> = {
+  [fn in keyof Plugin['core']]: (
+    ...args: Parameters<Plugin['core'][fn]>
+  ) => Promise<Awaited<ReturnType<Plugin['core'][fn]>>>
+}
+
+/**
  * 公開面 (`pluginRuntime.expose` の結果)。operator は operation を記録して consume する。
- * can は operator と同じ引数で、生成する operation がすべて現在のユーザに許可されるかを返す。consume と operation を持たない
+ * can は operator と同じ引数で、生成する operation がすべて現在のユーザに許可されるかを返す。consume と operation を持たない。
+ * core は operation の記録・適用・判定と同じ列で順に読む (`ExposedCore`)
  */
 export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
   operator: {
@@ -225,8 +236,19 @@ export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
       ...args: Parameters<Plugin['operation'][type]>
     ) => Promise<boolean>
   }
-  core: Plugin['core']
+  core: ExposedCore<Plugin>
   table: Plugin['table']
+}
+
+/**
+ * 読む関数の追跡用の面 (`pluginRuntime.watch` の読む関数が受け取るもの)。プラグインのキーごとに `core` だけを持つ。
+ * core は公開面の core と同じく順に読み、呼んだプラグインを取り直しの依存にする。
+ * `can` (ログイン中のユーザの変化は `changed` に出ない) と `operator` (読む関数の中で書くと、自分を実行し直し続ける) は持たない
+ */
+export type TrackedFace<
+  Plugins extends { [key in string]: LoadedPlugin<any> },
+> = {
+  [key in keyof Plugins]: { core: ExposedCore<Plugins[key]> }
 }
 
 /**

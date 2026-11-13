@@ -1,11 +1,17 @@
 import * as di from '@my/util/di/injectable.ts'
-import { sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
+import {
+  sqlStoreI,
+  sqlTableName,
+  type SqlStore,
+} from '@my/util/sql-store/interface.ts'
 import { createConsume } from './plugin/definer/index.ts'
 import {
   createIndexWriteStore,
   createReadStore,
+  createReadTableFinder,
   createWriteStore,
   type AnyTableDef,
+  type ReadScopeCheck,
   type TableDefs,
 } from './plugin/store.ts'
 import type {
@@ -27,6 +33,42 @@ type AnyIndexDefinition = IndexDefinition<any>
 type AnyLoadedIndex = LoadedIndex<any>
 type Dependencies = PluginTypes['dependencies']
 type Indexes = PluginTypes['indexes']
+
+/** 読む側の store の、1 つの文脈の範囲。`context` はエラーのメッセージに書く文脈 */
+type ReadRange = { readable: readonly string[]; context?: string }
+
+/** テーブルの持ち主。ログの `operations` は `log` */
+type TableOwner = { kind: 'plugin' | 'index'; name: string } | { kind: 'log' }
+
+/** エラーのメッセージに書く、テーブルの持ち主 */
+function describeOwner(owner: TableOwner | undefined): string {
+  if (owner === undefined) {
+    return 'no plugin or index'
+  }
+  return owner.kind === 'log'
+    ? 'the operation log'
+    : `${owner.kind} '${owner.name}'`
+}
+
+function isSameOwner(a: TableOwner, b: TableOwner): boolean {
+  return a.kind === 'log'
+    ? b.kind === 'log'
+    : b.kind === a.kind && b.name === a.name
+}
+
+/** 定義と、その推移的な依存先の定義 (自分が先頭)。依存の循環は読み込みが先に検出する */
+function collectDefinitions(
+  def: AnyDefinition,
+  into = new Set<AnyDefinition>()
+): Set<AnyDefinition> {
+  if (!into.has(def)) {
+    into.add(def)
+    for (const dependency of Object.values(def.dependencies as Dependencies)) {
+      collectDefinitions(dependency, into)
+    }
+  }
+  return into
+}
 
 /** 2 つのオブジェクトを合わせる。キーが重なればエラー */
 function mergeRepository(pluginName: string, read: {}, write: {}) {
@@ -119,9 +161,31 @@ function createDerived(
   }
 }
 
-/** 定義を 1 つ読み込む。依存先は、読み込み済みの依存先面として受け取る。索引の提供者のテーブルは読み込み済みであること */
+/** テーブル定義の SQL の名前 (宣言の順) */
+function sqlTableNames(tables: TableDefs): string[] {
+  return Object.values(tables).map(sqlTableName)
+}
+
+/**
+ * 定義を 1 つ読み込む。依存先は、読み込み済みの依存先面として受け取る。索引の提供者のテーブルは読み込み済みであること。
+ * - テーブルは `initTables` で作る (名前の重なりを調べてから作る)
+ * - 読む側の store の範囲は `createReadScope` で作る (検査が無効なら undefined)。
+ *   consume (consumer) と allow の間は `restricted` の印を立て、自分のテーブルだけを範囲にする。
+ *   他 (core・query・operation の関数) は、自分と推移的な依存先のテーブルを範囲にする
+ */
 async function instantiate(
-  sqlStore: SqlStore,
+  {
+    sqlStore,
+    initTables,
+    createReadScope,
+  }: {
+    sqlStore: SqlStore
+    initTables: (owner: TableOwner, tables: TableDefs) => Promise<void>
+    createReadScope: (
+      subject: string,
+      getRange: () => ReadRange
+    ) => ReadScopeCheck | undefined
+  },
   def: AnyDefinition,
   dependencies: { [key in string]: AnyLoadedPlugin }
 ): Promise<AnyLoadedPlugin> {
@@ -138,12 +202,34 @@ async function instantiate(
     ])
   )
 
-  for (const tableDef of Object.values(table as TableDefs)) {
-    await sqlStore.table(tableDef).init()
-  }
+  await initTables({ kind: 'plugin', name }, table)
 
+  // 書き込みの許可 (consumer の間)
   let consuming = false
-  const read = def.repository.read({ store: createReadStore(sqlStore) })
+  // 読む範囲を自分のテーブルに限る印 (consumer と allow の間)
+  let restricted = false
+  const ownRange: ReadRange = {
+    readable: sqlTableNames(table),
+    context: 'while consuming or allowing',
+  }
+  const dependencyRange: ReadRange = {
+    readable: [
+      ...new Set(
+        [...collectDefinitions(def)].flatMap((d) =>
+          sqlTableNames(d.table as TableDefs)
+        )
+      ),
+    ],
+    context: 'outside consume and allow',
+  }
+  const read = def.repository.read({
+    store: createReadStore(
+      sqlStore,
+      createReadScope(`${name} plugin`, () =>
+        restricted ? ownRange : dependencyRange
+      )
+    ),
+  })
   const write = def.repository.write({
     store: createWriteStore(sqlStore, {
       pluginName: name,
@@ -165,9 +251,17 @@ async function instantiate(
     (meta) => {
       const end = begin(meta)
       consuming = true
+      restricted = true
       return () => {
         consuming = false
+        restricted = false
         end()
+      }
+    },
+    () => {
+      restricted = true
+      return () => {
+        restricted = false
       }
     }
   )
@@ -193,7 +287,7 @@ async function instantiate(
 
 export const pluginManagerI = di.defineInjectable({
   dependencies: { sqlStore: sqlStoreI },
-  adapt({ sqlStore }) {
+  adapt({ sqlStore }, { checkReadScope }: { checkReadScope: boolean }) {
     // 定義 -> 読み込み中・読み込み済みのプラグイン。同じ定義はいつも同じインスタンスになる
     const loaded = new Map<AnyDefinition, Promise<AnyLoadedPlugin>>()
     // getPlugins で読み込んだプラグイン (名前 -> インスタンス)
@@ -202,6 +296,74 @@ export const pluginManagerI = di.defineInjectable({
     const loadedIndexes = new Map<AnyIndexDefinition, Promise<AnyLoadedIndex>>()
     // getPlugins で読み込んだ索引の提供者 (名前 -> インスタンス)。プラグインの名前の一覧には出さない
     const indexesByName = new Map<string, AnyLoadedIndex>()
+    // 読み込んだプラグイン -> 自分と推移的な依存先の名前
+    const dependencyNames = new WeakMap<AnyLoadedPlugin, ReadonlySet<string>>()
+    // SQL のテーブル名 -> 持ち主。ログの operations は初めから載せる
+    const tableOwners = new Map<string, TableOwner>([
+      ['operations', { kind: 'log' }],
+    ])
+
+    /**
+     * 持ち主のテーブルを作る。作る前にテーブルの SQL の名前を持ち主の表と突き合わせ、別の持ち主かログと重なれば、
+     * どれも作らずに例外を投げる。同じ名前の持ち主 (同じ名前の別の定義) は通す (名前の重なりのエラーに任せる)
+     */
+    async function initTables(owner: TableOwner, tables: TableDefs) {
+      const tableDefs = Object.values(tables)
+      for (const tableDef of tableDefs) {
+        const tableName = sqlTableName(tableDef)
+        const existing = tableOwners.get(tableName)
+        if (existing !== undefined && !isSameOwner(existing, owner)) {
+          throw new Error(
+            `table ${tableName} of ${describeOwner(owner)} is already owned by ${describeOwner(existing)}`
+          )
+        }
+      }
+      // 待つ前に載せる (並行に読み込む別の持ち主との重なりも見つけるため)
+      for (const tableDef of tableDefs) {
+        tableOwners.set(sqlTableName(tableDef), owner)
+      }
+      for (const tableDef of tableDefs) {
+        await sqlStore.table(tableDef).init()
+      }
+    }
+
+    // 文の読むテーブルを求める部品。検査が無効なら作らない
+    const finder = checkReadScope ? createReadTableFinder(sqlStore) : undefined
+
+    /**
+     * 読む側の store の範囲の検査を作る (検査が無効なら undefined)。`getRange` は、文を呼んだ時点の文脈の範囲を返す。
+     * 範囲の外のテーブルを読む文は、読んだ主体 (`subject`)、テーブルとその持ち主、文脈、範囲を書いた例外にする
+     */
+    function createReadScope(
+      subject: string,
+      getRange: () => ReadRange
+    ): ReadScopeCheck | undefined {
+      if (finder === undefined) {
+        return undefined
+      }
+      return {
+        finder,
+        capture() {
+          const { readable, context } = getRange()
+          return (tables) => {
+            const readableSet = new Set(readable)
+            const outside = [...tables].filter((t) => !readableSet.has(t))
+            if (outside.length <= 0) {
+              return
+            }
+            const described = outside
+              .map(
+                (t) => `${t} (owned by ${describeOwner(tableOwners.get(t))})`
+              )
+              .join(', ')
+            throw new Error(
+              `${subject} cannot read ${described}${context === undefined ? '' : ` ${context}`}: ` +
+                `it can read ${0 < readable.length ? readable.join(', ') : 'no tables'}`
+            )
+          }
+        },
+      }
+    }
 
     /** 索引の提供者を読み込む (テーブルを作り、query を作る)。提供者は他に依存しない */
     function loadIndex(def: AnyIndexDefinition): Promise<AnyLoadedIndex> {
@@ -210,13 +372,18 @@ export const pluginManagerI = di.defineInjectable({
         return existing
       }
       const promise = (async (): Promise<AnyLoadedIndex> => {
-        for (const tableDef of Object.values(def.table as TableDefs)) {
-          await sqlStore.table(tableDef).init()
-        }
+        await initTables({ kind: 'index', name: def.name }, def.table)
+        // 提供者の query は、提供者のテーブルだけを読める
+        const range: ReadRange = { readable: sqlTableNames(def.table) }
         return {
           name: def.name,
           table: def.table,
-          query: def.query({ store: createReadStore(sqlStore) }),
+          query: def.query({
+            store: createReadStore(
+              sqlStore,
+              createReadScope(`${def.name} index`, () => range)
+            ),
+          }),
         }
       })()
       loadedIndexes.set(def, promise)
@@ -248,7 +415,16 @@ export const pluginManagerI = di.defineInjectable({
         for (const index of Object.values(def.indexes as Indexes)) {
           await loadIndex(index)
         }
-        return await instantiate(sqlStore, def, dependencies)
+        const plugin = await instantiate(
+          { sqlStore, initTables, createReadScope },
+          def,
+          dependencies
+        )
+        dependencyNames.set(
+          plugin,
+          new Set([...collectDefinitions(def)].map(({ name }) => name))
+        )
+        return plugin
       })()
       loaded.set(def, promise)
       // 失敗した読み込みは残さない (reject した Promise を抱え続けない)
@@ -347,10 +523,31 @@ export const pluginManagerI = di.defineInjectable({
       getPluginNames(): string[] {
         return [...pluginsByName.keys()]
       },
+      /**
+       * getPlugins で読み込んだプラグインの、自分と推移的な依存先の名前の集合。
+       * 読み込んでいない名前 (索引の提供者の名前を含む) は例外を投げる
+       */
+      getDependencies(name: string): ReadonlySet<string> {
+        const plugin = pluginsByName.get(name)
+        const names = plugin && dependencyNames.get(plugin)
+        if (names === undefined) {
+          throw new Error(`plugin '${name}' is not loaded`)
+        }
+        return names
+      },
     }
   },
 })
 
+/**
+ * `checkReadScope` が真なら、プラグインと索引の提供者の読む側の store が、文の読むテーブルを文脈ごとの範囲と比べ、
+ * 外れたら実行の前に例外を投げる (開発中とテスト用。既定は無効)
+ */
 export const initPluginManager = pluginManagerI.register({
-  createInternal() {},
+  createInternal(
+    {},
+    { checkReadScope = false }: { checkReadScope?: boolean } = {}
+  ) {
+    return { checkReadScope }
+  },
 })

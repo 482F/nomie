@@ -2,6 +2,8 @@ import { describe, expect, test, vi } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { createTableDef } from '@my/util/sql-store/interface.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import {
   definePlugin,
@@ -1142,5 +1144,354 @@ describe('操作できるかの判定', () => {
         1
       )
     ).toBeDefined()
+  })
+})
+
+describe('公開面の読み取りの直列化', () => {
+  const gateRows = createTableDef('gateRows', ({ string }) => ({
+    id: { type: string(), notNull: true },
+  }))
+
+  /**
+   * consume の中でテーブルに書いた後、外から与えた Promise (`release` で解決する) を待ってから失敗する `writeThenFail` と、
+   * operation の関数でテーブルを読む `snapshot` を持つプラグイン。`reached` は、書いた後で待ち始めたときに解決する
+   */
+  function createGatePluginDef() {
+    const gate = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    // snapshot の operation の関数が読んだ行
+    const seenByOperation: string[][] = []
+    const pluginDef = definePlugin()
+      .name('gate')
+      .table({ rows: gateRows })
+      .repository({
+        read: ({ store }) => ({
+          fetchIds: async () =>
+            (await store.table(gateRows).select`ORDER BY id`).map(
+              ({ id }) => id as string
+            ),
+        }),
+        write: ({ store }) => ({
+          async saveRow(id: string) {
+            await store
+              .table(gateRows)
+              .saveAll([{ id: gateRows.columns.id.as(id) }])
+          },
+        }),
+      })
+      .schema(({ string }) => ({
+        writeThenFail: { version: 1, body: { id: string() } },
+        snapshot: { version: 1, body: {} },
+      }))
+      .consumer(({ repo }) => ({
+        async writeThenFail(_meta, { id }) {
+          await repo.saveRow(id)
+          reached.resolve()
+          await gate.promise
+          throw new Error('failed after writing')
+        },
+        async snapshot() {},
+      }))
+      .operation(({ repo }) => ({
+        writeThenFail: (id: string) => [{ id }],
+        async snapshot() {
+          seenByOperation.push(await repo.fetchIds())
+          return [{}]
+        },
+      }))
+      .core(({ repo }) => ({
+        getIds: () => repo.fetchIds(),
+        /** 同期の core の関数 */
+        getConstant: () => 42,
+      }))
+      .define()
+    return {
+      pluginDef,
+      reached: reached.promise,
+      release: () => gate.resolve(),
+      seenByOperation,
+    }
+  }
+
+  test('operator を待たずに公開面の core を呼ぶと、その operator の変化を含む結果が返る', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(pluginDefs)
+    const exposed = pluginRuntime.expose(plugins)
+
+    const operating = exposed.label.operator.saveLabel('todo')
+    const names = exposed.label.core.getLabelNames()
+
+    await operating
+    expect(await names).toEqual(['todo'])
+  })
+
+  test('受信した operation の適用を待たずに公開面の core を呼ぶと、その operation の変化を含む結果が返る', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(pluginDefs)
+    const exposed = pluginRuntime.expose(plugins)
+    const operation: StampedOperation = {
+      id: uuidv7(),
+      plugin: 'tag',
+      type: 'saveTag',
+      version: 1,
+      actor: 'Y',
+      seq: 1,
+      lamport: 1,
+      user: null,
+      body: { tagId: crypto.randomUUID(), name: 'todo', color: 'red' },
+    }
+
+    // 読む文の検査の結果を覚えさせておく (core がすぐに読める状態にする)
+    expect(await exposed.tag.core.getTagByName('todo')).toBeUndefined()
+
+    const applying = pluginRuntime.applyReceived([operation])
+    const tag = exposed.tag.core.getTagByName('todo')
+
+    await applying
+    expect(await tag).toMatchObject({ name: 'todo', color: 'red' })
+  })
+
+  test('consume の途中で待つ operator の間に呼んだ公開面の core は、ロールバックされる書きかけの行を読まない', async () => {
+    const { pluginDef, reached, release } = createGatePluginDef()
+    const { plugins, pluginRuntime } = await setupPlugins({ gate: pluginDef })
+    const exposed = pluginRuntime.expose(plugins)
+
+    expect(await exposed.gate.core.getIds()).toEqual([])
+
+    const operating = exposed.gate.operator.writeThenFail('r1')
+    await reached
+    const ids = exposed.gate.core.getIds()
+    // 読み取りが列に並ばなければ、ここで書きかけの行を読み終える
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    release()
+
+    await expect(operating).rejects.toThrowError('failed after writing')
+    expect(await ids).toEqual([])
+  })
+
+  test('consume の途中で待つ operator の間に呼んだ別の operator の operation の関数は、書きかけの行を読まない', async () => {
+    const { pluginDef, reached, release, seenByOperation } =
+      createGatePluginDef()
+    const { plugins, pluginRuntime } = await setupPlugins({ gate: pluginDef })
+    const exposed = pluginRuntime.expose(plugins)
+
+    await exposed.gate.operator.snapshot()
+    seenByOperation.length = 0
+
+    const operating = exposed.gate.operator.writeThenFail('r1')
+    await reached
+    const snapshotting = exposed.gate.operator.snapshot()
+    // operation の関数が列に並ばなければ、ここで書きかけの行を読み終える
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    release()
+
+    await expect(operating).rejects.toThrowError('failed after writing')
+    await snapshotting
+    expect(seenByOperation).toEqual([[]])
+  })
+
+  test('公開面の core の関数は、同期の関数も含めて、結果を解決する Promise を返す', async () => {
+    const { pluginDef } = createGatePluginDef()
+    const { plugins, pluginRuntime } = await setupPlugins({ gate: pluginDef })
+    const exposed = pluginRuntime.expose(plugins)
+
+    const constant = exposed.gate.core.getConstant()
+    assertIsNotAny(constant).is<Promise<number>>()
+    assertIsNotAny(exposed.gate.core.getIds()).is<Promise<string[]>>()
+    expect(await constant).toBe(42)
+    expect(() => {
+      // @ts-expect-error -- 同期の core の関数も、公開面では Promise を返す
+      const value: number = exposed.gate.core.getConstant()
+      return value
+    }).not.toThrow()
+  })
+})
+
+describe('変化の知らせ', () => {
+  function recordChanged(pluginRuntime: PluginRuntime) {
+    const changed: { plugins: string[] }[] = []
+    pluginRuntime.addEventListener('changed', ({ detail }) => {
+      assertIsNotAny(detail).is<{ plugins: string[] }>()
+      changed.push(detail)
+    })
+    return changed
+  }
+
+  /** 他の端末 (actor Y) で生成された tag の saveTag */
+  function remoteSaveTag(seq: number, name: string): StampedOperation {
+    return {
+      id: uuidv7(),
+      plugin: 'tag',
+      type: 'saveTag',
+      version: 1,
+      actor: 'Y',
+      seq,
+      lamport: seq,
+      user: null,
+      body: { tagId: crypto.randomUUID(), name, color: 'red' },
+    }
+  }
+
+  test('1 回で label と tag の operation を出す operator は、changed を 1 回、label と tag を 1 回ずつ持って出す', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(pluginDefs)
+    const changed = recordChanged(pluginRuntime)
+
+    await pluginRuntime.expose(plugins).label.operator.saveLabel('todo')
+
+    expect(changed).toEqual([{ plugins: ['label', 'tag'] }])
+  })
+
+  test('まとめて受信した 2 件が applied になると、applied は 2 回、changed は 1 回出る', async () => {
+    const { pluginRuntime } = await setupPlugins(pluginDefs)
+    const { applied } = recordEvents(pluginRuntime)
+    const changed = recordChanged(pluginRuntime)
+
+    await pluginRuntime.applyReceived([
+      remoteSaveTag(1, 'todo'),
+      remoteSaveTag(2, 'done'),
+    ])
+
+    expect(applied).toHaveLength(2)
+    expect(changed).toEqual([{ plugins: ['tag'] }])
+  })
+
+  test('waiting で残っていた message の edit が、post の受信で一緒に applied になると、その受信について changed は 1 回だけ出る', async () => {
+    // 端末 a で post と edit を作る
+    const a = await setupPlugins(builtinPluginDefs, { user: 'alice' })
+    const sent: StampedOperation[] = []
+    a.pluginRuntime.addEventListener('applied', ({ detail }) => {
+      sent.push(...detail.operations)
+    })
+    const exposedA = a.pluginRuntime.expose(a.plugins)
+    await exposedA.message.operator.post('hello')
+    const [post] = sent
+    const messageId = messages.columns.id.as(String(post!.body.messageId))
+    const { versionId } = (await exposedA.message.core.getMessage(messageId))!
+    await exposedA.message.operator.edit(messageId, [versionId], 'edited')
+    const [, edit] = sent
+
+    const b = await setupPlugins(builtinPluginDefs)
+    await b.pluginRuntime.applyReceived([edit])
+    expect(await b.operationLog.getStatus(edit!.id)).toBe('waiting')
+    const changed = recordChanged(b.pluginRuntime)
+
+    await b.pluginRuntime.applyReceived([post])
+
+    expect(await b.operationLog.getStatus(edit!.id)).toBe('applied')
+    expect(changed).toEqual([{ plugins: ['message'] }])
+  })
+
+  test('broken で残っていた operation が retryUnapplied で applied になると、その retryUnapplied について changed が 1 回出る', async () => {
+    const { pluginRuntime, operationLog } = await setupPlugins(itemPluginDefs)
+    const itemId = uuidv7()
+    const note = remoteItemOperation({
+      type: 'addUncheckedNote',
+      body: { itemId, text: 'note' },
+      seq: 1,
+    })
+    await pluginRuntime.applyReceived([note])
+    expect(await operationLog.getStatus(note.id)).toBe('broken')
+    await pluginRuntime.applyReceived([
+      remoteItemOperation({
+        type: 'addItem',
+        body: { id: itemId, name: 'a' },
+        seq: 2,
+      }),
+    ])
+    const changed = recordChanged(pluginRuntime)
+
+    await pluginRuntime.retryUnapplied()
+
+    expect(await operationLog.getStatus(note.id)).toBe('applied')
+    expect(changed).toEqual([{ plugins: ['item'] }])
+  })
+
+  test('consume で searchable に登録する tag の saveTag の changed は、索引の提供者を載せない', async () => {
+    const { plugins, pluginRuntime, sqlStore } = await setupPlugins(pluginDefs)
+    const changed = recordChanged(pluginRuntime)
+
+    await pluginRuntime.expose(plugins).tag.operator.saveTag('todo', 'red')
+
+    expect(
+      await sqlStore.sql`SELECT source FROM searchable_records`.fetch()
+    ).toStrictEqual([{ source: 'tag' }])
+    expect(changed).toEqual([{ plugins: ['tag'] }])
+  })
+
+  test('changed のリスナの中で公開面の core を呼ぶと、止まらずに、知らせた変化を含む結果が返る', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(pluginDefs)
+    const exposed = pluginRuntime.expose(plugins)
+    const reads: Promise<string[]>[] = []
+    pluginRuntime.addEventListener('changed', () => {
+      reads.push(exposed.label.core.getLabelNames())
+    })
+
+    await exposed.label.operator.saveLabel('todo')
+
+    expect(reads).toHaveLength(1)
+    expect(await reads[0]).toEqual(['todo'])
+  })
+
+  describe('変化の無い呼び出しは知らせない', () => {
+    test('受信した operation がすべて ignored・waiting・broken なら、changed は出ない', async () => {
+      const { pluginRuntime, operationLog } = await setupPlugins(itemPluginDefs)
+      const changed = recordChanged(pluginRuntime)
+      const missingItemId = uuidv7()
+      const operations = [
+        // allow が user 'guest' を拒否する
+        {
+          ...remoteItemOperation({ type: 'fail', body: {}, seq: 1 }),
+          plugin: 'failing',
+          user: 'guest',
+        },
+        // item が無いので WaitingError
+        remoteItemOperation({
+          type: 'addNote',
+          body: { itemId: missingItemId, text: 'n1' },
+          seq: 1,
+        }),
+        // item が無いので外部キーの違反
+        remoteItemOperation({
+          type: 'addUncheckedNote',
+          body: { itemId: missingItemId, text: 'n2' },
+          seq: 2,
+        }),
+      ]
+
+      await pluginRuntime.applyReceived(operations)
+
+      expect(
+        await Promise.all(
+          operations.map(({ id }) => operationLog.getStatus(id))
+        )
+      ).toEqual(['ignored', 'waiting', 'broken'])
+      expect(changed).toEqual([])
+    })
+
+    test('consume が失敗するか allow で拒否されて operator が reject したら、changed は出ない', async () => {
+      const { plugins, pluginRuntime, currentUser } =
+        await setupPlugins(itemPluginDefs)
+      const exposed = pluginRuntime.expose(plugins)
+      const changed = recordChanged(pluginRuntime)
+
+      await expect(exposed.failing.operator.fail()).rejects.toThrowError(
+        'consume failed'
+      )
+      currentUser.set('guest')
+      await expect(exposed.failing.operator.fail()).rejects.toThrowError(
+        NotAllowedError
+      )
+
+      expect(changed).toEqual([])
+    })
+
+    test('既にログにある operation だけを受信したら、changed は出ない', async () => {
+      const { pluginRuntime } = await setupPlugins(pluginDefs)
+      const operation = remoteSaveTag(1, 'todo')
+      await pluginRuntime.applyReceived([operation])
+      const changed = recordChanged(pluginRuntime)
+
+      await pluginRuntime.applyReceived([operation])
+
+      expect(changed).toEqual([])
+    })
   })
 })

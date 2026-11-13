@@ -382,7 +382,7 @@ describe('checkConvergence', () => {
     }
   })
 
-  test('consume が他のプラグインのテーブルを読むと、そのプラグインだけの replay で違反になる', async () => {
+  test('consume が他のプラグインのテーブルを読むと、fixture の operator が読む範囲の検査で reject し、検査はそのエラーで失敗する', async () => {
     const fixture = defineFixture(
       { smuggling: smugglingPluginDef, tag: tagPluginDef },
       async ({ a, b, sync }) => {
@@ -393,25 +393,10 @@ describe('checkConvergence', () => {
       }
     )
 
-    const violations = await checkConvergence('smuggling', fixture)
-
-    const [copyTag] = (await generateOperations(fixture)).filter(
-      ({ plugin }) => plugin === 'smuggling'
+    // プラグインごとの replay まで進まずに、読む範囲の検査が先に見つける
+    await expect(checkConvergence('smuggling', fixture)).rejects.toThrowError(
+      "smuggling plugin cannot read tags (owned by plugin 'tag') while consuming or allowing: it can read tag_copies"
     )
-    expect(violations).toEqual([
-      {
-        kind: 'unapplied',
-        order: 'replay:smuggling',
-        operation: { plugin: 'smuggling', type: 'copyTag', id: copyTag!.id },
-        status: 'waiting',
-      },
-      expect.objectContaining({
-        kind: 'tableMismatch',
-        order: 'replay:smuggling',
-        plugin: 'smuggling',
-        table: 'tag_copies',
-      }),
-    ])
   })
 
   test('テスト用の item と label の fixture には、固定ファイルなしで違反が無い', async () => {

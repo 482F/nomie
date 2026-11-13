@@ -76,7 +76,10 @@ async function createNomie() {
               // 依存されるものから順に init する
               scope
                 .init(initSqlStore, ':memory:')
-                .init(initPluginManager)
+                // 開発時だけ、プラグインの読む範囲を検査する
+                .init(initPluginManager, {
+                  checkReadScope: import.meta.env.DEV,
+                })
                 // ログイン中のユーザの初期値は null (永続化はまだ無い)
                 .init(initCurrentUser)
                 .init(initOperationLog, { actorId: crypto.randomUUID() })

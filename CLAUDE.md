@@ -12,7 +12,8 @@
     プラグインは `.indexes({ ... })` で提供者を宣言し、consumer が書き口を `derived` で受け取る。
     `.allow` で type ごとの許可の判定を書き、参照先が未着であることは consumer か allow が `throw new WaitingError(reason)` で示す。
     `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
-    `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store。
+    `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store、
+    読む側の store の文が読むテーブルを `EXPLAIN` で求める部品 (`createReadTableFinder`。読む範囲の検査に使う)。
     `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
     user のログインの関数 `login` (部品 `currentUser` と user の公開面を受け取る) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
@@ -23,8 +24,15 @@
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
   - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、テーブルの作成、
     store と repository の用意、書き口の用意、各部分の関数の呼び出しを行う。同じ名前の別のプラグインか提供者はエラー。
-    提供者はプラグインの名前の一覧に出ず、`getIndexByName` で引く)
+    提供者はプラグインの名前の一覧に出ず、`getIndexByName` で引く)。
+    SQL のテーブル名 → 持ち主 (プラグイン・提供者・ログの `operations`) の表を持ち、別の持ち主とテーブル名が重なる読み込みはテーブルを作らずにエラー。
+    `getDependencies(name)` は自分と推移的な依存先の名前の集合。
+    `initPluginManager` の `{ checkReadScope: true }` で、読む側の store が文の読むテーブルを文脈ごとの範囲 (core・query・operation は自分と推移的な依存先、
+    consume と allow は自分だけ、提供者の query は提供者だけ) と比べ、外れたら実行の前に例外を投げる (既定は無効。client-web は開発時だけ有効)
   - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume、`can` の許可の判定)、受信した operation の外枠の検査・適用と再試行。
+    公開面の core は 1 回の呼び出しごとに operationLog の `exclusive` の中で読み、Promise を返す (`exclusive` の中から公開面を呼ぶと止まる)。
+    operation を適用する処理の 1 回の呼び出しごとに、applied になったプラグインの名前を `changed` で出す (索引の提供者は載せない)。
+    `watch(plugins, fn, { next, error })` は、追跡用の面 (core だけ) で読んだプラグインと推移的な依存先の `changed` で `fn` を実行し直す (止める関数を返す)。
     受信した operation の consume の結果を 4 つの状態 (applied / ignored (allow で拒否) / waiting (`WaitingError`) / broken) に分け、
     waiting は受信のたび、broken は `retryUnapplied` だけで再試行する。適用は `applied` (`origin: 'local' | 'received'`)、
     broken は `broken` の event で知らせる。ログを書く手段 (`takeWriter`) を取り出す唯一の場所
@@ -35,7 +43,8 @@
 - `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に currentUser・operationLog・pluginRuntime と
-    プラグインを用意して試せる (通信しない)。ログイン中のユーザの初期値は `user` オプションで渡し、返す `currentUser` の `set` で切り替える
+    プラグインを用意して試せる (通信しない)。この helper と c2c の端末は、pluginManager の読む範囲の検査 (`checkReadScope`) を常に有効にする。
+    ログイン中のユーザの初期値は `user` オプションで渡し、返す `currentUser` の `set` で切り替える
     (c2c の端末も同じ `user` オプションと `currentUser` を持つ)
   - `test/src/helper/c2c.ts` で、pinipi の中継サーバと、DI スコープを分けた複数の端末を同じプロセスに立てて試せる
     (`startRelayServer` → `createWorkspace` → `join`)。端末は operationSync を持ち、接続すると operation を同期する。
@@ -59,7 +68,7 @@
       `test/src/client-core/plugin/builtin/convergence.spec.ts` が、結果を `client-core/src/plugin/builtin/<名前>/convergence.json` と比べる。
       固定ファイルの更新は形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test`。版とテーブル定義を変えずに consume の結果を変えると、更新でも書かずに失敗する
     - helper 自体のテスト (誤用の検出、固定の規則、テスト用のプラグイン) は `test/src/helper/convergence.spec.ts`
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

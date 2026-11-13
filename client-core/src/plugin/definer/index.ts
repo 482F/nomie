@@ -551,14 +551,16 @@ export function definePlugin(): Definer<{}> {
  * 読み込んだプラグインの consume と allow を作る。
  * consume は、版と body を検査し、allow を評価してから consumer を呼ぶ。allow が偽なら consumer を呼ばずに `'ignored'` を返す。
  * consumer を呼ぶ直前に `beginConsume(meta)` を呼び (書く側の store の印を立て、
- * その consume の `meta` で書き口を作る)、返った関数を consumer の後で呼ぶ (印を外し、書き口を外す)
+ * その consume の `meta` で書き口を作る)、返った関数を consumer の後で呼ぶ (印を外し、書き口を外す)。
+ * allow の関数を呼ぶ直前に `beginAllow()` を呼び、返った関数を allow の後で呼ぶ (consume の中の allow と、`allow` の両方)
  */
 export function createConsume(
   name: string,
   schema: PluginSchema,
   consumers: ReturnType<PluginDefinition<any>['consumer']>,
   allows: ReturnType<PluginDefinition<any>['allow']>,
-  beginConsume: (meta: OperationMeta) => () => void
+  beginConsume: (meta: OperationMeta) => () => void,
+  beginAllow: () => () => void
 ) {
   assertSameTypes(name, 'consumer', schema, consumers)
   assertSubsetTypes(name, 'allow', schema, allows)
@@ -615,8 +617,13 @@ export function createConsume(
     if (allowFn === undefined) {
       return true
     }
-    // 第 1 引数は user だけを渡す (id や actor で判定させない)
-    return (await allowFn({ user }, body)) === true
+    const endAllow = beginAllow()
+    try {
+      // 第 1 引数は user だけを渡す (id や actor で判定させない)
+      return (await allowFn({ user }, body)) === true
+    } finally {
+      endAllow()
+    }
   }
 
   return {

@@ -52,12 +52,12 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
    tag の fixture を作り、tag.spec.ts の手書きの収束のテストを消した。3 つ以上の端末と片方向の同期は、必要になったら足す)
 
 - tag の要件: 各プラグインから tag に依存し、検索できる (note なら上部に一覧表示) 程度で良さそう。folder との関係は未決
-- SQLite の authorizer で consume の間に書けるテーブルを限ること (テーブル名に持ち主の接頭辞が要る) は [2] ではやらない。
-  [3] の「変更の通知」の漏れの検出のときに再検討する
+- SQLite の authorizer で consume の間に書けるテーブルを限ること (テーブル名に持ち主の接頭辞が要る) は authorizer を前提にした話で、
+  `EXPLAIN` の形では接頭辞は要らない (change `change-notification` で決めた。architecture.md の「変更の通知」)
 
 ## [3] message の縦の一本
 
-5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。2 つ目まで済み。
+5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。3 つ目まで済み。
 message の allow が使うのは operation の付帯情報の user (文字列か null) だけなので、message を user の一覧とログインより先に作った。
 
 1. ~~message プラグイン~~ (済み。change `builtin-message`: 投稿 `post(text, tagIds)` (message の ID は operation の関数で UUIDv7 にし、tag の `attach` を tagIds の数だけ続けて返す)、
@@ -70,9 +70,17 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 2. ~~user の一覧とログイン~~ (済み。change `builtin-user`: DI スコープごとのログイン中のユーザの部品 `currentUser` (handle の規則 `^[a-z0-9][a-z0-9_-]{0,31}$` を検査) を operationLog と `can` が読み、
    user プラグインの `register` (先勝ち) と `rename` (後勝ち。`register` を待つ)、本人だけの allow、core の `getUser` / `getUsers` (handle の順)、ログインの関数 `login`。
    ログインは自己申告だけで、同じ handle は同じ人として併合する。永続化は [4]、退会は「他のビルトインプラグイン」)
-3. 変更の通知と、それによる取り直し (「変更の通知」)
+3. ~~変更の通知と、それによる取り直し~~ (済み。change `change-notification`: client-core の部分だけ。
+   公開面の core の呼び出しを 1 回ずつ operationLog の `exclusive` の中で行い (Promise を返す型にした)、operator は operation の関数の呼び出しから `exclusive` に入れた、
+   plugin-runtime の `changed` (`exclusive` の 1 区間ごとに、applied になったプラグインの名前を 1 回。索引の提供者は載せない。`applied` は残す)、
+   取り直しの口 `watch(plugins, fn, { next, error })` (追跡用の面は core だけ、依存は触ったプラグインと推移的な依存先、実行中の変化は結果を捨てて実行し直す)、
+   読む範囲の検査 (`EXPLAIN` で文の読むテーブルを求め、core・query・operation は自分と推移的な依存先、consume と allow は自分だけ、提供者の query は提供者だけ。
+   `initPluginManager` の `checkReadScope` で、test の helper は常に、client-web は開発時だけ有効)、テーブル名の重なり (ログの `operations` を含む) の読み込み時のエラー。
+   テーブル名に持ち主の接頭辞は付けない)
 4. 画面の土台: UI 側のプラグイン (`defineUi`)、ルーティング (hash history) と URL (「ルーティングと URL」)、ログインの画面、
    全投稿が流れる timeline と投稿欄 (ログインするまで投稿欄を出さない)、thumbnail (「1 件の開き方 (view) と thumbnail」。thumbnail の無い type の起動時の検出を含む)
+   - 3 から残したもの: `watch` を包む Vue の composable、timeline の新着 (カーソルより後ろを末尾に足す) と検索の「新しい結果 N 件」の見せ方、
+     実行中の変化を捨て続けて結果が出ない場合の手当て (続けて捨てた回数で一度渡す、など。受信が続く場合に起きたら足す)
 5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)
 
 - 決めた未決事項 (2026-11-12、explore でユーザーと確認)
@@ -99,7 +107,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 - 永続化した DB (client-web は今、メモリ上の DB を読み込みのたびに作る)
 - テーブルの作り直し (「テーブルは作り直す」)。[2] の後に、DB の永続化と同時かその後で作る。
-  replay では plugin-runtime の `applied` の event を出さない (「通知は consume の外で決める」)
+  replay では plugin-runtime の `applied` の event を出さない (「通知は consume の外で決める」)。
+  作り直した後は、作り直したプラグインの名前で、ふつうと同じ形の `changed` を 1 回出す (`reason` は足さない)
 - 端末固有の保存先 (architecture.md の「端末固有の情報をワークスペース DB に持たない」)
   - actorId (ワークスペースごと)。ワークスペース DB を新しく作ったら新しくする。他の端末に複製しない
   - userId (ワークスペースごと。起動時にログイン中のユーザの部品 `currentUser` の初期値として渡し、`changed` の event で保存する)、パスワード、ワークスペースの一覧 (DB のパス)

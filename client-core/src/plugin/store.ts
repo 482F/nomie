@@ -1,8 +1,9 @@
-import type {
-  ColumnDef,
-  ExtractRecordType,
-  SqlStore,
-  TableDef,
+import {
+  sqlTableName,
+  type ColumnDef,
+  type ExtractRecordType,
+  type SqlStore,
+  type TableDef,
 } from '@my/util/sql-store/interface.ts'
 
 /** プラグインの `table` に宣言するテーブル定義 */
@@ -89,19 +90,156 @@ export function assertReadStatement(strings: readonly string[]) {
   throw new Error(`only a read statement can be fetched: ${statement.trim()}`)
 }
 
-/** sqlStore を包み、読むための store を作る */
-export function createReadStore(sqlStore: SqlStore): ReadStore {
+/** 読む側の store の文が読むテーブルを求める部品。結果はテーブルの SQL の名前の集合 */
+export interface ReadTableFinder {
+  /** 生 SQL の `fetch` の文が読むテーブル */
+  sql: (
+    strings: readonly string[],
+    values: readonly unknown[]
+  ) => Promise<ReadonlySet<string>>
+  /** `table(def).select` の文 (`def` のテーブルに断片を続けたもの) が読むテーブル */
+  select: (
+    tableDef: AnyTableDef,
+    strings: readonly string[],
+    values: readonly unknown[]
+  ) => Promise<ReadonlySet<string>>
+}
+
+/** `EXPLAIN` の行のうち、使う列 */
+type ExplainRow = { opcode: string; p2: number; p3: number }
+
+/**
+ * 文の読むテーブルを、`EXPLAIN` の読み取りのカーソルを開く命令 (`OpenRead` / `ReopenIdx`) の root page と、
+ * `sqlite_schema` の `rootpage` を突き合わせて求める部品を作る。DB の接続ごとに 1 つ作る。
+ * - JOIN・サブクエリ・`WITH`・索引を通した読み取りも、元のテーブル (索引の行の `tbl_name`) として数える
+ * - root page → テーブル名の表は覚えておき、引けない root page があれば 1 回だけ読み直す。
+ *   それでも引けないもの、または main 以外のデータベースのものは、どのテーブル定義にも無い名前 (`(root page N of database M)`) にする
+ *   (持ち主の無いテーブルとして違反にする。見逃しより誤検出を選ぶ)
+ * - 文ごとの結果は、種類 (`sql` か、`select` とテーブル名) と断片をつないだ字面で覚える
+ *   (配列の値の展開で `?` の数が変わっても、読むテーブルは変わらない)。
+ *   断片に値を埋め込む `raw()` (配列でないオブジェクト) を含む文は覚えない
+ * - 仮想テーブル (FTS5 など) の読み取りは `VOpen` なので数えない
+ */
+export function createReadTableFinder(sqlStore: SqlStore): ReadTableFinder {
+  let rootPages: Map<number, string> | undefined
+  const cache = new Map<string, ReadonlySet<string>>()
+
+  async function loadRootPages() {
+    const rows = await sqlStore.sql`
+      SELECT rootpage, tbl_name FROM sqlite_schema WHERE rootpage IS NOT NULL
+    `.fetch<{ rootpage: number; tblName: string }>()
+    rootPages = new Map(
+      rows.map(({ rootpage, tblName }) => [rootpage, tblName])
+    )
+    return rootPages
+  }
+
+  async function explain(
+    strings: readonly string[],
+    values: readonly unknown[]
+  ) {
+    const [first = '', ...rest] = strings
+    const rows = await sqlStore
+      .sql([`EXPLAIN ${first}`, ...rest], ...values)
+      .fetch<ExplainRow>()
+    const opened = rows.filter(
+      ({ opcode }) => opcode === 'OpenRead' || opcode === 'ReopenIdx'
+    )
+    let pages = rootPages ?? (await loadRootPages())
+    if (opened.some(({ p2, p3 }) => p3 === 0 && !pages.has(p2))) {
+      pages = await loadRootPages()
+    }
+    return new Set(
+      opened.map(
+        ({ p2, p3 }) =>
+          (p3 === 0 ? pages.get(p2) : undefined) ??
+          `(root page ${p2} of database ${p3})`
+      )
+    )
+  }
+
+  async function find(
+    key: string,
+    strings: readonly string[],
+    values: readonly unknown[]
+  ) {
+    const cached = cache.get(key)
+    if (cached) {
+      return cached
+    }
+    const tables = await explain(strings, values)
+    const hasRaw = values.some(
+      (value) =>
+        typeof value === 'object' &&
+        value !== null &&
+        !Array.isArray(value) &&
+        !(value instanceof Uint8Array)
+    )
+    if (!hasRaw) {
+      cache.set(key, tables)
+    }
+    return tables
+  }
+
+  return {
+    sql: (strings, values) =>
+      find(['sql', ...strings].join('\0'), strings, values),
+    select(tableDef, strings, values) {
+      const tableName = sqlTableName(tableDef)
+      // tsutil の select と同じ文を組む
+      const [first = '', ...rest] = strings
+      return find(
+        ['select', tableName, ...strings].join('\0'),
+        [`SELECT * FROM ${tableName}\n${first}`, ...rest],
+        values
+      )
+    },
+  }
+}
+
+/**
+ * 読む側の store が文を実行する前に、文の読むテーブルを範囲と比べる処理。
+ * プラグインと索引の提供者ごとに作る
+ */
+export interface ReadScopeCheck {
+  finder: ReadTableFinder
+  /**
+   * 呼んだ時点の文脈を読み、読むテーブルの SQL の名前の集合を、その文脈の範囲と比べる関数を返す。
+   * 範囲の外なら、返した関数が例外を投げる
+   */
+  capture: () => (tables: ReadonlySet<string>) => void
+}
+
+/**
+ * sqlStore を包み、読むための store を作る。
+ * `scope` を渡すと、文を実行する前に、その文が読むテーブルを呼んだ時点の文脈の範囲と比べ、外なら実行せずに例外を投げる
+ * (同じ文でも、呼ぶたびに比べる)。渡さなければ比べない
+ */
+export function createReadStore(
+  sqlStore: SqlStore,
+  scope?: ReadScopeCheck
+): ReadStore {
   return {
     table: (tableDef) => {
       const table = sqlStore.table(tableDef)
       return {
-        select: (strings, ...values) =>
-          table.select(strings, ...values) as Promise<any>,
+        async select(strings, ...values) {
+          if (scope) {
+            // 文脈は、待つ前に読む
+            const assertInScope = scope.capture()
+            assertInScope(await scope.finder.select(tableDef, strings, values))
+          }
+          return (await table.select(strings, ...values)) as any
+        },
       }
     },
     sql: (strings, ...values) => ({
       async fetch<T extends { [key in string]: unknown }>() {
         assertReadStatement(strings)
+        if (scope) {
+          const assertInScope = scope.capture()
+          assertInScope(await scope.finder.sql(strings, values))
+        }
         return await sqlStore.sql(strings, ...values).fetch<T>()
       },
     }),
