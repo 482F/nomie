@@ -77,11 +77,25 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    読む範囲の検査 (`EXPLAIN` で文の読むテーブルを求め、core・query・operation は自分と推移的な依存先、consume と allow は自分だけ、提供者の query は提供者だけ。
    `initPluginManager` の `checkReadScope` で、test の helper は常に、client-web は開発時だけ有効)、テーブル名の重なり (ログの `operations` を含む) の読み込み時のエラー。
    テーブル名に持ち主の接頭辞は付けない)
-4. 画面の土台: UI 側のプラグイン (`defineUi`)、ルーティング (hash history) と URL (「ルーティングと URL」)、ログインの画面、
-   全投稿が流れる timeline と投稿欄 (ログインするまで投稿欄を出さない)、thumbnail (「1 件の開き方 (view) と thumbnail」。thumbnail の無い type の起動時の検出を含む)
-   - 3 から残したもの: `watch` を包む Vue の composable、timeline の新着 (カーソルより後ろを末尾に足す) と検索の「新しい結果 N 件」の見せ方、
-     実行中の変化を捨て続けて結果が出ない場合の手当て (続けて捨てた回数で一度渡す、など。受信が続く場合に起きたら足す)
-5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)
+4. 画面の土台。4 つの change に分けて、この順に作る (2026-11-14 の explore で決めた。決めたことは下の「決めた未決事項 (2026-11-14)」)。
+   画面の土台が乗る「ワークスペースを開く関数とハンドル」と「DI と Vue」を [4] から前に出した
+   (後から入れると、route の解決・`defineUi` に渡す公開面の出どころ・`watch` を包む composable の 3 か所を作り直すため)。
+   thumbnail は [5] に移した (この段の一覧は message だけで、type の混ざる一覧が最初に現れるのは [5] のため)
+   1. `workspace-handle`: client-core のワークスペースを開く関数とハンドル (公開面、`watch`、`currentUser` と `login`)、端末の層 (開いているワークスペースの Map)、
+      Vue の provide/inject で識別子だけを渡す (architecture.md の「ワークスペースを開く関数とハンドル」「DI と Vue」)。
+      接続に失敗しても開く (オフラインで使えることを優先する。再接続は [4])。サーバにワークスペースを作る操作は、開く関数と分ける (名前の打ち間違いで黙って作らないため)。
+      永続化と登録の保存は [4] に残し、ワークスペースの一覧はメモリ上に持つ。
+      ワークスペースを 2 つ開いて中継サーバ経由で同期するテストを置く (今は client-web の DI の組み立てを通る同期を、画面での手作業でしか確かめていない。
+      sqlite-wasm を通ることのテストは tsutil の backlog の、sqlite-wasm の作り直し)
+   2. `ui-shell`: vue-router (hash history)、URL の解析と組み立て (純粋な関数にして node で試す)、`#/` (開いているワークスペースの一覧、開く、新しく作る)、
+      開いていないワークスペースの画面、ログインのダイアログ (外枠に置き、route にしない)、
+      `.vue` の型検査 (今の `pnpm run check` の type-check は `tsc --build` で、`.vue` を読まない。vue-tsc は client-web の `build` にしか無い) と、
+      画面の部品のテストの仕組み (@vue/test-utils と happy-dom など。2 端末の同期は `browser-console.ts` で確かめる)
+   3. `message-timeline`: `defineUi`、`useWatch` (ハンドルの `watch` を包む)、補完のテスト (`.plugins({` の後、`usePlugins().` の後)、
+      message の UI プラグインの timeline の画面 (`@type:messages`、古い方の読み足し、新着) と投稿欄 (ログインするまで出さない。本文だけ)
+   4. `message-tags`: 投稿欄でのタグの付け方、タグの名前の重なりの扱い、timeline でのタグの表示とまとめて引く口 (1 の change から残したもの)
+5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)、
+   1 件へのリンク `r/<type>/<id>` を既定の view の画面に置き換えること
 
 - 決めた未決事項 (2026-11-12、explore でユーザーと確認)
   - ログイン前の操作や自動の取り込みで作る operation の user は null のまま (「人のユーザが居ない」を null で表す。予約の handle が要らない)
@@ -89,8 +103,45 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - 他人の message: 表示は全員に可、編集と削除は投稿者だけ (「表示は可、許可は不可」)。
     投稿者が null の message は、user が null の operation だけが編集・削除できる (等しさで比べる)。自動の取り込みを作るときに見直す
   - 削除は取り消しの無い論理削除 (削除が常に勝つので、LWW の比較が要らない)
+- 決めた未決事項 (2026-11-14、4 の explore でユーザーと確認)
+  - route の細かい形: `#/w/<server>/<ws>/<UI プラグイン>/<画面>?q=...`。path が view (どう見せるか)、q が対象 (何を見せるか)
+    - 一覧は query の結果で、type によらず全 record を含みうる (architecture.md の「チャンネルは query と投稿時のタグ」)。
+      timeline は一覧の見せ方の 1 つで、UI プラグインの画面 (`#/w/<server>/<ws>` で timeline が開く形にはしない)
+    - q が空なら全 record (チャンネルを q を空で登録すれば、全 record を一覧するチャンネルになる)。全 message の一覧は `message/timeline?q=@type:messages`。
+      `@type:` は searchable の prefix で、値はテーブル定義の名前 (1 つのプラグインが複数の type を持てるため。RSS なら購読と記事)。
+      4 で動く q は `@type:messages` だけ (中身は message の `getTimeline`)。それ以外の q (空の q を含む) は「検索はまだ使えない」と出す
+    - `<server>` は scheme を落とした `host[:port][/path]` を 1 区間に符号化する (pinipi のワークスペース名は制約の無い文字列、サーバは `ws://` の完全な URL)。
+      URL のサーバは登録済みのワークスペースと突き合わせる手がかり (登録していないワークスペースはパスワードが無いので URL から開けない) で、
+      サーバと名前 → 名前だけ → 名前だけで複数ならユーザに選ばせる、の順に探す
+    - 1 件へのリンクは `r/<type>/<id>` (type はテーブル定義の名前)。未着の record でも view が決まり、searchable を id で引かずに済み
+      (主キーが (`source`, `id`) で、id だけでは一意でない)、searchable に登録しない type も開ける。テーブル名は形式の固定 (m2) で変更を検出する
+    - `#/w/<server>/<ws>` は既定の画面 (今は `message/timeline?q=@type:messages`) に置き換える。どの画面かは client-web の組み立てに書く
+    - 画面の view が URL に無いときは既定を補って URL を書き換える (共有した URL で同じ view が開くように)
+    - 登録していないワークスペースの URL を開いたら、「開いていない」と出し、URL のサーバと名前を入れた「開く」フォームに案内する (パスワードはユーザが入れる)
+    - ログインは route にせず、外枠のダイアログにする (ログインは端末ごとの状態で、共有する内容ではないため)。
+      ログインしていない間は、投稿欄の場所に「ログインして投稿」を出す
+    - 形だけ決めたもの: どの一覧にも当たらない画面 (RSS の購読の管理など) は UI プラグインの画面 (例 `rss/feeds`)、
+      画面ごとの状態 (reader で選んでいる記事など) は画面の引数、ワークスペースを横断する一覧は `#/<UI プラグイン>/<画面>?ws=...&ws=...&q=...` ([5])
+  - `defineUi`: 使う core のプラグインの宣言 (`defineUi().name(...).plugins({ ... })`) を小さなファイルに置き、部品は composable (`ui.usePlugins()` / `ui.useWatch()`) で
+    今のワークスペースの型付きの公開面を受け取る (import が循環しない。props で渡す案は部品の側で型を書き直すので採らない)。
+    composable は inject した識別子から端末の層の Map でハンドルを引き、`useWatch` は部品が外れたら止め、ワークスペースが変わったら購読し直す。
+    画面ごとに URL の引数 (値は文字列) を宣言し、`useParams()` と `link()` を型付きにする。登録していない UI プラグインや画面の URL は「この画面はありません」。
+    宣言したプラグインがハンドルに無いワークスペースでは、画面を「このワークスペースでは使えない」にしてリンクも出さない。
+    UI プラグインの名前は UI プラグインの中で一意にし、予約語 (`r` など) と重ねない (登録時に検査)。core のプラグインと同じ名前は許す
+  - ログインのダイアログは外枠に置き、ハンドルの `currentUser` と `login` で作る。UI プラグインはログイン中のユーザをハンドルから読む (`useCurrentUser()`)。
+    UI プラグインにすると、投稿欄から user の UI プラグインを呼ぶための「UI プラグインどうしの依存」か「外枠への差し込み口」が要るので、それらは要るまで作らない。
+    ユーザの一覧や表示名の変更の画面は、後で user の UI プラグインに作る
+  - timeline: 各件を type で振り分けて描く (今は messages だけ。他の type は「表示できない record」と出し、[5] で thumbnail を差し込む)。
+    開いたら最新の 50 件を出して下端に合わせ、上に読み進めたら `before` で古い方を読み足す。下端にいれば新着に追従し、離れていれば「新着 N 件」(押すと下端へ)。
+    `changed` では表示中の範囲を読み直す (編集と削除も反映する)。
+    並びは作成時刻の順なので、後から同期されたオフラインの投稿は末尾でなく途中に入り、「新着 N 件」に数えない。途中に入ったものの印は未読と合わせて扱う
+  - 投稿欄は本文だけにし、タグは 4 の change (`message-tags`) に分けた。
+    タグの名前は一意でなく (`tags` の `name` に一意の制約が無く、`saveTag` は毎回新しい ID を作る)、`getTagByName` と `hasTag` は同じ名前のタグのうち 1 つだけを使う
+    (`fetchTagByName` が先頭の 1 行を返す)。投稿欄で名前からタグを作ると、オフラインの 2 端末が同じ名前のタグを作ったときに 2 つのタグができ、検索で片方に付けた record が漏れる。
+    扱い方の候補: タグの ID を名前から導く (user の handle と同じ考え。同じ名前は同じタグ) / 同じ名前のタグをまとめて引く
+  - 3 から残したもののうち、`watch` を包む composable と timeline の新着は 4 で作る。検索の「新しい結果 N 件」は [5] に移した (検索の画面が無い)。
+    実行中の変化を捨て続けて結果が出ない場合の手当ては、受信が続く場合に起きたら足す (続けて捨てた回数で一度渡す、など)
 - 未決事項
-  - route の細かい形 (4 で決める)
   - 未読: message を試用してから決める ([3] の 5 つの change には含めない)。候補は U1 (既読を operation にする既読プラグイン)
     - 理由: ワークスペース DB には全端末で同一の情報だけを置くので、`@unread` を SQL の検索条件にするなら U1 が素直。
       U2 (端末固有の保存先) は端末間で揃わず、検索と結合しにくい。U3 (ログとは別の CvRDT) は同期の仕組みが増える
@@ -116,12 +167,9 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - 保存したパスワードを入れ直す画面 (「メンバーを外すときはパスワードを変える」。pinipi 側の、パスワードを変える change が先に要る)
 - 中継サーバの配置
 - 自動の再接続: 接続と再接続はアプリが行う (operationSync は接続に反応するだけ)。切断を検知して再び接続する仕組みが要る
-- ワークスペースを開く関数とハンドル。登録済みのワークスペースを起動時にすべて開く。端末の層を client-core に置く
-  (「ワークスペースを開く関数とハンドル」)
-  - client-core に移したら、ワークスペースを 2 つ開いて中継サーバ経由で同期するテストを置く。
-    今は client-web の DI の組み立て (`client-web/src/usable.ts`、`c2c-usable.ts`) を通る同期は、画面での手作業の確認でしか確かめていない
-    (sqlite-wasm を通ることのテストは tsutil の backlog の、sqlite-wasm の作り直し)
-- Vue の provide/inject で、ワークスペースの識別子だけを渡す (「DI と Vue」)
+- 登録済みのワークスペース (端末固有の保存先の一覧) を起動時にすべて開く。
+  ワークスペースを開く関数とハンドル、端末の層、Vue の provide/inject で識別子だけを渡すこと (「ワークスペースを開く関数とハンドル」「DI と Vue」) と、
+  ワークスペースを 2 つ開いて中継サーバ経由で同期するテストは、画面の土台の前提なので [3] の 4 の 1 つ目の change (`workspace-handle`) に移した (2026-11-14)
 
 ## [5] 検索
 
@@ -134,7 +182,16 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - 全文検索の索引の提供者 (textSearch。`defineIndex()` で、テーブルは `createIndexTableDef`) をビルトインに含め、
     各プラグインは `.indexes({ textSearch })` で宣言し、consume の中で書き口 (`derived.textSearch.put(...)` など) からインデックスを作る。
     検索 prefix は提供者の `query` で提供する (searchable の `query.createdAt` と同じ形)
-- ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)
+- ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)。
+  一覧の URL は `#/<UI プラグイン>/<画面>?ws=<server>/<ws>&ws=...&q=...` (形だけ決めた。[3] の「決めた未決事項 (2026-11-14)」)
+- thumbnail (architecture.md の「1 件の開き方 (view) と thumbnail」) を [3] の 4 から移した (2026-11-14。[3] の 4 の一覧は message だけで使い手が無いため)
+  - record の type の宣言 (client-core)。searchable の `put` の引数をその宣言に限る (型と実行時。change `derived-index-writer` の design の Risks に残した、
+    自分の別のテーブルを渡しても落ちない穴)。宣言の形は、searchable を type によらず読む口と一緒に決める
+  - UI 側の thumbnail の登録 (`defineUi` で table の定義ごとに 1 つ) と、thumbnail の無い type の検出 (組み立ての型エラーと、開発時の起動時のエラー)
+  - message の timeline は各件を type で振り分けて描く作りにしてあるので ([3] の 4)、そこに thumbnail を差し込む
+- 空の q (全 record) の一覧: searchable を type によらず (`createdAt`, `id`) の順に読む口
+- `@type:<テーブル定義の名前>` は searchable の prefix と決めた ([3] の 4)。[3] の 4 では `@type:messages` だけを message の `getTimeline` で動かしているので、実行器に置き換える
+- 検索の結果の「新しい結果 N 件」の見せ方 ([3] の 4 から移した。architecture.md の「変更の通知」)
 - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (「チャンネルは query と投稿時のタグ」)
 - 要件 (仮置き)
   - 1 つのワークスペースの検索は、(`createdAt`, `id`) の順の結果とカーソルを返す
@@ -164,6 +221,15 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - 「全部先に取っておく」端末ごとの設定
   - purge (blob に限った物理削除)
   - blob の中身の全文索引を operation に入れるか、端末固有の索引にするか (consumer は blob を読めない)
+  - D&D などで受けた中身の読み取りが web と Tauri で違う実装になるときの渡し方 (2026-11-14 の explore で向きだけ決めた)
+    - 読み取りは、中身を足した端末で operator を呼ぶ前に 1 回だけ行い、結果 (プレビューなど) を operator の引数で渡す。core のプラグインには渡さない
+      (consume は blob を読まない。operation の関数は `exclusive` の中で動くので、大きい中身を読むとその間の読み書きが止まる)
+    - どのプラグインも使う口 (受けた中身を blob にして端末固有の保存先に置く、blob を読む) は、端末の層に保存先と一緒に外から渡す。
+      最初の使い手は file プラグインなので、遅延読み込みの change で決める
+    - プラグイン固有の処理 (mp3 の解析を wasm か rust で、など) は、UI プラグインが要る interface を宣言し、
+      アプリの組み立て (client-web / client-tauri) が UI プラグインの登録時に実装を渡す。client-tauri か、固有の処理が要るプラグインを作るときに決める
+    - Tauri の画面も webview なので wasm は動き、D&D も webview の HTML5 の D&D で受ければ File で扱える見込み (Tauri のウィンドウの設定による。未確認)。
+      そうなら、別の実装が要るのは、速さが足りないときか、webview でできないこと (中身をメモリに載せずにパスで読む、など) が要るときだけ
 - ファイルはメッセージの一形態にはしない (メッセージにすると物理削除ができなくなる)
 
 ## 他のビルトインプラグイン
