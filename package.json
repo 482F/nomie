@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "format": "prettier -w . > /dev/null",
-    "type-check": "tsc --build",
+    "type-check": "tsc --build --force",
     "test": "pnpm --filter @nomie/test run test",
     "test:yield": "SQL_YIELD=1 pnpm --filter @nomie/test run test",
     "lint": "eslint",

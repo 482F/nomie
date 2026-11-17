@@ -146,12 +146,6 @@ export function createWorkspace(server: RelayServer) {
     workspace: {
       name: createWorkspaceName(crypto.randomUUID()),
       pass: crypto.randomUUID(),
-      passStretchingNum: 10,
-      cryptoOpt: {
-        hashAlgorithm: 'SHA-512',
-        salt: 'nomie-test-c2c-salt',
-        stretchingNum: 10,
-      },
     },
   } satisfies Parameters<C2cCommunicator['connect']>[0]
 

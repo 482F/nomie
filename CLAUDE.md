@@ -88,7 +88,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - `pnpm install` で依存を入れる (兄弟ディレクトリの tsutil と pinipi も、それぞれ `pnpm install` しておく)
 - `pnpm run check`: type-check → test → lint をすべて実行し、どれかが失敗すると非 0 で終わる。完了前に必ず通す
   - 個別には `pnpm run type-check` / `pnpm run test` / `pnpm run lint`
-  - type-check は pinipi と tsutil のソースも、各ワークスペースの設定で型検査する
+  - type-check は pinipi と tsutil のソースも、各ワークスペースの設定で型検査する。`tsc --build --force` で毎回すべてを検査する
+    (増分の判定は nomie のファイルの更新時刻だけを見るので、`--force` が無いと、pinipi と tsutil だけを変えたときに検査されずに通る)
   - 中継サーバを立てるテストは localhost の 487xx 番に bind する。spec ファイルは並列に実行されるので、ファイルごとに別のポートを使う
     (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)
   - 同じ spec ファイルで多数の端末を接続すると `MaxListenersExceededWarning` が出る。pinipi の既知の問題

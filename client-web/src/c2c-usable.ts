@@ -56,12 +56,6 @@ export function useC2c(
             workspace: {
               name: wsName,
               pass: wsPass,
-              passStretchingNum: 100,
-              cryptoOpt: {
-                hashAlgorithm: 'SHA-512',
-                salt: 'c2c-usable-workspace-pass-salt',
-                stretchingNum: 10_000,
-              },
             },
           })
         } catch (e) {
