@@ -1,7 +1,7 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
-import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
+import { initSqlStore } from './sql-store.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import {
   currentUserI,

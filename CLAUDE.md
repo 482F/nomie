@@ -64,10 +64,17 @@
   - `test/src/helper/convergence.ts` で、収束のテストができる。プラグインの fixture (`defineFixture`。2 つの端末 a, b の公開面・`setUser`・`sync()` で operator を呼ぶ手順) から operation を作り、
     ログの順の replay・逆順・seed から作ったランダムな順・fixture の 2 端末・プラグインごとの replay で、同じ状態とテーブルになり、waiting と broken が残らないことを確かめる (`checkConvergence`)。
     fixture の実行中は乱数と時刻を差し替えるので、同じ fixture からは毎回同じ operation ができる。届ける順の seed と回数は `CONVERGENCE_SEED` / `CONVERGENCE_ROUNDS` で変えられる
+    fixture は `forge(user, operations)` で、a でも b でもない端末が作ったことにした operation を受信させられる (allow を通らないので、
+    拒否されて ignored になる operation や、不正な ally が作る operation を含む収束を確かめられる。operation は端末の `operation.<プラグイン>.<type>(...)` で作る)。
+    allow を持つプラグインの fixture には、ignored になる手順を入れる
     - ビルトインのプラグインは `test/src/client-core/plugin/builtin/fixture/` に fixture を置く (一覧の名前ごとに要り、無いと型エラー)。
       `test/src/client-core/plugin/builtin/convergence.spec.ts` が、結果を `client-core/src/plugin/builtin/<名前>/convergence.json` と比べる。
       固定ファイルの更新は形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test`。版とテーブル定義を変えずに consume の結果を変えると、更新でも書かずに失敗する
     - helper 自体のテスト (誤用の検出、固定の規則、テスト用のプラグイン) は `test/src/helper/convergence.spec.ts`
+  - `test/src/script/mutate.ts` で、変異テストができる (対象の行に、検査を外す・throw を消す・await を外すなどの変異を 1 つずつ入れてテストを走らせ、
+    どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
+    `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。
+    1 件ごとにテストの全体を走らせるので、ファイルの全体は数分〜十数分かかる (他のテストの実行と同時には走らせない)
 - `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
@@ -86,8 +93,10 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
     (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)
   - 同じ spec ファイルで多数の端末を接続すると `MaxListenersExceededWarning` が出る。pinipi の既知の問題
     (セッションの終了時に、共有の物理接続のリスナが外れない。`../pinipi/document/backlog.md`) で、テストの失敗ではない
-  - node:sqlite は同期的なので、consume を await し忘れてもマイクロタスクの順で先に終わり、成功する場合のテストでは差が出ない。
-    待っていることは、失敗の伝わり方 (reject が呼び出し元に届くか) で確かめる
+  - test は 2 つの条件で走る: そのままの node:sqlite (`pnpm run test`) と、文の実行とトランザクションの開始・終了の前に 1 拍待つ条件
+    (`pnpm run test:yield`。`SQL_YIELD=1`)。node:sqlite は同期的なので、そのままでは consume や store の await を忘れてもマイクロタスクの順で先に終わって成功する。
+    1 拍待つ条件では、待ち忘れと `exclusive` の列の外からの割り込みが失敗として出る。片方だけで落ちるテストは、テストを緩めずに原因 (待ち忘れか割り込み) を直す。
+    テストの sqlite は `test/src/helper/sql-store.ts` の `initSqlStore` を使う (tsutil の node-sqlite を直接 import すると lint が落とす)
   - pinipi のライブラリを通さず、中継サーバへ生の WebSocket で送るテストでは `binaryType = 'arraybuffer'` にする
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
@@ -104,6 +113,9 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - 依存性注入は `@my/util/di/injectable.ts`、SQL は `@my/util/sql-store/interface.ts` の sqlStoreI
   - init は依存されるものから順に行う (inject は init の時点で同期的に interface を引く。例: pluginRuntime は c2c に依存する)
 - pnpm は依存を巻き上げない。型 (`@types/node` など)、eslint の globals、直接 import するパッケージは、使うワークスペースの package.json で宣言する
+- パッケージの依存の向きと、動く環境の境界は eslint で守る (`eslint.config.ts` の `no-restricted-imports`)。
+  client-core は client-web・test・vue・`node:`・sql-store の実装 (`interface.ts` 以外) を import しない (ブラウザでも動き、画面に依存しない)。
+  client-web は test を import しない。境界を変えるときは、この規則と一緒に変える
 - EventTarget のリスナ解除は `{ signal }` オプションに頼らず明示的に行う (Node で GC により取りこぼされることがある)
 - 他のプラグインのデータを変えるときは、consume の中で直接呼ばず、相手のプラグインの operation を生成する (architecture.md)
   - 派生データ (検索対象の登録など、operation から計算し直せるもの) は operation にせず、consume の中で索引の提供者の書き口 (`derived`) から作る
@@ -130,11 +142,22 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 
 ## 作業の流れ
 
+設計と修正の方針は、作業ディレクトリの `../CLAUDE.md` の「修正と設計の方針」に従う。
+
 1. 依頼を受けたら、関係する `openspec/specs/`、`document/architecture.md`、`document/backlog.md` を読む
 2. 振る舞いを変える作業は OpenSpec の change として進める
    - backlog の未決事項に触れる場合や、要件が決まっていない場合は、`openspec-explore` で論点を整理してユーザーに確認する
-   - `openspec-propose` で proposal / design / specs (差分) / tasks を作り、ユーザーの確認を待つ
+   - `openspec-propose` で proposal / design / specs (差分) / tasks を作る
+   - design を作ったら `design-critic` サブエージェントに読ませ (`../CLAUDE.md` の「設計の点検」)、
+     指摘への対応と合わせてユーザーに見せて、確認を待つ
 3. 承認されたら `openspec-apply-change` で実装する。テストを書き、`pnpm run check` を通す
+   - client-core を変えたら、`node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせる。
+     生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し (内部の関数を直接見るテストにしない)、
+     そうでなければ理由 (届かない防御、結果の変わらない変異) を完了の報告に書く。生き残りを消すために検査や分岐を削らない
+   - design の前提が崩れたら、回避せずに止めて報告する (`../CLAUDE.md` の「実装の途中で止める」)
 4. 完了したら `openspec-archive-change` で specs に反映し、backlog と architecture.md を更新してコミットする
+   - architecture.md に足す判断には、「状態」に加えて、前提・考え直す条件・守る仕組み (無ければ無いと) を書く
 
-バグ修正などで振る舞いの仕様が変わらない小さな作業は、change を作らずに直接進めてよい。
+振る舞いの仕様が変わらない小さな作業は、change を作らずに直接進めてよい。
+ただしバグ修正は、直す前に、破れた不変条件と、同じ種類の間違いを防ぐ案を示す (`../CLAUDE.md` の「問題に対処するとき」)。
+防ぐ案が振る舞いや公開面を変えるなら、change にする。

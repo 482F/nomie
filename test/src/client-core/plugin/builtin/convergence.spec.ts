@@ -118,23 +118,32 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
       new Set(['post', 'edit', 'delete'])
     )
-    for (const { plugin, status } of snapshot.operations) {
+    // 投稿者でないユーザが作ったことにした operation (forge) だけが ignored で、残りは applied
+    for (const { plugin, status, user } of snapshot.operations) {
       expect({ plugin, status }).toEqual({
         plugin: 'message',
-        status: 'applied',
+        status: user === 'mallory' ? 'ignored' : 'applied',
       })
     }
+    const ignored = snapshot.operations.filter(
+      ({ status }) => status === 'ignored'
+    )
+    expect(new Set(ignored.map(({ type }) => type))).toEqual(
+      new Set(['edit', 'delete'])
+    )
     expect(Object.keys(snapshot.rows).sort()).toEqual([
       'message_version_bases',
       'message_versions',
       'messages',
       'searchable_records',
     ])
-    // 版は post と edit の operation ごとに 1 つ
+    // 版は applied の post と edit の operation ごとに 1 つ (ignored の edit は版を作らない)
     expect(snapshot.rows['message_versions']).toHaveLength(
-      snapshot.operations.filter(({ type }) => type !== 'delete').length
+      snapshot.operations.filter(
+        ({ type, status }) => type !== 'delete' && status === 'applied'
+      ).length
     )
-    // 削除した message は検索対象から外れ、残りの message だけが元が message の行として残る
+    // 削除した message は検索対象から外れ、残りの message だけが元が message の行として残る (ignored の delete は削除しない)
     const messages = snapshot.rows['messages'] as {
       id: string
       deleted: boolean
@@ -160,16 +169,35 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
       new Set(['register', 'rename'])
     )
-    for (const { plugin, status } of snapshot.operations) {
-      expect({ plugin, status }).toEqual({ plugin: 'user', status: 'applied' })
+    // 本人でないユーザが作ったことにした operation (forge) だけが ignored で、残りは applied
+    const forgedUsers = new Set<string | null>(['mallory', 'Mallory'])
+    for (const { plugin, status, user } of snapshot.operations) {
+      expect({ plugin, status }).toEqual({
+        plugin: 'user',
+        status: forgedUsers.has(user) ? 'ignored' : 'applied',
+      })
     }
+    expect(
+      snapshot.operations.filter(({ status }) => status === 'ignored')
+    ).toHaveLength(3)
     expect(Object.keys(snapshot.rows)).toEqual(['users'])
+    // ignored の register は行を作らない
+    expect(
+      (snapshot.rows['users'] as { handle: string }[])
+        .map(({ handle }) => handle)
+        .sort()
+    ).toEqual(['alice', 'bob'])
 
     // 登録は handle ごとに (lamport, id) が最も先の register、変更は最も後の rename
     type Body = { handle: string; displayName: string }
     const ofAlice = (type: string) =>
       snapshot.operations
-        .filter((o) => o.type === type && (o.body as Body).handle === 'alice')
+        .filter(
+          (o) =>
+            o.type === type &&
+            o.status === 'applied' &&
+            (o.body as Body).handle === 'alice'
+        )
         .toSorted(compareOperations)
     const registers = ofAlice('register')
     const renames = ofAlice('rename')

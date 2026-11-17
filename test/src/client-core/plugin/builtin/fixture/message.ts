@@ -5,12 +5,13 @@ import { defineFixture } from '../../../../helper/convergence.ts'
 /**
  * message の収束のテストの fixture。
  * タグを付けた投稿、同じ heads を元にした並行な編集 (同じ lamport の競合) とそのマージ、マージと並行な削除、
- * 削除のあとの編集、他のユーザ (bob) の message の編集を含む。
+ * 削除のあとの編集、他のユーザ (bob) の message の編集、
+ * 投稿者でないユーザによる編集と削除 (allow が拒否して ignored になる) を含む。
  * 逆順やランダムな順では、post より先に edit と delete が届き、waiting から applied になる
  */
 export const messageFixture = defineFixture(
   { message: messagePluginDef, tag: tagPluginDef },
-  async ({ a, b, sync }) => {
+  async ({ a, b, sync, forge }) => {
     a.setUser('alice')
     b.setUser('bob')
     await a.plugins.tag.operator.saveTag('todo', 'red')
@@ -44,5 +45,13 @@ export const messageFixture = defineFixture(
     )
     b.setUser('bob')
     await b.plugins.message.operator.edit(bob.id, bob.heads, 'edited by bob')
+    await sync()
+
+    // 投稿者でないユーザ (mallory) による bob の message の編集と削除。どちらも ignored になる。
+    // 逆順やランダムな順では post より先に届き、waiting から ignored になる
+    await forge('mallory', [
+      ...(await a.operation.message.edit(bob.id, bob.heads, 'hijacked')),
+      ...(await a.operation.message.delete(bob.id)),
+    ])
   }
 )

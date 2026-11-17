@@ -5,7 +5,7 @@ import {
   sqlStoreI,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
-import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
+import { initSqlStore } from '../../helper/sql-store.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
   createIndexWriteStore,

@@ -75,6 +75,42 @@
       "user": "alice",
       "body": { "handle": "alice", "displayName": "old" },
       "status": "applied"
+    },
+    {
+      "id": "019b76da-a807-72f0-8d4d-b31f71144e24",
+      "plugin": "user",
+      "actor": "actor-forged",
+      "seq": 1,
+      "lamport": 5,
+      "type": "rename",
+      "version": 1,
+      "user": "mallory",
+      "body": { "handle": "alice", "displayName": "hijacked" },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a807-7ac1-bbf7-aca51ed0569f",
+      "plugin": "user",
+      "actor": "actor-forged",
+      "seq": 2,
+      "lamport": 6,
+      "type": "register",
+      "version": 1,
+      "user": "mallory",
+      "body": { "handle": "carol", "displayName": "Carol" },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a808-7c18-843e-f8b00bb6d3b8",
+      "plugin": "user",
+      "actor": "actor-forged",
+      "seq": 3,
+      "lamport": 7,
+      "type": "register",
+      "version": 1,
+      "user": "Mallory",
+      "body": { "handle": "Mallory", "displayName": "M" },
+      "status": "ignored"
     }
   ],
   "rows": {

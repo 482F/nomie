@@ -7,8 +7,9 @@
     "format": "prettier -w . > /dev/null",
     "type-check": "tsc --build",
     "test": "pnpm --filter @nomie/test run test",
+    "test:yield": "SQL_YIELD=1 pnpm --filter @nomie/test run test",
     "lint": "eslint",
-    "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run lint || r=1; exit $r"
+    "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run test:yield || r=1; pnpm run lint || r=1; exit $r"
   },
   "devDependencies": {
     "@vue/eslint-config-prettier": "^10.2.0",

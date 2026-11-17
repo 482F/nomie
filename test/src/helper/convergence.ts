@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { vi } from 'vitest'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import type { Json } from '@my/util/json/index.ts'
 import {
   serializeTableDef,
@@ -15,6 +16,7 @@ import type {
   ExposedFace,
   IndexDefinition,
   LoadedPluginOf,
+  Operation,
   PluginDefinition,
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
@@ -38,6 +40,10 @@ export type FixturePlugins<Defs extends AnyPluginDefs> = {
 /** fixture の端末 */
 export interface FixtureTerminal<Defs extends AnyPluginDefs> {
   readonly plugins: FixturePlugins<Defs>
+  /** operation を作る関数 (記録も consume もしない。依存先面の operation と同じ)。`forge` に渡す operation を作る */
+  readonly operation: {
+    [key in keyof Defs]: LoadedPluginOf<Defs[key]>['operation']
+  }
   /** この端末のログイン中のユーザ (次から生成する operation の user) を変える。既定は null。規則に合わない handle は throw する */
   setUser(user: string | null): void
 }
@@ -48,6 +54,12 @@ export interface FixtureContext<Defs extends AnyPluginDefs> {
   readonly b: FixtureTerminal<Defs>
   /** a と b が互いに持っていない operation を、ログの順に受信させる。呼んだあとは 2 つの端末が同じ operation を持つ */
   sync(): Promise<void>
+  /**
+   * a でも b でもない端末が user として作ったことにした operation を、a と b に受信させる。
+   * 受信なので allow で拒否されても記録され (ignored)、operator では作れない operation (他人の record の編集、
+   * 不正な ally が作るもの) を含む収束を確かめられる。lamport は a のログの最大値の次から付ける
+   */
+  forge(user: string | null, operations: readonly Operation[]): Promise<void>
 }
 
 /** 収束のテストの fixture。読み込むプラグインの定義と、2 つの端末で operator を呼ぶ手順 */
@@ -256,9 +268,15 @@ function toFixtureTerminal(
         },
       ])
     ) as FixturePlugins<AnyPluginDefs>,
+    operation: Object.fromEntries(
+      Object.entries(plugins).map(([key, plugin]) => [key, plugin.operation])
+    ),
     setUser: terminal.setUser,
   }
 }
+
+/** `forge` の operation を作ったことにする端末の actor */
+const forgedActor = 'actor-forged'
 
 /** fixture を、乱数と時刻を差し替えて実行する。最後に同期し、2 つの端末と operation の集合 (ログの順) を返す */
 async function runFixture(fixture: Fixture) {
@@ -270,10 +288,48 @@ async function runFixture(fixture: Fixture) {
       await b.context.pluginRuntime.applyReceived(await readLog(a))
       await a.context.pluginRuntime.applyReceived(await readLog(b))
     }
+    const forgedSeqs = new Map<string, number>()
+    const forge = async (
+      user: string | null,
+      operations: readonly Operation[]
+    ) => {
+      stub.tick()
+      let lamport = Math.max(0, ...(await readLog(a)).map((o) => o.lamport))
+      const stamped = operations.map((operation): StampedOperation => {
+        const plugin = a.context.pluginManager.getPluginByName(operation.plugin)
+        const entry =
+          plugin && Object.hasOwn(plugin.schema, operation.type)
+            ? plugin.schema[operation.type]
+            : undefined
+        if (!entry) {
+          throw new Error(
+            `cannot forge ${operation.plugin}.${operation.type}: the type is not loaded`
+          )
+        }
+        const seq = (forgedSeqs.get(operation.plugin) ?? 0) + 1
+        forgedSeqs.set(operation.plugin, seq)
+        lamport++
+        return {
+          id: uuidv7(),
+          plugin: operation.plugin,
+          actor: forgedActor,
+          seq,
+          lamport,
+          type: operation.type,
+          version: entry.version,
+          user,
+          // ログを介す場合と同じく、JSON で往復させた body にする
+          body: JSON.parse(JSON.stringify(operation.body)) as Operation['body'],
+        }
+      })
+      await a.context.pluginRuntime.applyReceived(stamped)
+      await b.context.pluginRuntime.applyReceived(stamped)
+    }
     await fixture.run({
       a: toFixtureTerminal(a, stub.tick),
       b: toFixtureTerminal(b, stub.tick),
       sync,
+      forge,
     })
     await sync()
     return { operations: await readLog(a), a, b }

@@ -1,6 +1,6 @@
 import { expect, vi } from 'vitest'
 import * as di from '@my/util/di/injectable.ts'
-import { initSqlStore } from '@my/util/sql-store/node-sqlite.ts'
+import { initSqlStore } from './sql-store.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
 import {
@@ -155,9 +155,8 @@ export function createWorkspace(server: RelayServer) {
     },
   } satisfies Parameters<C2cCommunicator['connect']>[0]
 
-  // pinipi の createWorkspace は、既存の名前に対して呼ぶとパスワードの設定を上書きする。
-  // 同時に参加する端末どうしで上書きし合わないよう、ワークスペースごとに 1 回だけ作る
-  let created: Promise<void> | undefined
+  // ワークスペースごとに 1 回だけ作る (pinipi の createWorkspace は既存の名前を上書きせず、偽を返す)
+  let created: Promise<boolean> | undefined
   function createOnce(c2c: ConnectedC2cCommunicator) {
     created ??= c2c.createWorkspace().catch((e: unknown) => {
       created = undefined
