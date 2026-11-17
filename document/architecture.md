@@ -19,7 +19,7 @@ client-web (Vue)                       ← 画面。接続・再接続を行う
       ├ sqlite (sqlStoreI)             ← ワークスペース DB。参照用のテーブルと operation のログ
       └ c2c communicator (pinipi)      ← 同じワークスペースの他の端末 (ally) との RPC
                    │
-            pinipi 中継サーバ             ← 中継のみ。永続化しない。c2c の内容は復号できない
+            pinipi 中継サーバ             ← 中継のみ。永続化しない。c2c の内容は、パスワードを当てない限り復号できない
 ```
 
 依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog, currentUser)、operationLog → (sqlStore, currentUser)。
@@ -203,8 +203,16 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 - サーバ (pinipi) は operation を中継するだけで、永続化しない。全 operation は端末側でのみ持つ。
 - すべての端末が同時にオフラインになり、端末のデータが失われた場合は復旧できない (許容する)。
-- 端末間の通信内容はワークスペースのパスワードから導出した鍵で暗号化され、サーバは復号できない。
-- 状態: pinipi で実装済み (`../pinipi/openspec/specs`)。
+- 端末間の通信内容はワークスペースのパスワードから導出した鍵で暗号化され、サーバは、パスワードを知らず、総当たりでも当てられない限り、復号できない。
+  - サーバに渡す値と c2c の鍵は、パスワードとワークスペースの名前から引き伸ばした同じ鍵の素から、別々の用途として導出する。サーバに渡す値から c2c の鍵は求められない
+    (pinipi の spec `client-communicator` の「ワークスペースのパスワードからの導出」)
+  - 限界: サーバに渡す値を手に入れた者は、手元でパスワードの候補を総当たりできる。人が考えた短いパスワードでは「復号できない」は成り立たない
+    (`../pinipi/document/backlog.md` の「ワークスペースのパスワードからの導出の限界」。パスワードを生成するかどうかは backlog の「次に作る順」の下)
+  - 前提: 導出を確かめたのは Node 24 と Chromium だけ (Firefox・Safari・モバイルは未確認)
+  - 考え直す条件: 短いパスワードでも守る必要が出たとき (Argon2id にする、パスワードとは別のランダムな鍵を端末の間で受け渡す)。導出の方法を変えると、既存のワークスペースには繋がらなくなる
+  - 守る仕組み: pinipi のテスト (導出の結果を固定の値と比べる、送信したフレームにパスワードが含まれない、サーバに渡した値から作った鍵では c2c の本文を復号できない) と、
+    導出を 1 つのファイルに閉じる lint。nomie は導出の設定を渡せない (pinipi の `connect` の型)。nomie の側に守る仕組みは無い (パスワードの強さを確かめていない)
+- 状態: pinipi で実装済み (`../pinipi/openspec/specs`)。鍵導出は 2026-11-17 に作り直した (pinipi の change `workspace-key-derivation`)。それより前に作ったワークスペースには繋がらない。
 
 ### 導入していないプラグインの operation はやりとりしない
 
