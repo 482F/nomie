@@ -1,5 +1,5 @@
 import * as injectable from '@my/util/di/injectable.ts'
-import { initSqlStore } from '@my/util/sql-store/sqlite-wasm.ts'
+import { initSqlStore, openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
 import { initCurrentUser } from '@nomie/client-core/current-user.ts'
@@ -72,10 +72,12 @@ async function createNomie() {
               c2cCommunicator: c2cCommunicatorI,
               operationSync: operationSyncI,
             },
-            init(scope) {
+            async init(scope) {
+              // ワークスペース DB はメモリの上 (永続化はまだ無い)。開く処理は DI の外で行い、開いた接続を渡す
+              const connection = await openSqliteWasm({ type: 'memory' })
               // 依存されるものから順に init する
               scope
-                .init(initSqlStore, ':memory:')
+                .init(initSqlStore, connection)
                 // 開発時だけ、プラグインの読む範囲を検査する
                 .init(initPluginManager, {
                   checkReadScope: import.meta.env.DEV,
