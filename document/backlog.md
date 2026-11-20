@@ -17,10 +17,16 @@
 済んだ項目はここから消す。
 
 1. sqlite-wasm の作り直しと永続化を、画面の change ([3] の 4) より前に出す。複数のタブの方針もここで決める (→ [4])
+   - 作り直しは済んだ (2026-11-20。tsutil の change `rebuild-sqlite-wasm`。トランザクションが async を待ち、node-sqlite と同じ検査が sqlite-wasm にも通り、OPFS に保存できる)。残りは永続化と複数のタブの方針
    - 理由: operationLog の直列化は「トランザクションが接続全体にかかる」ことに依存するが、テストは同期的な node:sqlite でしか走っていない
-     (sqlite-wasm は `transaction` が async を待たない。tsutil の backlog)。未読などの「試用してから決める」項目は、永続化と再接続が無いと試用できない。
+     (作り直しの前は、sqlite-wasm は `transaction` が async を待たなかった)。未読などの「試用してから決める」項目は、永続化と再接続が無いと試用できない。
      `workspace-handle` の `storage` の形と actorId の扱いは、[4] で変える前提になっている (change の design)
    - それまでの手当て: sqlStore の各呼び出しの前に 1 拍待つラッパーで既存のテストを走らせ、await 忘れと、割り込みに弱い箇所を先に見つける
+   - 永続化を始める前に、tsutil の sql-store の `json` の列の宣言 (`JSONB` で、数値の JSON が読めなくなる) と、NULL を持てる `boolean` の列の null の扱い (`false` になる) を直す change を済ませる。
+     保存した後に直すと、保存済みの表の移行が要る (tsutil の `document/backlog.md`、`openspec/changes/archive/2026-11-20-rebuild-sqlite-wasm/design.md` の判断の点 8)
+   - OPFS に切り替えるとき、DI の組み立てが失敗したら、開いた接続を `close` で閉じる (`client-web/src/usable.ts` は今は閉じていない。閉じないと、同じページで開き直すときにロックが残り「すでに開かれている」で失敗する。DI に後始末の仕組みは無い)
+   - テストは node-sqlite で走るが、ブラウザの sqlite-wasm とはビルドの設定が違う。式の深さの上限 (node:sqlite は 10000、sqlite-wasm は 1000) と拡張 (FTS3・FTS4 は node:sqlite にだけある) は tsutil で揃えていないので、
+     node-sqlite のテストで通る文がブラウザでだけ失敗しうる (渡せる値の数は、どちらも 32766 までに揃えてある)。テストを tsutil の `openSqliteWasmInThisThread` (Node で同じ wasm を動かす) で走らせると、この差もテストに出る
 2. 常駐の端末と、ワークスペースの ID (→ [4])
 3. allow の規則と、テーブルの作り直しでの ignored の扱い (→ 「許可 (allow) の規則と収束のテスト」、[4] の「テーブルの作り直し」)
 4. その後に画面の change ([3] の 4。提案済みの `workspace-handle` は、1 と 2 で決めた形に合わせて design を見直してから実装する)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
@@ -260,9 +266,11 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - 複数のタブ (2026-11-15 の設計レビュー。永続化の前に方針を決める)。
   今はタブごとにメモリ上の DB と別の actorId なので問題にならないが、永続化すると 2 つのタブが同じ DB と同じ actorId を使う。
   直列化 (`exclusive` の列) はタブごとのメモリにあるので、2 つのタブが同じ DB に書くと「ログに触る処理は 1 本の列」が崩れる。
-  保存先 (OPFS など) によっては、同じ DB を 1 つの接続しか開けない (未確認。tsutil の sqlite-wasm の作り直しで確かめる)
+  tsutil の sqlite-wasm (OPFS の opfs-sahpool) では、1 つの DB を同時に開けるのは 1 か所だけ (別のタブ・別の Worker から開くと「すでに開かれている」で失敗するか、待つ)。
+  接続は dedicated Worker の中にしか置けず、Chromium では SharedWorker の中で dedicated Worker を作れないので、SharedWorker の中で DB を開けない
+  (2026-11-19 に tsutil の change `rebuild-sqlite-wasm` で確かめた。Firefox では作れた)
   - 候補: DB を持つのは 1 つのタブだけにする (Web Locks。他のタブには「別のタブで開いています」と出す) /
-    client-core を SharedWorker に置き、どのタブもそこへ問い合わせる
+    client-core を SharedWorker に置き、どのタブもそこへ問い合わせる (上のとおり、Chromium では DB の Worker を SharedWorker の中に置けない。DB を持つページを決め、そのページが閉じたら引き継ぐ仕組みが別に要る)
   - ハンドルの形 (`workspace-handle`) に効くので、向きだけでも先に決める
 - ワークスペースの同一性 (2026-11-15 の設計レビュー)。ally と照合するのはコアの形式の版とプラグインの名前だけで (`operation-sync.ts`)、ワークスペースを識別する ID が無い。
   同じ名前とパスワードでワークスペースを作り直すと、古い DB を持つ端末が繋いだときに、捨てたはずの operation が流れ込む
