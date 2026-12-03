@@ -34,18 +34,24 @@
       "columns": {
         "color": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "name": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
@@ -57,18 +63,24 @@
       "columns": {
         "alias": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "id": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": false,
           "primary": true,
           "references": null
         },
         "tag_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": "tags.id"
@@ -80,18 +92,24 @@
       "columns": {
         "child_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": "tags.id"
         },
         "id": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": false,
           "primary": true,
           "references": null
         },
         "parent_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": "tags.id"
@@ -103,30 +121,40 @@
       "columns": {
         "attached": {
           "type": "boolean",
+          "declaration": "INTEGER",
+          "check": "\"attached\" IN (0, 1)",
           "notNull": true,
           "primary": false,
           "references": null
         },
         "lamport": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "operation_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "record_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "tag_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": "tags.id"

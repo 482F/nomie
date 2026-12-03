@@ -754,15 +754,26 @@ describe('索引の提供者の構成', () => {
     assertIsNotAny(records.columns.source.notNull).is<true>()
     expect(serializeTableDef(records)).toStrictEqual({
       columns: {
-        id: { type: 'string', notNull: true, primary: true, references: null },
+        id: {
+          type: 'string',
+          declaration: 'TEXT',
+          check: null,
+          notNull: true,
+          primary: true,
+          references: null,
+        },
         source: {
           type: 'string',
+          declaration: 'TEXT',
+          check: null,
           notNull: true,
           primary: true,
           references: null,
         },
         type: {
           type: 'string',
+          declaration: 'TEXT',
+          check: null,
           notNull: true,
           primary: false,
           references: null,

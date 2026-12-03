@@ -31,24 +31,32 @@
       "columns": {
         "author": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null
         },
         "created_at": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "deleted": {
           "type": "boolean",
+          "declaration": "INTEGER",
+          "check": "\"deleted\" IN (0, 1)",
           "notNull": true,
           "primary": false,
           "references": null
         },
         "id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
@@ -60,30 +68,40 @@
       "columns": {
         "id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "lamport": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "message_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": "messages.id"
         },
         "text": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "user": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null
@@ -95,18 +113,24 @@
       "columns": {
         "base_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "message_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": "messages.id"
         },
         "version_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": "message_versions.id"

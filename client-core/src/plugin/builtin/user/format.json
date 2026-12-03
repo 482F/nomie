@@ -24,42 +24,56 @@
       "columns": {
         "handle": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "register_lamport": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "register_operation_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "registered_name": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
         },
         "rename_lamport": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null
         },
         "rename_operation_id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null
         },
         "renamed_name": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null

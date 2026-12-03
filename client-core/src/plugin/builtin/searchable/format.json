@@ -5,24 +5,32 @@
       "columns": {
         "created_at": {
           "type": "integer",
+          "declaration": "INTEGER",
+          "check": null,
           "notNull": false,
           "primary": false,
           "references": null
         },
         "id": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "source": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": true,
           "references": null
         },
         "type": {
           "type": "string",
+          "declaration": "TEXT",
+          "check": null,
           "notNull": true,
           "primary": false,
           "references": null
