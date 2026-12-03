@@ -22,8 +22,9 @@
      (作り直しの前は、sqlite-wasm は `transaction` が async を待たなかった)。未読などの「試用してから決める」項目は、永続化と再接続が無いと試用できない。
      `workspace-handle` の `storage` の形と actorId の扱いは、[4] で変える前提になっている (change の design)
    - それまでの手当て: sqlStore の各呼び出しの前に 1 拍待つラッパーで既存のテストを走らせ、await 忘れと、割り込みに弱い箇所を先に見つける
-   - 永続化を始める前に、tsutil の sql-store の `json` の列の宣言 (`JSONB` で、数値の JSON が読めなくなる) と、NULL を持てる `boolean` の列の null の扱い (`false` になる) を直す change を済ませる。
-     保存した後に直すと、保存済みの表の移行が要る (tsutil の `document/backlog.md`、`openspec/changes/archive/2026-11-20-rebuild-sqlite-wasm/design.md` の判断の点 8)
+   - 永続化の前に済ませる、tsutil の sql-store の列の宣言と null の扱いの直しは済んだ (2026-12-03。tsutil の change `keep-column-values-round-trip`。
+     `json` の列を `TEXT`、`boolean` の列を `INTEGER` と宣言し、null はどの型の列でも SQL の NULL として保存する。表を STRICT の表として作り、`boolean` と `json` の列に CHECK 制約を付ける。
+     列の型の値として往復できない値は、保存の時点で失敗する。`json` の列のテキストは、キーを符号単位の順に並べる)
    - OPFS に切り替えるとき、DI の組み立てが失敗したら、開いた接続を `close` で閉じる (`client-web/src/usable.ts` は今は閉じていない。閉じないと、同じページで開き直すときにロックが残り「すでに開かれている」で失敗する。DI に後始末の仕組みは無い)
    - テストは node-sqlite で走るが、ブラウザの sqlite-wasm とはビルドの設定が違う。式の深さの上限 (node:sqlite は 10000、sqlite-wasm は 1000) と拡張 (FTS3・FTS4 は node:sqlite にだけある) は tsutil で揃えていないので、
      node-sqlite のテストで通る文がブラウザでだけ失敗しうる (渡せる値の数は、どちらも 32766 までに揃えてある)。テストを tsutil の `openSqliteWasmInThisThread` (Node で同じ wasm を動かす) で走らせると、この差もテストに出る
