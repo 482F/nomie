@@ -57,7 +57,7 @@ operation を出したユーザがその operation を出してよいか (許可
 ### Requirement: 手元の operator の拒否
 
 公開面の `operator` は、生成した operation を記録して consume するトランザクションの中で、各 operation の consumer を呼ぶ前に、その type の allow を、
-記録に付けた `user` (現在のユーザ) で評価 SHALL する。混ざった他のプラグインの operation も含めて 1 つでも偽なら、記録と consume をすべてロールバックし、
+記録に付けた `user` (operator を呼んだ時点のログイン中のユーザ。ログインの `register` では、ログインする handle) で評価 SHALL する。混ざった他のプラグインの operation も含めて 1 つでも偽なら、記録と consume をすべてロールバックし、
 拒否であることが分かるエラーで reject する。何も配布せず、適用の通知も出さない。
 
 #### Scenario: 拒否された operator

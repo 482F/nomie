@@ -331,7 +331,7 @@ describe('ally の検知時の取り寄せ', () => {
     await a.exposed.tag.operator.saveTag('fromA', 'red')
     await a.connect()
     await workspace.waitForAllies()
-    expect(await b.plugins.tag.core.getTagByName('fromA')).toBeUndefined()
+    expect(await b.plugins.tag.core.getTagByName('fromA')).toBeNull()
 
     probe.disconnect()
 
@@ -441,7 +441,7 @@ describe('新しすぎる版の operation', () => {
     })
     await workspace.waitForAllies()
 
-    await a.exposed.item.operator.addItem('new')
+    await a.exposed.item.operator.addItem('new', false)
 
     await waitFor(() => expect(broken).toHaveLength(1))
     const [{ operation, error } = {}] = broken
@@ -594,7 +594,7 @@ describe('版の違う ally', () => {
     expect(received).toEqual([])
     // 取り寄せの応答を適用せず、続きも求めない
     expect(requests).toHaveLength(1)
-    expect(await a.plugins.tag.core.getTagByName('fromV2')).toBeUndefined()
+    expect(await a.plugins.tag.core.getTagByName('fromV2')).toBeNull()
     expect(failed).toEqual([])
   })
 
@@ -656,7 +656,7 @@ describe('版の違う要求', () => {
 
     expect(result).toEqual({ succeeded: true, value: null })
     expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
-    expect(await b.plugins.tag.core.getTagByName('fromV2')).toBeUndefined()
+    expect(await b.plugins.tag.core.getTagByName('fromV2')).toBeNull()
   })
 
   test('版の違う取り寄せの要求には、自身の版と空の operation の並びを、続きが無いものとして応答する', async () => {

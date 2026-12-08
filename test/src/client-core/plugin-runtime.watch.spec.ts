@@ -75,7 +75,7 @@ afterEach(() => {
 describe('読む関数の取り直し', () => {
   test('watch は読む関数を 1 回実行し、今の timeline を結果の受け取り手に 1 回渡す', async () => {
     const { pluginRuntime, plugins, exposed } = await setup()
-    await exposed.message.operator.post('hello')
+    await exposed.message.operator.post('hello', [])
     const receivers = recordReceivers<MessageView[]>()
     let runs = 0
 
@@ -120,20 +120,20 @@ describe('読む関数の取り直し', () => {
 
   test('追跡用の面の core の関数は、読み込んだ core の結果を解決する Promise を返す', async () => {
     const { pluginRuntime, plugins } = await setup()
-    const receivers = recordReceivers<MessageView | undefined>()
+    const receivers = recordReceivers<MessageView | null>()
 
     pluginRuntime.watch(
       plugins,
       (p) => {
         const result = p.message.core.getMessage(messages.columns.id.as('x'))
-        assertIsNotAny(result).is<Promise<MessageView | undefined>>()
+        assertIsNotAny(result).is<Promise<MessageView | null>>()
         return result
       },
       receivers
     )
     await receivers.until(1)
 
-    expect(receivers.received).toEqual([{ value: undefined }])
+    expect(receivers.received).toEqual([{ value: null }])
   })
 })
 
@@ -148,7 +148,7 @@ describe('取り直しの依存', () => {
     )
     await receivers.until(1)
 
-    await exposed.message.operator.post('hello')
+    await exposed.message.operator.post('hello', [])
     await receivers.until(2)
 
     expect(
@@ -277,7 +277,7 @@ describe('実行中の変化', () => {
     )
     await gate.reached
 
-    await exposed.message.operator.post('hello')
+    await exposed.message.operator.post('hello', [])
     gate.release()
     await receivers.until(1)
     await settle()
@@ -323,7 +323,7 @@ describe('取り直しの例外', () => {
     a.pluginRuntime.addEventListener('applied', ({ detail }) => {
       sent.push(...detail.operations)
     })
-    await a.exposed.message.operator.post('hello')
+    await a.exposed.message.operator.post('hello', [])
     const [post] = sent
     const messageId = messages.columns.id.as(String(post!.body.messageId))
     const { pluginRuntime, plugins } = await setup()
@@ -369,7 +369,7 @@ describe('取り直しを止める', () => {
     stop()
     // 2 回目以降の呼び出しは何もしない
     stop()
-    await exposed.message.operator.post('hello')
+    await exposed.message.operator.post('hello', [])
     await settle()
 
     // changed のリスナが残っていれば、ここで実行し直している
@@ -452,7 +452,7 @@ describe('受け取り手の例外', () => {
     await settle()
     expect(rethrown).toEqual([new Error('next failed')])
 
-    await exposed.message.operator.post('hello')
+    await exposed.message.operator.post('hello', [])
     await next.promise
 
     expect(values).toEqual([[], ['hello']])

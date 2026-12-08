@@ -150,10 +150,10 @@ export const userPluginDef = definePlugin()
     rename: (handle: string, displayName: string) => [{ handle, displayName }],
   }))
   .core(({ repo }) => ({
-    /** 1 件のユーザ。一覧に無ければ undefined */
-    async getUser(handle: string): Promise<UserView | undefined> {
+    /** 1 件のユーザ。一覧に無ければ null */
+    async getUser(handle: string): Promise<UserView | null> {
       const user = await repo.fetchUser(handle)
-      return user && toView(user)
+      return user ? toView(user) : null
     },
     /** すべてのユーザ。handle の順 (文字列の昇順) */
     async getUsers(): Promise<UserView[]> {

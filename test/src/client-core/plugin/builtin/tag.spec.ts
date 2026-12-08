@@ -61,7 +61,7 @@ describe('tag', () => {
 
     // operation を生成しただけでは保存されない
     const operations = await plugins.tag.operation.saveTag('todo', 'red')
-    expect(await plugins.tag.core.getTagByName('todo')).toBeUndefined()
+    expect(await plugins.tag.core.getTagByName('todo')).toBeNull()
 
     await consume(operations)
 

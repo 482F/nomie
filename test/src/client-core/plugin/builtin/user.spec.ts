@@ -11,7 +11,7 @@ import type {
   OperationBody,
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
-import { NotAllowedError } from '@nomie/client-core/plugin-runtime.ts'
+import { NotAllowedError } from '@nomie/client-core/errors.ts'
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 /** ビルトインのプラグインを読み込んだ端末。ログイン中のユーザの初期値は `user` (`currentUser.set` で変える) */
@@ -337,7 +337,7 @@ describe('user', () => {
 
       await context.pluginRuntime.applyReceived([rename])
       expect(await context.operationLog.getStatus(rename.id)).toBe('waiting')
-      expect(await context.plugins.user.core.getUser('alice')).toBeUndefined()
+      expect(await context.plugins.user.core.getUser('alice')).toBeNull()
 
       await context.pluginRuntime.applyReceived([register])
 
@@ -468,11 +468,11 @@ describe('user', () => {
       await context.exposed.user.operator.register('alice', 'Alice')
 
       expect(
-        assertIsNotAny(await context.plugins.user.core.getUser('alice')).is<
-          UserView | undefined
-        >()
+        assertIsNotAny(
+          await context.plugins.user.core.getUser('alice')
+        ).is<UserView | null>()
       ).toMatchObject({ handle: 'alice', displayName: 'Alice' })
-      expect(await context.plugins.user.core.getUser('bob')).toBeUndefined()
+      expect(await context.plugins.user.core.getUser('bob')).toBeNull()
     })
 
     test('getUsers は handle の順に返す', async () => {
@@ -500,14 +500,31 @@ describe('user', () => {
       return changes
     }
 
+    /** ログインに渡すもの。`register` は、ログインする handle を user にして記録する (本体の組み立てと同じ) */
+    function loginContext(context: Terminal) {
+      return {
+        currentUser: context.currentUser,
+        getUser: context.exposed.user.core.getUser,
+        registerAs: (handle: string, displayName: string) =>
+          context.pluginRuntime
+            .operateAs({ user: context.plugins.user }, handle)
+            .user.register(handle, displayName),
+      }
+    }
+
+    test('user を指定して operator を呼ぶ口は、公開面に無い', async () => {
+      const context = await setup()
+
+      expect(
+        // @ts-expect-error -- 公開面に operateAs は無い
+        context.exposed.user.operateAs
+      ).toBeUndefined()
+    })
+
     test('一覧に無いユーザでログインすると、ログイン中のユーザになり、本人の register が 1 つ記録される', async () => {
       const context = await setup()
 
-      const result = await login(
-        { currentUser: context.currentUser, user: context.exposed.user },
-        'alice',
-        'Alice'
-      )
+      const result = await login(loginContext(context), 'alice', 'Alice')
 
       expect(
         assertIsNotAny(result).is<{ registered: boolean }>()
@@ -544,11 +561,7 @@ describe('user', () => {
       )
       await context.pluginRuntime.applyReceived([register])
 
-      const result = await login(
-        { currentUser: context.currentUser, user: context.exposed.user },
-        'alice',
-        'other'
-      )
+      const result = await login(loginContext(context), 'alice', 'other')
 
       expect(result).toStrictEqual({ registered: false })
       expect(context.currentUser.get()).toBe('alice')
@@ -563,10 +576,7 @@ describe('user', () => {
       const changes = recordChanges(context)
 
       await expect(
-        login(
-          { currentUser: context.currentUser, user: context.exposed.user },
-          'Alice'
-        )
+        login(loginContext(context), 'Alice', 'Alice')
       ).rejects.toThrowError('invalid handle: "Alice"')
 
       expect(context.currentUser.get()).toBe('bob')
@@ -574,7 +584,7 @@ describe('user', () => {
       expect(await context.fetchOperations()).toEqual([])
     })
 
-    test('登録に失敗すると reject し、ログイン中のユーザを前の値に戻す', async () => {
+    test('登録に失敗すると reject し、ログイン中のユーザは変わらず、変化の event も出ない', async () => {
       const context = await setup({ user: 'bob' })
       const changes = recordChanges(context)
       const failure = new Error('failed to register')
@@ -582,14 +592,8 @@ describe('user', () => {
       await expect(
         login(
           {
-            currentUser: context.currentUser,
-            user: {
-              core: context.exposed.user.core,
-              operator: {
-                ...context.exposed.user.operator,
-                register: () => Promise.reject(failure),
-              },
-            },
+            ...loginContext(context),
+            registerAs: () => Promise.reject(failure),
           },
           'alice',
           'Alice'
@@ -597,11 +601,34 @@ describe('user', () => {
       ).rejects.toBe(failure)
 
       expect(context.currentUser.get()).toBe('bob')
-      expect(changes).toEqual([
-        { user: 'alice', previous: 'bob' },
-        { user: 'bob', previous: 'alice' },
-      ])
+      expect(changes).toEqual([])
       expect(await context.fetchOperations()).toEqual([])
+    })
+
+    test('登録の途中に呼んだ operator の operation は、ログイン前のユーザで記録する', async () => {
+      const context = await setup({ user: 'bob' })
+      const gate = Promise.withResolvers<void>()
+      // 記録の列を塞ぐ
+      const blocked = context.operationLog.exclusive(() => gate.promise)
+
+      const loggingIn = login(loginContext(context), 'alice', 'Alice')
+      const tagged = context.exposed.tag.operator.saveTag('todo', 'red')
+      gate.resolve()
+      await Promise.all([blocked, loggingIn, tagged])
+
+      expect(context.currentUser.get()).toBe('alice')
+      expect(
+        (await context.fetchOperations()).map(({ plugin, type, user }) => ({
+          plugin,
+          type,
+          user,
+        }))
+      ).toEqual(
+        expect.arrayContaining([
+          { plugin: 'user', type: 'register', user: 'alice' },
+          { plugin: 'tag', type: 'saveTag', user: 'bob' },
+        ])
+      )
     })
   })
 })

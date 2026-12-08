@@ -16,21 +16,27 @@
 2026-11-15 の設計レビューで挙がった順を、2026-11-16 に採ると決めた。細部は「→」の先の節にある (各項目に「2026-11-15 の設計レビュー」と付けてある)。
 済んだ項目はここから消す。
 
-1. sqlite-wasm の作り直しと永続化を、画面の change ([3] の 4) より前に出す。複数のタブの方針もここで決める (→ [4])
-   - 作り直しは済んだ (2026-11-20。tsutil の change `rebuild-sqlite-wasm`。トランザクションが async を待ち、node-sqlite と同じ検査が sqlite-wasm にも通り、OPFS に保存できる)。残りは永続化と複数のタブの方針
-   - 理由: operationLog の直列化は「トランザクションが接続全体にかかる」ことに依存するが、テストは同期的な node:sqlite でしか走っていない
-     (作り直しの前は、sqlite-wasm は `transaction` が async を待たなかった)。未読などの「試用してから決める」項目は、永続化と再接続が無いと試用できない。
-     `workspace-handle` の `storage` の形と actorId の扱いは、[4] で変える前提になっている (change の design)
-   - それまでの手当て: sqlStore の各呼び出しの前に 1 拍待つラッパーで既存のテストを走らせ、await 忘れと、割り込みに弱い箇所を先に見つける
-   - 永続化の前に済ませる、tsutil の sql-store の列の宣言と null の扱いの直しは済んだ (2026-12-03。tsutil の change `keep-column-values-round-trip`。
-     `json` の列を `TEXT`、`boolean` の列を `INTEGER` と宣言し、null はどの型の列でも SQL の NULL として保存する。表を STRICT の表として作り、`boolean` と `json` の列に CHECK 制約を付ける。
-     列の型の値として往復できない値は、保存の時点で失敗する。`json` の列のテキストは、キーを符号単位の順に並べる)
-   - OPFS に切り替えるとき、DI の組み立てが失敗したら、開いた接続を `close` で閉じる (`client-web/src/usable.ts` は今は閉じていない。閉じないと、同じページで開き直すときにロックが残り「すでに開かれている」で失敗する。DI に後始末の仕組みは無い)
+ワークスペースを開く関数とハンドル、端末の層、画面と本体の境は済んだ (2026-12-07。change `workspace-handle`。architecture.md の「ワークスペースを開く関数とハンドル」「画面と本体を分ける」)。
+残りは次の順で作る (2026-12-03 にユーザーと確認):
+
+1. 永続化 (→ [4])。2026-12-03 の explore で決めた向き:
+   - 端末固有の情報 (actorId・ワークスペースの一覧・ログイン中のユーザなど) は、端末ごとの sqlite の「端末 DB」に置く
+   - ワークスペース DB の置き場所は actorId から決める
+   - テーブル定義か版が変わったワークスペース DB は、作り直し (3 の後) を作るまで、検出して開かない (形式は `client-core/src/plugin-format.ts` の `describePluginFormat` で求める)
+   - web 版は当面 1 つのタブだけが使い、後から開いたタブが引き継ぐ。本体 (`client-web/src/host.ts` の組み立て) を Worker に置き、画面とは port でつなぐ
+   - sqlite-wasm の作り直しは済んだ (2026-11-20。tsutil の change `rebuild-sqlite-wasm`)。tsutil の sql-store の列の宣言と null の扱いの直しも済んだ (2026-12-03。tsutil の change `keep-column-values-round-trip`)
+   - operationLog の直列化は「トランザクションが接続全体にかかる」ことに依存するが、テストは同期的な node:sqlite でしか走っていない (`SQL_YIELD=1` の条件で 1 拍待たせて補っている)
    - テストは node-sqlite で走るが、ブラウザの sqlite-wasm とはビルドの設定が違う。式の深さの上限 (node:sqlite は 10000、sqlite-wasm は 1000) と拡張 (FTS3・FTS4 は node:sqlite にだけある) は tsutil で揃えていないので、
      node-sqlite のテストで通る文がブラウザでだけ失敗しうる (渡せる値の数は、どちらも 32766 までに揃えてある)。テストを tsutil の `openSqliteWasmInThisThread` (Node で同じ wasm を動かす) で走らせると、この差もテストに出る
+   - 本体を Worker に置くと、Worker がブラウザに強制終了されたときに画面が検出できず、待っている呼び出しが終わらない。検出と「結果が分からない」失敗をここで決める
+     (operator は自動でやり直さない。やり直すと operation が二重になる。`workspace-handle` の design の Risks)
 2. 常駐の端末と、ワークスペースの ID (→ [4])
 3. allow の規則と、テーブルの作り直しでの ignored の扱い (→ 「許可 (allow) の規則と収束のテスト」、[4] の「テーブルの作り直し」)
-4. その後に画面の change ([3] の 4。提案済みの `workspace-handle` は、1 と 2 で決めた形に合わせて design を見直してから実装する)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
+4. その後に画面の change ([3] の 4)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
+
+1 と 2 より前に決めること: pinipi の、セッションの終了後も共有の物理接続のリスナが外れない問題 (`../pinipi/document/backlog.md`) を、永続化か常駐の端末より前に直すか。
+`workspace-handle` から開閉が画面の操作になり、永続化で本体が長く動くので、閉じたワークスペースの部品 (operationSync など) が c2c の受信ハンドラを通して参照され続けることが今より起きやすい
+(design-critic がコードで確かめた。GC されずに残るかは計測していない)
 
 順によらない項目: 読み込んでいないプラグインの operation の扱い、ログの索引、c2c の送信元 (→ 「同期の改善」)、対象と非目標 (→ 「ドキュメント」)。
 
@@ -173,12 +179,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    画面の土台が乗る「ワークスペースを開く関数とハンドル」と「DI と Vue」を [4] から前に出した
    (後から入れると、route の解決・`defineUi` に渡す公開面の出どころ・`watch` を包む composable の 3 か所を作り直すため)。
    thumbnail は [5] に移した (この段の一覧は message だけで、type の混ざる一覧が最初に現れるのは [5] のため)
-   1. `workspace-handle`: client-core のワークスペースを開く関数とハンドル (公開面、`watch`、`currentUser` と `login`)、端末の層 (開いているワークスペースの Map)、
-      Vue の provide/inject で識別子だけを渡す (architecture.md の「ワークスペースを開く関数とハンドル」「DI と Vue」)。
-      接続に失敗しても開く (オフラインで使えることを優先する。再接続は [4])。サーバにワークスペースを作る操作は、開く関数と分ける (名前の打ち間違いで黙って作らないため)。
-      永続化と登録の保存は [4] に残し、ワークスペースの一覧はメモリ上に持つ。
-      ワークスペースを 2 つ開いて中継サーバ経由で同期するテストを置く (今は client-web の DI の組み立てを通る同期を、画面での手作業でしか確かめていない。
-      sqlite-wasm を通ることのテストは tsutil の backlog の、sqlite-wasm の作り直し)
+   1. Vue の provide/inject (今のワークスペースの識別子だけを渡す) と、識別子から画面の側のハンドルを引いて `select` する composable
+      (architecture.md の「DI と Vue」)。client-core の開く関数・ハンドル・端末の層は、change `workspace-handle` で先に作った (2026-12-07)
    2. `ui-shell`: vue-router (hash history)、URL の解析と組み立て (純粋な関数にして node で試す)、`#/` (開いているワークスペースの一覧、開く、新しく作る)、
       開いていないワークスペースの画面、ログインのダイアログ (外枠に置き、route にしない)、
       `.vue` の型検査 (今の `pnpm run check` の type-check は `tsc --build` で、`.vue` を読まない。vue-tsc は client-web の `build` にしか無い) と、
@@ -261,18 +263,13 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - 保存したパスワードを入れ直す画面 (「メンバーを外すときはパスワードを変える」。pinipi 側の、パスワードを変える change が先に要る)
 - 中継サーバの配置
 - 自動の再接続: 接続と再接続はアプリが行う (operationSync は接続に反応するだけ)。切断を検知して再び接続する仕組みが要る
-- 登録済みのワークスペース (端末固有の保存先の一覧) を起動時にすべて開く。
-  ワークスペースを開く関数とハンドル、端末の層、Vue の provide/inject で識別子だけを渡すこと (「ワークスペースを開く関数とハンドル」「DI と Vue」) と、
-  ワークスペースを 2 つ開いて中継サーバ経由で同期するテストは、画面の土台の前提なので [3] の 4 の 1 つ目の change (`workspace-handle`) に移した (2026-11-14)
-- 複数のタブ (2026-11-15 の設計レビュー。永続化の前に方針を決める)。
-  今はタブごとにメモリ上の DB と別の actorId なので問題にならないが、永続化すると 2 つのタブが同じ DB と同じ actorId を使う。
-  直列化 (`exclusive` の列) はタブごとのメモリにあるので、2 つのタブが同じ DB に書くと「ログに触る処理は 1 本の列」が崩れる。
-  tsutil の sqlite-wasm (OPFS の opfs-sahpool) では、1 つの DB を同時に開けるのは 1 か所だけ (別のタブ・別の Worker から開くと「すでに開かれている」で失敗するか、待つ)。
-  接続は dedicated Worker の中にしか置けず、Chromium では SharedWorker の中で dedicated Worker を作れないので、SharedWorker の中で DB を開けない
-  (2026-11-19 に tsutil の change `rebuild-sqlite-wasm` で確かめた。Firefox では作れた)
-  - 候補: DB を持つのは 1 つのタブだけにする (Web Locks。他のタブには「別のタブで開いています」と出す) /
-    client-core を SharedWorker に置き、どのタブもそこへ問い合わせる (上のとおり、Chromium では DB の Worker を SharedWorker の中に置けない。DB を持つページを決め、そのページが閉じたら引き継ぐ仕組みが別に要る)
-  - ハンドルの形 (`workspace-handle`) に効くので、向きだけでも先に決める
+- 登録済みのワークスペース (端末固有の保存先の一覧) を起動時にすべて開く (永続化の change)。
+  開く関数とハンドル、端末の層、ワークスペースを 2 つ開いて中継サーバ経由で同期するテストは、change `workspace-handle` で作った (2026-12-07)
+- 複数のタブ: 決めた (2026-12-03 の explore)。Tauri 版はウィンドウを複数開けることが必須、web 版のブラウザのタブはできれば。
+  DB と接続を持つ本体を 1 か所に置き、各ウィンドウの画面は通り道の向こうから使う (change `workspace-handle` で境を作った。architecture.md の「画面と本体を分ける」)。
+  web 版は当面 1 つのタブだけが使い、後から開いたタブが引き継ぐ (「次に作る順」の 1)。Tauri の本体の置き場所 (隠したウィンドウか別のプロセス) と通り道は client-tauri で決める
+  - web の複数のタブを同時に使うときに足すもの: 画面の文脈 (タブ) が閉じたことの知らせ (MessagePort には閉じたことを確実に知る event が無く、本体の通り道の集合に参照が残る)、
+    境の両側のコードの版の照合 (同じページ・同じ Worker の組み立てでは常に同じなので、今は照合しない)
 - ワークスペースの同一性 (2026-11-15 の設計レビュー)。ally と照合するのはコアの形式の版とプラグインの名前だけで (`operation-sync.ts`)、ワークスペースを識別する ID が無い。
   同じ名前とパスワードでワークスペースを作り直すと、古い DB を持つ端末が繋いだときに、捨てたはずの operation が流れ込む
   (architecture.md の「使い始めと形式の変更」の、ワークスペースを捨てる運用で起きる)
@@ -364,6 +361,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
       アプリの組み立て (client-web / client-tauri) が UI プラグインの登録時に実装を渡す。client-tauri か、固有の処理が要るプラグインを作るときに決める
     - Tauri の画面も webview なので wasm は動き、D&D も webview の HTML5 の D&D で受ければ File で扱える見込み (Tauri のウィンドウの設定による。未確認)。
       そうなら、別の実装が要るのは、速さが足りないときか、webview でできないこと (中身をメモリに載せずにパスで読む、など) が要るときだけ
+- 画面と本体の境で、バイト列を送ること (`workspace-handle` の Non-Goals)。今の境は JSON の値だけを送る (architecture.md の「画面と本体を分ける」)。
+  中身を本体に渡すのに要れば、c2c と同じ `Json<Uint8Array>` に広げる (型の制約を緩め、`findNonJson` に許す値を足し、境の符号化を binary-message-codec に替える。プラグインは直さずに済む)
 - ファイルはメッセージの一形態にはしない (メッセージにすると物理削除ができなくなる)
 
 ## 他のビルトインプラグイン
@@ -416,6 +415,10 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
 ## client-tauri
 
 - sqlcipher で DB を暗号化する (https://github.com/tauri-apps/plugins-workspace/pull/2553)
+- 本体 (端末の層) を置く場所と、ウィンドウの間の通り道を決める (architecture.md の「画面と本体を分ける」の前提。未確認)。
+  候補は隠したウィンドウ (見えない webview の JS と timer が間引かれないかが未確認) と、別のプロセス (Node などで本体を動かし、ウィンドウとは localhost の WebSocket でつなぐ。
+  実行環境を同梱する大きさ、node:sqlite で sqlcipher が使えないこと、通り道の保護 (起動ごとのトークンや Origin の検査) を払う)。
+  通り道の開け閉めが繰り返されるので、画面の文脈が閉じたことの知らせを通り道のメッセージに足し、本体が落ちたことの検出を決める
 
 ## 公開リポジトリへの切り替え
 

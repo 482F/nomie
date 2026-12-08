@@ -120,7 +120,8 @@ const plainErrorPluginDef = definePlugin()
     addChild: (parentId: string, name: string) => [{ parentId, name }],
   }))
   .core(({ repo }) => ({
-    getParentId: (name: string) => repo.fetchParentId(name),
+    getParentId: async (name: string) =>
+      (await repo.fetchParentId(name)) ?? null,
   }))
   .define()
 
@@ -405,12 +406,12 @@ describe('checkConvergence', () => {
       async ({ a, b, sync }) => {
         a.setUser('alice')
         b.setUser('alice')
-        await a.plugins.item.operator.addItem('apple')
+        await a.plugins.item.operator.addItem('apple', false)
         await sync()
         const appleId = (await b.plugins.item.core.getItemIdByName('apple'))!
         await b.plugins.item.operator.addNote(appleId, 'red')
         await a.plugins.item.operator.addNote(appleId, 'sweet')
-        await b.plugins.item.operator.addItem('banana')
+        await b.plugins.item.operator.addItem('banana', false)
       }
     )
     const labelFixture = defineFixture(

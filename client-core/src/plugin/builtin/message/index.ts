@@ -238,9 +238,9 @@ export const messagePluginDef = definePlugin()
   .operation(({ repo, plugins }) => ({
     /**
      * message を投稿する。message の ID は UUIDv7 で作り、tagIds の順に tag の attach を続ける
-     * (attach の recordId に同じ ID を使うため、ここで決める)
+     * (attach の recordId に同じ ID を使うため、ここで決める)。タグを付けないときは空の配列を渡す
      */
-    async post(text: string, tagIds: Tag['id'][] = []) {
+    async post(text: string, tagIds: Tag['id'][]) {
       const messageId = table.messages.columns.id.as(uuidv7())
       const attaches = await Promise.all(
         tagIds.map((tagId) => plugins.tag.operation.attach(tagId, messageId))
@@ -311,13 +311,13 @@ export const messagePluginDef = definePlugin()
     }
 
     return {
-      /** 1 件の message。無ければ undefined。削除済みの message も返す */
+      /** 1 件の message。無ければ null。削除済みの message も返す */
       async getMessage(messageId: MessageId) {
         const message = await repo.fetchMessage(messageId)
         if (!message) {
-          return undefined
+          return null
         }
-        return (await toViews([message]))[0]
+        return (await toViews([message]))[0] ?? null
       },
       /**
        * 削除されていない message を (作成時刻, ID) の順で読む。返す順はどの読み方でも古い順 (chat の下に新着が来る並び)。

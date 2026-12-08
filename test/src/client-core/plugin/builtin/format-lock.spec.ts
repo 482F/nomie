@@ -4,11 +4,11 @@ import {
   builtinIndexDefs,
   builtinPluginDefs,
 } from '@nomie/client-core/plugin/builtin/index.ts'
+import { describePluginFormat } from '@nomie/client-core/plugin-format.ts'
 import {
   builtinPluginDir,
   checkLockedPlugins,
   checkPluginFormat,
-  describePluginFormat,
   describeViolation,
   readPluginFormatLocks,
   updatePluginLock,

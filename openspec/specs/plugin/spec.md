@@ -200,7 +200,7 @@ plugin-manager の `getPlugins(defs)` は、渡した定義と、その依存先
 
 ### Requirement: 画面向けの公開
 
-plugin-runtime の `expose(plugins)` は、`getPlugins` で読み込んだ各プラグインの公開面 (`operator` / `can` / `core` / `table`) を返 SHALL す。公開面は consume と `operation` を持たない。
+plugin-runtime の `expose(plugins)` は、`getPlugins` で読み込んだ各プラグインの公開面 (`operator` / `can` / `core`) を返 SHALL す。公開面は consume と `operation` と `table` を持たない。
 公開された `operator` を呼ぶと、生成された operation をログに記録して手元で consume し、その完了後に、同じワークスペースの他の端末への配布を同期の仕組みに任せる (operation-sync を参照)。
 手元で consume する body は、ログに記録する JSON の形を読み戻したもので、他の端末が受け取るものと同じ値になる。
 記録と consume は 1 つのトランザクションで行い、どれかの consume が失敗するか allow で拒否された場合は、ログへの記録も含めてすべてロールバックし、`operator` は reject して何も配布しない (operation-permission を参照)。
@@ -230,7 +230,7 @@ operation の `plugin` に当たるプラグインが取得されていない場
 
 #### Scenario: 公開面に consume が無い
 
-- **WHEN** `expose` の結果の `tag` の `consume` や `operation` を参照する
+- **WHEN** `expose` の結果の `tag` の `consume`・`operation`・`table` を参照する
 - **THEN** 型エラーになり、実行時にも undefined である
 
 #### Scenario: 公開面の can
@@ -458,3 +458,30 @@ consumer か allow が `WaitingError` (またはその派生) を投げると、
 
 - **WHEN** consume が `WaitingError` を投げる operation を生成する `operator` を呼ぶ
 - **THEN** `operator` は reject し、ログにもテーブルにも何も残らない
+
+### Requirement: core と operation の関数が受け渡す値
+
+プラグインの core の関数の引数と戻り値 (Promise なら解決する値)、operation の関数の引数は、JSON の値の型 (null・文字列・真偽値・数と、それだけからなる配列とオブジェクト。配列とオブジェクトは readonly でもよい) でなければならない (SHALL)。
+定義の builder (`.core()` と `.operation()`) は、そうでない関数を、関数ごとに引数か戻り値のどちらが JSON の値でないかを示す型エラーにする。
+オブジェクトの型の省略できるプロパティは許す。値が無いことは null で表す。
+これらの値は、画面と本体の間の通り道を越えて渡る (workspace-handle の「境を越える値」)。
+
+#### Scenario: JSON の値を受け渡す core
+
+- **WHEN** type の別名で書いた、省略できるプロパティと readonly の配列を持つオブジェクトか null を返す core の関数を定義する
+- **THEN** 型エラーにならない
+
+#### Scenario: JSON の値でない戻り値
+
+- **WHEN** Date を返す core の関数、`undefined` を返しうる core の関数、何も返さない (`void`) core の関数、interface の型を返す core の関数を、それぞれ定義する
+- **THEN** どれも、戻り値が JSON の値でないことを示す型エラーになる
+
+#### Scenario: JSON の値でない引数
+
+- **WHEN** Date を受け取る core の関数、省略できる引数を持つ core の関数、Date を受け取る operation の関数を、それぞれ定義する
+- **THEN** どれも、引数が JSON の値でないことを示す型エラーになる
+
+#### Scenario: ビルトインの 1 件の読み取り
+
+- **WHEN** ビルトインの message の `getMessage`、user の `getUser`、tag の `getTagByName` を、無い ID・handle・名前で呼ぶ
+- **THEN** どれも null を返す

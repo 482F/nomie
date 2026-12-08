@@ -1,0 +1,484 @@
+import * as di from '@my/util/di/injectable.ts'
+import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
+import { sqlStoreI, type SqlConnection } from '@my/util/sql-store/interface.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
+import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
+import { c2cCommunicatorI } from './communicator/interface.ts'
+import { currentUserI, initCurrentUser } from './current-user.ts'
+import { WorkspaceClosedError, WorkspaceExistsError } from './errors.ts'
+import { initOperationLog, operationLogI } from './operation-log.ts'
+import { initOperationSync, operationSyncI } from './operation-sync.ts'
+import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
+import { initPluginManager, pluginManagerI } from './plugin-manager.ts'
+import { initPluginRuntime, pluginRuntimeI } from './plugin-runtime.ts'
+import { userPluginDef } from './plugin/builtin/user/index.ts'
+import { isJsonValue } from './terminal-channel/message.ts'
+import { login } from './plugin/builtin/user/login.ts'
+import type {
+  ExposedFace,
+  JsonValue,
+  LoadedPlugin,
+  LoadedPluginOf,
+  PluginDefinition,
+  StampedOperation,
+} from './plugin/type.ts'
+
+/*
+ * 本体の側の、ワークスペースを開く関数とハンドル。DI の組み立てと初期化の順をここに閉じ込める。
+ * 画面の側は、境 (`terminal-channel/`) の向こうからこのハンドルを使う
+ */
+
+/** 接続の設定 */
+export type ConnectionSettings = {
+  server: { url: string; pass: string }
+  workspace: { name: string; pass: string }
+}
+
+/** 接続の状態。失敗は、どの段階 (サーバへの接続・サーバのログイン・ワークスペースのログイン) で失敗したかを持つ */
+export type ConnectionState =
+  | { status: 'connecting' }
+  | { status: 'connected' }
+  | { status: 'failed'; stage: 'connect' | 'serverLogin' | 'workspaceLogin' }
+  | { status: 'disconnected' }
+  | { status: 'closed' }
+
+/** 失敗を、境を越える形 (名前と message) にしたもの */
+export type ErrorSummary = { name: string; message: string }
+
+/** 読み込んだプラグインの、画面の側で定義と照合し、追跡用の面を作るのに要るもの */
+export type LoadedPluginInfo = {
+  name: string
+  format: PluginFormat
+  /** 自分と推移的な依存先の名前 */
+  dependencies: string[]
+  /** core の関数の名前 */
+  coreFns: string[]
+}
+
+/** ハンドルの event。detail はどれも JSON の値 */
+export type WorkspaceEvents = {
+  /** operation を適用する処理の 1 回の呼び出しで、applied になったプラグインの名前 (plugin-runtime の `changed`) */
+  changed: { plugins: string[] }
+  /** ログイン中のユーザが変わった */
+  userChanged: { user: string | null; previous: string | null }
+  /** 接続の状態が変わった */
+  connectionChanged: { state: ConnectionState }
+  /** 受信した operation の consume が、`WaitingError` 以外の例外で失敗した */
+  broken: { operation: StampedOperation; error: ErrorSummary }
+  /** ally とのやりとりに失敗した (operationSync の `failed`) */
+  syncFailed: { allyId: string; method: string; error: ErrorSummary }
+  /** コアの形式の版が合わない ally。`version` は ally の値が JSON の値でなければ null */
+  incompatibleAlly: { allyId: string; version: JsonValue }
+}
+
+type C2cCommunicator = ExtractAnnotatedPropTypes<
+  typeof c2cCommunicatorI
+>['instance']
+
+/** 例外を、境を越える形にする */
+export function toErrorSummary(error: unknown): ErrorSummary {
+  return error instanceof Error
+    ? { name: error.name, message: error.message }
+    : { name: 'Error', message: String(error) }
+}
+
+/** 開いた接続を sqlStoreI に登録する (tsutil の両方の実装の `initSqlStore` と同じ) */
+const initSqlStoreWithConnection = sqlStoreI.register({
+  createInternal({}, connection: SqlConnection) {
+    return connection
+  },
+})
+
+/** pinipi の websocket の c2c communicator だけを持つ DI のスコープを作る */
+function createCommunicator() {
+  return new Promise<C2cCommunicator>((resolve, reject) =>
+    di
+      .main(
+        {
+          dependencies: { c2c: c2cCommunicatorI },
+          init(scope) {
+            scope.init(initWebsocketClient(c2cCommunicatorI))
+          },
+        },
+        ({ c2c }) => resolve(c2c)
+      )
+      .catch(reject)
+  )
+}
+
+/** 1 つずつ順に行う列。前の処理が失敗しても、次の処理は行う */
+function createQueue() {
+  let tail: Promise<unknown> = Promise.resolve()
+  return function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const result = tail.then(fn)
+    tail = result.catch(() => {})
+    return result
+  }
+}
+
+export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
+
+/**
+ * ワークスペースを開く (本体の側)。DI のスコープを組み立て、渡した定義と user プラグインを読み込み、未適用の operation を再試行し、
+ * 同期を用意してから接続を始めて、接続の終わりを待たずにハンドルを返す。開くたびに新しい actorId で operation を記録する。
+ * - 組み立てに失敗したら、`storage` が返した接続を閉じてから reject する
+ * - 読み込みか再試行に失敗したら、ログと DB を閉じてから reject し、接続を始めない
+ *
+ * @param options.storage ワークスペース DB の接続を開いて返す
+ * @param options.checkReadScope プラグインの読む範囲を検査するか
+ */
+export async function openWorkspace({
+  connection: settings,
+  plugins: pluginDefs,
+  storage,
+  checkReadScope,
+}: {
+  connection: ConnectionSettings
+  plugins: readonly PluginDefinition<any>[]
+  storage: () => Promise<SqlConnection>
+  checkReadScope: boolean
+}) {
+  const connection = await storage()
+  let injecteds: {
+    currentUser: ExtractAnnotatedPropTypes<typeof currentUserI>['instance']
+    pluginManager: ExtractAnnotatedPropTypes<typeof pluginManagerI>['instance']
+    operationLog: ExtractAnnotatedPropTypes<typeof operationLogI>['instance']
+    pluginRuntime: ExtractAnnotatedPropTypes<typeof pluginRuntimeI>['instance']
+    c2c: C2cCommunicator
+    operationSync: ExtractAnnotatedPropTypes<typeof operationSyncI>['instance']
+  }
+  try {
+    injecteds = await new Promise((resolve, reject) =>
+      di
+        .main(
+          {
+            dependencies: {
+              currentUser: currentUserI,
+              pluginManager: pluginManagerI,
+              operationLog: operationLogI,
+              pluginRuntime: pluginRuntimeI,
+              c2c: c2cCommunicatorI,
+              operationSync: operationSyncI,
+            },
+            init(scope) {
+              // 依存されるものから順に init する
+              scope
+                .init(initCurrentUser)
+                .init(initSqlStoreWithConnection, connection)
+                .init(initPluginManager, { checkReadScope })
+                // 保存先は開くたびに新しい DB なので、actorId も新しくする
+                .init(initOperationLog, { actorId: crypto.randomUUID() })
+                .init(initPluginRuntime)
+                .init(initWebsocketClient(c2cCommunicatorI))
+                .init(initOperationSync)
+            },
+          },
+          resolve
+        )
+        .catch(reject)
+    )
+  } catch (error) {
+    await connection.close()
+    throw error
+  }
+  const {
+    currentUser,
+    pluginManager,
+    operationLog,
+    pluginRuntime,
+    c2c,
+    operationSync,
+  } = injecteds
+
+  let user: LoadedPluginOf<typeof userPluginDef>
+  try {
+    // user は常に読み込む。渡した定義のキーは user と重ならない添字にする (同じ名前の別の定義は pluginManager が落とす)
+    const loaded = await pluginManager.getPlugins({
+      ...Object.fromEntries(pluginDefs.map((def, i) => [String(i), def])),
+      user: userPluginDef,
+    })
+    user = loaded.user
+    // 読み込んだプラグインで、未適用の operation を再試行する (同期と接続より前)
+    await pluginRuntime.retryUnapplied()
+  } catch (error) {
+    await operationLog.close()
+    // DB は接続で閉じる (登録した後も、接続の close で閉じられる。閉じる経路を 1 つにする)
+    await connection.close()
+    throw error
+  }
+
+  const loadedPlugins = new Map(
+    pluginManager
+      .getPluginNames()
+      .map((name) => [name, pluginManager.getPluginByName(name)!])
+  )
+  const exposed: { [name in string]: ExposedFace<LoadedPlugin<any>> } =
+    pluginRuntime.expose(Object.fromEntries(loadedPlugins))
+  const userFace = pluginRuntime.expose({ user }).user
+  const loadedPluginInfos: LoadedPluginInfo[] = [...loadedPlugins].map(
+    ([name, plugin]) => ({
+      name,
+      format: describePluginFormat(plugin),
+      dependencies: [...pluginManager.getDependencies(name)],
+      coreFns: Object.keys(plugin.core),
+    })
+  )
+
+  const events = createTypedEventTarget<WorkspaceEvents>()
+  // 閉じるときに明示的に外すリスナ
+  const listenerAborts = [
+    pluginRuntime.addEventListener('changed', ({ detail }) => {
+      events.dispatchEvent('changed', { detail: { plugins: detail.plugins } })
+    }),
+    pluginRuntime.addEventListener('broken', ({ detail }) => {
+      events.dispatchEvent('broken', {
+        detail: {
+          operation: detail.operation,
+          error: toErrorSummary(detail.error),
+        },
+      })
+    }),
+    operationSync.addEventListener('failed', ({ detail }) => {
+      events.dispatchEvent('syncFailed', {
+        detail: {
+          allyId: detail.allyId,
+          method: detail.method,
+          error: toErrorSummary(detail.error),
+        },
+      })
+    }),
+    operationSync.addEventListener('incompatibleAlly', ({ detail }) => {
+      // ally が決める値なので、JSON の値でなければ載せない
+      const { allyId, version } = detail
+      events.dispatchEvent('incompatibleAlly', {
+        detail: { allyId, version: isJsonValue(version) ? version : null },
+      })
+    }),
+    currentUser.addEventListener('changed', ({ detail }) => {
+      events.dispatchEvent('userChanged', { detail })
+    }),
+  ]
+
+  let closing: Promise<void> | undefined
+  function assertOpen() {
+    if (closing) {
+      throw new WorkspaceClosedError()
+    }
+  }
+
+  // 接続の状態の機械
+  let state: ConnectionState = { status: 'connecting' }
+  // 接続中の段階 (失敗したときの段階)
+  let stage: 'connect' | 'serverLogin' | 'workspaceLogin' = 'connect'
+  function setState(next: ConnectionState) {
+    state = next
+    events.dispatchEvent('connectionChanged', { detail: { state: next } })
+  }
+  function abortConnection() {
+    if (c2c.connected) {
+      c2c.hac.abort()
+    }
+  }
+  /** 接続中のまま、その段階で失敗にする (閉じた後と、既に決まった後は何もしない) */
+  function fail(cause: unknown) {
+    if (state.status !== 'connecting') {
+      return
+    }
+    console.warn(`failed to connect to the workspace (${stage})`, cause)
+    setState({ status: 'failed', stage })
+    abortConnection()
+  }
+  listenerAborts.push(
+    c2c.addEventListener('disconnect', () => {
+      if (state.status === 'connected') {
+        setState({ status: 'disconnected' })
+      } else {
+        // pinipi は切断時に応答待ちの要求を reject しないので、ここで今の段階の失敗にする
+        fail(new Error('disconnected'))
+      }
+    })
+  )
+
+  /**
+   * 接続とログインを、待たずに進める。各段階の後で、閉じたか失敗 (切断) になっていたら次に進まない
+   * (閉じている途中に connect が終わったら、ここで接続を終える)
+   */
+  async function connect() {
+    try {
+      await c2c.connect(settings)
+      if (state.status !== 'connecting') {
+        abortConnection()
+        return
+      }
+      if (!c2c.connected) {
+        throw new Error('not connected')
+      }
+      stage = 'serverLogin'
+      const serverLoggedIn = await c2c.loginServer()
+      if (state.status !== 'connecting') {
+        return
+      }
+      if (!serverLoggedIn) {
+        fail(new Error('the server rejected the login'))
+        return
+      }
+      stage = 'workspaceLogin'
+      const workspaceLoggedIn = await c2c.loginWorkspace()
+      if (state.status !== 'connecting') {
+        return
+      }
+      if (!workspaceLoggedIn) {
+        fail(new Error('the workspace rejected the login'))
+        return
+      }
+      setState({ status: 'connected' })
+    } catch (error) {
+      fail(error)
+    }
+  }
+
+  // ログイン中のユーザの切り替え (login と logout) の列
+  const userQueue = createQueue()
+
+  /** 読み込んだプラグインの公開面。無ければ例外 */
+  function exposedOf(plugin: string) {
+    const face = Object.hasOwn(exposed, plugin) ? exposed[plugin] : undefined
+    if (!face) {
+      throw new Error(`plugin '${plugin}' is not loaded`)
+    }
+    return face
+  }
+  /** 公開面の部分 (core・operator・can) の関数。無ければ例外 */
+  function fnOf<F>(
+    part: { [name in string]: F },
+    plugin: string,
+    kind: string,
+    name: string
+  ): F {
+    const fn = Object.hasOwn(part, name) ? part[name] : undefined
+    if (fn === undefined) {
+      throw new Error(`there is no ${kind} named '${name}' in ${plugin} plugin`)
+    }
+    return fn
+  }
+
+  void connect()
+
+  return {
+    /** サーバの URL */
+    serverUrl: settings.server.url,
+    /** ワークスペースの名前 (開いたときの文字列のまま) */
+    workspaceName: settings.workspace.name,
+    /** 読み込んだプラグイン (依存先として読み込んだものと user を含む)。開いた後は変わらない */
+    plugins: loadedPluginInfos,
+    addEventListener: events.addEventListener,
+    /** 接続の状態 */
+    getConnection(): ConnectionState {
+      return state
+    },
+    /** ログイン中のユーザ */
+    getUser(): string | null {
+      return currentUser.get()
+    },
+    /** 公開面の core の関数を呼ぶ */
+    async callCore(plugin: string, fn: string, args: unknown[]) {
+      assertOpen()
+      const core = exposedOf(plugin).core as {
+        [name in string]: (...args: unknown[]) => Promise<unknown>
+      }
+      return await fnOf(core, plugin, 'core function', fn)(...args)
+    },
+    /** 公開面の operator を呼ぶ */
+    async operate(plugin: string, type: string, args: unknown[]) {
+      assertOpen()
+      const operator = exposedOf(plugin).operator as {
+        [name in string]: (...args: unknown[]) => Promise<void>
+      }
+      await fnOf(operator, plugin, 'operator', type)(...args)
+    },
+    /** 公開面の can を呼ぶ */
+    async can(plugin: string, type: string, args: unknown[]) {
+      assertOpen()
+      const can = exposedOf(plugin).can as {
+        [name in string]: (...args: unknown[]) => Promise<boolean>
+      }
+      return await fnOf(can, plugin, 'operator', type)(...args)
+    },
+    /**
+     * handle でログインする (builtin-user のログイン)。`login` と `logout` は、呼んだ順に 1 つずつ行う
+     * (前の呼び出しが終わるまで次を始めない)
+     */
+    async login(handle: string, displayName: string): Promise<void> {
+      assertOpen()
+      await userQueue(() =>
+        login(
+          {
+            currentUser,
+            getUser: userFace.core.getUser,
+            registerAs: (handle, displayName) =>
+              pluginRuntime
+                .operateAs({ user }, handle)
+                .user.register(handle, displayName),
+          },
+          handle,
+          displayName
+        )
+      )
+    },
+    /** ログアウトする (ログイン中のユーザを null にする)。`login` と同じ列で行う */
+    async logout(): Promise<void> {
+      assertOpen()
+      await userQueue(async () => currentUser.set(null))
+    },
+    /**
+     * 閉じる。閉じた印を立て、接続の状態を閉じたにして知らせ、接続を終え、足したリスナを外し、
+     * 実行中の operation の記録と適用が終わってから、ログと DB を閉じる。2 回目以降は 1 回目と同じ Promise を返す
+     */
+    close(): Promise<void> {
+      if (closing) {
+        return closing
+      }
+      // 閉じた印 (closing) を、閉じたの知らせを出す前に立てる (知らせのリスナから呼ばれた close が、同じ Promise を返すように)
+      const closed = Promise.withResolvers<void>()
+      closing = closed.promise
+      setState({ status: 'closed' })
+      // connect の途中なら、connect の後で終える (connect の決着は待たない)
+      abortConnection()
+      for (const abort of listenerAborts) {
+        abort.abort()
+      }
+      operationLog
+        .close()
+        .then(() => connection.close())
+        .then(closed.resolve, closed.reject)
+      return closing
+    },
+  }
+}
+
+/**
+ * サーバにワークスペースを作る (本体の側)。別の DI のスコープの c2c communicator で、接続してサーバにログインし、
+ * 同じ名前のワークスペースが無ければ作る。あれば作らずに `WorkspaceExistsError` で reject する。
+ * 接続かログインに失敗したら reject する。成否によらず、その接続を終える。ワークスペースは開かない
+ */
+export async function createWorkspaceOnServer(
+  settings: ConnectionSettings
+): Promise<void> {
+  const c2c = await createCommunicator()
+  try {
+    await c2c.connect(settings)
+    if (!c2c.connected) {
+      throw new Error('failed to connect to the server')
+    }
+    if (!(await c2c.loginServer())) {
+      throw new Error('failed to log in to the server')
+    }
+    if (!(await c2c.createWorkspace())) {
+      throw new WorkspaceExistsError()
+    }
+  } finally {
+    if (c2c.connected) {
+      c2c.hac.abort()
+    }
+  }
+}

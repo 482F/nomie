@@ -41,7 +41,7 @@ export type PluginRuntime = ExtractAnnotatedPropTypes<
  *
  * - `pluginRuntime.expose(plugins)` の operator は、ログに記録して consume する
  * - `consume` は、ログを介さずに operation を手元で consume する (プラグイン単体のテスト用)
- * - operator が生成する operation の user は、`currentUser` の記録する時点の値 (`currentUser.set` で変える)
+ * - operator が生成する operation の user は、`currentUser` の operator を呼んだ時点の値 (`currentUser.set` で変える)
  *
  * @example
  * const { plugins, consume } = await setupPlugins(builtinPluginDefs)

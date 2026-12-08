@@ -13,8 +13,11 @@ export function isValidHandle(handle: string): boolean {
   return typeof handle === 'string' && handlePattern.test(handle)
 }
 
-/** handle か null が規則に合わなければ例外を投げる */
-function assertValidUser(user: string | null) {
+/**
+ * handle か null が規則に合わなければ例外を投げる。
+ * ログイン中のユーザの設定と、operationLog の手元の operation の記録が使う (どちらも「null か規則に合う handle」を守る)
+ */
+export function assertValidUser(user: string | null) {
   if (user !== null && !isValidHandle(user)) {
     throw new Error(`invalid handle: ${JSON.stringify(user)}`)
   }
@@ -23,8 +26,8 @@ function assertValidUser(user: string | null) {
 /**
  * この端末でログイン中のユーザ (handle か null)。ワークスペースの DI スコープごとに 1 つ持ち、ワークスペース DB には保存しない。
  * null はログインしていないこと (ログアウト) を表す。
- * 手元で作る operation の user (operationLog) と許可の判定 (pluginRuntime の `can`) はこの値を使うので、
- * 「null か規則に合う handle」になる
+ * pluginRuntime は、公開面の operator と `can` を呼んだ時点のこの値を、手元で作る operation の user と許可の判定に使う。
+ * 値は「null か規則に合う handle」に限る (operationLog の記録も同じ検査をする)
  */
 export const currentUserI = di.defineInjectable({
   adapt({}, { initial }: { initial: string | null }) {

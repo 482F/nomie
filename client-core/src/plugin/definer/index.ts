@@ -15,6 +15,7 @@ import type {
   ConsumeResult,
   DependencyFace,
   IndexDefinition,
+  JsonValue,
   OperationMeta,
   PluginDefinition,
   PluginSchema,
@@ -95,6 +96,37 @@ type RejectExtraBodyKeys<Fn, Body> = Fn extends (
         Body & { [key in Exclude<keyof Actual, keyof Body>]: never }
       >
   : unknown
+
+/** 型が JSON の値 (`JsonValue`) か。`any` は真 */
+type IsJsonValue<T> = [T] extends [JsonValue] ? true : false
+
+/** JSON の値でない型の手がかり (型エラーの文言に出る) */
+type NotJsonHint =
+  'Date・undefined・void・省略できる引数・interface の型は画面と本体の境を越えない。型は type の別名で書き、無いことは null で表す'
+
+/** 引数が JSON の値でない関数の型エラーにする型。JSON の値なら unknown */
+type CheckJsonArgs<Fn> = Fn extends (...args: infer Args) => unknown
+  ? IsJsonValue<Args> extends true
+    ? unknown
+    : { 引数が_JSON_の値でない: NotJsonHint }
+  : unknown
+
+/** 戻り値 (Promise なら解決する値) が JSON の値でない関数の型エラーにする型。JSON の値なら unknown */
+type CheckJsonReturn<Fn> = Fn extends (...args: any[]) => infer Return
+  ? IsJsonValue<Awaited<Return>> extends true
+    ? unknown
+    : { 戻り値が_JSON_の値でない: NotJsonHint }
+  : unknown
+
+/**
+ * core の関数ごとに、引数と戻り値が JSON の値なら関数のまま、そうでなければ型エラーの手がかりを交差した型。
+ * `.core()` の型引数の制約に使う (callback の戻り値の型に交差すると、メソッドの書き方の core で型引数の推論が崩れるため)
+ */
+type CheckedCore<Core> = {
+  [fn in keyof Core]: Core[fn] &
+    CheckJsonArgs<Core[fn]> &
+    CheckJsonReturn<Core[fn]>
+}
 
 /** プラグインの定義の途中の状態 */
 interface DefType {
@@ -206,8 +238,11 @@ interface DefinerBase<Def extends DefType> {
   schema: <S extends SchemaDef>(
     schema: (types: SchemaTypes) => S
   ) => Definer<Def & { schema: S }>
-  /** 自身のテーブルを読むなど、operation を介さない処理 */
-  core: <Core extends PluginTypes['core']>(
+  /**
+   * 自身のテーブルを読むなど、operation を介さない処理。
+   * 関数の引数と戻り値は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
+   */
+  core: <Core extends PluginTypes['core'] & CheckedCore<Core>>(
     core: (context: OperationContext<Def>) => Core
   ) => Definer<Def & { core: Core }>
   /** 自身のレコードを検索する条件 (Queries) を返す関数 */
@@ -252,12 +287,13 @@ interface SchemaDefiner<Def extends DefType, S extends SchemaDef> {
   ) => Definer<Def>
   /**
    * schema の type ごとに、引数から body (と、他のプラグインの operation) を生成する関数。
-   * 引数の型は type ごとに推論し、operator の引数になる
+   * 引数の型は type ごとに推論し、operator の引数になる。引数は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
    */
   operation: <Ops extends RawOperations<S>>(
     operation: (context: OperationContext<Def>) => Ops & {
       [type in keyof NoInfer<Ops>]: type extends keyof S
-        ? RejectExtraBodyKeys<NoInfer<Ops>[type], BodyOf<S[type]['body']>>
+        ? RejectExtraBodyKeys<NoInfer<Ops>[type], BodyOf<S[type]['body']>> &
+            CheckJsonArgs<NoInfer<Ops>[type]>
         : // schema に無い type を落とす (型引数の推論では余分なキーの検査が効かないため)
           never
     }

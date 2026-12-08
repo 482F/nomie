@@ -1,0 +1,429 @@
+import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
+import type { Promisable } from '@my/util/type/utility.ts'
+import { fromFailure, WorkspaceClosedError } from '../errors.ts'
+import { describePluginFormat, isSamePluginFormat } from '../plugin-format.ts'
+import type {
+  ExposedFace,
+  JsonValue,
+  LoadedPluginOf,
+  PluginDefinition,
+  StampedOperation,
+  TrackedFace,
+} from '../plugin/type.ts'
+import { watchReads, type WatchReceivers } from '../watch.ts'
+import type { LoadedPluginInfo } from '../workspace.ts'
+import {
+  assertJsonArgs,
+  assertJsonValue,
+  decodeMessage,
+  encodeMessage,
+} from './message.ts'
+import type {
+  ConnectionSettings,
+  ConnectionState,
+  ErrorSummary,
+  HandleState,
+  HostMessage,
+  Notification,
+  Request,
+  TerminalPort,
+} from './type.ts'
+
+/** プラグインの定義の組 (キー → 定義) */
+type PluginDefs = { readonly [key in string]: PluginDefinition<any> }
+
+/** 定義の組の公開面と、その組の追跡用の面で読む `watch` */
+export type Selected<Defs extends PluginDefs> = {
+  /** 定義の組のキーごとの公開面 (operator・can・core)。どの関数も Promise を返す */
+  plugins: { [key in keyof Defs]: ExposedFace<LoadedPluginOf<Defs[key]>> }
+  /**
+   * 読む関数をすぐに実行し、依存に当たる変化で実行し直す (change-notification の `watch`)。止める関数を返す。
+   * 閉じたワークスペースでは `WorkspaceClosedError` を投げる
+   */
+  watch: <T>(
+    fn: (
+      p: TrackedFace<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }>
+    ) => Promisable<T>,
+    receivers: WatchReceivers<T>
+  ) => () => void
+}
+
+/** 画面の側のハンドルの event */
+export type WorkspaceHandleEvents = {
+  userChanged: { user: string | null; previous: string | null }
+  connectionChanged: { state: ConnectionState }
+  broken: { operation: StampedOperation; error: ErrorSummary }
+  syncFailed: { allyId: string; method: string; error: ErrorSummary }
+  incompatibleAlly: { allyId: string; version: JsonValue }
+}
+
+export type WorkspaceHandle = ReturnType<typeof createHandle>['handle']
+export type ConnectedTerminal = Awaited<ReturnType<typeof connectTerminal>>
+
+type Requester = (request: Request) => Promise<JsonValue | undefined>
+
+/**
+ * 画面の側のハンドルと、本体からの知らせで写しを更新する口を作る。
+ * 写し (読み込んだプラグイン・ログイン中のユーザ・接続の状態) を更新してから event を出す
+ */
+function createHandle(state: HandleState, request: Requester) {
+  const { id } = state
+  const plugins = new Map<string, LoadedPluginInfo>(
+    state.plugins.map((info) => [info.name, info])
+  )
+  let user = state.user
+  let connection = state.connection
+  const events = createTypedEventTarget<WorkspaceHandleEvents>()
+  /** 本体の `changed` (watch が購読する) */
+  const changes = createTypedEventTarget<{ changed: { plugins: string[] } }>()
+  /** 動いている watch の止める関数 */
+  const watches = new Set<() => void>()
+  let closing: Promise<void> | undefined
+
+  function isClosed() {
+    return connection.status === 'closed'
+  }
+  function assertOpen() {
+    if (isClosed()) {
+      throw new WorkspaceClosedError()
+    }
+  }
+
+  /** 読み込んだプラグインの core の関数を、境の要求で呼ぶ */
+  async function callCore(plugin: string, fn: string, args: unknown[]) {
+    assertOpen()
+    assertJsonArgs(args)
+    return await request({ type: 'core', workspace: id, plugin, fn, args })
+  }
+
+  /** 定義の組が、読み込んだプラグインと名前と形式で等しいか */
+  function isLoaded(defs: PluginDefs) {
+    return Object.values(defs).every((def) => {
+      const info = plugins.get(def.name)
+      return (
+        info !== undefined &&
+        isSamePluginFormat(info.format, describePluginFormat(def))
+      )
+    })
+  }
+
+  function select<const Defs extends PluginDefs>(
+    defs: Defs
+  ): Selected<Defs> | null {
+    assertOpen()
+    if (!isLoaded(defs)) {
+      return null
+    }
+    const operation = (type: 'operator' | 'can', def: PluginDefinition<any>) =>
+      Object.fromEntries(
+        Object.keys(def.schema).map((name) => [
+          name,
+          async (...args: unknown[]) => {
+            assertOpen()
+            assertJsonArgs(args)
+            return await request({
+              type,
+              workspace: id,
+              plugin: def.name,
+              operation: name,
+              args,
+            })
+          },
+        ])
+      )
+    // キーごとの公開面。型は定義の組から決まる (plugin-runtime の expose と同じく、組み立てた値に型を当てる)
+    const faces: { [key in string]: unknown } = Object.fromEntries(
+      Object.entries(defs).map(([key, def]) => [
+        key,
+        {
+          operator: operation('operator', def),
+          can: operation('can', def),
+          core: Object.fromEntries(
+            plugins
+              .get(def.name)!
+              .coreFns.map((fn) => [
+                fn,
+                (...args: unknown[]) => callCore(def.name, fn, args),
+              ])
+          ),
+        },
+      ])
+    )
+    const watched = Object.fromEntries(
+      Object.entries(defs).map(([key, def]) => [
+        key,
+        { name: def.name, coreFns: plugins.get(def.name)!.coreFns },
+      ])
+    )
+    return {
+      plugins: faces as Selected<Defs>['plugins'],
+      watch(fn, receivers) {
+        assertOpen()
+        const stop = watchReads(
+          {
+            callCore,
+            getDependencies: (name) => plugins.get(name)?.dependencies ?? [],
+            subscribeChanged(listener) {
+              const { abort } = changes.addEventListener(
+                'changed',
+                ({ detail }) => listener(detail.plugins)
+              )
+              return abort
+            },
+          },
+          watched,
+          fn,
+          receivers
+        )
+        const stopAndForget = () => {
+          watches.delete(stopAndForget)
+          stop()
+        }
+        watches.add(stopAndForget)
+        return stopAndForget
+      },
+    }
+  }
+
+  const handle = {
+    /** 識別子 (端末の層の中で一意。接続の設定から導かない) */
+    id,
+    serverUrl: state.serverUrl,
+    workspaceName: state.workspaceName,
+    addEventListener: events.addEventListener,
+    /**
+     * 定義の組で、公開面と `watch` を引く。どの定義も、名前と形式が読み込んだプラグイン (依存先として読み込んだものを含む) と等しければ返し、
+     * 1 つでも等しいものが無ければ null を返す。同期的に返し、プラグインを読み込まない
+     */
+    select,
+    /** ログイン中のユーザ (写し) */
+    getUser(): string | null {
+      return user
+    },
+    /** 接続の状態 (写し) */
+    getConnection(): ConnectionState {
+      return connection
+    },
+    /** handle でログインする。`login` と `logout` は、どの通り道から呼んでも、本体に届いた順に 1 つずつ行う */
+    async login(handle: string, displayName: string): Promise<void> {
+      assertOpen()
+      assertJsonArgs([handle, displayName])
+      await request({ type: 'login', workspace: id, handle, displayName })
+    },
+    /** ログアウトする */
+    async logout(): Promise<void> {
+      assertOpen()
+      await request({ type: 'logout', workspace: id })
+    },
+    /** 閉じる。2 回目以降は 1 回目と同じときに resolve する */
+    close(): Promise<void> {
+      closing ??= request({ type: 'close', workspace: id }).then(() => {})
+      return closing
+    },
+  }
+
+  return {
+    handle,
+    /** 本体からの、このハンドルの知らせで写しを更新し、event を出す */
+    notify(notification: Notification) {
+      switch (notification.type) {
+        case 'changed':
+          changes.dispatchEvent('changed', {
+            detail: { plugins: notification.plugins },
+          })
+          return
+        case 'userChanged':
+          user = notification.user
+          events.dispatchEvent('userChanged', {
+            detail: {
+              user: notification.user,
+              previous: notification.previous,
+            },
+          })
+          return
+        case 'connectionChanged':
+          connection = notification.state
+          events.dispatchEvent('connectionChanged', {
+            detail: { state: notification.state },
+          })
+          return
+        case 'broken': {
+          const { operation, error } = notification
+          events.dispatchEvent('broken', { detail: { operation, error } })
+          return
+        }
+        case 'syncFailed': {
+          const { allyId, method, error } = notification
+          events.dispatchEvent('syncFailed', {
+            detail: { allyId, method, error },
+          })
+          return
+        }
+        case 'incompatibleAlly': {
+          const { allyId, version } = notification
+          events.dispatchEvent('incompatibleAlly', {
+            detail: { allyId, version },
+          })
+          return
+        }
+        default:
+          return
+      }
+    },
+    /** 閉じたにし、watch をすべて止める */
+    markClosed() {
+      connection = { status: 'closed' }
+      events.dispatchEvent('connectionChanged', {
+        detail: { state: connection },
+      })
+      for (const stop of [...watches]) {
+        stop()
+      }
+    },
+  }
+}
+
+/**
+ * 通り道の向こうの本体の端末の層を使う (画面の側)。本体から今の状態の全体を受け取ってから resolve する。
+ * 以後は本体からの知らせで写し (開いているワークスペースの一覧と、各ハンドルの状態) を更新してから、画面の側の event を出す
+ */
+export async function connectTerminal(port: TerminalPort) {
+  let nextId = 0
+  const pending = new Map<
+    number,
+    {
+      resolve: (value: JsonValue | undefined) => void
+      reject: (error: Error) => void
+    }
+  >()
+  /** 写しの一覧 (開いた順) */
+  const handles = new Map<string, ReturnType<typeof createHandle>>()
+  const events = createTypedEventTarget<{
+    /** ハンドルを一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
+    changed: { id: string; type: 'added' | 'removed' }
+  }>()
+  const ready = Promise.withResolvers<void>()
+
+  /** 要求を送り、結果を待つ。JSON の値でなければ送らずに `NotJsonError` で reject する */
+  function request(request: Request): Promise<JsonValue | undefined> {
+    const id = nextId++
+    let text: string
+    try {
+      text = encodeMessage({ kind: 'request', id, request })
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject })
+      port.postMessage(text)
+    })
+  }
+
+  function add(state: HandleState) {
+    handles.set(state.id, createHandle(state, request))
+  }
+
+  function onNotification(notification: Notification) {
+    switch (notification.type) {
+      case 'state':
+        for (const state of notification.workspaces) {
+          add(state)
+        }
+        ready.resolve()
+        return
+      case 'added':
+        add(notification.workspace)
+        events.dispatchEvent('changed', {
+          detail: { id: notification.workspace.id, type: 'added' },
+        })
+        return
+      case 'closed': {
+        const entry = handles.get(notification.workspace)
+        if (!entry) {
+          return
+        }
+        // 閉じたにし、watch を止め、一覧から除き、removed を出す (この順で)
+        entry.markClosed()
+        handles.delete(notification.workspace)
+        events.dispatchEvent('changed', {
+          detail: { id: notification.workspace, type: 'removed' },
+        })
+        return
+      }
+      default:
+        handles.get(notification.workspace)?.notify(notification)
+    }
+  }
+
+  port.onmessage = (event) => {
+    const message = decodeMessage<HostMessage>(event.data)
+    if (message.kind === 'notification') {
+      onNotification(message.notification)
+      return
+    }
+    const waiting = pending.get(message.id)
+    pending.delete(message.id)
+    if (!waiting) {
+      return
+    }
+    if (message.result.succeeded) {
+      waiting.resolve(message.result.value)
+    } else {
+      waiting.reject(fromFailure(message.result.failure))
+    }
+  }
+
+  await ready.promise
+
+  return {
+    addEventListener: events.addEventListener,
+    /**
+     * 接続の設定とプラグインの定義の組でワークスペースを開き、ハンドルと、渡した定義の組の公開面と `watch` を返す。
+     * 本体で、開けるプラグインの一覧から名前で定義を引き、形式を照合してから開く (違えば `FormatMismatchError`)。接続の終わりは待たない
+     */
+    async open<const Defs extends PluginDefs>(
+      connection: ConnectionSettings,
+      defs: Defs
+    ): Promise<{ handle: WorkspaceHandle } & Selected<Defs>> {
+      assertJsonValue(connection)
+      const value = await request({
+        type: 'open',
+        connection,
+        plugins: Object.values(defs).map((def) => ({
+          name: def.name,
+          format: describePluginFormat(def),
+        })),
+      })
+      if (typeof value !== 'string') {
+        throw new Error('invalid response of open')
+      }
+      // added の知らせは応答より先に届く。無ければ、応答までの間に閉じた
+      const handle = handles.get(value)?.handle
+      if (!handle) {
+        throw new WorkspaceClosedError()
+      }
+      const selected = handle.select(defs)
+      if (!selected) {
+        throw new Error('the opened plugins are not loaded')
+      }
+      return { handle, ...selected }
+    },
+    /** サーバにワークスペースを作る (本体で行う)。開かない */
+    async createWorkspaceOnServer(connection: ConnectionSettings) {
+      assertJsonValue(connection)
+      await request({ type: 'createWorkspaceOnServer', connection })
+    },
+    /** 識別子のハンドル (写し)。一覧に無ければ null */
+    get(id: string): WorkspaceHandle | null {
+      return handles.get(id)?.handle ?? null
+    },
+    /** 開いているワークスペースのハンドル (写し。開いた順) */
+    list(): WorkspaceHandle[] {
+      return [...handles.values()].map(({ handle }) => handle)
+    },
+    /** 識別子のワークスペースを閉じ、閉じ終わったら resolve する。開いていた覚えの無い識別子は何もしない */
+    async close(id: string): Promise<void> {
+      await request({ type: 'close', workspace: id })
+    },
+  }
+}

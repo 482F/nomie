@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import {
   builtinIndexDefs,
   builtinPluginDefs,
 } from '@nomie/client-core/plugin/builtin/index.ts'
+import * as messageTable from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 describe('ビルトインのプラグインの一覧', () => {
@@ -19,5 +21,19 @@ describe('ビルトインのプラグインの一覧', () => {
       // ビルトインのプラグインが宣言して読み込まれる
       expect(pluginManager.getIndexByName(key)?.name).toBe(key)
     }
+  })
+})
+
+describe('ビルトインの 1 件の読み取り', () => {
+  test('message の getMessage、user の getUser、tag の getTagByName は、無い ID・handle・名前で null を返す', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+
+    expect(
+      await plugins.message.core.getMessage(
+        messageTable.messages.columns.id.as(uuidv7())
+      )
+    ).toBeNull()
+    expect(await plugins.user.core.getUser('nobody')).toBeNull()
+    expect(await plugins.tag.core.getTagByName('nothing')).toBeNull()
   })
 })

@@ -10,7 +10,7 @@ import type {
   OperationBody,
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
-import { NotAllowedError } from '@nomie/client-core/plugin-runtime.ts'
+import { NotAllowedError } from '@nomie/client-core/errors.ts'
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 type MessageId = messageTable.Message['id']
@@ -72,7 +72,7 @@ async function fetchVersionRows({ sqlStore }: Terminal) {
 
 /** message を 1 件投稿し、その ID と post の operation の id を返す */
 async function post({ exposed, fetchOperations }: Terminal, text: string) {
-  await exposed.message.operator.post(text)
+  await exposed.message.operator.post(text, [])
   const operation = (await fetchOperations())
     .filter(({ type }) => type === 'post')
     .at(-1)!
@@ -122,7 +122,10 @@ describe('message', () => {
       expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
         { plugin: 'message', type: 'post' },
       ])
-      expect(await plugins.message.operation.post('hello')).toHaveLength(1)
+      expect(() =>
+        // @ts-expect-error -- tagIds は省略できない (境を越える関数は省略できる引数を持たない)
+        plugins.message.operation.post('hello')
+      ).toBeTypeOf('function')
     })
 
     test('手元に無いタグを付けた post は reject し、ログにも message のテーブルにも何も残らない', async () => {
@@ -161,7 +164,7 @@ describe('message', () => {
 
       const message = await context.plugins.message.core.getMessage(messageId)
 
-      assertIsNotAny(message).is<MessageView | undefined>()
+      assertIsNotAny(message).is<MessageView | null>()
       expect(message).toStrictEqual({
         id: messageId,
         author: 'alice',
@@ -201,14 +204,14 @@ describe('message', () => {
       ).toMatchObject({ author: null, text: 'hello' })
     })
 
-    test('無い message の getMessage は undefined', async () => {
+    test('無い message の getMessage は null', async () => {
       const { plugins } = await setup()
 
       expect(
         await plugins.message.core.getMessage(
           messageTable.messages.columns.id.as(uuidv7())
         )
-      ).toBeUndefined()
+      ).toBeNull()
     })
   })
 
@@ -530,7 +533,7 @@ describe('message', () => {
       expect(await context.operationLog.getStatus(edit.id)).toBe('waiting')
       expect(
         await context.plugins.message.core.getMessage(messageId)
-      ).toBeUndefined()
+      ).toBeNull()
 
       await context.pluginRuntime.applyReceived([postOperation])
 

@@ -4,13 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import type { Json } from '@my/util/json/index.ts'
 import { serializeSchema, type SchemaNode } from '@my/util/json/schema.ts'
-import {
-  serializeTableDef,
-  sqlTableName,
-  type TableDef,
-} from '@my/util/sql-store/interface.ts'
-import type { TableDefs } from '@nomie/client-core/plugin/store.ts'
-import type { PluginSchema } from '@nomie/client-core/plugin/type.ts'
+import type { PluginFormat } from '@nomie/client-core/plugin-format.ts'
 import * as prettier from 'prettier'
 
 /*
@@ -23,13 +17,6 @@ export type PluginFormatLock = {
   /** type ごと、版ごとの body のスキーマの直列化 */
   bodies: { [type in string]: { [version in string]: Json } }
   /** SQL のテーブル名ごとのテーブル定義の直列化 (今の定義) */
-  tables: { [table in string]: Json }
-}
-
-/** プラグインの今の形式 */
-export type PluginFormat = {
-  /** type ごとの、今の版と body のスキーマの直列化 */
-  bodies: { [type in string]: { version: number; body: Json } }
   tables: { [table in string]: Json }
 }
 
@@ -69,28 +56,6 @@ export const coreFormatLockPath = fileURLToPath(
 export const builtinPluginDir = fileURLToPath(
   new URL('../../../client-core/src/plugin/builtin/', import.meta.url)
 )
-
-/**
- * プラグインか索引の提供者の今の形式を直列化する。
- * 索引の提供者は operation を持たない (`schema` が無い) ので、`bodies` は空になる
- */
-export function describePluginFormat(plugin: {
-  readonly schema?: PluginSchema
-  readonly table: TableDefs
-}): PluginFormat {
-  const tableDefs = Object.values(plugin.table) as TableDef<string, any>[]
-  return {
-    bodies: Object.fromEntries(
-      Object.entries(plugin.schema ?? {}).map(([type, { version, body }]) => [
-        type,
-        { version, body: serializeSchema(body) },
-      ])
-    ),
-    tables: Object.fromEntries(
-      tableDefs.map((def) => [sqlTableName(def), serializeTableDef(def)])
-    ),
-  }
-}
 
 /**
  * プラグインの今の形式と固定ファイルを比べ、違反を列挙する。

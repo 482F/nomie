@@ -1,0 +1,248 @@
+# Spec Delta
+
+## Purpose
+
+1 つのワークスペースを、型付きの公開面・変化の取り直し・ログイン・接続の状態をまとめたハンドルとして、画面に渡す。
+ハンドルは、DB と接続を持つ本体と、画面の側の間の通り道を越えて使う (terminal を参照)。初期化の順序と DI の組み立ては本体の側に閉じ込める。
+境を越える値は JSON の値に限り、失敗は種類を保って渡す。
+
+## ADDED Requirements
+
+### Requirement: ワークスペースを開く
+
+画面の側の端末の層の `open` は、接続の設定 (サーバの URL とパスワード、ワークスペースの名前とパスワード) とプラグインの定義の組 (キー → 定義) を受け取り、
+本体で、その定義とその依存先と user プラグインを読み込み、未適用の operation を再試行し、同期を用意してから接続を始め、
+ハンドルと、渡した定義の組の公開面と `watch` (`select` の結果と同じもの) を返 SHALL す。
+接続の終わりを待たずに返す。開くたびに新しい actorId で operation を記録する。プラグインの読み込みに失敗したら reject し、接続を始めない。
+
+#### Scenario: 接続を待たずに開く
+
+- **WHEN** 接続を受け付けないサーバの URL を設定して開き、返された公開面の operator を呼んでから core で読む
+- **THEN** `open` は resolve し、operator で作った operation の結果を core で読める
+
+#### Scenario: 読み込みの失敗
+
+- **WHEN** 本体の開けるプラグインの一覧に、テーブル名が tag と重なるテスト用のプラグインを入れておき、tag とそのプラグインの組で開き、その後で同じ設定で tag だけの組で開く
+- **THEN** 1 回目の `open` は reject してサーバに接続せず、2 回目の `open` は resolve する
+
+### Requirement: ハンドル
+
+ハンドルは、識別子・サーバの URL・ワークスペースの名前、`select`、ログイン中のユーザと `login`・`logout`、接続の状態、失敗の event、`close` を持 SHALL つ。
+キーごとの公開面と `watch` は持たない (定義の組で `select` して得る)。
+画面の側の端末の層の `open` が返すハンドルと、`get(識別子)`・`list()` で引くハンドルは同じ形で、1 本の通り道の中では、同じ識別子のハンドルは同じオブジェクトである。
+
+#### Scenario: 識別子から引いたハンドル
+
+- **WHEN** tag の定義で `open` し、返されたハンドルの識別子で `get` し、tag の定義で `select` する
+- **THEN** `get` の結果は `open` が返したハンドルと同じオブジェクトで、`select` の公開面の core で、`open` の公開面の operator で作ったタグを読める
+
+### Requirement: 開いた定義の公開面
+
+`open` と `select` が返す公開面は、渡した定義の組のキーごとに、そのプラグインの公開面 (operator・can・core) を持 SHALL つ。
+公開面の振る舞いは plugin-runtime の公開面と同じで、型は渡した定義から決まり、どの関数も Promise を返す。組に無いキーと `table` は持たない。
+
+#### Scenario: operator の結果を core で読む
+
+- **WHEN** tag の定義をキー `tag` で渡して開き、`plugins.tag.operator.saveTag('todo', 'red')` を呼んでから `plugins.tag.core.getTagByName('todo')` を呼ぶ
+- **THEN** 名前が `todo` のタグを返す
+
+#### Scenario: 組に無いキーと table
+
+- **WHEN** tag の定義だけを渡して開き、`plugins.message` と `plugins.tag.table` を参照する
+- **THEN** どちらも型エラーになる
+
+#### Scenario: 許可されない operator
+
+- **WHEN** ログイン中のユーザが null のまま、user の `register` を operator で呼ぶ
+- **THEN** reject し、その失敗は client-core の `NotAllowedError` のインスタンスである
+
+### Requirement: 境を越える値
+
+画面と本体の間の通り道に送る値は、JSON の値 (null・文字列・真偽値・有限の数と、それだけからなる配列とプレーンなオブジェクト) でなければならない (SHALL)。
+送る値は、公開面の core・operator・can の引数、`login` の引数、接続の設定、公開面の core の関数の戻り値、知らせの detail である。
+`open` と `select` は定義そのものでなく名前と形式を、`watch` は読む関数でなく中の core の呼び出しの引数を送る。
+operator・`login`・`logout`・`close` など値を返さない関数は、値を返さずに成功する。
+送る側は、オブジェクトのプロパティの値の `undefined` を落としてから調べ、JSON の値でなければ送らずに `NotJsonError` で失敗する。失敗は位置を持ち、message と失敗のどちらも値を含まない。
+本体の側の core の関数が JSON の値でない値を返したときも、画面の側の呼び出しは `NotJsonError` で失敗する。
+
+#### Scenario: 省略できるプロパティの undefined
+
+- **WHEN** message の `getTimeline` を `{ before: undefined, limit: 10 }` で呼ぶ
+- **THEN** `{ limit: 10 }` で呼んだときと同じ結果を返す
+
+#### Scenario: JSON でない引数
+
+- **WHEN** core の関数を、型の検査を迂回して Date を含む引数で呼ぶ
+- **THEN** 本体に送らずに `NotJsonError` で失敗し、message は引数の中の位置を含む
+
+#### Scenario: JSON でない戻り値
+
+- **WHEN** 型の検査を迂回して Date を返す core の関数と `undefined` を返す core の関数を持つテスト用のプラグインで開き、それぞれを呼ぶ
+- **THEN** どちらも `NotJsonError` で失敗し、ハンドルの他の呼び出しはそのまま使える
+
+### Requirement: 開いた定義の watch
+
+`open` と `select` が返す `watch` は、読む関数と、結果と例外の受け取り手をとり、渡した定義の組のキーごとに core だけを持つ追跡用の面で、
+change-notification の `watch` と同じく読む関数を実行し、依存に当たる変化で実行し直 SHALL す。取り直しを止める関数を返す。
+
+#### Scenario: 受信した operation で取り直す
+
+- **WHEN** 同じワークスペースを 2 つの端末の層で開いて接続し、端末 b で `getTagByName('todo')` を読む関数を `watch` してから、端末 a で `saveTag('todo', 'red')` を呼ぶ
+- **THEN** b の結果の受け取り手が、null の後に、名前が `todo` のタグで呼ばれる
+
+#### Scenario: 実行中の変化
+
+- **WHEN** 読む関数が core を呼んで結果を受け取った後に外から与えた Promise を待ち、待っている間に同じプラグインの operator を呼んで、その完了の後に Promise を解決する
+- **THEN** その実行の結果は受け取り手に渡されず、読む関数が実行し直されて、operator の変化を含む結果が渡される
+
+### Requirement: 定義から公開面を引く
+
+ハンドルの `select` は、定義の組 (キー → 定義) を受け取 SHALL り、どの定義も、名前と形式 (type ごとの版と body のスキーマ、テーブル定義) が、
+そのワークスペースで読み込んだプラグイン (依存先として読み込んだものを含む) と等しいなら、キーごとの公開面と、その組の追跡用の面で読む `watch` を返す。
+1 つでも等しいものが無ければ、無いことを返す。同期的に返し、プラグインを読み込まない。
+
+#### Scenario: 依存先として読み込んだ定義
+
+- **WHEN** label の定義だけを渡して開き、tag の定義で `select` する
+- **THEN** tag の公開面を返し、label の operator で作ったタグを、その公開面の core で読める
+
+#### Scenario: 読み込んでいない定義
+
+- **WHEN** tag の定義だけを渡して開き、tag と message の定義の組で `select` する
+- **THEN** 無いことを返し、その後も message の定義で `select` すると無いことを返す
+
+#### Scenario: 同じ名前で形式の違う定義
+
+- **WHEN** item の定義を渡して開き、`addItem` の版だけが違う同じ名前の item の定義で `select` する
+- **THEN** 無いことを返す
+
+### Requirement: ハンドルのログイン
+
+ハンドルは、ログイン中のユーザの今の値を同期的に読む口と変化の event と、`login(handle, displayName)` と `logout()` を持 SHALL つ。
+ログイン中のユーザの初期値は null。`login` は builtin-user のログインの関数と同じく振る舞い、`logout` はログイン中のユーザを null にする。
+user プラグインは、開くときに渡した定義に無くても読み込む。ハンドルは、ログイン中のユーザを `login` と `logout` のほかで設定する口を持たない。
+同じワークスペースのハンドルを、同じ本体につないだ別の通り道から使うときも、ログイン中のユーザは 1 つである。
+`login` と `logout` は、どの通り道から呼んでも、ワークスペースごとに本体に届いた順に 1 つずつ行い、前の呼び出しが終わるまで次を始めない。
+
+#### Scenario: 続けて呼んだログイン
+
+- **WHEN** `login('alice', 'Alice')` と `login('bob', 'Bob')` を待たずに続けて呼び、両方を待つ
+- **THEN** どちらも成功し、ログイン中のユーザは `bob` で、user の一覧に `alice` と `bob` がある
+
+#### Scenario: ログインの途中のログアウト
+
+- **WHEN** 登録していない handle で `login('alice', 'Alice')` を呼び、待たずに `logout()` を呼んで、両方を待つ
+- **THEN** `login` は成功し、ログイン中のユーザは null で、変化の event は `alice`、null の順に出る
+
+#### Scenario: user の定義を渡さずにログインする
+
+- **WHEN** tag の定義だけを渡して開き、`login('alice', 'Alice')` を呼ぶ
+- **THEN** ログイン中のユーザは `alice` になり、変化の event が出て、user の定義で `select` した公開面の `getUser('alice')` が表示名 `Alice` のユーザを返す
+
+#### Scenario: ログアウト
+
+- **WHEN** `alice` でログインしてから `logout()` を呼ぶ
+- **THEN** ログイン中のユーザは null になり、前の値が `alice` の変化の event が出る
+
+#### Scenario: 規則に合わない handle
+
+- **WHEN** `login('Alice', 'Alice')` を呼ぶ
+- **THEN** reject し、ログイン中のユーザは変わらない
+
+#### Scenario: 別の通り道からのログイン
+
+- **WHEN** 同じ本体に 2 本の通り道をつなぎ、1 本目から開いたワークスペースのハンドルを 2 本目で引き、1 本目のハンドルで `login('alice', 'Alice')` を呼ぶ
+- **THEN** 2 本目のハンドルのログイン中のユーザも `alice` になり、2 本目でも変化の event が出る
+
+### Requirement: 接続の状態
+
+ハンドルは接続の状態 (接続中・接続済み・失敗・切断・閉じた) を同期的に読む口と、その変化の event を持 SHALL つ。開いた直後は接続中。
+サーバへの接続、サーバのログイン、ワークスペースのログインがすべて成功したら接続済みになる。どれかに失敗したら失敗になり、どの段階で失敗したかを持つ。
+接続済みから接続が終わったら切断になる。失敗と切断の後に、自分から接続し直さない。失敗しても切断しても、公開面はそのまま使える。
+
+#### Scenario: 接続済みになる
+
+- **WHEN** サーバに作ったワークスペースの正しい設定で開く
+- **THEN** 接続の状態が接続中から接続済みに変わり、変化の event が出る
+
+#### Scenario: サーバに接続できない
+
+- **WHEN** 接続を受け付けないサーバの URL を設定して開く
+- **THEN** 接続の状態が失敗 (サーバへの接続) になる
+
+#### Scenario: サーバのパスワードが違う
+
+- **WHEN** 誤ったサーバのパスワードを設定して開く
+- **THEN** 接続の状態が失敗 (サーバのログイン) になる
+
+#### Scenario: ワークスペースのパスワードが違う
+
+- **WHEN** 誤ったワークスペースのパスワードを設定して開き、失敗になってから operator を呼ぶ
+- **THEN** 接続の状態は失敗 (ワークスペースのログイン) で、operator の結果を core で読める
+
+#### Scenario: サーバに無いワークスペース
+
+- **WHEN** サーバに作っていない名前を設定して開く
+- **THEN** 接続の状態が失敗 (ワークスペースのログイン) になり、サーバにその名前のワークスペースは作られない
+
+#### Scenario: 接続済みから切断する
+
+- **WHEN** 接続済みのハンドルの接続先のサーバを止める
+- **THEN** 接続の状態が切断になり、その後も接続中に戻らない
+
+### Requirement: 失敗の知らせ
+
+ハンドルは、受信した operation の consume が `WaitingError` 以外の例外で失敗したこと (broken) と、ally とのやりとりの失敗と、
+コアの形式の版が合わない ally を、それぞれ event で知ら SHALL せる。broken の event は、その operation と、失敗の名前と message を持つ。
+
+#### Scenario: 受信した operation の consume の失敗
+
+- **WHEN** 端末 a が `addItem` の版が 2 の item の定義で、端末 b が版が 1 の定義で同じワークスペースを開いて接続し、a で `addItem` を呼ぶ
+- **THEN** b のハンドルが、その operation の broken の event を出す
+
+### Requirement: ハンドルを閉じる
+
+`close` は接続を終え、そのワークスペースの `open` と `select` が返した `watch` で始めた取り直しをすべて止め、接続の状態を閉じたにし SHALL、
+実行中の operation の記録と適用が終わり、ワークスペース DB を閉じてから resolve する。
+閉じた後の、そのワークスペースの公開面の operator・can・core、`watch`、`select`、`login`、`logout` は `WorkspaceClosedError` で失敗する。
+2 回目以降の `close` は何もせず、1 回目の `close` が終わったときに resolve する。同じ本体の別の通り道のハンドルも、閉じたになる。
+
+#### Scenario: 閉じると ally から外れる
+
+- **WHEN** 同じワークスペースを 2 つの端末の層で開いて接続し、端末 a のハンドルを閉じる
+- **THEN** 端末 b の ally から a が外れ、a の接続の状態は閉じたになる
+
+#### Scenario: 閉じた後の呼び出し
+
+- **WHEN** `open` が返した `watch` で読む関数を登録してから閉じ、その後で公開面の operator を呼ぶ
+- **THEN** operator は `WorkspaceClosedError` で reject し、`watch` の受け取り手は閉じた後に呼ばれない
+
+### Requirement: サーバにワークスペースを作る
+
+画面の側の端末の層の `createWorkspaceOnServer` は接続の設定を受け取り、本体で、サーバに接続してサーバにログインし、同じ名前のワークスペースが無ければ作 SHALL る。
+同じ名前のワークスペースがあれば、作らずに `WorkspaceExistsError` で reject する (既存のワークスペースのパスワードを変えない)。
+サーバへの接続かログインに失敗したら reject する。終わったら、成否によらずその接続を終える。作る関数はワークスペースを開かない。
+
+#### Scenario: 作ってから開く
+
+- **WHEN** 新しい名前でワークスペースを作り、同じ設定で開く
+- **THEN** 作る関数は resolve し、開いたハンドルの接続の状態は接続済みになる
+
+#### Scenario: 既存の名前
+
+- **WHEN** 作ったワークスペースと同じ名前で、別のパスワードを設定して作る
+- **THEN** 作る関数は `WorkspaceExistsError` で reject し、最初のパスワードで開いたハンドルが接続済みになる
+
+#### Scenario: サーバのパスワードが違う
+
+- **WHEN** 誤ったサーバのパスワードを設定して作る
+- **THEN** 作る関数は reject する
+
+### Requirement: 別の端末の層との同期
+
+2 つの本体の端末の層で同じ接続の設定で同じワークスペースを開いたハンドルは、互いを ally として認識し、一方の operator で作った operation が他方に届 SHALL く。
+
+#### Scenario: 2 つの端末の層
+
+- **WHEN** 2 つの本体の端末の層で、同じ接続の設定で同じワークスペースを開き、a で message の `post` を呼ぶ
+- **THEN** b の `getTimeline` が、その message を返す

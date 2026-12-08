@@ -44,7 +44,7 @@ const table = { ...itemTable, ...noteTable }
  * - `addItem` は item を作った user を保存する
  * - `addNote` の allow は、参照先の item が無いと `WaitingError` を投げ (waiting)、item を作った user と operation の user が同じときだけ許可する
  * - `addUncheckedNote` の consume は、item の有無を確かめずに保存し、参照先が無いと外部キーの違反で失敗する (broken)
- * - `addItem(name, true)` は、item の operation のあとに failing の operation を生成する
+ * - `addItem(name, true)` は、item の operation のあとに failing の operation を生成する (false なら item の operation だけ)
  * - `addBrokenItem` の consume は、item を保存したあとで失敗する
  *
  * @param addItemVersion `addItem` の版。body の形は版によらず同じ (新しい版のプラグインを読み込んだ端末を模す)
@@ -135,7 +135,7 @@ function defineItemPlugin(addItemVersion: number) {
       },
     }))
     .operation(({ plugins }) => ({
-      async addItem(name: string, thenFail = false) {
+      async addItem(name: string, thenFail: boolean) {
         return [
           { id: crypto.randomUUID(), name },
           ...(thenFail ? await plugins.failing.operation.fail() : []),
@@ -146,7 +146,9 @@ function defineItemPlugin(addItemVersion: number) {
       addBrokenItem: (name: string) => [{ id: crypto.randomUUID(), name }],
     }))
     .core(({ repo }) => ({
-      getItemIdByName: (name: string) => repo.fetchItemIdByName(name),
+      /** 名前が name の item の ID。無ければ null */
+      getItemIdByName: async (name: string) =>
+        (await repo.fetchItemIdByName(name)) ?? null,
       getItemNames: () => repo.fetchItemNames(),
       getNotes: () => repo.fetchNotes(),
     }))

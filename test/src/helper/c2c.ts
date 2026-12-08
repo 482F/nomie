@@ -304,6 +304,8 @@ export function createWorkspace(server: RelayServer) {
   }
 
   return {
+    /** このワークスペースの接続の設定 (端末の層で開くときに渡す) */
+    settings: connectOptions,
     createClient,
     joinProbe,
     /** 端末を作って接続する */

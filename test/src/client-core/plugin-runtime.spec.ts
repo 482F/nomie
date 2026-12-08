@@ -9,7 +9,7 @@ import {
   definePlugin,
   WaitingError,
 } from '@nomie/client-core/plugin/definer/index.ts'
-import { NotAllowedError } from '@nomie/client-core/plugin-runtime.ts'
+import { NotAllowedError } from '@nomie/client-core/errors.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
 import { setupPlugins, type PluginRuntime } from '../helper/client-core.ts'
@@ -190,7 +190,7 @@ describe('operator', () => {
     expect(applied).toEqual([])
 
     // 失敗のあとも使え、ロールバックされた seq から振り直す
-    await exposed.item.operator.addItem('b')
+    await exposed.item.operator.addItem('b', false)
     expect(await plugins.item.core.getItemNames()).toEqual(['b'])
     expect(
       applied
@@ -268,16 +268,11 @@ describe('operator', () => {
 })
 
 describe('公開面', () => {
-  test('expose の結果は operator / can / core / table だけを持ち、consume と operation を持たない', async () => {
+  test('expose の結果は operator / can / core だけを持ち、consume と operation と table を持たない', async () => {
     const { pluginRuntime, plugins } = await setupPlugins(pluginDefs)
     const exposed = pluginRuntime.expose(plugins)
 
-    expect(Object.keys(exposed.tag).sort()).toEqual([
-      'can',
-      'core',
-      'operator',
-      'table',
-    ])
+    expect(Object.keys(exposed.tag).sort()).toEqual(['can', 'core', 'operator'])
     assertIsNotAny(exposed.tag.can.saveTag).is<
       (name: string, color: string) => Promise<boolean>
     >()
@@ -288,6 +283,10 @@ describe('公開面', () => {
     expect(
       // @ts-expect-error -- 公開面に operation は無い
       exposed.tag.operation
+    ).toBeUndefined()
+    expect(
+      // @ts-expect-error -- 公開面に table は無い (画面の側は定義の table を使う)
+      exposed.tag.table
     ).toBeUndefined()
     assertIsNotAny(exposed.tag.operator.saveTag).is<
       (name: string, color: string) => Promise<void>
@@ -731,7 +730,7 @@ describe('受信した operation の適用', () => {
   test('手元で生成した operation を受信しても consume しない', async () => {
     const { pluginRuntime, plugins } = await setupPlugins(itemPluginDefs)
     const { applied, broken } = recordEvents(pluginRuntime)
-    await pluginRuntime.expose(plugins).item.operator.addItem('a')
+    await pluginRuntime.expose(plugins).item.operator.addItem('a', false)
 
     expect(
       await pluginRuntime.applyReceived(
@@ -816,13 +815,13 @@ describe('expose (中継サーバ)', () => {
     await sender!.exposed.tag.operator.saveTag('todo', 'red')
 
     await vi.waitFor(async () =>
-      expect(await staying!.plugins.tag.core.getTagByName('todo')).toBeDefined()
-    )
-    expect(await leaving!.plugins.tag.core.getTagByName('todo')).toBeUndefined()
-    for (const outsider of outsiders) {
       expect(
-        await outsider.plugins.tag.core.getTagByName('todo')
-      ).toBeUndefined()
+        await staying!.plugins.tag.core.getTagByName('todo')
+      ).not.toBeNull()
+    )
+    expect(await leaving!.plugins.tag.core.getTagByName('todo')).toBeNull()
+    for (const outsider of outsiders) {
+      expect(await outsider.plugins.tag.core.getTagByName('todo')).toBeNull()
     }
   })
 
@@ -838,7 +837,7 @@ describe('expose (中継サーバ)', () => {
       sender!.exposed.item.operator.addItem('a', true)
     ).rejects.toThrow('consume failed')
     // 後の operation が届いたことで、失敗した operation が送られていないことを確かめる
-    await sender!.exposed.item.operator.addItem('b')
+    await sender!.exposed.item.operator.addItem('b', false)
 
     await vi.waitFor(async () =>
       expect(await receiver!.plugins.item.core.getItemNames()).toEqual(['b'])
@@ -1087,7 +1086,7 @@ describe('操作できるかの判定', () => {
     const before = await snapshot(setup)
 
     expect(await setup.exposed.item.can.addItem('a', true)).toBe(false)
-    expect(await setup.exposed.item.can.addItem('a')).toBe(true)
+    expect(await setup.exposed.item.can.addItem('a', false)).toBe(true)
     // consume はしないので、consume が必ず失敗する failing の operation でも真になる
     setup.currentUser.set('alice')
     expect(await setup.exposed.item.can.addItem('a', true)).toBe(true)
@@ -1131,7 +1130,7 @@ describe('操作できるかの判定', () => {
     ).toBe(true)
 
     expect(await operationLog.getSummary(['tag'])).toEqual({ tag: {} })
-    expect(await plugins.tag.core.getTagByName('name')).toBeUndefined()
+    expect(await plugins.tag.core.getTagByName('name')).toBeNull()
   })
 
   test('can の引数の型は operator と同じ', async () => {
@@ -1240,7 +1239,7 @@ describe('公開面の読み取りの直列化', () => {
     }
 
     // 読む文の検査の結果を覚えさせておく (core がすぐに読める状態にする)
-    expect(await exposed.tag.core.getTagByName('todo')).toBeUndefined()
+    expect(await exposed.tag.core.getTagByName('todo')).toBeNull()
 
     const applying = pluginRuntime.applyReceived([operation])
     const tag = exposed.tag.core.getTagByName('todo')
@@ -1361,7 +1360,7 @@ describe('変化の知らせ', () => {
       sent.push(...detail.operations)
     })
     const exposedA = a.pluginRuntime.expose(a.plugins)
-    await exposedA.message.operator.post('hello')
+    await exposedA.message.operator.post('hello', [])
     const [post] = sent
     const messageId = messages.columns.id.as(String(post!.body.messageId))
     const { versionId } = (await exposedA.message.core.getMessage(messageId))!

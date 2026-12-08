@@ -15,6 +15,21 @@ export type { StampedOperation }
 /** operation の body。キーに名前を持つ JSON のオブジェクトで、形は type ごとの body のスキーマが決める */
 export type OperationBody = { [key in string]: Json }
 
+/**
+ * 画面と本体の境を越える値の型 (core の関数の引数と戻り値、operation の関数の引数、境のメッセージ)。
+ * JSON の値 (null・文字列・真偽値・数と、それだけからなる配列とオブジェクト)。配列とオブジェクトは readonly でもよい。
+ * オブジェクトの省略できるプロパティを許すため、プロパティの値は undefined を許す (境は送る前にプロパティの undefined を落とす)。
+ * 配列の要素と一番外の値は undefined を許さない。
+ * interface の型は暗黙の index signature を持たないので当てはまらない (type の別名で書く)。`any` は当てはまる (境の実行時の検査で落ちる)
+ */
+export type JsonValue =
+  | null
+  | string
+  | number
+  | boolean
+  | readonly JsonValue[]
+  | { readonly [key in string]?: JsonValue }
+
 export type Operation = {
   plugin: string
   type: string
@@ -222,7 +237,8 @@ export type ExposedCore<Plugin extends LoadedPlugin<any>> = {
 
 /**
  * 公開面 (`pluginRuntime.expose` の結果)。operator は operation を記録して consume する。
- * can は operator と同じ引数で、生成する operation がすべて現在のユーザに許可されるかを返す。consume と operation を持たない。
+ * can は operator と同じ引数で、生成する operation がすべて現在のユーザに許可されるかを返す。consume と operation と table を持たない
+ * (公開面は画面と本体の境を越え、テーブル定義は JSON の値でないため。画面の側は自分で import した定義の table を使う)。
  * core は operation の記録・適用・判定と同じ列で順に読む (`ExposedCore`)
  */
 export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
@@ -237,7 +253,6 @@ export type ExposedFace<Plugin extends LoadedPlugin<any>> = {
     ) => Promise<boolean>
   }
   core: ExposedCore<Plugin>
-  table: Plugin['table']
 }
 
 /**

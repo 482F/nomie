@@ -560,6 +560,100 @@ describe('operation の生成', () => {
   })
 })
 
+describe('core と operation の関数が受け渡す値', () => {
+  /** 型の検査だけに使う、schema と consumer まで書いた定義の途中 */
+  function definer() {
+    return definePlugin()
+      .name('x')
+      .schema(() => ({ save: { version: 1, body: {} } }))
+      .consumer(() => ({ async save() {} }))
+  }
+
+  test('type の別名で書いた、省略できるプロパティと readonly の配列を持つオブジェクトか null を受け渡す関数は型エラーにならない', async () => {
+    type Entry = {
+      name: string
+      note?: string
+      tags: readonly string[]
+      children: readonly { name: string }[]
+    }
+    const pluginDef = definer()
+      .operation(() => ({ save: (_entry: Entry, _ids: string[]) => [{}] }))
+      .core(() => ({
+        find: async (name: string): Promise<Entry | null> =>
+          name === '' ? null : { name, tags: [], children: [] },
+        count: (entries: readonly Entry[]) => entries.length,
+      }))
+      .define()
+    const { plugins } = await setupPlugins({ x: pluginDef })
+
+    expect(await plugins.x.core.find('')).toBeNull()
+    expect(await plugins.x.core.find('a')).toEqual({
+      name: 'a',
+      tags: [],
+      children: [],
+    })
+  })
+
+  test('引数を受け取らない callback が返すオブジェクトに、メソッドの書き方で書いた core と operation の関数も型が付く', async () => {
+    // 制約を callback の戻り値の型に交差すると、この書き方で core の型引数の推論が崩れた (実装中に見つけた形)
+    const pluginDef = definer()
+      .operation(() => ({
+        save() {
+          return [{}]
+        },
+      }))
+      .core(() => ({
+        async name() {
+          return 'a'
+        },
+        count() {
+          return 1
+        },
+      }))
+      .define()
+    const { plugins } = await setupPlugins({ x: pluginDef })
+
+    assertIsNotAny(plugins.x.core.name).is<() => Promise<string>>()
+    assertIsNotAny(plugins.x.core.count).is<() => number>()
+    expect(await plugins.x.core.name()).toBe('a')
+  })
+
+  test('JSON の値でない戻り値 (Date・undefined を含むもの・void・interface の型) は、core の関数ごとに型エラーになる', () => {
+    interface EntryInterface {
+      name: string
+    }
+    definer()
+      .operation(() => ({ save: () => [{}] }))
+      .core(() => ({
+        // @ts-expect-error -- 戻り値の Date は JSON の値でない
+        now: () => new Date(),
+        // @ts-expect-error -- 戻り値が undefined を含む (無いことは null で表す)
+        find: async (name: string) => (name === '' ? undefined : name),
+        // @ts-expect-error -- 何も返さない (void)
+        run: () => {},
+        // @ts-expect-error -- interface の型は JSON の値の型に当てはまらない
+        entry: (): EntryInterface => ({ name: 'a' }),
+        ok: () => null,
+      }))
+  })
+
+  test('JSON の値でない引数 (Date・省略できる引数) は、core と operation の関数ごとに型エラーになる', () => {
+    definer()
+      .operation(() => ({ save: () => [{}] }))
+      .core(() => ({
+        // @ts-expect-error -- 引数の Date は JSON の値でない
+        since: (date: Date) => date.getTime(),
+        // @ts-expect-error -- 省略できる引数は JSON の値でない (undefined を含む)
+        list: (limit?: number) => limit ?? 10,
+        ok: (limit: number) => limit,
+      }))
+    definer().operation(() => ({
+      // @ts-expect-error -- 引数の Date は JSON の値でない
+      save: (_date: Date) => [{}],
+    }))
+  })
+})
+
 describe('各部分が受け取るもの', () => {
   const notes = createTableDef('notes', ({ string }) => ({
     id: { type: string(), notNull: true },
@@ -649,7 +743,7 @@ describe('各部分が受け取るもの', () => {
   test('repository の read で定義した関数に、注釈を書かずに core の repo から型が付く', async () => {
     const { plugins } = await setupPlugins(builtinPluginDefs)
     assertIsNotAny(plugins.tag.core.getTagByName).is<
-      (name: string) => Promise<{ name: string; color: string } | undefined>
+      (name: string) => Promise<{ name: string; color: string } | null>
     >()
   })
 

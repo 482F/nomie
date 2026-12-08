@@ -18,7 +18,7 @@ export const messageFixture = defineFixture(
     await sync()
     const todo = (await a.plugins.tag.core.getTagByName('todo'))!
     await a.plugins.message.operator.post('hello', [todo.id])
-    await b.plugins.message.operator.post('from bob')
+    await b.plugins.message.operator.post('from bob', [])
     await sync()
     const timeline = await a.plugins.message.core.getTimeline({ limit: 10 })
     const alice = timeline.find(({ author }) => author === 'alice')!

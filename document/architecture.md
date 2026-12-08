@@ -9,28 +9,33 @@ nomie の全体像と、確定した設計判断およびその理由。
 ## 全体像
 
 ```
-client-web (Vue)                       ← 画面。接続・再接続を行う
-  └ client-core                        ← プラグインの定義・管理・実行、通信の定義
-      ├ plugin (tag, searchable, ...)  ← operation の生成と consume、自身のテーブル
-      ├ pluginRuntime                  ← operator の実行 (記録 + consume)、受信した operation の適用と再試行
-      ├ operationLog                   ← operation のログ (付帯情報の付与、重複の除外、summary と差分)
-      ├ currentUser                    ← ログイン中のユーザ (handle か null)。手元の operation の user と can の判定に使う
-      ├ operationSync                  ← 端末間の同期 (取り寄せ、配布、欠番の検知)
-      ├ sqlite (sqlStoreI)             ← ワークスペース DB。参照用のテーブルと operation のログ
-      └ c2c communicator (pinipi)      ← 同じワークスペースの他の端末 (ally) との RPC
+client-web の画面 (Vue)                 ← 画面。境の向こうの端末の層とハンドルだけを使う (terminal-channel/connect.ts)
+        │ 通り道 (MessagePort の形。メッセージは JSON のテキスト)。1 つの本体に複数の画面をつなげる
+本体 (client-web の host.ts が組み立てる)
+  └ client-core
+      ├ 端末の層 (terminal)            ← 開けるプラグインの一覧、開いているワークスペースのハンドルの一覧
+      ├ 開く関数とハンドル (workspace)  ← DI の組み立てと初期化の順、接続の状態、ログインの列、閉じる
+      └ ワークスペースごとの DI スコープ
+          ├ plugin (tag, searchable, ...)  ← operation の生成と consume、自身のテーブル
+          ├ pluginRuntime                  ← operator の実行 (記録 + consume)、受信した operation の適用と再試行
+          ├ operationLog                   ← operation のログ (付帯情報の付与、重複の除外、summary と差分)
+          ├ currentUser                    ← ログイン中のユーザ (handle か null)。operator と can を呼んだ時点の値を、operation の user と判定に使う
+          ├ operationSync                  ← 端末間の同期 (取り寄せ、配布、欠番の検知)
+          ├ sqlite (sqlStoreI)             ← ワークスペース DB。参照用のテーブルと operation のログ
+          └ c2c communicator (pinipi)      ← 同じワークスペースの他の端末 (ally) との RPC
                    │
             pinipi 中継サーバ             ← 中継のみ。永続化しない。c2c の内容は、パスワードを当てない限り復号できない
 ```
 
-依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog, currentUser)、operationLog → (sqlStore, currentUser)。
+依存は一方向: operationSync → (c2c communicator, pluginManager, operationLog, pluginRuntime)、pluginRuntime → (pluginManager, operationLog, currentUser)、operationLog → (sqlStore)。
 pluginRuntime は operation を適用したことを `applied` の event (出どころ `origin` 付き) で知らせ、operationSync は手元の分 (`origin: 'local'`) を受けて配布する。
 
 操作の流れ: 画面がプラグインの `operator` を呼ぶ → operation を生成 → 付帯情報を付けてログに記録し、手元で consume してテーブルを更新 (1 つのトランザクション)
 → そのプラグインを読み込んでいる ally に配布 → ally はログに記録して consume する。
 接続していない間の operation は、次に ally を検知したときに互いに取り寄せる。
 
-決めた形 (未実装): client-core に端末の層 (開いているワークスペースの一覧、横断検索、通知) と、ワークスペースを開く関数を置く。
-client-web は、開く関数が返すハンドルの公開面だけを使う (「ワークスペースを開く関数とハンドル」)。
+client-core に端末の層とワークスペースを開く関数を置き、画面は境の向こうから使う (「ワークスペースを開く関数とハンドル」「画面と本体を分ける」)。
+横断検索と通知は端末の層に足す (未実装)。
 
 ## 利用者とワークスペース
 
@@ -60,15 +65,22 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
     (「ワークスペースは公開範囲の最小単位」)。要れば後から type を足して後付けできる。
 - ログイン中のユーザ (handle か null) は、ワークスペースの DI スコープごとの部品 `currentUser` に持つ。値はワークスペース DB に保存せず、初期値を init の引数で渡す
   (保存は端末固有の保存先で、[4])。`set` で切り替え、`set(null)` でログアウトし、変化は `changed` の event (新しい値と前の値) で知らせる。
-  - 理由: 手元で作る operation の user (operationLog) と `can` の判定 (pluginRuntime) が同じ値を読み、通知 ([3] の 3) や端末の層 ([4]) が Vue に依存せずに変化を知れる。
-    `set` が handle の規則を検査するので、「手元で作る operation の user は null か規則に合う handle」を、アプリの書き方によらずコアで守れる。
-- ログインの関数 `login` は、handle の規則の検査 → ログイン中のユーザを handle にする → 一覧に無ければ `register` を出す。登録済みなら表示名は変えない。
-  `register` が失敗したら、ログイン中のユーザを前の値に戻して reject する (ログインが失敗したのにログイン中、という状態を残さない)。
-  - 部品は operationLog より先に用意するので、部品のメソッドにはせず、部品と user プラグインの公開面を受け取る関数にする。
+  - 理由: 手元で作る operation の user と `can` の判定 (どちらも pluginRuntime が、公開面を呼んだ時点の値を読む) が同じ値を使い、通知 ([3] の 3) や端末の層が Vue に依存せずに変化を知れる。
+  - 「手元で作る operation の user は null か規則に合う handle」は、`set` の検査と、operationLog の記録 (`recordLocal`) の検査が守る
+    (記録はログイン中のユーザを読まず、渡された user を検査する。user を指定して記録する内部の口 `operateAs` を通っても、規則に合わない user は記録されない)。
+- ログインの関数 `login` は、handle の規則の検査 → 一覧に無ければ、その handle を user にした `register` を記録する → 記録できたら、ログイン中のユーザを handle にする。
+  登録済みなら、すぐにログイン中のユーザを handle にし、表示名は変えない。`register` が失敗したら、ログイン中のユーザを変えずに reject する (変化の event も出ない)。
+  - 理由: ログインが失敗したのにログイン中、という状態を残さない。登録に失敗した handle の operation が、他の画面から作られて配られない。
+    ログインの途中に他の画面で呼んだ operator は、前のユーザで記録される (ログインが終わるまでは前のユーザ)
+  - `login` と `logout` は、ハンドルが、どの画面から呼んでも、ワークスペースごとに届いた順に 1 つずつ行う (前の呼び出しが終わるまで次を始めない)。
+    前の形 (先にログイン中のユーザを設定してから `register` を出し、失敗したら前の値に戻す) は、待たずに 2 回呼ぶと両方が失敗し、互いの値を上書きした
+  - 部品は operationLog より先に用意するので、部品のメソッドにはせず、部品と user の `getUser` と「user を指定した `register`」(plugin-runtime の内部の口 `operateAs`) を受け取る関数にする。
+    `operateAs` を参照できるのは `workspace.ts` だけ (client-core の lint の `no-restricted-properties`)
 - コアが operation の付帯情報に user を付ける。consumer には `{ id, lamport, actor, user, time }` を渡す
   (`time` は項目ではなく id から導く。「operation の識別と冪等性」)。使うかどうかはプラグインが決める。
   - 理由: actor と user は 1 対 1 ではなく (端末でユーザを切り替えられる)、後から割り出せない。
-  - user の型は文字列か null。手元で作る operation には、記録する時点のログイン中のユーザを付ける (1 回の記録で作る operation には同じ値)。
+  - user の型は文字列か null。手元で作る operation には、公開面の operator を呼んだ時点のログイン中のユーザを付ける (1 回の記録で作る operation には同じ値)。
+    呼んでから記録するまでの間 (前の処理を待つ間) にユーザが切り替わっても変わらない (`can` と同じ)
   - ログイン前の操作や自動の取り込みで作る operation の user は null のままにする。「人のユーザが居ない」を null で表し、予約の handle が要らない。
     画面はログインするまで投稿欄を出さない (backlog の [3] の 4)。
   - 受信した operation の user が handle の規則に合うかは検査しない (コアの形式は変えない)。悪意のある ally は許容し、
@@ -88,9 +100,10 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 理由: 1 種類の LWW だと、オフラインが長い端末 (lamport が大きい) が一覧の届く前に再登録したとき、他の端末で意図して変えた表示名を上書きする。
     先勝ちと後勝ちは、どちらも届いた operation の集合の最小と最大なので、届く順によらない。
   - `register` より先に `rename` を受信したら待つ (waiting。message の `edit` が `post` を待つのと同じ形)。users の行は常に `register` から作る。
-  - 許可は本人だけ (body の handle が規則に合い、operation の user と等しい)。ログインはログイン中のユーザを先に設定してから `register` を出すので、そのまま通る。
+  - 許可は本人だけ (body の handle が規則に合い、operation の user と等しい)。ログインは、その handle を user にして `register` を記録するので、そのまま通る。
 - 状態: 実装済み (change `builtin-user`。`client-core/src/current-user.ts`、`client-core/src/plugin/builtin/user/`)。
-  ログイン中のユーザの永続化は未実装 ([4])、ログインの画面は未実装 ([3] の 4)。
+  ログインの手順・ログインの列・operation の user を読む時点は change `workspace-handle` で変えた (`client-core/src/workspace.ts`、`client-core/src/plugin-runtime.ts`)。
+  ログイン中のユーザは、同じワークスペースの全画面で 1 つ。永続化は未実装 (次に作る順の永続化)、ログインの画面は未実装 ([3] の 4)。
   client-web は部品を初期値 null で用意するだけなので、ログインの画面を作るまではどの operation の user も null になる。
 
 ### 許可と表示の判定を分ける
@@ -395,6 +408,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - ログを書く関数を runtime の外に公開しない: 書く手段はログごとに 1 回だけ取り出せ (`takeWriter`)、runtime が用意するときに取り出す。
     受信した operation の (`plugin`, `actor`, `seq`) の重なりは、黙って捨てずに event (`seqConflict`) を出す
   - 同じ名前で別のプラグインを登録しない: `getPlugins` が、取得済みの名前の別のインスタンスをエラーにする
+  - core と operation の関数が受け渡す値 (core の引数と戻り値、operation の引数) は JSON の値: 定義の builder の型 (関数ごとに型エラー。`any` は通る) と、
+    画面と本体の境の実行時の検査 (「画面と本体を分ける」)
   - プラグインが順不同に耐え、収束する: 「収束のテスト」 (ビルトインのプラグインは fixture が無いと型の検査とテストが失敗する)
 - 状態: m1 と m2 は実装済み (「operation の形式の版」)。ログと登録の検査は実装済み (`client-core/src/operation-log.ts`、
   `client-core/src/plugin-runtime.ts`、`client-core/src/plugin-manager.ts`)。読み書きを分けたリポジトリと store は実装済み
@@ -407,7 +422,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 - プラグインを、使う側ごとに 3 つの面に分けて渡す。
   - runtime 面 (runtime と検索の実行器が使う): name、type ごとの版とスキーマ、consume、allow、query
   - 依存先面 (依存元のプラグインが使う): operation (Operation[] を返すだけ)、core、table
-  - 公開面 (アプリが使う): 記録して consume する operator、許可されるかを返す can、core、table。query はアプリが直接呼ばず、検索の実行器が使う
+  - 公開面 (アプリが使う): 記録して consume する operator、許可されるかを返す can、core。query はアプリが直接呼ばず、検索の実行器が使う。
+    table は持たない (公開面は画面と本体の境を越え、テーブル定義は JSON の値でないため。画面の側は自分で import した定義の table を使う)
 - 各部分は、受け取るものを引数にとる関数にする (例 `.consumer(({ repo, derived }) => ({ ... }))`)。
   定義 (`definePlugin()...define()`) は素のデータで、依存先の定義・テーブル・リポジトリを中に持ち、読み込みは pluginManager の `getPlugins` が行う。
   - consumer: 自分のリポジトリ (読み書き) + 派生データの書き口
@@ -423,13 +439,13 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 代償: 依存先のテーブル定義が、依存元にとっての公開 API になる (m2 で変更は検出できるが、依存元の SQL が壊れたかは分からない)。
 - リポジトリはプラグインの定義の中に置き、他のプラグインから要求できなくする。
 - pluginManager (定義の登録、依存の解決、同じ名前の検出、面の保持) は client-core の外に出さない。
-  アプリには、ワークスペースを開く関数が返すハンドルで公開面を渡す (「ワークスペースを開く関数とハンドル」)。
+  画面には、ハンドルの `select` (定義の組) で公開面を渡す (「ワークスペースを開く関数とハンドル」)。
 - 理由: 今は依存元のプラグインに完全な形 (consume を含む) が渡り、consumer・operation・core・query が同じ plugins と repositories を
   closure で共有するので、consume で他のプラグインを呼ばないことや、書けるのは consume だけであることを型で守れない。
   RepositoryDef は export された injectable でどのプラグインも依存に並べられ、リポジトリは sqlStore 全体を受け取るので、他のプラグインのテーブルも書ける。
 - 状態: 実装済み (change `plugin-faces`。`client-core/src/plugin/definer/index.ts`、`client-core/src/plugin-manager.ts`、`client-core/src/plugin-runtime.ts`)。
-  派生データの書き口 (`derived`) は実装済み (change `derived-index-writer`)。runtime 面の allow は実装済み (change `consume-result`)、ワークスペースを開くハンドルは [4]。
-  公開面は今は `pluginRuntime.expose` で渡す
+  派生データの書き口 (`derived`) は実装済み (change `derived-index-writer`)。runtime 面の allow は実装済み (change `consume-result`)。
+  公開面は、本体の側では `pluginRuntime.expose`、画面の側ではハンドルの `select` で渡す (change `workspace-handle`)
 
 ### 他のプラグインの実データは operation で変え、派生データは手元で作る
 
@@ -530,7 +546,8 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
   - 追跡用の面は、読む関数の実行が終わるまでだけ使える (待ち忘れた読み取りが依存に入らないことを見逃さないため)
   - `can` を載せない: `can` の結果はログイン中のユーザでも変わるが、その変化は `changed` に出ないので、取り直しが漏れる。
     `operator` を載せない: 読む関数の中で書くと、その `changed` で自分を実行し直し続ける
-  - `plugins` は呼ぶ側が渡す (キーが追跡用の面の型を決める)。[4] のハンドルが `plugins` を束ねた `watch(fn, ...)` を持つ想定
+  - `plugins` は呼ぶ側が渡す (キーが追跡用の面の型を決める)。画面の側では、ハンドルの `select` (と `open`) が定義の組を束ねた `watch(fn, ...)` を返す。
+    実行し直しの状態の機械は `client-core/src/watch.ts` の `watchReads` 1 つで、本体の側と画面の側の `watch` が使う
   - 読む関数全体を 1 つの `exclusive` に入れない (中で公開面の core を呼ぶと入れ子で止まる)。間に挟まる書き込みは必ず `changed` を出すので、実行し直しで揃う
   - 採らなかった案: プラグインの core の関数ごとの口 (案 c。連鎖させると片方だけが新しい状態になる)
 - 読み取りの直列化: 公開面の core (と追跡用の面の core) の呼び出しは、1 回ずつ operationLog の `exclusive` の中で行う (案 A)。
@@ -578,11 +595,37 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 ### ワークスペースを開く関数とハンドル
 
-- client-core に、ワークスペースを開く関数を 1 つ用意し、初期化の順序 (actorId → プラグイン → retryUnapplied → 同期 → 接続) を閉じ込める。
-- 関数はハンドル (`{ plugins: 公開面, search, events, close }` など) を返す。型は渡したプラグインの定義から決まり、依存先は自動で登録する。
-- 登録済みのワークスペースを起動時にすべて開き、接続し続ける (通知と横断検索に要る)。retryUnapplied もワークスペースごとに開く関数の中で走らせる。
-- 端末の層 (開いているワークスペースの一覧 (Map)、横断検索、通知) は画面に依存しないので client-core に置き、保存先 (web / Tauri) は外から渡す。
-- 状態: 未実装 ([4])。今は client-web が DI の組み立て、プラグインの登録、公開を行い (`client-web/src/usable.ts`)、retryUnapplied を呼んでいない。
+- 本体の側: client-core に、ワークスペースを開く関数 (`openWorkspace`) を 1 つ用意し、DI の組み立てと初期化の順序 (actorId → プラグイン (user を含む) → retryUnapplied → 同期 → 接続) を閉じ込める。
+  接続の終わりは待たず、接続の状態 (接続中・接続済み・失敗 (段階付き)・切断・閉じた) を知らせる。組み立てか読み込みに失敗したら、開いた DB を閉じてから reject する
+- 端末の層 (`createTerminal`) は画面に依存しないので client-core に置く。開けるプラグインの定義の一覧 (依存先と user を含め、同じ名前の別の定義があれば作る時点で失敗) と、
+  ワークスペース DB の保存先を作る手段を外から受け取り、開いているハンドルを識別子ごとに持つ。プラグインは名前で指定して開く (定義は境を越えないため)
+- 同じワークスペースは、サーバの URL の文字列と、pinipi の正規化 (NFKC) を通した名前の組 (`workspace-key.ts`) で見分け、2 つ開かない。閉じている途中なら閉じ終わるのを待って開く
+- 画面の側: ハンドルは識別子・サーバ・ワークスペースの名前、`select`、ログイン中のユーザと `login`・`logout`、接続の状態、失敗の event、`close` を持つ。
+  公開面と `watch` は、定義の組で `select` して得る (定義の名前と形式で、読み込んだプラグインと照合する。名前が同じで形式の違う定義は読み込んでいないものとする)
+- 登録済みのワークスペースを起動時にすべて開き、接続し続ける (通知と横断検索に要る)。永続化の change で作る
+- 前提: 端末の層と開く関数は、テスト (Node の MessageChannel を通した画面の側) で確かめた。Tauri の本体の置き場所は未確認 (「画面と本体を分ける」)
+- 守る仕組み: テスト (`test/src/client-core/workspace.spec.ts`・`terminal.spec.ts`・`terminal-channel.spec.ts`。画面の側のテストはすべて通り道を通る)、
+  eslint (client-web で本体の側を import するのは `host.ts` だけ。test では helper の `terminal.ts` だけ)
+- 状態: 実装済み (change `workspace-handle`。`client-core/src/workspace.ts`・`terminal.ts`・`terminal-channel/`、`client-web/src/host.ts`・`terminal.ts`)。
+  ワークスペース DB はメモリ上にあり、開くたびに新しい actorId になる (次に作る順の永続化で変える)
+
+### 画面と本体を分ける
+
+- DB と接続を持つ本体を 1 か所に置き、各画面の文脈 (Tauri のウィンドウ、後の web のタブ) は通り道 (MessagePort の形) の向こうから端末の層とハンドルを使う。
+  1 つの本体に複数の通り道をつなげる。今の client-web は同じページの MessageChannel でつなぐ (本体を Worker に置くのは次の change)
+  - 理由: Tauri 版はウィンドウを複数開けることが必須で、ウィンドウごとに JS の文脈が分かれる (2026-12-03 にユーザーと確認)
+- 境を越える値は JSON の値に限る (core の関数の引数と戻り値、operation の関数の引数。無いことは null、省略できる引数を使わない)。
+  境の両側はメッセージをすべて JSON のテキストにして送り、送る前に JSON の値かを調べる (外れたら `NotJsonError`。値は運ばず位置だけを持つ)
+  - 理由: どの通り道 (Tauri の通り道、別のプロセスとの WebSocket) でも送れる。構造化複製に頼ると、JSON しか運べない通り道を作るまで漏れが見つからない
+  - バイト列 (`Json<Uint8Array>`、c2c と同じ範囲) に広げるのは、型の制約を緩め、境の符号化を替える向きの変更で、プラグインは直さずに済む (backlog の「遅延読み込みと添付ファイル」)
+- 定義は関数を含み境を越えないので、画面の側は名前と形式 (`plugin-format.ts`) で本体のプラグインと照合する
+- 失敗は種類と種類ごとの項目で渡し、画面の側で同じクラスに作り直す (`errors.ts` の表 `errorKinds`。表に無いクラスは message だけの `Error`)
+- 本体は通り道ごとのリスナや購読を持たない (端末の層とハンドルに 1 回だけリスナを足し、つないだ通り道に知らせを配る)。画面の側は状態を写し、知らせで更新してから event を出す
+- 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認 (client-tauri が無い)
+- 考え直す条件: client-tauri で、どの置き場所にも本体を置けないと分かったとき。通り道が構造化複製を運べると分かり、JSON の制約がプラグインを書く邪魔になっていると分かったとき
+- 守る仕組み: 型 (定義の builder が JSON の値でない引数と戻り値を関数ごとに型エラーにする。`any` は通る)、境の実行時の検査 (メッセージの全体を調べてからテキストにする)、
+  テスト (画面の側のテストはすべて通り道を通る)、eslint (本体の側を import できる場所を限る)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
+- 状態: 実装済み (change `workspace-handle`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`)
 
 ### ワークスペースを横断する検索
 
@@ -657,9 +700,10 @@ client-web は、開く関数が返すハンドルの公開面だけを使う (�
 
 ### DI と Vue
 
-- tsutil の DI は client-core の内側だけで使う。Vue の provide/inject では、今のワークスペースの識別子だけを渡す
-  (root は route から、横断検索の結果は 1 件ごとに上書き)。ハンドルは識別子と名前を持ち、inject した先で出どころが分かる。
-- 状態: 未実装 ([4])。今の client-web は provide/inject で `Promise<Nomie>` を渡している。
+- tsutil の DI は client-core の内側だけで使う (DI のスコープは本体の開く関数の中に閉じる)。画面は境の向こうの端末の層 (`client-web/src/terminal.ts`) を使う。
+  Vue の provide/inject では、今のワークスペースの識別子だけを渡す (root は route から、横断検索の結果は 1 件ごとに上書き)。
+  ハンドルは識別子と名前を持ち、inject した先で、識別子から画面の側のハンドルを引いて `select` する。
+- 状態: 画面が端末の層を使う形は実装済み (change `workspace-handle`)。provide/inject と、識別子からハンドルを引く composable は未実装 ([3] の 4)
 
 ### UI 側のプラグインと描画用プラグイン
 

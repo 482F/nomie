@@ -195,7 +195,7 @@ describe('読み込み', () => {
   test('table に宣言したテーブルを作るので、読み込み直後に core で読むと空の結果が返る', async () => {
     const { plugins } = await setupPlugins({ tag: tagPluginDef })
 
-    expect(await plugins.tag.core.getTagByName('todo')).toBeUndefined()
+    expect(await plugins.tag.core.getTagByName('todo')).toBeNull()
     expect(await plugins.tag.query.hasTag('todo')).toEqual([])
   })
 
@@ -624,13 +624,17 @@ describe('読む範囲の検査', () => {
         async fetchJoined() {
           return await store.sql`
             SELECT n.id FROM message_notes AS n JOIN users AS u ON n.id = u.handle
-          `.fetch()
+          `.fetch<{ id: string }>()
         },
         async fetchOperationIds() {
-          return await store.sql`SELECT id FROM operations`.fetch()
+          return await store.sql`SELECT id FROM operations`.fetch<{
+            id: string
+          }>()
         },
         async fetchSearchableIds() {
-          return await store.sql`SELECT id FROM searchable_records`.fetch()
+          return await store.sql`SELECT id FROM searchable_records`.fetch<{
+            id: string
+          }>()
         },
       }),
       write: ({ store }) => ({
@@ -762,7 +766,8 @@ describe('読む範囲の検査', () => {
         .dependencies({ b })
         .repository({
           read: ({ store }) => ({
-            fetchCIds: () => store.sql`SELECT id FROM c_rows`.fetch(),
+            fetchCIds: () =>
+              store.sql`SELECT id FROM c_rows`.fetch<{ id: string }>(),
           }),
         })
         .schema(() => ({ a: { version: 1, body: {} } }))

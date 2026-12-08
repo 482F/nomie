@@ -1,7 +1,8 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { sqlStoreI } from '@my/util/sql-store/interface.ts'
-import { currentUserI } from './current-user.ts'
+import { assertValidUser } from './current-user.ts'
+import { WorkspaceClosedError } from './errors.ts'
 import type {
   Operation,
   OperationBody,
@@ -86,12 +87,12 @@ function seqInSummary(summary: Summary, plugin: string, actor: string) {
  * - 書く手段 (記録・状態の書き換え・トランザクション) は `takeWriter` で 1 回だけ取り出せる。
  *   インスタンスに残るのは読む手段 (summary、差分、未適用の一覧、状態) と `exclusive`
  * - actorId はワークスペース DB に保存せず、初期化の引数で受け取る
- * - 手元で生成した operation の user は、同じ scope のログイン中のユーザ (`currentUser`) の、記録する時点の値
+ * - 手元で生成した operation の user は、記録を頼む側 (plugin-runtime) が渡す値。ログはログイン中のユーザを読まない
  */
 export const operationLogI = di.defineInjectable({
-  dependencies: { sqlStore: sqlStoreI, currentUser: currentUserI },
+  dependencies: { sqlStore: sqlStoreI },
   async adapt(
-    { sqlStore, currentUser },
+    { sqlStore },
     { actorId, diffLimit }: { actorId: string; diffLimit: number }
   ) {
     await sqlStore.sql`
@@ -115,8 +116,10 @@ export const operationLogI = di.defineInjectable({
       ON operations (lamport, id) WHERE status IN ('waiting', 'broken')
     `.execute()
 
-    // exclusive の列の末尾
+    // exclusive の列の末尾。決着しても reject しない
     let tail: Promise<unknown> = Promise.resolve()
+    // close() の結果。閉じた後の exclusive は処理を始めない
+    let closed: Promise<void> | undefined
 
     async function getSummary(plugins: readonly string[]): Promise<Summary> {
       const summary: Summary = Object.fromEntries(plugins.map((p) => [p, {}]))
@@ -153,14 +156,16 @@ export const operationLogI = di.defineInjectable({
       /**
        * 手元で生成した operation に付帯情報を付けて、applied として記録する。
        * `lamport` はログの最大値の次から生成した順に、`seq` は (plugin, 自分) ごとのログの最大値の次から付ける。
-       * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` はログイン中のユーザを呼び出しごとに 1 回だけ読んだ値を付ける
+       * `version` は渡された値 (読み込んでいるスキーマの版) を、`user` は渡された値をすべての operation に付ける
        * (1 回の操作が生成した operation の user が食い違わないように)。
+       * `user` が null か規則に合う handle でなければ、何も記録せずに例外を投げる。
        * 返す operation の body は、ログに保存した JSON を読み戻したもの
        */
       async recordLocal(
-        operations: readonly (Operation & { version: number })[]
+        operations: readonly (Operation & { version: number })[],
+        user: string | null
       ): Promise<StampedOperation[]> {
-        const user = currentUser.get()
+        assertValidUser(user)
         const [{ maxLamport } = { maxLamport: 0 }] = await sqlStore.sql`
           SELECT COALESCE(MAX(lamport), 0) AS max_lamport FROM operations
         `.fetch<{ maxLamport: number }>()
@@ -294,11 +299,26 @@ export const operationLogI = di.defineInjectable({
         writerTaken = true
         return writer
       },
-      /** ログに触る処理を 1 本の列で順に実行する。前の処理が失敗しても、次の処理は実行する */
+      /**
+       * ログに触る処理を 1 本の列で順に実行する。前の処理が失敗しても、次の処理は実行する。
+       * `close()` の後は処理を始めずに `WorkspaceClosedError` で reject する
+       */
       exclusive<T>(fn: () => Promise<T>): Promise<T> {
+        if (closed) {
+          return Promise.reject(new WorkspaceClosedError())
+        }
         const result = tail.then(() => fn())
         tail = result.catch(() => {})
         return result
+      },
+      /**
+       * ログを閉じる。呼ぶ前に `exclusive` に渡した処理は順に実行し、それらが終わったら resolve する。
+       * 以後の `exclusive` は処理を始めずに失敗する (閉じたワークスペースの DB に、遅れた処理が触らないため)。
+       * 2 回目以降は 1 回目と同じ Promise を返す。DB は閉じない (閉じるのは DB を開いた側)
+       */
+      close(): Promise<void> {
+        closed ??= tail.then(() => {})
+        return closed
       },
       /** 未適用の operation のうち、状態が `statuses` のどれかのものを (`lamport`, `id`) の順に返す */
       async getUnapplied(

@@ -1,0 +1,141 @@
+import type { Promisable } from '@my/util/type/utility.ts'
+
+/** 追跡用の面で読むプラグイン。追跡用の面のキーごとに、プラグインの名前と core の関数の名前 */
+export type WatchedPlugins = {
+  readonly [key in string]: {
+    readonly name: string
+    readonly coreFns: readonly string[]
+  }
+}
+
+/** 読む関数を実行し直すのに要るもの。本体の側 (plugin-runtime) と画面の側 (境の向こう) がそれぞれ渡す */
+export type WatchSource = {
+  /** プラグインの core の関数を呼ぶ (本体では operationLog の列で、画面の側では境の要求で) */
+  callCore: (plugin: string, fn: string, args: unknown[]) => Promise<unknown>
+  /** プラグインの名前から、自分と推移的な依存先の名前 */
+  getDependencies: (plugin: string) => Iterable<string>
+  /** applied になったプラグインの名前の知らせ (`changed`) を購読し、止める関数を返す */
+  subscribeChanged: (
+    listener: (plugins: readonly string[]) => void
+  ) => () => void
+}
+
+/** 読む関数の結果と例外の受け取り手 */
+export type WatchReceivers<T> = {
+  next: (value: T) => void
+  error: (error: unknown) => void
+}
+
+/**
+ * 読む関数 `fn` をすぐに 1 回実行し、結果を `next` に (例外か reject なら `error` に) 渡す。その後、依存に当たる `changed` が出るたびに実行し直す。
+ * 止める関数を返す (change-notification の `watch` の振る舞い。本体と画面の側の `watch` がこれを使う)。
+ * - `fn` は追跡用の面 (`plugins` のキーごとに `core` だけを持つ) を受け取る。その core の関数は `source.callCore` で呼び、Promise を返す
+ * - 依存は、その実行で追跡用の面を通して呼んだ core のプラグインと、その推移的な依存先 (例外の前に呼んだものを含む)。実行のたびに求め直す
+ * - 実行中に依存に当たる `changed` が出たら、その実行の結果 (と例外) を渡さずに捨て、実行し直す (実行中の複数の `changed` は 1 回にまとめる)。
+ *   依存は実行が終わるまで決まらないので、終わってから突き合わせる。`changed` の購読は最初の実行より先に始める
+ *   (core の応答と `changed` の届く順が入れ替わっても取りこぼさない。入れ替わると余分に実行し直すことはある)
+ * - 結果が前と同じでも `next` を呼ぶ。`next` と `error` が投げた例外は、`queueMicrotask` で投げ直して続ける
+ * - 追跡用の面は、`fn` の返した Promise が決着するまでだけ使える (後で core を呼ぶと reject する)
+ * - 止めた後は、実行中だった `fn` の結果も含めて受け取り手を呼ばず、`changed` の購読を止める
+ */
+export function watchReads<Face, T>(
+  source: WatchSource,
+  plugins: WatchedPlugins,
+  fn: (face: Face) => Promisable<T>,
+  { next, error }: WatchReceivers<T>
+): () => void {
+  let state: 'waiting' | 'running' | 'stopped' = 'running'
+  // 待機中の依存 (最後に結果を渡した実行の依存)
+  let dependencies: ReadonlySet<string> = new Set()
+  // 実行中に出た changed のプラグインの名前
+  let changedWhileRunning = new Set<string>()
+
+  /** 受け取り手を呼ぶ。投げた例外は、未処理のエラーとして見えるように投げ直す */
+  function deliver(receive: () => void) {
+    try {
+      receive()
+    } catch (thrown) {
+      queueMicrotask(() => {
+        throw thrown
+      })
+    }
+  }
+
+  function run() {
+    state = 'running'
+    changedWhileRunning = new Set()
+    const touched = new Set<string>()
+    let finished = false
+    const face = Object.fromEntries(
+      Object.entries(plugins).map(([key, { name, coreFns }]) => [
+        key,
+        {
+          core: Object.fromEntries(
+            coreFns.map((coreFn) => [
+              coreFn,
+              async (...args: unknown[]) => {
+                if (finished) {
+                  throw new Error(
+                    `${name}.core.${coreFn} of the tracked face was called after the read function of watch finished`
+                  )
+                }
+                for (const dependency of source.getDependencies(name)) {
+                  touched.add(dependency)
+                }
+                return await source.callCore(name, coreFn, args)
+              },
+            ])
+          ),
+        },
+      ])
+    ) as Face
+
+    function settle(receive: () => void) {
+      finished = true
+      if (state === 'stopped') {
+        return
+      }
+      if ([...changedWhileRunning].some((name) => touched.has(name))) {
+        run()
+        return
+      }
+      dependencies = touched
+      state = 'waiting'
+      deliver(receive)
+    }
+
+    let result: Promise<T>
+    try {
+      result = Promise.resolve(fn(face))
+    } catch (thrown) {
+      result = Promise.reject(thrown)
+    }
+    result.then(
+      (value) => settle(() => next(value)),
+      (thrown: unknown) => settle(() => error(thrown))
+    )
+  }
+
+  const unsubscribe = source.subscribeChanged((changed) => {
+    if (state === 'running') {
+      for (const name of changed) {
+        changedWhileRunning.add(name)
+      }
+    } else if (
+      state === 'waiting' &&
+      changed.some((name) => dependencies.has(name))
+    ) {
+      run()
+    }
+  })
+  run()
+
+  return () => {
+    if (state === 'stopped') {
+      return
+    }
+    state = 'stopped'
+    // リスナは明示的に外す
+    unsubscribe()
+  }
+}

@@ -41,7 +41,7 @@ const memoPluginDef = definePlugin()
     },
   }))
   .operation(() => ({
-    put: (id: string, createdAt: number | null = null) => [{ id, createdAt }],
+    put: (id: string, createdAt: number | null) => [{ id, createdAt }],
     putOther: (id: string) => [{ id }],
     remove: (id: string) => [{ id }],
   }))
@@ -69,7 +69,7 @@ describe('searchable', () => {
   test('作成時刻の既定は consume している operation の作成時刻', async () => {
     const { operator, selectRecords, operationIds } = await setup()
 
-    await operator.put('m1')
+    await operator.put('m1', null)
 
     const [id] = await operationIds()
     expect(await selectRecords()).toStrictEqual([
@@ -115,8 +115,8 @@ describe('searchable', () => {
   test('保存した行を消す', async () => {
     const { operator, selectRecords } = await setup()
 
-    await operator.put('m1')
-    await operator.put('m2')
+    await operator.put('m1', null)
+    await operator.put('m2', null)
     await operator.remove('m1')
 
     expect((await selectRecords()).map(({ id }) => id)).toEqual(['m2'])

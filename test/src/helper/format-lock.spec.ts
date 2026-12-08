@@ -3,15 +3,17 @@ import { schemaTypes, type ObjectSchema } from '@my/util/json/schema.ts'
 import { createTableDef } from '@my/util/sql-store/interface.ts'
 import { createIndexTableDef } from '@nomie/client-core/plugin/definer/index.ts'
 import {
+  describePluginFormat,
+  type PluginFormat,
+} from '@nomie/client-core/plugin-format.ts'
+import {
   checkCoreFormat,
   checkLockedPlugins,
   checkPluginFormat,
   describeCoreFormat,
-  describePluginFormat,
   describeViolation,
   updateCoreFormatLock,
   updatePluginLock,
-  type PluginFormat,
 } from './format-lock.ts'
 
 const { string, integer, array, object } = schemaTypes

@@ -5,9 +5,9 @@ import { describe, expect, test } from 'vitest'
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { initSqlStore } from '../helper/sql-store.ts'
+import { WorkspaceClosedError } from '@nomie/client-core/errors.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
-import { initCurrentUser } from '@nomie/client-core/current-user.ts'
 import {
   initOperationLog,
   operationLogI,
@@ -16,6 +16,7 @@ import {
 } from '@nomie/client-core/operation-log.ts'
 import { compareOperations } from '@nomie/client-core/operation-order.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
 import type {
   Operation,
   StampedOperation,
@@ -33,25 +34,17 @@ const loadedPlugins = new Set(['tag', 'label'])
 type LogOptions = {
   actorId: string
   diffLimit?: number
-  /** ログイン中のユーザの初期値。省略すると null */
-  user?: string | null
 }
 
 /** plugin-runtime の無い scope にログを用意する (書く手段は取り出していない) */
-function createRawOperationLog(
-  { user, ...options }: LogOptions,
-  fileName = ':memory:'
-) {
+function createRawOperationLog(options: LogOptions, fileName = ':memory:') {
   return new Promise<OperationLog>((resolve, reject) =>
     di
       .main(
         {
           dependencies: { operationLog: operationLogI },
           init(scope) {
-            scope
-              .init(initSqlStore, fileName)
-              .init(initCurrentUser, { initial: user })
-              .init(initOperationLog, options)
+            scope.init(initSqlStore, fileName).init(initOperationLog, options)
           },
         },
         ({ operationLog }) => resolve(operationLog)
@@ -60,10 +53,22 @@ function createRawOperationLog(
   )
 }
 
-/** ログを用意し、書く手段を取り出して、読む手段と合わせて返す */
-async function createOperationLog(options: LogOptions, fileName = ':memory:') {
+/**
+ * ログを用意し、書く手段を取り出して、読む手段と合わせて返す。
+ * 手元の記録 (`recordLocal`) は、`user` (省略すると null) を付けて記録する
+ */
+async function createOperationLog(
+  { user = null, ...options }: LogOptions & { user?: string | null },
+  fileName = ':memory:'
+) {
   const log = await createRawOperationLog(options, fileName)
-  return { ...log, ...log.takeWriter() }
+  const writer = log.takeWriter()
+  return {
+    ...log,
+    ...writer,
+    recordLocal: (operations: readonly VersionedOperation[]) =>
+      writer.recordLocal(operations, user),
+  }
 }
 
 /** 手元で記録する operation (版は runtime が付ける値の代わりに 1 を付ける) */
@@ -115,15 +120,16 @@ describe('ログを書く手段', () => {
       'the writer of the operation log is already taken'
     )
     // 取り出した手段で書ける
-    await writer.recordLocal([tagOperation('a')])
+    await writer.recordLocal([tagOperation('a')], null)
     expect(await log.getSummary(['tag'])).toEqual({ tag: { X: 1 } })
   })
 
-  test('インスタンスには読む手段だけが残る', async () => {
+  test('インスタンスには読む手段と、列 (exclusive) と閉じる手段だけが残る', async () => {
     const log = await createRawOperationLog({ actorId: 'X' })
 
     expect(Object.keys(log).sort()).toEqual([
       'actorId',
+      'close',
       'exclusive',
       'getOperationsAfter',
       'getStatus',
@@ -169,6 +175,41 @@ describe('exclusive', () => {
 
     await expect(failed).rejects.toThrow('failed')
     expect(await next).toBe('next')
+  })
+})
+
+describe('ログを閉じる', () => {
+  test('閉じる前に渡した処理は順に実行され、close() はそれらが終わった後に resolve する。2 回目の close() も同じときに resolve する', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    const gate = Promise.withResolvers<void>()
+    const events: string[] = []
+
+    const first = log.exclusive(async () => {
+      await gate.promise
+      events.push('first')
+    })
+    const second = log.exclusive(async () => {
+      events.push('second')
+    })
+    const closing = log.close().then(() => events.push('closed'))
+    const closingAgain = log.close().then(() => events.push('closed again'))
+    gate.resolve()
+    await Promise.all([first, second, closing, closingAgain])
+
+    expect(events).toEqual(['first', 'second', 'closed', 'closed again'])
+  })
+
+  test('閉じた後に渡した処理は実行されず、exclusive は WorkspaceClosedError で reject する', async () => {
+    const log = await createOperationLog({ actorId: 'X' })
+    let called = false
+
+    await log.close()
+    const result = log.exclusive(async () => {
+      called = true
+    })
+
+    await expect(result).rejects.toBeInstanceOf(WorkspaceClosedError)
+    expect(called).toBe(false)
   })
 })
 
@@ -262,7 +303,7 @@ describe('手元の operation の記録', () => {
     ])
   })
 
-  test('user: ログイン中のユーザの、記録する時点の値を付ける', async () => {
+  test('user: ログイン中のユーザの、operator を呼んだ時点の値を付ける', async () => {
     const { pluginRuntime, plugins, operationLog, currentUser } =
       await setupPlugins(builtinPluginDefs, { user: 'alice' })
     const exposed = pluginRuntime.expose(plugins)
@@ -280,6 +321,57 @@ describe('手元の operation の記録', () => {
         assertIsNotAny(operation.user).is<string | null>()
       )
     ).toEqual(['alice', 'bob'])
+  })
+
+  test('operator を呼んでから記録するまでにログイン中のユーザが切り替わっても、呼んだ時点の値を付ける', async () => {
+    const gate = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    // consume の中で、外から与えた Promise を待つプラグイン
+    const waitingPluginDef = definePlugin()
+      .name('waiting')
+      .schema(() => ({ wait: { version: 1, body: {} } }))
+      .consumer(() => ({
+        async wait() {
+          reached.resolve()
+          await gate.promise
+        },
+      }))
+      .operation(() => ({ wait: () => [{}] }))
+      .define()
+    const { pluginRuntime, plugins, operationLog, currentUser } =
+      await setupPlugins(
+        { ...builtinPluginDefs, waiting: waitingPluginDef },
+        { user: 'alice' }
+      )
+    const exposed = pluginRuntime.expose(plugins)
+
+    const waiting = exposed.waiting.operator.wait()
+    await reached.promise
+    // 前の operator の記録と consume を待つ間に呼ぶ
+    const tagged = exposed.tag.operator.saveTag('a', 'red')
+    currentUser.set('bob')
+    gate.resolve()
+    await Promise.all([waiting, tagged])
+
+    const { operations } = await operationLog.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      new Set(['tag'])
+    )
+    expect(operations.map(({ user }) => user)).toEqual(['alice'])
+  })
+
+  test('user を指定して記録する内部の口で、規則に合わない user を指定すると、記録せずに失敗する', async () => {
+    const { pluginRuntime, plugins, operationLog } =
+      await setupPlugins(builtinPluginDefs)
+
+    await expect(
+      pluginRuntime
+        .operateAs({ tag: plugins.tag }, 'Alice')
+        .tag.saveTag('a', 'red')
+    ).rejects.toThrowError('invalid handle: "Alice"')
+
+    expect(await operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+    expect(await plugins.tag.core.getTagByName('a')).toBeNull()
   })
 
   test('1 回の呼び出しで生成した複数の operation には、同じ user を付ける', async () => {
@@ -303,19 +395,16 @@ describe('手元の operation の記録', () => {
   })
 
   test('ログイン中のユーザの初期値を渡さず、設定もしなければ null を付ける', async () => {
-    const log = await createOperationLog({ actorId: 'X' })
+    const { pluginRuntime, plugins, operationLog } =
+      await setupPlugins(builtinPluginDefs)
 
-    const [stamped] = await log.recordLocal([tagOperation('a')])
+    await pluginRuntime.expose(plugins).tag.operator.saveTag('a', 'red')
 
-    expect(stamped?.user).toBeNull()
-    expect(
-      (
-        await log.getOperationsAfter(
-          { plugins: ['tag'], summary: {} },
-          loadedPlugins
-        )
-      ).operations
-    ).toEqual([stamped])
+    const { operations } = await operationLog.getOperationsAfter(
+      { plugins: ['tag'], summary: {} },
+      new Set(['tag'])
+    )
+    expect(operations.map(({ user }) => user)).toEqual([null])
   })
 
   test('actorId はワークスペース DB に保存せず、渡された値を使う', async () => {

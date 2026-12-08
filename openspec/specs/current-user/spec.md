@@ -3,7 +3,8 @@
 ## Purpose
 
 ワークスペースごとに、その端末でログイン中のユーザ (handle か null) を持ち、変化を画面に依存せずに知らせる。
-手元で作る operation の user と許可の判定は、この値を使うので、「null か規則に合う handle」になる。
+手元で作る operation の user と許可の判定は、operator や `can` を呼んだ時点のこの値を使う (ログインの `register` だけは、ログインする handle を指定して記録する)。
+operation のログは記録に付ける user を同じ規則で検査するので、手元で作る operation の user は、どちらの場合も「null か規則に合う handle」になる。
 
 ## Requirements
 

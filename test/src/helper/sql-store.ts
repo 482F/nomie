@@ -1,4 +1,4 @@
-import { sqlStoreI } from '@my/util/sql-store/interface.ts'
+import { sqlStoreI, type SqlConnection } from '@my/util/sql-store/interface.ts'
 import { createNodeSqliteStore } from '@my/util/sql-store/node-sqlite.ts'
 
 /**
@@ -14,12 +14,19 @@ function nextTask() {
   return new Promise<void>((resolve) => setImmediate(resolve))
 }
 
+/** `SQL_YIELD` に合わせた node-sqlite の接続を開く */
+function openConnection(fileName: string): SqlConnection {
+  return createNodeSqliteStore(fileName, yields ? { beforeCall: nextTask } : {})
+}
+
 /** テストの端末が使うメモリ上などの sqlite。helper はこれを使い、tsutil の `initSqlStore` を直接使わない */
 export const initSqlStore = sqlStoreI.register({
   createInternal({}, fileName: string) {
-    return createNodeSqliteStore(
-      fileName,
-      yields ? { beforeCall: nextTask } : {}
-    )
+    return openConnection(fileName)
   },
 })
+
+/** メモリ上の sqlite の接続 (端末の層の、ワークスペース DB の保存先に渡す) */
+export function openMemoryConnection(): SqlConnection {
+  return openConnection(':memory:')
+}

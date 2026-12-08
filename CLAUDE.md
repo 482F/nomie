@@ -15,11 +15,12 @@
     `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store、
     読む側の store の文が読むテーブルを `EXPLAIN` で求める部品 (`createReadTableFinder`。読む範囲の検査に使う)。
     `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
-    user のログインの関数 `login` (部品 `currentUser` と user の公開面を受け取る) は `plugin/builtin/user/login.ts`。
+    user のログインの関数 `login` (部品 `currentUser`・user の `getUser`・user を指定した `register` を受け取り、`register` を記録してからログイン中のユーザを変える) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
   - `current-user.ts`: ワークスペースの DI スコープごとのログイン中のユーザの部品 (`currentUserI` / `initCurrentUser`。`get` / `set` / `changed` の event。初期値は init の引数) と、
-    handle の規則 (`handlePattern` / `isValidHandle`)。`set` は規則に合わない handle を throw する。operationLog (手元の operation の user) と pluginRuntime (`can`) が依存するので、それらより先に init する
+    handle の規則 (`handlePattern` / `isValidHandle` / `assertValidUser`)。`set` は規則に合わない handle を throw する。
+    pluginRuntime が依存し、公開面の operator と `can` を呼んだ時点の値を、手元の operation の user と許可の判定に使う (operationLog は読まず、記録に渡された user を同じ規則で検査する)。pluginRuntime より先に init する
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
   - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、テーブルの作成、
@@ -29,22 +30,35 @@
     `getDependencies(name)` は自分と推移的な依存先の名前の集合。
     `initPluginManager` の `{ checkReadScope: true }` で、読む側の store が文の読むテーブルを文脈ごとの範囲 (core・query・operation は自分と推移的な依存先、
     consume と allow は自分だけ、提供者の query は提供者だけ) と比べ、外れたら実行の前に例外を投げる (既定は無効。client-web は開発時だけ有効)
-  - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume、`can` の許可の判定)、受信した operation の外枠の検査・適用と再試行。
+  - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume、`can` の許可の判定。公開面は `table` を持たない)、受信した operation の外枠の検査・適用と再試行。
+    user を指定して operator を呼ぶ内部の口 `operateAs` は、`workspace.ts` のログインだけが使う (lint の `no-restricted-properties`)。
     公開面の core は 1 回の呼び出しごとに operationLog の `exclusive` の中で読み、Promise を返す (`exclusive` の中から公開面を呼ぶと止まる)。
     operation を適用する処理の 1 回の呼び出しごとに、applied になったプラグインの名前を `changed` で出す (索引の提供者は載せない)。
-    `watch(plugins, fn, { next, error })` は、追跡用の面 (core だけ) で読んだプラグインと推移的な依存先の `changed` で `fn` を実行し直す (止める関数を返す)。
+    `watch(plugins, fn, { next, error })` は、追跡用の面 (core だけ) で読んだプラグインと推移的な依存先の `changed` で `fn` を実行し直す (止める関数を返す。実行し直しは `watch.ts` の `watchReads` で、画面の側の `watch` と共通)。
     受信した operation の consume の結果を 4 つの状態 (applied / ignored (allow で拒否) / waiting (`WaitingError`) / broken) に分け、
     waiting は受信のたび、broken は `retryUnapplied` だけで再試行する。適用は `applied` (`origin: 'local' | 'received'`)、
     broken は `broken` の event で知らせる。ログを書く手段 (`takeWriter`) を取り出す唯一の場所
-  - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、状態の `status` 列、summary と差分、処理の直列化)
+  - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、状態の `status` 列、summary と差分、処理の直列化、`close` の後の処理の拒否)
+  - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
+  - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
+  - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError` など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)
+  - 本体の側 (DB と接続を持つ側): `workspace.ts` (ワークスペースを開く `openWorkspace`。DI の組み立てと初期化の順・接続の状態・ログインの列・閉じる。サーバに作る `createWorkspaceOnServer`)、
+    `terminal.ts` (端末の層 `createTerminal`。開けるプラグインの定義の一覧、開いているハンドルの一覧、同じワークスペースを 2 つ開かない)、
+    `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
+  - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層を通り道につなぐ `serveTerminal`)、`connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`)、
+    `type.ts` (通り道とメッセージの型)、`message.ts` (メッセージを JSON のテキストにし、JSON の値でなければ `NotJsonError`)
   - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行う
   - `operation-order.ts`: operation の順序の比較 (lamport → id)
   - `communicator/interface.ts`: 端末間でやりとりする c2c RPC の定義
-- `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)
+- `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)。
+  `src/host.ts` が本体 (端末の層と境の本体の側) を組み立て、`src/terminal.ts` が同じページの MessageChannel でつないだ画面の側の端末の層を export する
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
+  - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
+    画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
+    使い方の例は `test/src/client-core/workspace.spec.ts`
   - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に currentUser・operationLog・pluginRuntime と
     プラグインを用意して試せる (通信しない)。この helper と c2c の端末は、pluginManager の読む範囲の検査 (`checkReadScope`) を常に有効にする。
-    ログイン中のユーザの初期値は `user` オプションで渡し、返す `currentUser` の `set` で切り替える
+    ログイン中のユーザの初期値は `user` オプションで渡し、返す `currentUser` の `set` で切り替える (operator を呼んだ時点の値が operation の user になる)
     (c2c の端末も同じ `user` オプションと `currentUser` を持つ)
   - `test/src/helper/c2c.ts` で、pinipi の中継サーバと、DI スコープを分けた複数の端末を同じプロセスに立てて試せる
     (`startRelayServer` → `createWorkspace` → `join`)。端末は operationSync を持ち、接続すると operation を同期する。
@@ -91,7 +105,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - type-check は pinipi と tsutil のソースも、各ワークスペースの設定で型検査する。`tsc --build --force` で毎回すべてを検査する
     (増分の判定は nomie のファイルの更新時刻だけを見るので、`--force` が無いと、pinipi と tsutil だけを変えたときに検査されずに通る)
   - 中継サーバを立てるテストは localhost の 487xx 番に bind する。spec ファイルは並列に実行されるので、ファイルごとに別のポートを使う
-    (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)
+    (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)。接続できないサーバには `ws://localhost:1` を使う
+    (特権のポートなので、どの spec ファイルも bind しない。`test/src/helper/terminal.ts` の `unreachableSettings`)
   - 同じ spec ファイルで多数の端末を接続すると `MaxListenersExceededWarning` が出る。pinipi の既知の問題
     (セッションの終了時に、共有の物理接続のリスナが外れない。`../pinipi/document/backlog.md`) で、テストの失敗ではない
   - test は 2 つの条件で走る: そのままの node:sqlite (`pnpm run test`) と、文の実行とトランザクションの開始・終了の前に 1 拍待つ条件
@@ -114,9 +129,12 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - 依存性注入は `@my/util/di/injectable.ts`、SQL は `@my/util/sql-store/interface.ts` の sqlStoreI
   - init は依存されるものから順に行う (inject は init の時点で同期的に interface を引く。例: pluginRuntime は c2c に依存する)
 - pnpm は依存を巻き上げない。型 (`@types/node` など)、eslint の globals、直接 import するパッケージは、使うワークスペースの package.json で宣言する
-- パッケージの依存の向きと、動く環境の境界は eslint で守る (`eslint.config.ts` の `no-restricted-imports`)。
+- パッケージの依存の向きと、動く環境の境界は eslint で守る (`eslint.config.ts`。パッケージごとの pattern の一覧から、静的な import の `no-restricted-imports` と動的な `import()` の `no-restricted-syntax` を作る)。
   client-core は client-web・test・vue・`node:`・sql-store の実装 (`interface.ts` 以外) を import しない (ブラウザでも動き、画面に依存しない)。
-  client-web は test を import しない。境界を変えるときは、この規則と一緒に変える
+  client-web は test を import しない。client-web で本体の側 (client-core の画面の側に許す一覧の外・`@pinipi/client`・`@my/util/sql-store`) を import するのは `host.ts` だけで、
+  `host.ts` を import するのは `terminal.ts` だけ (`connectHost` だけ)。境界を変えるときは、この規則と一緒に変える
+- core と operation の関数が受け渡す値 (core の引数と戻り値、operation の引数) は JSON の値で、型は type の別名で書く (interface は型エラーになる)。無いことは null で表し、省略できる引数を使わない
+  (画面と本体の境を越えるため。定義の builder の型と、境の実行時の検査が守る)
 - EventTarget のリスナ解除は `{ signal }` オプションに頼らず明示的に行う (Node で GC により取りこぼされることがある)
 - 他のプラグインのデータを変えるときは、consume の中で直接呼ばず、相手のプラグインの operation を生成する (architecture.md)
   - 派生データ (検索対象の登録など、operation から計算し直せるもの) は operation にせず、consume の中で索引の提供者の書き口 (`derived`) から作る

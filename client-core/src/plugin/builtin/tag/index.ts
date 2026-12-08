@@ -131,8 +131,9 @@ export const tagPluginDef = definePlugin()
     detach: (tagId: table.Tag['id'], recordId: string) => [{ tagId, recordId }],
   }))
   .core(({ repo }) => ({
+    /** 名前が name のタグ。無ければ null */
     async getTagByName(name: string) {
-      return await repo.fetchTagByName(name)
+      return (await repo.fetchTagByName(name)) ?? null
     },
     /** record に付いているタグ (タグの名前の順)。外したタグは含めない */
     async getTagsByRecordId(recordId: string) {

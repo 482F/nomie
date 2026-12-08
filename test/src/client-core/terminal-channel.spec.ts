@@ -1,0 +1,421 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
+import { coreFormatVersion } from '@nomie/client-core/core-format.ts'
+import { NotAllowedError, NotJsonError } from '@nomie/client-core/errors.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
+import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import {
+  createWorkspace,
+  type C2cHandlers,
+  startRelayServer,
+  type RelayServer,
+} from '../helper/c2c.ts'
+import { setupTerminal, unreachableSettings } from '../helper/terminal.ts'
+
+/**
+ * core の呼び出しを数え、型の検査を迂回して JSON の値でない値を返す core を持つテスト用のプラグイン
+ */
+const probePluginDef = definePlugin()
+  .name('probe')
+  .schema(() => ({ noop: { version: 1, body: {} } }))
+  .consumer(() => ({ async noop() {} }))
+  .operation(() => ({ noop: () => [{}] }))
+  .core(() => {
+    let calls = 0
+    return {
+      /** 呼ばれた回数を数えて返す */
+      record: (_value: string) => ++calls,
+      calls: () => calls,
+      // 型の検査を迂回して、Date を返す
+      date: (): string => new Date() as never,
+      // 型の検査を迂回して、undefined を返す
+      nothing: (): null => undefined as never,
+      fail: (): null => {
+        throw new Error('boom')
+      },
+      failWithString: (): null => {
+        // Error でない値を投げる
+        throw 'boom' as unknown
+      },
+    }
+  })
+  .define()
+
+const openable = [...Object.values(builtinPluginDefs), probePluginDef]
+
+let disposes: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const dispose of disposes) {
+    await dispose()
+  }
+  disposes = []
+})
+
+async function setup() {
+  const setup = await setupTerminal({ plugins: openable })
+  disposes.push(setup.dispose)
+  return setup
+}
+
+describe('境を越える値', () => {
+  test('省略できるプロパティの値の undefined は、プロパティが無いときと同じ結果になる', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      message: messagePluginDef,
+    })
+    await plugins.message.operator.post('a', [])
+    await plugins.message.operator.post('b', [])
+
+    expect(
+      await plugins.message.core.getTimeline({ before: undefined, limit: 10 })
+    ).toEqual(await plugins.message.core.getTimeline({ limit: 10 }))
+  })
+
+  test('JSON の値でない引数は、本体に送らずに NotJsonError で失敗し、message は引数の中の位置を含む', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      probe: probePluginDef,
+    })
+
+    const result = plugins.probe.core.record(new Date() as never)
+
+    await expect(result).rejects.toBeInstanceOf(NotJsonError)
+    await expect(result).rejects.toThrowError('[0]')
+    await expect(result).rejects.toMatchObject({ path: [0] })
+    expect(await plugins.probe.core.calls()).toBe(0)
+  })
+
+  test('JSON の値でない operator・can・login の引数と接続の設定は、本体に送らずに NotJsonError で失敗し、位置は引数か接続の設定の中を指す', async () => {
+    const { terminal } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const settings = unreachableSettings()
+    const invalidSettings = {
+      ...settings,
+      workspace: { ...settings.workspace, pass: new Date() as never },
+    }
+
+    for (const result of [
+      plugins.tag.operator.saveTag('todo', new Date() as never),
+      plugins.tag.can.saveTag('todo', new Date() as never),
+      handle.login('alice', new Date() as never),
+    ]) {
+      await expect(result).rejects.toBeInstanceOf(NotJsonError)
+      await expect(result).rejects.toMatchObject({ path: [1] })
+    }
+    for (const result of [
+      terminal.open(invalidSettings, { tag: tagPluginDef }),
+      terminal.createWorkspaceOnServer(invalidSettings),
+    ]) {
+      await expect(result).rejects.toBeInstanceOf(NotJsonError)
+      await expect(result).rejects.toMatchObject({
+        path: ['workspace', 'pass'],
+      })
+    }
+    expect(await plugins.tag.core.getTagByName('todo')).toBeNull()
+    expect(handle.getUser()).toBeNull()
+    expect(terminal.list()).toEqual([handle])
+  })
+
+  test('JSON の値でない戻り値 (Date と undefined) は NotJsonError で失敗し、ハンドルの他の呼び出しはそのまま使える', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      probe: probePluginDef,
+    })
+
+    await expect(plugins.probe.core.date()).rejects.toBeInstanceOf(NotJsonError)
+    await expect(plugins.probe.core.nothing()).rejects.toBeInstanceOf(
+      NotJsonError
+    )
+    expect(await plugins.probe.core.record('a')).toBe(1)
+  })
+
+  test('operator と logout は値を返さずに成功する', async () => {
+    const { terminal } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    expect(await plugins.tag.operator.saveTag('todo', 'red')).toBeUndefined()
+    expect(await handle.logout()).toBeUndefined()
+  })
+})
+
+describe('開いた定義の公開面', () => {
+  test('許可されない operator は、client-core の NotAllowedError のインスタンスで reject し、plugin と type を持つ', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      user: userPluginDef,
+    })
+
+    const result = plugins.user.operator.register('alice', 'Alice')
+
+    await expect(result).rejects.toBeInstanceOf(NotAllowedError)
+    await expect(result).rejects.toMatchObject({
+      plugin: 'user',
+      type: 'register',
+    })
+  })
+})
+
+describe('例外の種類', () => {
+  test('表に無いクラスのエラーは、message だけの Error で reject する (Error でない値は文字列にする)', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      probe: probePluginDef,
+    })
+
+    const failed = await plugins.probe.core.fail().catch((e: unknown) => e)
+    const failedWithString = await plugins.probe.core
+      .failWithString()
+      .catch((e: unknown) => e)
+
+    for (const error of [failed, failedWithString]) {
+      expect(error).toBeInstanceOf(Error)
+      expect(error).not.toBeInstanceOf(NotAllowedError)
+      expect((error as Error).message).toBe('boom')
+    }
+  })
+})
+
+describe('公開面の can', () => {
+  test('can は operator と同じ引数で、呼んだ時点のログイン中のユーザに許可されるかを返す', async () => {
+    const { terminal } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), {
+      user: userPluginDef,
+    })
+
+    expect(await plugins.user.can.register('alice', 'Alice')).toBe(false)
+    await handle.login('alice', 'Alice')
+    expect(await plugins.user.can.rename('alice', 'A')).toBe(true)
+  })
+})
+
+describe('ハンドルのログイン', () => {
+  test('同じ本体の別の通り道から引いたハンドルでも、ログイン中のユーザは 1 つで、変化の event が出る', async () => {
+    const { terminal, connectAnother } = await setup()
+    const another = await connectAnother()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    // 別の通り道には、開いたことの知らせが非同期に届く
+    const other = await vi.waitFor(() => {
+      const other = another.get(handle.id)
+      expect(other).not.toBeNull()
+      return other!
+    })
+    const users: (string | null)[] = []
+    other.addEventListener('userChanged', ({ detail }) => {
+      users.push(detail.user)
+    })
+
+    await handle.login('alice', 'Alice')
+
+    await vi.waitFor(() => expect(users).toEqual(['alice']))
+    expect(other.getUser()).toBe('alice')
+  })
+
+  test('待たずに続けて呼んだログインは両方成功し、後のユーザになる', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      user: userPluginDef,
+    })
+
+    await Promise.all([
+      handle.login('alice', 'Alice'),
+      handle.login('bob', 'Bob'),
+    ])
+
+    expect(handle.getUser()).toBe('bob')
+    const { plugins } = handle.select({ user: userPluginDef })!
+    expect(
+      (await plugins.user.core.getUsers()).map(({ handle }) => handle)
+    ).toEqual(['alice', 'bob'])
+  })
+
+  test('ログインの途中に呼んだログアウトは、ログインが終わってから効く', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const users: (string | null)[] = []
+    handle.addEventListener('userChanged', ({ detail }) => {
+      users.push(detail.user)
+    })
+
+    const loggingIn = handle.login('alice', 'Alice')
+    await handle.logout()
+
+    // logout は、ログインが終わり、ログアウトが効いてから resolve する
+    expect(handle.getUser()).toBeNull()
+    expect(users).toEqual(['alice', null])
+    await loggingIn
+  })
+})
+
+describe('通り道の向こうから使う', () => {
+  test('後からつないだ通り道の一覧に、先に開いたワークスペースがあり、その識別子でハンドルを引ける', async () => {
+    const { terminal, connectAnother } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const another = await connectAnother()
+
+    expect(another.list().map(({ id }) => id)).toEqual([handle.id])
+    expect(another.get(handle.id)?.id).toBe(handle.id)
+  })
+
+  test('知らせは本体で起きた順に届き、event の時点で写しは更新済み', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const seen: { user: string | null; read: string | null }[] = []
+    handle.addEventListener('userChanged', ({ detail }) => {
+      seen.push({ user: detail.user, read: handle.getUser() })
+    })
+
+    await handle.login('alice', 'Alice')
+    await handle.login('bob', 'Bob')
+
+    expect(seen).toEqual([
+      { user: 'alice', read: 'alice' },
+      { user: 'bob', read: 'bob' },
+    ])
+  })
+})
+
+describe('ally の値を載せる知らせ', () => {
+  let server: RelayServer
+  beforeAll(async () => {
+    server = await startRelayServer(48705)
+  })
+  afterAll(() => server.close())
+
+  /**
+   * 受信ハンドラを与えた probe を参加させ、ほかの端末から見たその probe の allyId と合わせて返す。
+   * `probe.soleAllyId()` は probe から見た相手の allyId で、知らせの allyId とは向きが逆なので、
+   * 後から参加させた別の probe (observer) が見た allyId を使う
+   */
+  async function joinIdentifiedProbe(
+    workspace: ReturnType<typeof createWorkspace>,
+    handlers: C2cHandlers
+  ) {
+    const probe = await workspace.joinProbe(handlers)
+    const observer = await workspace.joinProbe({})
+    await vi.waitFor(() => expect(observer.allyIds.size).toBe(1))
+    return {
+      allyId: observer.soleAllyId(),
+      disconnect() {
+        probe.disconnect()
+        observer.disconnect()
+      },
+    }
+  }
+
+  test('incompatibleAlly の version が JSON の値でなければ、null で届き、本体は例外を投げない', async () => {
+    const workspace = createWorkspace(server)
+    const probe = await joinIdentifiedProbe(workspace, {
+      // 版がバイト列の端末を模す (型の検査を迂回する)
+      getPluginNames: () =>
+        ({ version: new Uint8Array([1, 2]), plugins: [] }) as never,
+    })
+    const consoleError = vi.spyOn(console, 'error')
+    try {
+      const { terminal } = await setup()
+      const { handle } = await terminal.open(workspace.settings, {
+        tag: tagPluginDef,
+      })
+      const incompatible: unknown[] = []
+      handle.addEventListener('incompatibleAlly', ({ detail }) => {
+        incompatible.push(detail)
+      })
+
+      await vi.waitFor(
+        () =>
+          expect(incompatible).toEqual([
+            { allyId: probe.allyId, version: null },
+          ]),
+        { timeout: 5000 }
+      )
+      expect(consoleError).not.toHaveBeenCalled()
+    } finally {
+      consoleError.mockRestore()
+      probe.disconnect()
+    }
+  })
+
+  test('incompatibleAlly の version が JSON の値なら、そのまま届く', async () => {
+    const workspace = createWorkspace(server)
+    const probe = await joinIdentifiedProbe(workspace, {
+      // 版 2 の端末を模す (型の検査を迂回する)
+      getPluginNames: () => ({ version: 2, plugins: [] }) as never,
+    })
+    try {
+      const { terminal } = await setup()
+      const { handle } = await terminal.open(workspace.settings, {
+        tag: tagPluginDef,
+      })
+      const incompatible: unknown[] = []
+      handle.addEventListener('incompatibleAlly', ({ detail }) => {
+        incompatible.push(detail)
+      })
+
+      await vi.waitFor(
+        () =>
+          expect(incompatible).toEqual([{ allyId: probe.allyId, version: 2 }]),
+        { timeout: 5000 }
+      )
+    } finally {
+      probe.disconnect()
+    }
+  })
+
+  test('ally とのやりとりの失敗は、syncFailed の event で、ally・やりとりの名前・失敗の名前と message を知らせる', async () => {
+    const workspace = createWorkspace(server)
+    const probe = await joinIdentifiedProbe(workspace, {
+      // 形の合わない応答 (型の検査を迂回する)
+      getPluginNames: () =>
+        ({ version: coreFormatVersion, plugins: 'tag' }) as never,
+    })
+    try {
+      const { terminal } = await setup()
+      const { handle } = await terminal.open(workspace.settings, {
+        tag: tagPluginDef,
+      })
+      const failures: unknown[] = []
+      handle.addEventListener('syncFailed', ({ detail }) => {
+        failures.push(detail)
+      })
+
+      // ally を検知すると、プラグインの一覧と取り寄せの要求を別々に送るので、ほかのやりとりの失敗も届く
+      // (probe は取り寄せの受信ハンドラを持たず、observer は受信ハンドラを持たない)
+      await vi.waitFor(
+        () =>
+          expect(failures).toContainEqual({
+            allyId: probe.allyId,
+            method: 'getPluginNames',
+            error: {
+              name: 'Error',
+              message: expect.stringContaining('getPluginNames'),
+            },
+          }),
+        { timeout: 5000 }
+      )
+    } finally {
+      probe.disconnect()
+    }
+  })
+})

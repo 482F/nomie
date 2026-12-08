@@ -1,0 +1,180 @@
+import type { JsonPath } from '@my/util/json/index.ts'
+import { formatSchemaPath } from '@my/util/json/schema.ts'
+
+/*
+ * 画面と本体の両方が使うエラーのクラス。画面の側は、本体から種類を付けて受け取った失敗を、ここのクラスに作り直す
+ * (種類とクラスの対応は、このファイルの末尾の表 `errorKinds`)
+ */
+
+/** 手元の operator が生成した operation が、allow で拒否されたことを表すエラー */
+export class NotAllowedError extends Error {
+  override name = 'NotAllowedError'
+  readonly plugin: string
+  readonly type: string
+
+  constructor({ plugin, type }: { plugin: string; type: string }) {
+    super(`the operation ${plugin}.${type} is not allowed`)
+    this.plugin = plugin
+    this.type = type
+  }
+}
+
+/** 閉じた (か閉じている途中の) ワークスペースのハンドルやログを使ったことを表すエラー */
+export class WorkspaceClosedError extends Error {
+  override name = 'WorkspaceClosedError'
+
+  constructor() {
+    super('the workspace is closed')
+  }
+}
+
+/** サーバに同じ名前のワークスペースがあるので作らなかったことを表すエラー (既存のワークスペースのパスワードは変えない) */
+export class WorkspaceExistsError extends Error {
+  override name = 'WorkspaceExistsError'
+
+  constructor() {
+    super('the workspace already exists on the server')
+  }
+}
+
+/** 同じワークスペース (同じサーバの URL と、正規化すると同じ名前) が一覧にあるか開いている途中なので、開かなかったことを表すエラー */
+export class AlreadyOpenError extends Error {
+  override name = 'AlreadyOpenError'
+
+  constructor() {
+    super('the workspace is already open')
+  }
+}
+
+/** 渡した定義の形式が、本体の開けるプラグインの定義の形式と違うので、開かなかったことを表すエラー */
+export class FormatMismatchError extends Error {
+  override name = 'FormatMismatchError'
+  readonly plugin: string
+
+  constructor({ plugin }: { plugin: string }) {
+    super(
+      `the format of the plugin ${plugin} does not match the one that can be opened`
+    )
+    this.plugin = plugin
+  }
+}
+
+/** 画面と本体の境を越える値が JSON の値でないことを表すエラー。位置を持ち、値は持たない */
+export class NotJsonError extends Error {
+  override name = 'NotJsonError'
+  readonly path: JsonPath
+
+  constructor({ path }: { path: JsonPath }) {
+    super(`the value at ${formatSchemaPath(path)} is not a JSON value`)
+    this.path = path
+  }
+}
+
+/** 境を越える失敗の、種類ごとの項目 (JSON の値) */
+type ErrorFields = {
+  notAllowed: { plugin: string; type: string }
+  notJson: { path: JsonPath }
+  formatMismatch: { plugin: string }
+  workspaceClosed: {}
+  workspaceExists: {}
+  alreadyOpen: {}
+}
+type ErrorKind = keyof ErrorFields
+
+/** 種類が K の失敗 */
+type KindFailure<K extends ErrorKind = ErrorKind> = {
+  [P in K]: { kind: P; message: string; fields: ErrorFields[P] }
+}[K]
+
+/** 境を越える失敗。表に無いクラスのエラーは `other` (message だけ。stack は越えない) */
+export type Failure = KindFailure | { kind: 'other'; message: string }
+
+type ErrorKindEntry<K extends ErrorKind> = {
+  /** その種類のエラーなら失敗にし、そうでなければ undefined を返す */
+  toFailure: (error: unknown) => KindFailure<K> | undefined
+  /** 項目からエラーを作り直す */
+  create: (fields: ErrorFields[K]) => Error
+}
+
+function entry<K extends ErrorKind, E extends Error>(
+  kind: K,
+  Class: abstract new (...args: never[]) => E,
+  fieldsOf: (error: E) => ErrorFields[K],
+  create: (fields: ErrorFields[K]) => E
+): ErrorKindEntry<K> {
+  return {
+    toFailure: (error) =>
+      error instanceof Class
+        ? { kind, message: error.message, fields: fieldsOf(error) }
+        : undefined,
+    create,
+  }
+}
+
+/**
+ * 種類とクラスの対応の表。本体の側の「エラーから失敗へ」(`toFailure`) と、画面の側の「失敗からエラーへ」(`fromFailure`)、
+ * 失敗の型 (`Failure`) を、すべてここから導く。クラスを足すときに表を直し忘れると、境を通したテストの `instanceof` で落ちる
+ */
+const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
+  notAllowed: entry(
+    'notAllowed',
+    NotAllowedError,
+    ({ plugin, type }) => ({ plugin, type }),
+    (fields) => new NotAllowedError(fields)
+  ),
+  notJson: entry(
+    'notJson',
+    NotJsonError,
+    ({ path }) => ({ path }),
+    (fields) => new NotJsonError(fields)
+  ),
+  formatMismatch: entry(
+    'formatMismatch',
+    FormatMismatchError,
+    ({ plugin }) => ({ plugin }),
+    (fields) => new FormatMismatchError(fields)
+  ),
+  workspaceClosed: entry(
+    'workspaceClosed',
+    WorkspaceClosedError,
+    () => ({}),
+    () => new WorkspaceClosedError()
+  ),
+  workspaceExists: entry(
+    'workspaceExists',
+    WorkspaceExistsError,
+    () => ({}),
+    () => new WorkspaceExistsError()
+  ),
+  alreadyOpen: entry(
+    'alreadyOpen',
+    AlreadyOpenError,
+    () => ({}),
+    () => new AlreadyOpenError()
+  ),
+}
+
+/** エラーを、種類と種類ごとの項目を付けた失敗にする (本体の側) */
+export function toFailure(error: unknown): Failure {
+  for (const { toFailure } of Object.values(errorKinds)) {
+    const failure = toFailure(error)
+    if (failure) {
+      return failure
+    }
+  }
+  return {
+    kind: 'other',
+    message: error instanceof Error ? error.message : String(error),
+  }
+}
+
+function createError<K extends ErrorKind>(failure: KindFailure<K>): Error {
+  return errorKinds[failure.kind].create(failure.fields)
+}
+
+/** 失敗を、種類のクラスのエラーに作り直す (画面の側) */
+export function fromFailure(failure: Failure): Error {
+  return failure.kind === 'other'
+    ? new Error(failure.message)
+    : createError(failure)
+}

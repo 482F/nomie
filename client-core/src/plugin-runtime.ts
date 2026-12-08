@@ -3,6 +3,7 @@ import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import { checkStampedOperation } from './core-format.ts'
 import { currentUserI } from './current-user.ts'
+import { NotAllowedError } from './errors.ts'
 import {
   operationLogI,
   type OperationStatus,
@@ -10,6 +11,7 @@ import {
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
 import { WaitingError } from './plugin/definer/index.ts'
+import { watchReads, type WatchReceivers } from './watch.ts'
 import type {
   ExposedFace,
   LoadedPlugin,
@@ -17,19 +19,6 @@ import type {
   StampedOperation,
   TrackedFace,
 } from './plugin/type.ts'
-
-/** 手元の operator が生成した operation が、allow で拒否されたことを表すエラー */
-export class NotAllowedError extends Error {
-  override name = 'NotAllowedError'
-  readonly plugin: string
-  readonly type: string
-
-  constructor({ plugin, type }: { plugin: string; type: string }) {
-    super(`the operation ${plugin}.${type} is not allowed`)
-    this.plugin = plugin
-    this.type = type
-  }
-}
 
 /**
  * operation の実行と適用。
@@ -112,18 +101,21 @@ export const pluginRuntimeI = di.defineInjectable({
     }
 
     /**
-     * operation の関数 (`produce`) で operation を生成し、記録して consume する。呼ばれた同じ tick で exclusive に入り、
+     * operation の関数 (`produce`) で operation を生成し、`user` を付けて記録して consume する。呼ばれた同じ tick で exclusive に入り、
      * operation の関数の呼び出しから記録と consume までを exclusive の 1 回の処理として行う
      * (他の処理のトランザクションの途中の状態を、operation の関数が読まないため)。
      * 失敗するか allow で拒否されたら、すべてロールバックして reject する
      * (拒否は `NotAllowedError`)。allow は各 operation の consume の直前に評価するので、同じ呼び出しの前の operation の結果を読める。
      * 版を引けない operation があれば、何も記録せずに reject する
      */
-    async function operate(produce: () => Promise<Operation[]>) {
+    async function operate(
+      produce: () => Promise<Operation[]>,
+      user: string | null
+    ) {
       const stampedOperations = await operationLog.exclusive(async () => {
         const versioned = (await produce()).map(withVersion)
         return await writer.transaction(async () => {
-          const stampedOperations = await writer.recordLocal(versioned)
+          const stampedOperations = await writer.recordLocal(versioned, user)
           for (const operation of stampedOperations) {
             if ((await consume(operation)) === 'ignored') {
               throw new NotAllowedError(operation)
@@ -242,25 +234,33 @@ export const pluginRuntimeI = di.defineInjectable({
       })
     }
 
-    /**
-     * プラグインの core の関数を、1 回の呼び出しごとに exclusive の中で行う関数にする。
-     * `beforeCall` は各呼び出しの直前 (exclusive に入る前) に関数の名前で呼ぶ。投げたら exclusive に入らずに reject する
-     */
-    function exposeCore(
-      plugin: LoadedPlugin<any>,
-      beforeCall: (fn: string) => void = () => {}
-    ) {
+    /** プラグインの core の関数を、1 回の呼び出しごとに exclusive の中で行う関数にする */
+    function exposeCore(plugin: LoadedPlugin<any>) {
       const core = plugin.core as {
         [fn in string]: (...args: any[]) => unknown
       }
       return Object.fromEntries(
         Object.keys(core).map((fn) => [
           fn,
+          async (...args: any[]) =>
+            await operationLog.exclusive(async () => await core[fn]!(...args)),
+        ])
+      )
+    }
+
+    /**
+     * プラグインの operator の面。operator は、呼んだ時点の `userOf()` を付けて operation を記録して consume する
+     * (前の処理を待つ間にユーザが切り替わっても、呼んだ時点のユーザで記録する。can と同じ)
+     */
+    function createOperators(
+      plugin: LoadedPlugin<any>,
+      userOf: () => string | null
+    ) {
+      return Object.fromEntries(
+        Object.entries(plugin.operation).map(([type, operationFn]) => [
+          type,
           async (...args: any[]) => {
-            beforeCall(fn)
-            return await operationLog.exclusive(
-              async () => await core[fn]!(...args)
-            )
+            await operate(() => operationFn(...args), userOf())
           },
         ])
       )
@@ -269,7 +269,7 @@ export const pluginRuntimeI = di.defineInjectable({
     return {
       addEventListener: events.addEventListener,
       /**
-       * 読み込んだプラグインの公開面 (operator / can / core / table) を返す。operator は operation をログに記録して consume する。
+       * 読み込んだプラグインの公開面 (operator / can / core) を返す。operator は operation をログに記録して consume する。
        * can は operator と同じ引数で、操作が許可されるかを返す。
        * core の関数は、1 回の呼び出しごとに operation の記録・適用・判定と同じ列 (operationLog の `exclusive`) で順に読み、Promise を返す
        * (他の処理のトランザクションの途中の、ロールバックされうる状態を読まない)。
@@ -282,14 +282,7 @@ export const pluginRuntimeI = di.defineInjectable({
           Object.entries(plugins).map(([key, plugin]) => [
             key,
             {
-              operator: Object.fromEntries(
-                Object.entries(plugin.operation).map(([type, operationFn]) => [
-                  type,
-                  async (...args: any[]) => {
-                    await operate(() => operationFn(...args))
-                  },
-                ])
-              ),
+              operator: createOperators(plugin, () => currentUser.get()),
               can: Object.fromEntries(
                 Object.entries(plugin.operation).map(([type, operationFn]) => [
                   type,
@@ -297,10 +290,25 @@ export const pluginRuntimeI = di.defineInjectable({
                 ])
               ),
               core: exposeCore(plugin),
-              table: plugin.table,
             },
           ])
         ) as { [key in keyof Plugins]: ExposedFace<Plugins[key]> }
+      },
+      /**
+       * ログイン中のユーザの代わりに `user` を付けて記録する operator の面を返す (内部の口)。
+       * 公開面とハンドルには出さず、本体のログイン (`workspace.ts` が builtin-user の `login` に渡す `register`) だけが使う。
+       * client-core の lint が `workspace.ts` の外での参照を禁じる。`user` は記録の検査 (null か規則に合う handle) を受ける
+       */
+      operateAs<const Plugins extends { [key in string]: LoadedPlugin<any> }>(
+        plugins: Plugins,
+        user: string | null
+      ) {
+        return Object.fromEntries(
+          Object.entries(plugins).map(([key, plugin]) => [
+            key,
+            createOperators(plugin, () => user),
+          ])
+        ) as { [key in keyof Plugins]: ExposedFace<Plugins[key]>['operator'] }
       },
       /**
        * 受信した operation を 1 件ずつ外枠の検査にかけ、通ったものを記録して、受け取った順に 1 件ずつ適用する。
@@ -357,119 +365,48 @@ export const pluginRuntimeI = di.defineInjectable({
       },
       /**
        * 読む関数 `fn` をすぐに 1 回実行し、結果を `next` に (例外か reject なら `error` に) 渡す。その後、依存に当たる `changed` が出るたびに実行し直す。
-       * 止める関数を返す。
+       * 止める関数を返す。実行し直しの振る舞いは `watch.ts` の `watchReads` (画面の側の `watch` と共通)。
        * - `fn` は追跡用の面 (`plugins` のキーごとに `core` だけを持つ) を受け取る。その core の関数は公開面の core と同じく、
        *   1 回の呼び出しごとに operation の記録・適用・判定と同じ列で順に読み、Promise を返す
-       * - 依存は、その実行で追跡用の面を通して呼んだ core のプラグインと、その推移的な依存先 (例外の前に呼んだものを含む)。実行のたびに求め直す
-       * - 実行中に依存に当たる `changed` が出たら、その実行の結果 (と例外) を渡さずに捨て、実行し直す (実行中の複数の `changed` は 1 回にまとめる)。
-       *   依存は実行が終わるまで決まらないので、終わってから突き合わせる
-       * - 結果が前と同じでも `next` を呼ぶ。`next` と `error` が投げた例外は、`queueMicrotask` で投げ直して続ける
-       * - 追跡用の面は、`fn` の返した Promise が決着するまでだけ使える (後で core を呼ぶと reject する)
-       * - 止めた後は、実行中だった `fn` の結果も含めて受け取り手を呼ばず、`changed` のリスナを外す
        *
        * 読む関数全体を 1 つの exclusive に入れない (中で公開面の core を呼ぶと止まるため)。間に挟まる書き込みは `changed` を出すので、実行し直しで揃う
        */
       watch<const Plugins extends { [key in string]: LoadedPlugin<any> }, T>(
         plugins: Plugins,
         fn: (p: TrackedFace<Plugins>) => Promisable<T>,
-        {
-          next,
-          error,
-        }: {
-          next: (value: T) => void
-          error: (error: unknown) => void
-        }
+        receivers: WatchReceivers<T>
       ): () => void {
-        let state: 'waiting' | 'running' | 'stopped' = 'running'
-        // 待機中の依存 (最後に結果を渡した実行の依存)
-        let dependencies: ReadonlySet<string> = new Set()
-        // 実行中に出た changed のプラグインの名前
-        let changedWhileRunning = new Set<string>()
-
-        /** 受け取り手を呼ぶ。投げた例外は、未処理のエラーとして見えるように投げ直す */
-        function deliver(receive: () => void) {
-          try {
-            receive()
-          } catch (thrown) {
-            queueMicrotask(() => {
-              throw thrown
-            })
-          }
-        }
-
-        function run() {
-          state = 'running'
-          changedWhileRunning = new Set()
-          const touched = new Set<string>()
-          let finished = false
-          const face = Object.fromEntries(
+        const byName = new Map(
+          Object.values(plugins).map((plugin) => [plugin.name, plugin])
+        )
+        return watchReads(
+          {
+            async callCore(name, coreFn, args) {
+              const core = byName.get(name)!.core as {
+                [fn in string]: (...args: unknown[]) => unknown
+              }
+              return await operationLog.exclusive(
+                async () => await core[coreFn]!(...args)
+              )
+            },
+            getDependencies: (name) => pluginManager.getDependencies(name),
+            subscribeChanged(listener) {
+              const { abort } = events.addEventListener(
+                'changed',
+                ({ detail }) => listener(detail.plugins)
+              )
+              return abort
+            },
+          },
+          Object.fromEntries(
             Object.entries(plugins).map(([key, plugin]) => [
               key,
-              {
-                core: exposeCore(plugin, (coreFn) => {
-                  if (finished) {
-                    throw new Error(
-                      `${plugin.name}.core.${coreFn} of the tracked face was called after the read function of watch finished`
-                    )
-                  }
-                  for (const name of pluginManager.getDependencies(
-                    plugin.name
-                  )) {
-                    touched.add(name)
-                  }
-                }),
-              },
+              { name: plugin.name, coreFns: Object.keys(plugin.core) },
             ])
-          ) as TrackedFace<Plugins>
-
-          function settle(receive: () => void) {
-            finished = true
-            if (state === 'stopped') {
-              return
-            }
-            if ([...changedWhileRunning].some((name) => touched.has(name))) {
-              run()
-              return
-            }
-            dependencies = touched
-            state = 'waiting'
-            deliver(receive)
-          }
-
-          let result: Promise<T>
-          try {
-            result = Promise.resolve(fn(face))
-          } catch (thrown) {
-            result = Promise.reject(thrown)
-          }
-          result.then(
-            (value) => settle(() => next(value)),
-            (thrown: unknown) => settle(() => error(thrown))
-          )
-        }
-
-        const { abort } = events.addEventListener('changed', ({ detail }) => {
-          if (state === 'running') {
-            for (const name of detail.plugins) {
-              changedWhileRunning.add(name)
-            }
-          } else if (
-            state === 'waiting' &&
-            detail.plugins.some((name) => dependencies.has(name))
-          ) {
-            run()
-          }
-        })
-        run()
-
-        return () => {
-          if (state === 'stopped') {
-            return
-          }
-          state = 'stopped'
-          // リスナは明示的に外す
-          abort()
-        }
+          ),
+          fn,
+          receivers
+        )
       },
       query(_queryString: string) {
         throw new Error('not implemented')
