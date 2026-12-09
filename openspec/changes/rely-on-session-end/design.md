@@ -3,30 +3,20 @@
 ## ユーザーが判断する点
 
 - 戻せない判断: 無い。保存するデータの形式・端末の間の通信の形式・鍵の導出・ID は変えない。公開面の型も変えない
-- 確かめていない前提に乗る判断: 1 つ (Decision 2 の規模)。ほかの判断が乗る前提は pinipi の spec (client-communicator「接続の終わりで応答待ちを reject する」「ally の検知」の `removed` の順、relay「中継時刻と応答の集約」) で、
+- 確かめていない前提に乗る判断: 1 つ (Decision 2 の規模)。2026-12-09 にユーザーが案 Y (この change では引き方を変えない) に決めた (Decision 2)。
+  ほかの判断が乗る前提は pinipi の spec (client-communicator「接続の終わりで応答待ちを reject する」「ally の検知」の `removed` の順、relay「中継時刻と応答の集約」) で、
   pinipi のテストが確かめている。nomie の側でも、spec のシナリオのテストが、既定の応答の上限 (30 秒) を待たずに進むことを確かめる (vitest の既定の上限は 5 秒なので、pinipi が reject しなくなれば落ちる)。
   ブラウザで物理接続の切断が `close` として届くか (pinipi の `disconnect` の前提) は確かめていないが、今の nomie もすでに同じ前提に乗っている (この change で増えない)
-- Decision 2 (接続中だけのメンバを取り出す関数と、それを守る lint) を、この change に入れるか。この design は入れる形 (案 X) で書いてある。勧めるのは外す形 (案 Y)
-  - 分かったこと: 今の箇所で `TypeError` が出る経路は、Decision 1 と同じ「応答の後、続きの前」の隙間だけで、起こりうるかを確かめていない。
-    `createWorkspaceOnServer` の接続はワークスペースにログインしないので、サーバがこの接続に切断を送る経路も無い。タスクの境をまたいでメンバを引くのはテストの helper の `createOnce` の待ちだけで、その間に接続を終えるテストは無い
-    (design-critic の 3 回目がコードを読んで確かめた)。根拠は、今ある不具合でなく、「`await` の後に communicator からメンバを引く」書き方の種類と、次にタスクの境をまたぐ書き方をしても型検査が通ること
-  - 案 X (入れる): 新しいモジュール (名前の一覧と取り出す関数)、`eslint.config.ts` がソースのモジュールを import する新しい形、`operateAs` の規則と一覧をまとめる設定、4 か所の書き換え。
-    守るのは名前の一致だけ (いちばん自信の無い点)。案 C が入れば消す
-  - 案 Y (外す。勧める): 4 か所の書き方は今のまま。pinipi の `document/backlog.md` に、案 C (`connect` が接続のメンバを返し、communicator には持たない。終わった接続のメンバを引く書き方が型の上で書けなくなる) を汎用の問題として書く
-    (この change とは別の pinipi のコミット)。nomie の backlog の自動の再接続の項 ([4]) に、「タスクの境をまたいで接続のメンバを呼ぶコードを書く前に、案 C か案 X を決める」と書く
-  - 勧める理由: 今の実害はほぼ無く、X は名前でしか守れず、C が入れば消すものになる。タスクの境をまたいで接続のメンバを呼ぶコードが増えるのは自動の再接続で、その前に C を決められる
-  - Y で失うもの: C か X を入れるまで、同じ書き方を機械が見つけない
-  - Y を採るなら、Decision 2 と tasks の 2.1・2.2 を外し、Decision 3 の「接続のメンバを取り出すのと同じ同期の区間」は「`c2c.connected` を確かめるのと同じ同期の区間」に読み替える
 
 ## いちばん自信の無い点
 
-守る仕組みの無い判断と、名前でしか守れない判断が 1 つずつ残ること。
+守る仕組みの無い判断が 2 つ残ること。
 
 - Decision 1 の「接続中に接続が終わったら失敗にする」`disconnect` の分岐は、守るテストが無い。spec のシナリオのテスト (1.2) は、分岐を消しても pinipi の `SessionEndedError` の経路で通る
   (design-critic が一時ディレクトリの複製で確かめた)。分岐が要るのは「応答の後、続きの前」に接続が終わる場合だけで、その順を決まって起こせず、起こりうるかも確かめていない。
   Decision 3 で消す nomie の打ち切りと見た目が同じなので、「二重だ」と考えて消されうる。コードのコメントに、要る理由とテストが無いことを書く
-- Decision 2 の lint は、communicator を `c2c` という名前の変数で持つ書き方だけを見る (`no-restricted-properties` は名前で判定する)。
-  別の名前の変数・`x.c2c.loginServer`・引数の分割代入・変数の添字は見つけない (Decision 2 の守る仕組み)
+- Decision 2 (案 Y) で、`await` の後に communicator から接続中だけのメンバを引く書き方を、機械が見つけない。今その書き方で `TypeError` になりうるのは同じ未確認の隙間だけだが、
+  タスクの境をまたいでメンバを引くコード (自動の再接続など) を書くと、型検査は通ったまま、終わった接続で `TypeError` になる。backlog の [4] の自動の再接続の項に、その前に決めることとして書く
 
 ## Context
 
@@ -48,7 +38,7 @@
 - 「接続中の状態は、接続が終わったら接続中のまま残らない」: 守られている (1 の `disconnect` の処理)。ただしコメントの理由が古く、spec にもテストにも無いので、処理を消しても気づかない
 - 「サーバにワークスペースを作る関数は待ち続けない」: pinipi の変更の前は破れていた (2 に検査が無く、応答待ちが終わらなかった)。今は pinipi の reject で守られるが、spec にもテストにも無い。
   段階の間で接続が終わると、`TypeError` (`c2c.createWorkspace is not a function`) で reject する。ただし段階の間はマイクロタスクだけでつながるので、そこで接続が終わりうるのは
-  Decision 1 と同じ隙間だけで、起こりうるかは確かめていない (冒頭の Decision 2 の規模の項)
+  Decision 1 と同じ隙間だけで、起こりうるかは確かめていない (Decision 2)
 - 「1 つの判断は 1 か所に閉じる」 (作業ディレクトリの CLAUDE.md): 取り寄せの応答待ちを、ally が抜けたときと自身の接続が終わったときに打ち切る判断が、pinipi と nomie (3) の 2 か所にある
 
 ## Goals / Non-Goals
@@ -84,30 +74,24 @@
 - 考え直す条件: 上の間が起こらないと確かめられたとき (分岐を消してよい)
 - 戻せる
 
-### Decision 2: 接続中だけのメンバは、接続を確かめた直後に取り出して使う
+### Decision 2: 接続中だけのメンバの引き方は、この change では変えない (案 Y)
 
-新しいモジュール `client-core/src/communicator/connection.ts` に、次の 2 つを置く。実行時の import を持たない (型だけを import する) モジュールにする (`eslint.config.ts` が読み込むため)。
+Context の 4 か所の、pinipi の接続中だけのメンバを communicator から引く書き方は今のままにする。2026-12-09 にユーザーが決めた (design-critic の 3 回目の指摘を受けて、design の冒頭で聞いた)。
 
-- 接続中だけのメンバの名前の一覧。`satisfies Record<接続済みの型にだけあるキー, true>` で、pinipi の型 (`c2cCommunicatorI` の接続済みと未接続の型のキーの差) と照らす。
-  pinipi がメンバを足すか消すと、型エラーになる (足りないキーと余分なキーの両方が型エラーになることを、試作で確かめた)
-- 接続していればその接続の接続中だけのメンバを取り出して返し、していなければ undefined を返す関数。戻り値の型を接続済みの型から導くので、取り出し漏れも型エラーになる
-
-Context の 4 か所 (テストの helper を含む) はすべてこの関数を通し、取り出したメンバだけを呼ぶ (`if (!c2c.connected) throw ...` の確かめ方も、この関数の戻り値で書く)。
-取り出したメンバは、接続が終わった後に呼ぶと pinipi が `SessionEndedError` で reject するので、段階の間で終わっても `TypeError` にならない (メンバは `this` を使わないので、取り出して呼べる。design-critic がコードで確かめた)。
-
-lint で守る: `eslint.config.ts` が上の名前の一覧を import し、`no-restricted-properties` で、`c2c` という名前の変数からそれらを引くことを、client-core・client-web・test のすべてで禁じる。
-取り出す関数の中だけ、説明付きの `eslint-disable-next-line` で許す。名前を `eslint.config.ts` に書き写さない (`eslint.config.ts` は型検査の対象外なので、写すと pinipi とのずれを機械が見つけない)。
-`eslint.config.ts` から、型だけを import する `.ts` のモジュールを読み込めることは、試作の設定で確かめた。
-前例は同じファイルの `operateAs` (`workspace.ts` だけに許す)。同じファイルに当たる設定では同じ規則を後のものが置き換えるので、`operateAs` の項と同じ設定の組に並べる。
-
-- 案 A (その箇所だけ直す): `workspace.ts` の中に取り出す関数を置き、`connect` と `createWorkspaceOnServer` だけが通す。
-  採らない理由: テストの helper (4) に同じ書き方が残り、次に書く箇所も機械が見つけない。test は `workspace.ts` を import できない (lint) ので、関数は両方が import できる場所に置く必要がある
-- 案 C (種類ごと防ぐ、型で): pinipi の `connect` が接続中だけのメンバを返し、communicator のプロパティとしては持たない (終わった接続のメンバを引く書き方が、型の上で書けなくなる)。
-  採らない理由: pinipi の公開面を変える (nomie の change に含めない)。pinipi の backlog に書くかはユーザーに聞く (冒頭)。採られれば、この関数と lint の項は消せる
-- 守る仕組み: 名前の一覧は型検査、書き方は lint。lint は名前で判定するので、見つけない書き方がある (いちばん自信の無い点)。
-  nomie の eslint に規則だけを渡して確かめた (JavaScript のファイルで。design-critic の確かめを含む):
-  見つける `c2c.loginServer`・`const { loginServer } = c2c`・`const { hac: h } = c2c`・`c2c['getSender']`・`({ loginWorkspace: x.y } = c2c)`、
-  見つけない `x.c2c.loginServer`・`c2c` 以外の名前の変数・引数の分割代入 (`function g({ loginServer })` に `c2c` を渡す)・変数の添字 (`c2c[k]`)
+- 分かったこと: 今の箇所で `TypeError` (`c2c.createWorkspace is not a function` など) が出る経路は、Decision 1 と同じ「応答の後、続きの前」の隙間だけで、起こりうるかを確かめていない。
+  `createWorkspaceOnServer` の接続はワークスペースにログインしないので、サーバがこの接続に切断を送る経路も無い。タスクの境をまたいでメンバを引くのはテストの helper の `createOnce` の待ちだけで、その間に接続を終えるテストは無い
+  (design-critic の 3 回目がコードを読んで確かめた)。直す根拠は、今ある不具合でなく、「`await` の後に communicator からメンバを引く」書き方の種類と、次にタスクの境をまたぐ書き方をしても型検査が通ること
+- 理由: 今の実害はほぼ無い。案 X は名前でしか守れず、案 C が入れば消すものになる。タスクの境をまたいで接続のメンバを呼ぶコードが増えるのは自動の再接続 (backlog の [4]) で、その前に C か X を決められる
+- 採らなかった案:
+  - 案 X (nomie の lint で守る): 接続中だけのメンバの名前の一覧 (`satisfies` で pinipi の型と照らす) と、接続を確かめた時点でメンバを取り出す関数を新しいモジュールに置き、4 か所をそれに通す。
+    `eslint.config.ts` がその一覧を import し、`no-restricted-properties` で `c2c` からの直接参照を禁じる。
+    採らない理由: lint は `c2c` という名前の変数だけを見る (別の名前・`x.c2c.loginServer`・引数の分割代入・変数の添字は見つけない)。`eslint.config.ts` がソースのモジュールを import する新しい形と、`operateAs` の規則とまとめる設定が要る。C が入れば消す
+  - 案 A (`workspace.ts` の中だけで取り出す): テストの helper に同じ書き方が残る
+  - 案 C (種類ごと防ぐ、型で): pinipi の `connect` が接続中だけのメンバを返し、communicator のプロパティとしては持たない (終わった接続のメンバを引く書き方が、型の上で書けなくなる)。
+    pinipi の公開面を変えるので、nomie の change に含めない。pinipi の `document/backlog.md` に汎用の問題として書く (この change とは別の pinipi のコミット。nomie の名前を出さない)
+- 失うもの: C か X を入れるまで、同じ書き方を機械が見つけない (いちばん自信の無い点)
+- 守る仕組み: 無い。nomie の backlog の [4] の自動の再接続の項に、「タスクの境をまたいで接続のメンバを呼ぶコードを書く前に、案 C か案 X を決める」と書く
+- 考え直す条件: タスクの境をまたいで接続のメンバを呼ぶコードを書くとき。pinipi で C を採ったとき (nomie の 4 か所を、返されたメンバを使う形に直す)
 - 戻せる
 
 ### Decision 3: 取り寄せの応答待ちの打ち切りは pinipi に任せ、nomie はタイムアウトだけを持つ
@@ -118,7 +102,7 @@ lint で守る: `eslint.config.ts` が上の名前の一覧を import し、`no-
   nomie の打ち切りは同じことを 2 度目に行うだけで、変異テストでは「消しても落ちない行」として残る
 - タイムアウトは残す: 接続を保ったまま応答しない ally (ハンドラが終わらない) と、応答しないサーバは、pinipi も知らせない
 - `ally.abortController` は残す: 外れた ally に、取り寄せの続きと配布の列の次の要求を送らないために使っている (応答待ちの打ち切りではない)
-- 外れた ally に送らないことは、`request` の中の 1 か所で、送る直前 (`await` を挟まずに、接続のメンバを取り出すのと同じ同期の区間) に確かめる。
+- 外れた ally に送らないことは、`request` の中の 1 か所で、送る直前 (`await` を挟まずに、`c2c.connected` を確かめるのと同じ同期の区間) に確かめる。
   外れていれば送らずに止める。やりとりの失敗ではないので `failed` は出さない (今の `fetchFrom` の先頭と配布の列の確かめも、黙って止めている)。
   `fetchFrom` の先頭と配布の列 (`enqueueSend`) の、外れたかの確かめは消す (版の違う ally の確かめは残す)。同じ判断を複数の箇所に置くと、片方を消してもテストが落ちないため
   - 理由: 今の `fetchFrom` は、確かめてから summary を読む `await` を挟んで送る。その間に自身が切断して接続し直すと、ally の ID は変わらない (相手のセッションは続く) ので、
@@ -170,4 +154,4 @@ backlog の段落に、pinipi の変更の後の `pnpm run check` で出なか�
   中継サーバを置くとき (backlog の [4]) に版を揃える。architecture.md の前提に書く
 - [pinipi の relay の失敗の形が変わる] → pinipi の backlog は、宛先ごとの失敗を `responses` に入れる案を挙げている。その形になっても応答待ちは決着し、nomie の `request` は ally の結果が無いか失敗なら `failed` にする (今の処理)
 - [段階の間の接続の終わりのテストが無い] → 応答の後・続きの前に接続が終わる順を決まって起こせないので、Decision 1 の分岐はテストで固定できない (コメントで理由を残す)。
-  Decision 2 は、振る舞いでなく書き方を lint で守る
+  同じ隙間で `createWorkspaceOnServer` とテストの helper が `TypeError` で reject しうることも、テストで固定できない (Decision 2)

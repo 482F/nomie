@@ -29,8 +29,10 @@ backlog の段落は「1 (永続化) の前に、次の change で直す」と�
 - ワークスペースのハンドルの接続の状態: 接続中に接続が終わったら、その段階の失敗になる (接続中のまま残らない) ことを spec に書き、テストで固定する。
   `disconnect` で失敗にする処理は残し、コメントの理由を直す
 - サーバにワークスペースを作る関数: 途中で接続が終わったら reject する (待ち続けない) ことを spec に書き、テストで固定する。
-  作る要求の応答の前に終わったときは、作られたかどうか分からないことを spec に書く。段階の間で終わったときも `TypeError` でなく pinipi の `SessionEndedError` で reject するようにする (下の項とともに、入れるかはユーザーの判断。design の冒頭)
-- 接続中だけのメンバは、接続を確かめた時点で取り出す関数 1 つを通して使う (本体・同期・テストの helper のすべて)。communicator から直接引く書き方は lint で落とす (入れるかはユーザーの判断。design の冒頭)
+  作る要求の応答の前に終わったときは、作られたかどうか分からないことを spec に書く
+- 接続中だけのメンバを `await` の後に communicator から引く書き方 (段階の間で終わると `TypeError`) は、この change では変えない (2026-12-09 にユーザーが決めた。design の Decision 2)。
+  pinipi の `document/backlog.md` に、`connect` が接続のメンバを返す形 (終わった接続のメンバを型の上で引けなくする) を汎用の問題として書き、
+  nomie の backlog の自動の再接続の項に、タスクの境をまたいで接続のメンバを呼ぶコードを書く前に決めることとして書く
 - 同期の取り寄せ: 応答を待っている ally が抜けたとき・自身の接続が終わったとき・応答が上限の時間内に無いときに、その ally からの取り寄せをやめて次に進むことを spec に書く。
   抜けたときと自身の接続の終わりの打ち切りは pinipi に任せ、nomie はタイムアウトだけを持つ (二重の打ち切りを消す)。
   自身の接続が終わる前に始めた取り寄せは、続きの要求を送らない (今は送ってから打ち切っている)
@@ -53,8 +55,8 @@ backlog の「次に作る順」の 1 で、Worker の強制終了の検出と�
 
 ## Impact
 
-- `client-core/src/communicator/connection.ts` (新規。接続中だけのメンバの名前の一覧と、取り出す関数)、`client-core/src/workspace.ts` (その関数を通す、コメント)、
-  `client-core/src/operation-sync.ts` (その関数を通す、打ち切りをタイムアウトだけにする)、`eslint.config.ts` (名前の一覧を読み込み、communicator から直接引くことを禁じる)
-- `test/src/helper/terminal.ts` (最初の要求で接続を切るサーバ)、`test/src/helper/c2c.ts` (取り出す関数を通す)、`test/src/client-core/workspace.spec.ts`、`test/src/client-core/operation-sync.spec.ts`
+- `client-core/src/workspace.ts` (コメント)、`client-core/src/operation-sync.ts` (打ち切りをタイムアウトだけにする、外れた ally の確かめを送る直前の 1 か所にする)
+- `test/src/helper/terminal.ts` (最初の要求で接続を切るサーバ)、`test/src/client-core/workspace.spec.ts`、`test/src/client-core/operation-sync.spec.ts`
 - `CLAUDE.md`、`document/architecture.md`、`document/backlog.md`
+- pinipi の `document/backlog.md` (別のコミット)
 - 公開面・通信の形式・保存する形式は変わらない。`syncFailed` の event の失敗の message は、ally が抜けたときに nomie の文言から pinipi のエラーの文字列に変わる
