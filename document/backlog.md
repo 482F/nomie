@@ -34,9 +34,13 @@
 3. allow の規則と、テーブルの作り直しでの ignored の扱い (→ 「許可 (allow) の規則と収束のテスト」、[4] の「テーブルの作り直し」)
 4. その後に画面の change ([3] の 4)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
 
-1 と 2 より前に決めること: pinipi の、セッションの終了後も共有の物理接続のリスナが外れない問題 (`../pinipi/document/backlog.md`) を、永続化か常駐の端末より前に直すか。
-`workspace-handle` から開閉が画面の操作になり、永続化で本体が長く動くので、閉じたワークスペースの部品 (operationSync など) が c2c の受信ハンドラを通して参照され続けることが今より起きやすい
-(design-critic がコードで確かめた。GC されずに残るかは計測していない)
+pinipi のセッションの後始末は、永続化より前に、pinipi の change `session-end-cleanup` で直した (2026-12-09 に決め、同じ日に直した)。
+終わったセッションの受信と記録は物理接続から外れ (GC のテストで確かめている)、応答待ちの要求は、セッションの終わりで `SessionEndedError` で reject される
+(`relay` の宛先が応答の前に抜けたときは、`SessionEndedError` でなく、サーバのスタックトレースの文字列のエラー。`../pinipi/document/backlog.md`)。
+nomie の `pnpm run check` は、その変更のあとも通った (`MaxListenersExceededWarning` も出なかった)。
+nomie に残ること (1 の前に、次の change で直す): `CLAUDE.md` の `MaxListenersExceededWarning` の記述、`architecture.md` の取り寄せの応答待ちの理由
+(「pinipi は切断時に応答待ちを reject しないため」)、`client-core/src/workspace.ts` の、pinipi が応答待ちを reject しないことを前提にした処理と、`createWorkspaceOnServer` の切断の扱い。
+1 の「Worker の強制終了の検出と『結果が分からない』失敗」は、pinipi の `SessionEndedError` を同じ失敗に写して書ける
 
 順によらない項目: 読み込んでいないプラグインの operation の扱い、ログの索引、c2c の送信元 (→ 「同期の改善」)、対象と非目標 (→ 「ドキュメント」)。
 
