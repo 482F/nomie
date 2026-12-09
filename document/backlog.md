@@ -29,7 +29,9 @@
    - テストは node-sqlite で走るが、ブラウザの sqlite-wasm とはビルドの設定が違う。式の深さの上限 (node:sqlite は 10000、sqlite-wasm は 1000) と拡張 (FTS3・FTS4 は node:sqlite にだけある) は tsutil で揃えていないので、
      node-sqlite のテストで通る文がブラウザでだけ失敗しうる (渡せる値の数は、どちらも 32766 までに揃えてある)。テストを tsutil の `openSqliteWasmInThisThread` (Node で同じ wasm を動かす) で走らせると、この差もテストに出る
    - 本体を Worker に置くと、Worker がブラウザに強制終了されたときに画面が検出できず、待っている呼び出しが終わらない。検出と「結果が分からない」失敗をここで決める
-     (operator は自動でやり直さない。やり直すと operation が二重になる。`workspace-handle` の design の Risks)
+     (operator は自動でやり直さない。やり直すと operation が二重になる。`workspace-handle` の design の Risks)。
+     pinipi の `SessionEndedError` も同じ失敗に写せる。`createWorkspaceOnServer` が途中で接続が終わったときに投げる `SessionEndedError` (作る要求の応答の前なら、作られたかどうか分からない) も、
+     ここで写す (今は種類の表に無いエラーとして境を越える。change `rely-on-session-end` の design の Decision 4)
 2. 常駐の端末と、ワークスペースの ID (→ [4])
 3. allow の規則と、テーブルの作り直しでの ignored の扱い (→ 「許可 (allow) の規則と収束のテスト」、[4] の「テーブルの作り直し」)
 4. その後に画面の change ([3] の 4)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
@@ -38,9 +40,8 @@ pinipi のセッションの後始末は、永続化より前に、pinipi の ch
 終わったセッションの受信と記録は物理接続から外れ (GC のテストで確かめている)、応答待ちの要求は、セッションの終わりで `SessionEndedError` で reject される
 (`relay` の宛先が応答の前に抜けたときは、`SessionEndedError` でなく、サーバのスタックトレースの文字列のエラー。`../pinipi/document/backlog.md`)。
 nomie の `pnpm run check` は、その変更のあとも通った (`MaxListenersExceededWarning` も出なかった)。
-nomie に残ること (1 の前に、次の change で直す): `CLAUDE.md` の `MaxListenersExceededWarning` の記述、`architecture.md` の取り寄せの応答待ちの理由
-(「pinipi は切断時に応答待ちを reject しないため」)、`client-core/src/workspace.ts` の、pinipi が応答待ちを reject しないことを前提にした処理と、`createWorkspaceOnServer` の切断の扱い。
-1 の「Worker の強制終了の検出と『結果が分からない』失敗」は、pinipi の `SessionEndedError` を同じ失敗に写して書ける
+nomie に残っていた、pinipi が応答待ちを reject しないことを前提にした記述と処理は、change `rely-on-session-end` で直した (2026-12-09。
+取り寄せの応答待ちの打ち切りは pinipi に任せ、nomie はタイムアウトだけを持つ。architecture.md の「同期の追いつきの方針」)
 
 順によらない項目: 読み込んでいないプラグインの operation の扱い、ログの索引、c2c の送信元 (→ 「同期の改善」)、対象と非目標 (→ 「ドキュメント」)。
 
@@ -267,6 +268,13 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - 保存したパスワードを入れ直す画面 (「メンバーを外すときはパスワードを変える」。pinipi 側の、パスワードを変える change が先に要る)
 - 中継サーバの配置
 - 自動の再接続: 接続と再接続はアプリが行う (operationSync は接続に反応するだけ)。切断を検知して再び接続する仕組みが要る
+  - 先に決めること: pinipi の接続中だけのメンバ (`loginServer`・`getSender` など) は communicator のプロパティで、接続が終わると消える。
+    `await` の後に communicator から引くと、型検査を通ったまま、終わった接続で `TypeError` になる (今の 4 か所は、応答の後・続きの前の未確認の隙間でしか起きない)。
+    タスクの境をまたいで接続のメンバを呼ぶコードを書く前に、案 C (pinipi の `connect` が接続のメンバを返し、communicator には持たない。`../pinipi/document/backlog.md`) か、
+    案 X (nomie で、接続を確かめた時点でメンバを取り出す関数に通し、lint で直接の参照を禁じる) を決める (change `rely-on-session-end` の design の Decision 2)
+- 接続を保ったまま応答しないサーバ: 開く側の接続の段階 (サーバのログイン・ワークスペースのログイン) にはタイムアウトが無く、接続中のまま残る。
+  `createWorkspaceOnServer` にも上限の時間が無く、終わらない (本体・境のどちらにも上限が無い)。
+  開く側は自動の再接続と一緒に決める。作る関数は再接続しないので別に決め、画面で作る操作を作るとき ([3] の 4) までに決める
 - 登録済みのワークスペース (端末固有の保存先の一覧) を起動時にすべて開く (永続化の change)。
   開く関数とハンドル、端末の層、ワークスペースを 2 つ開いて中継サーバ経由で同期するテストは、change `workspace-handle` で作った (2026-12-07)
 - 複数のタブ: 決めた (2026-12-03 の explore)。Tauri 版はウィンドウを複数開けることが必須、web 版のブラウザのタブはできれば。

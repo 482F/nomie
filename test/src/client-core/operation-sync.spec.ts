@@ -337,6 +337,62 @@ describe('ally の検知時の取り寄せ', () => {
 
     await waitForTag(b, 'fromA')
   })
+
+  test('応答を待っている間に自身の接続が終わったら打ち切り、接続し直したときに次の ally から取り寄せる', async () => {
+    const workspace = createWorkspace(server)
+    const requested = Promise.withResolvers<void>()
+    let requests = 0
+    // 最初の取り寄せの要求にだけ応答しない
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse(),
+      getOperationsAfter() {
+        requests++
+        if (requests === 1) {
+          requested.resolve()
+          return new Promise(() => {})
+        }
+        return noOperationsResponse()
+      },
+    })
+    // 既定の応答の上限 (30 秒) で作るので、打ち切られなければテストの上限で落ちる
+    const b = await workspace.join(pluginDefs)
+    await requested.promise
+
+    b.disconnect()
+    const a = await workspace.join(pluginDefs)
+    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await b.connect()
+
+    await waitForTag(b, 'fromA')
+  })
+
+  test('取り寄せの途中で自身が接続し直すと、前の接続で始めた取り寄せは要求を送らず、接続し直した後の取り寄せだけが要求する', async () => {
+    const workspace = createWorkspace(server)
+    const operation = probeTagOperation(1, 'fromP')
+    let requests = 0
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('tag'),
+      getOperationsAfter(_, request) {
+        requests++
+        return respondFrom([operation], request)
+      },
+    })
+    const b = await workspace.createClient(pluginDefs)
+    // B の取り寄せを、summary の読み込みで止める
+    const gate = Promise.withResolvers<void>()
+    const held = b.operationLog.exclusive(() => gate.promise)
+    await b.connect()
+    await workspace.waitForAllies()
+
+    b.disconnect()
+    await b.connect()
+    await workspace.waitForAllies()
+    gate.resolve()
+    await held
+
+    await waitForTag(b, 'fromP')
+    expect(requests).toBe(1)
+  })
 })
 
 describe('欠番の検知', () => {
@@ -596,6 +652,60 @@ describe('版の違う ally', () => {
     expect(requests).toHaveLength(1)
     expect(await a.plugins.tag.core.getTagByName('fromV2')).toBeNull()
     expect(failed).toEqual([])
+  })
+
+  test('版の違う ally を通知したあとで欠番を検知しても、その ally には取り寄せを求めない', async () => {
+    const workspace = createWorkspace(server)
+    const incompatibleRequests: unknown[] = []
+    const incompatibleProbe = await workspace.joinProbe({
+      // 版 2 の端末を模す (型の検査を迂回する)
+      getPluginNames: () =>
+        ({ version: 2, plugins: ['label', 'tag'] }) as never,
+      getOperationsAfter(_, request) {
+        incompatibleRequests.push(request)
+        return { version: 2, operations: [], hasMore: false } as never
+      },
+    })
+    const a = await workspace.createClient(pluginDefs)
+    const incompatible: AllyId[] = []
+    a.operationSync.addEventListener('incompatibleAlly', ({ detail }) => {
+      incompatible.push(detail.allyId)
+    })
+    await a.connect()
+    await workspace.waitForAllies()
+    await waitFor(() => expect(incompatible).toHaveLength(1))
+    // 版の違いを知る前に送った、検知したときの取り寄せ
+    await waitFor(() => expect(incompatibleRequests).toHaveLength(1))
+    const aId = incompatibleProbe.soleAllyId()
+
+    const operations = [
+      probeTagOperation(1, 'first'),
+      probeTagOperation(2, 'second'),
+    ]
+    let available: StampedOperation[] = []
+    const requests: OperationsAfterRequest[] = []
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
+      getOperationsAfter(_, request) {
+        requests.push(request)
+        return respondFrom(available, request)
+      },
+      operate: () => null,
+    })
+    await workspace.waitForAllies()
+    // A がこの probe を検知したときの取り寄せ (この時点では何も返さない) を待つ
+    await waitFor(() => expect(requests).toHaveLength(1))
+
+    available = operations
+    if (!probe.c2c.connected) {
+      throw new Error('not connected')
+    }
+    // seq 1 を飛ばして seq 2 だけを送る。A は接続中の ally から、検知した順 (版の違う ally、この probe) に 1 台ずつ取り寄せる
+    await probe.c2c.getSender([aId]).operate(operateRequest([operations[1]!]))
+
+    await waitForTag(a, 'first')
+    expect(requests).toHaveLength(2)
+    expect(incompatibleRequests).toHaveLength(1)
   })
 
   test('プラグインの一覧の応答に版を持たない ally は、版の違う ally として扱う', async () => {

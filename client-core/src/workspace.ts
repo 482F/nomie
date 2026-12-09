@@ -293,7 +293,12 @@ export async function openWorkspace({
       if (state.status === 'connected') {
         setState({ status: 'disconnected' })
       } else {
-        // pinipi は切断時に応答待ちの要求を reject しないので、ここで今の段階の失敗にする
+        // 接続中に終わったら、ここで今の段階の失敗にする。pinipi は応答待ちの要求を SessionEndedError で reject するが、
+        // 応答が届いてから connect の続きが次の段階に進むまでの間に終わると、待っている要求が無いので reject では知れない
+        // (この分岐が無ければ、続きが接続済みにし、disconnect は発行済みなので接続済みのまま残る)。
+        // その間に終わりうるかは、Node で応答と切断を続けて送って試した範囲では起きなかったが (復号のマイクロタスクの段数による)、ブラウザでは確かめていない。
+        // 順を決まって起こせないので、この分岐を守るテストは無い
+        // (応答の前に終わる場合のテストは、この分岐が無くても reject の経路で通る)。応答待ちの打ち切りの重複ではないので消さない
         fail(new Error('disconnected'))
       }
     })

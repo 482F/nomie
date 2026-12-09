@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { SqlConnection } from '@my/util/sql-store/interface.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
@@ -19,6 +22,73 @@ export function unreachableSettings(name: string = crypto.randomUUID()) {
   return {
     server: { url: unreachableServerUrl, pass: 'pass' },
     workspace: { name, pass: 'pass' },
+  }
+}
+
+/**
+ * WebSocket の接続 (握手) だけを受け付け、最初のデータを受けたら、応答せずに接続を切るサーバを立てる。
+ * pinipi の client は接続しても何も送らないので、最初のデータはサーバのログインの要求になる。
+ * ポートは OS が選ぶ (spec ファイルごとにポートを分けなくてよい)
+ */
+export async function startDroppingServer() {
+  const sockets = new Set<Duplex>()
+  const server = createServer()
+  server.on('upgrade', (request, socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+    // 相手が先に切ったときの ECONNRESET などで、受け手の無い 'error' がプロセスを落とさないように受ける
+    socket.on('error', () => {})
+    const key = request.headers['sec-websocket-key']
+    if (key === undefined) {
+      socket.destroy()
+      return
+    }
+    const accept = createHash('sha1')
+      .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        '',
+        '',
+      ].join('\r\n')
+    )
+    socket.once('data', () => socket.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, 'localhost', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  if (address === null || typeof address === 'string') {
+    throw new Error(`Unexpected server address: ${String(address)}`)
+  }
+  const url = `ws://localhost:${address.port}`
+
+  return {
+    url,
+    /** このサーバの接続の設定。名前はランダムに作る */
+    settings(name: string = crypto.randomUUID()) {
+      return {
+        server: { url, pass: 'pass' },
+        workspace: { name, pass: 'pass' },
+      }
+    },
+    /** 受け付けた接続を切ってから、サーバを止める */
+    async close() {
+      for (const socket of sockets) {
+        socket.destroy()
+      }
+      await new Promise<void>((resolve, reject) => {
+        server.close((e) => (e === undefined ? resolve() : reject(e)))
+      })
+    },
   }
 }
 

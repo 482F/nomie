@@ -42,7 +42,11 @@ import {
   labelPluginDef,
 } from '../helper/plugin.ts'
 import { openMemoryConnection } from '../helper/sql-store.ts'
-import { setupTerminal, unreachableSettings } from '../helper/terminal.ts'
+import {
+  setupTerminal,
+  startDroppingServer,
+  unreachableSettings,
+} from '../helper/terminal.ts'
 
 /** テーブル名が tag と重なるテスト用のプラグイン (読み込みに失敗する) */
 const clashPluginDef = definePlugin()
@@ -544,6 +548,23 @@ describe('接続の状態', () => {
     ).resolves.toBeUndefined()
   })
 
+  test('サーバのログインに応答する前にサーバが接続を切ると、サーバのログインの失敗になる', async () => {
+    const dropping = await startDroppingServer()
+    disposes.push(dropping.close)
+    const { terminal } = await setup()
+
+    const { handle } = await terminal.open(dropping.settings(), {
+      tag: tagPluginDef,
+    })
+    const states = recordConnection(handle)
+    await waitForConnection(handle, { status: 'failed', stage: 'serverLogin' })
+
+    expect(states).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'serverLogin' },
+    ])
+  })
+
   test('接続済みのハンドルの接続先のサーバを止めると切断になり、接続中に戻らない', async () => {
     const stopping = await startRelayServer(48703)
     let stopped = false
@@ -862,6 +883,17 @@ describe('サーバにワークスペースを作る', () => {
     const result = terminal.createWorkspaceOnServer(
       newSettings({ serverPass: 'wrong' })
     )
+
+    await expect(result).rejects.toThrow()
+    await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)
+  })
+
+  test('サーバのログインに応答する前にサーバが接続を切ると、待ち続けずに reject する (既存の名前の失敗ではない)', async () => {
+    const dropping = await startDroppingServer()
+    disposes.push(dropping.close)
+    const { terminal } = await setup()
+
+    const result = terminal.createWorkspaceOnServer(dropping.settings())
 
     await expect(result).rejects.toThrow()
     await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)

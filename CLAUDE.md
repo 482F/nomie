@@ -55,7 +55,8 @@
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
-    使い方の例は `test/src/client-core/workspace.spec.ts`
+    使い方の例は `test/src/client-core/workspace.spec.ts`。
+    同じファイルの `startDroppingServer` で、接続 (WebSocket の握手) だけを受け付け、最初の要求 (サーバのログイン) で応答せずに接続を切るサーバを立てられる
   - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に currentUser・operationLog・pluginRuntime と
     プラグインを用意して試せる (通信しない)。この helper と c2c の端末は、pluginManager の読む範囲の検査 (`checkReadScope`) を常に有効にする。
     ログイン中のユーザの初期値は `user` オプションで渡し、返す `currentUser` の `set` で切り替える (operator を呼んだ時点の値が operation の user になる)
@@ -106,9 +107,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
     (増分の判定は nomie のファイルの更新時刻だけを見るので、`--force` が無いと、pinipi と tsutil だけを変えたときに検査されずに通る)
   - 中継サーバを立てるテストは localhost の 487xx 番に bind する。spec ファイルは並列に実行されるので、ファイルごとに別のポートを使う
     (使用中のポートは `grep -rn startRelayServer test/src` で確かめる)。接続できないサーバには `ws://localhost:1` を使う
-    (特権のポートなので、どの spec ファイルも bind しない。`test/src/helper/terminal.ts` の `unreachableSettings`)
-  - 同じ spec ファイルで多数の端末を接続すると `MaxListenersExceededWarning` が出る。pinipi の既知の問題
-    (セッションの終了時に、共有の物理接続のリスナが外れない。`../pinipi/document/backlog.md`) で、テストの失敗ではない
+    (特権のポートなので、どの spec ファイルも bind しない。`test/src/helper/terminal.ts` の `unreachableSettings`)。
+    最初の要求で接続を切るサーバ (`startDroppingServer`) は OS にポートを選ばせるので、この規約の対象外
   - test は 2 つの条件で走る: そのままの node:sqlite (`pnpm run test`) と、文の実行とトランザクションの開始・終了の前に 1 拍待つ条件
     (`pnpm run test:yield`。`SQL_YIELD=1`)。node:sqlite は同期的なので、そのままでは consume や store の await を忘れてもマイクロタスクの順で先に終わって成功する。
     1 拍待つ条件では、待ち忘れと `exclusive` の列の外からの割り込みが失敗として出る。片方だけで落ちるテストは、テストを緩めずに原因 (待ち忘れか割り込み) を直す。

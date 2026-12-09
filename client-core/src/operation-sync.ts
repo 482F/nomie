@@ -33,7 +33,10 @@ type Ally = {
   plugins: Promise<ReadonlySet<string> | undefined>
   /** 応答の版が自身のコアの形式の版と違った (この ally とは同期しない) */
   incompatible: boolean
-  /** removed で中断する */
+  /**
+   * ally が外れた (removed) 印。外れた ally には送らない (`request` が送る直前に確かめる)。
+   * 応答待ちの打ち切りには使わない (ally が抜けたときと自身の接続が終わったときは、pinipi が応答待ちを終える)
+   */
   abortController: AbortController
   /** この ally への送信の列の末尾 */
   sendTail: Promise<void>
@@ -81,37 +84,22 @@ function assertRequest<S extends ObjectSchema>(
   }
 }
 
-/** signal の中断かタイムアウトで reject する */
-function withAbort<T>(
-  promise: Promise<T>,
-  signal: AbortSignal,
-  timeoutMs: number
-): Promise<T> {
+/** 上限の時間内に決着しなければ reject する */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    let settled = false
-    const settle = (fn: () => void) => {
-      if (settled) {
-        return
-      }
-      settled = true
-      clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
-      fn()
-    }
-    const onAbort = () =>
-      settle(() => reject(new Error('the ally was removed')))
     const timer = setTimeout(
-      () => settle(() => reject(new Error(`timed out after ${timeoutMs}ms`))),
+      () => reject(new Error(`timed out after ${timeoutMs}ms`)),
       timeoutMs
     )
-    if (signal.aborted) {
-      onAbort()
-      return
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
     promise.then(
-      (value) => settle(() => resolve(value)),
-      (error: unknown) => settle(() => reject(error))
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      }
     )
   })
 }
@@ -174,8 +162,10 @@ export const operationSyncI = di.defineInjectable({
     }
 
     /**
-     * ally に 1 件の RPC を送り、その ally の結果を `check` に通して返す。removed とタイムアウトで打ち切る。
-     * 失敗 (`check` の例外を含む) は `failed` で通知して reject する
+     * ally に 1 件の RPC を送り、その ally の結果を `check` に通して返す。
+     * 応答待ちは、ally が抜けたときと自身の接続が終わったときに pinipi が終える (relay のエラーと `SessionEndedError`)。
+     * ここでは、それでも決着しない場合 (接続を保ったまま応答しない ally やサーバ) のために、上限の時間だけを足す。
+     * 失敗 (`check` の例外を含む) は `failed` で通知して reject する。外れた ally には送らずに reject する (`failed` は出さない)
      */
     async function request<T>(
       ally: Ally,
@@ -185,13 +175,18 @@ export const operationSyncI = di.defineInjectable({
       }>,
       check: (value: unknown) => T
     ): Promise<T> {
+      // 外れた ally には送らない。自身が切断して接続し直しても ally の ID は変わらないので、送らなければ、
+      // 前の接続の Ally の要求が新しい接続で生きている相手に届く。確かめてから送るまでに await を挟まない。
+      // 送る前に止めるだけで、やりとりの失敗ではないので failed は出さない
+      if (ally.abortController.signal.aborted) {
+        throw new Error('the ally was removed')
+      }
       try {
         if (!c2c.connected) {
           throw new Error('not connected')
         }
-        const { responses } = await withAbort(
+        const { responses } = await withTimeout(
           call(c2c.getSender([ally.id])),
-          ally.abortController.signal,
           responseTimeoutMs
         )
         const result = responses[ally.id] as
@@ -280,7 +275,8 @@ export const operationSyncI = di.defineInjectable({
      */
     async function fetchFrom(ally: Ally) {
       for (;;) {
-        if (ally.abortController.signal.aborted || ally.incompatible) {
+        // 外れた ally には request が送らない
+        if (ally.incompatible) {
           return
         }
         const plugins = pluginManager.getPluginNames()
@@ -338,7 +334,7 @@ export const operationSyncI = di.defineInjectable({
 
     /**
      * ally への送信の列に入れる。プラグインの一覧の応答を待ち、読み込んでいるプラグインの分だけ送る。
-     * 版の違う ally には送らない
+     * 版の違う ally には送らない (外れた ally には request が送らない)
      */
     function enqueueSend(
       ally: Ally,
@@ -346,11 +342,7 @@ export const operationSyncI = di.defineInjectable({
     ) {
       ally.sendTail = ally.sendTail.then(async () => {
         const plugins = await ally.plugins
-        if (
-          !plugins ||
-          ally.incompatible ||
-          ally.abortController.signal.aborted
-        ) {
+        if (!plugins || ally.incompatible) {
           return
         }
         const targets = operations.filter(({ plugin }) => plugins.has(plugin))
@@ -450,6 +442,7 @@ export const operationSyncI = di.defineInjectable({
       },
     })
 
+    // 自身の接続が終わったときも、pinipi が disconnect より前に、すべての ally の removed を通知する
     c2c.addEventListener('updateAllies', ({ detail }) => {
       for (const { type, allyId } of detail) {
         switch (type) {
@@ -468,13 +461,6 @@ export const operationSyncI = di.defineInjectable({
         }
       }
     })
-    // 自身の切断の前に、すべての ally の removed が届く。念のためここでも打ち切る
-    c2c.addEventListener('disconnect', () => {
-      for (const allyId of [...allies.keys()]) {
-        removeAlly(allyId)
-      }
-    })
-
     pluginRuntime.addEventListener('applied', ({ detail }) => {
       // 受信した operation は配り直さない (送った端末か、取り寄せで届く)
       if (detail.origin !== 'local') {

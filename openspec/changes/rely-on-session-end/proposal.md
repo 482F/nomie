@@ -51,7 +51,8 @@ backlog の「次に作る順」の 1 で、Worker の強制終了の検出と�
 ### Modified Capabilities
 
 - `workspace-handle`: 「接続の状態」に、接続中に接続が終わった場合を足す。「サーバにワークスペースを作る」に、途中で接続が終わった場合を足す
-- `operation-sync`: 「ally の検知時の取り寄せ」に、応答待ちを打ち切って次の ally に進む条件 (ally が抜けた・自身の接続が終わった・タイムアウト) を足す。自身の接続が終わる前に始めた取り寄せは、続きの要求を送らないことを足す
+- `operation-sync`: 「ally の検知時の取り寄せ」に、応答待ちを打ち切って次の ally に進む条件 (ally が抜けた・自身の接続が終わった・タイムアウト) を足す。自身の接続が終わる前に始めた取り寄せは、続きの要求を送らないことを足す。
+  「版の違う ally」に、版の違いを知った後の欠番の検知でも取り寄せないシナリオを足す (要件は変えない。実装の変異テストで、守るテストが無いと分かった)
 
 ## Impact
 
@@ -59,4 +60,5 @@ backlog の「次に作る順」の 1 で、Worker の強制終了の検出と�
 - `test/src/helper/terminal.ts` (最初の要求で接続を切るサーバ)、`test/src/client-core/workspace.spec.ts`、`test/src/client-core/operation-sync.spec.ts`
 - `CLAUDE.md`、`document/architecture.md`、`document/backlog.md`
 - pinipi の `document/backlog.md` (別のコミット)
-- 公開面・通信の形式・保存する形式は変わらない。`syncFailed` の event の失敗の message は、ally が抜けたときに nomie の文言から pinipi のエラーの文字列に変わる
+- 公開面・通信の形式・保存する形式は変わらない。`syncFailed` の event の失敗は、ally が抜けたときに、nomie の文言 (`the ally was removed`) から、中継サーバのスタックトレースの文字列
+  (名前は `Error`、message の先頭が `SessionEndedError:` で、サーバのファイルパスを含む) に変わる (design の Risks)
