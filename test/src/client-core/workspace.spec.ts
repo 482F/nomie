@@ -43,6 +43,8 @@ import {
 } from '../helper/plugin.ts'
 import { openMemoryConnection } from '../helper/sql-store.ts'
 import {
+  createMemoryStorage,
+  listHandles,
   setupTerminal,
   startDroppingServer,
   unreachableSettings,
@@ -154,16 +156,18 @@ function gatedCloseStorage() {
     gate,
     /** 接続の close が呼ばれた回数 */
     closes: () => closes,
-    async storage() {
-      const connection = openMemoryConnection()
-      const close = connection.close
-      connection.close = async () => {
-        closes++
-        await gate.wait()
-        await close()
-      }
-      return connection
-    },
+    storage: createMemoryStorage({
+      async connectWorkspace() {
+        const connection = openMemoryConnection()
+        const close = connection.close
+        connection.close = async () => {
+          closes++
+          await gate.wait()
+          await close()
+        }
+        return connection
+      },
+    }),
   }
 }
 
@@ -172,7 +176,7 @@ function gatedCloseStorage() {
  * 先に送った要求の応答が送られていれば、その決着は受け取り済み
  */
 async function flushResponses(terminal: ConnectedTerminal) {
-  await terminal.close('not-opened')
+  await terminal.remove('not-opened')
 }
 
 /** 受け取り手に渡された値と例外を記録する */
@@ -230,7 +234,7 @@ describe('ワークスペースを開く', () => {
     await waitForConnection(handle, { status: 'connected' })
 
     await vi.waitFor(() => expect(addedAllies).toBe(1))
-    expect(terminal.list()).toEqual([handle])
+    expect(listHandles(terminal)).toEqual([handle])
   })
 })
 
@@ -248,7 +252,7 @@ describe('開く関数と初期化の順の後始末', () => {
     })
     const { terminal } = await setup({
       plugins: openable,
-      storage: async () => failing,
+      storage: createMemoryStorage({ connectWorkspace: async () => failing }),
     })
     disposes.push(gate.release)
 
@@ -673,13 +677,17 @@ describe('閉じている途中に開く', () => {
   test('閉じている途中に同じ設定で開くと、前のハンドルが閉じ終わってから開く (sqlite-wasm のメモリ DB)', async () => {
     const { terminal } = await setup({
       plugins: openable,
-      storage: () => openSqliteWasmInThisThread({ type: 'memory' }),
+      storage: createMemoryStorage({
+        connectWorkspace: () => openSqliteWasmInThisThread({ type: 'memory' }),
+      }),
     })
     const settings = unreachableSettings()
     const first = await terminal.open(settings, { tag: tagPluginDef })
     const events: string[] = []
 
-    const closing = first.handle.close().then(() => events.push('closed'))
+    const closing = terminal
+      .remove(first.handle.id)
+      .then(() => events.push('closed'))
     const reopening = terminal
       .open(settings, { tag: tagPluginDef })
       .then((opened) => {
@@ -690,13 +698,13 @@ describe('閉じている途中に開く', () => {
 
     expect(events).toEqual(['closed', 'reopened'])
     expect(second.handle.id).not.toBe(first.handle.id)
-    expect(terminal.list()).toEqual([second.handle])
+    expect(listHandles(terminal)).toEqual([second.handle])
   })
 })
 
 describe('ハンドルを閉じる', () => {
-  test('閉じると、同じワークスペースに接続している端末の ally から外れ、閉じたになり、ワークスペース DB を閉じてから resolve する', async () => {
-    const { terminal, closeCounts } = await setup()
+  test('外すと、同じワークスペースに接続している端末の ally から外れ、閉じたになり、ワークスペース DB を閉じてから resolve する', async () => {
+    const { terminal, storage } = await setup()
     const workspace = createWorkspace(server)
     const probe = await workspace.joinProbe({})
     disposes.push(() => probe.disconnect())
@@ -706,10 +714,10 @@ describe('ハンドルを閉じる', () => {
     await waitForConnection(handle, { status: 'connected' })
     await vi.waitFor(() => expect(probe.allyIds.size).toBe(1))
 
-    await handle.close()
+    await terminal.remove(handle.id)
 
     expect(handle.getConnection()).toEqual({ status: 'closed' })
-    expect(closeCounts()).toEqual([1])
+    expect(storage.closeCounts()).toEqual([1])
     await vi.waitFor(() => expect(probe.allyIds.size).toBe(0))
   })
 
@@ -720,7 +728,7 @@ describe('ハンドルを閉じる', () => {
     })
 
     // 画面の側の写しが閉じたになる前に送る (本体は届いた順に処理する)
-    const closing = handle.close()
+    const closing = terminal.remove(handle.id)
     const loggingOut = handle.logout()
     const operating = plugins.tag.operator.saveTag('todo', 'red')
 
@@ -738,7 +746,7 @@ describe('ハンドルを閉じる', () => {
     })
 
     // 画面の側の写しが閉じたになる前に送る (本体は DB を閉じ終えるまで、ハンドルを識別子から引ける)
-    const closing = handle.close()
+    const closing = terminal.remove(handle.id)
     const calls = [
       plugins.tag.core.getTagByName('todo'),
       plugins.tag.operator.saveTag('todo', 'red'),
@@ -768,7 +776,7 @@ describe('ハンドルを閉じる', () => {
     }, receivers)
     await gate.reached
 
-    await handle.close()
+    await terminal.remove(handle.id)
     gate.release()
     // 受け取り手が呼ばれうる時間をとる (読む関数の決着は、release の後のマイクロタスクで済む)
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -786,7 +794,7 @@ describe('ハンドルを閉じる', () => {
     watch((p) => p.tag.core.getTagByName('todo'), receivers)
     await vi.waitFor(() => expect(receivers.received).toHaveLength(1))
 
-    await handle.close()
+    await terminal.remove(handle.id)
 
     await expect(
       plugins.tag.operator.saveTag('todo', 'red')
@@ -802,7 +810,7 @@ describe('ハンドルを閉じる', () => {
     expect(receivers.received).toHaveLength(1)
   })
 
-  test('2 回目の close は、1 回目の close が終わったときに resolve する', async () => {
+  test('2 回目の remove は、1 回目の remove が終わったときに resolve する', async () => {
     const { terminal } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
@@ -810,8 +818,8 @@ describe('ハンドルを閉じる', () => {
     const events: string[] = []
 
     await Promise.all([
-      handle.close().then(() => events.push('first')),
-      handle.close().then(() => events.push('second')),
+      terminal.remove(handle.id).then(() => events.push('first')),
+      terminal.remove(handle.id).then(() => events.push('second')),
     ])
 
     expect(events).toEqual(['first', 'second'])
@@ -835,7 +843,7 @@ describe('ハンドルを閉じる', () => {
       tag: tagPluginDef,
     })
     const states = recordConnection(handle)
-    await handle.close()
+    await terminal.remove(handle.id)
     // 同じ物理接続で後から接続したハンドルが ally に現れるまで待つ (先に閉じたハンドルの接続の結果は、それより先に出る)
     const later = await setup()
     const { handle: sentinel } = await later.terminal.open(workspace.settings, {

@@ -27,8 +27,11 @@ import {
   itemV2PluginDef,
   labelPluginDef,
 } from '../helper/plugin.ts'
-import { openMemoryConnection } from '../helper/sql-store.ts'
-import { setupTerminal, unreachableSettings } from '../helper/terminal.ts'
+import {
+  listHandles,
+  setupTerminal,
+  unreachableSettings,
+} from '../helper/terminal.ts'
 
 let disposes: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -49,24 +52,8 @@ async function setup(options: Parameters<typeof setupTerminal>[0] = {}) {
  * それより前の本体の知らせがこの通り道に届いている (通り道は送った順に届ける)
  */
 async function roundTrip(terminal: ConnectedTerminal) {
-  // 開いていた覚えの無い識別子の close は何もしない
-  await terminal.close(crypto.randomUUID())
-}
-
-/** 保存先を作る手段のうち、最初の 1 回だけを外から解決するまで待たせる */
-function gatedStorage() {
-  const gate = Promise.withResolvers<void>()
-  let first = true
-  return {
-    storage: async () => {
-      if (first) {
-        first = false
-        await gate.promise
-      }
-      return openMemoryConnection()
-    },
-    release: () => gate.resolve(),
-  }
+  // 一覧に無い識別子の remove は何もしない
+  await terminal.remove(crypto.randomUUID())
 }
 
 /** core の中で外から与えた Promise を待つ (ログの列を塞ぐ) テスト用のプラグイン */
@@ -178,7 +165,7 @@ describe('ワークスペースを開いて一覧に加える', () => {
       tag: tagPluginDef,
     })
 
-    expect(terminal.list()).toEqual([first.handle, second.handle])
+    expect(listHandles(terminal)).toEqual([first.handle, second.handle])
     expect(first.handle.id).not.toBe(second.handle.id)
     expect(terminal.get(first.handle.id)).toBe(first.handle)
     expect(terminal.get(second.handle.id)).toBe(second.handle)
@@ -235,22 +222,22 @@ describe('同じワークスペースを 2 つ開かない', () => {
   })
 
   test('開いている途中に別の通り道から開くと AlreadyOpenError で reject し、先の open は resolve する', async () => {
-    const { storage, release } = gatedStorage()
-    const { terminal, connectAnother } = await setup({
+    const { terminal, connectAnother, storage } = await setup({
       plugins: Object.values(builtinPluginDefs),
-      storage,
     })
     const another = await connectAnother()
     const settings = unreachableSettings()
+    // ワークスペース DB を作る前で止める
+    const stopped = storage.gate.stop({ call: 'createWorkspaceDb' })
 
     const first = terminal.open(settings, { tag: tagPluginDef })
-    await roundTrip(terminal)
+    await stopped.reached
     const second = another.open(settings, { tag: tagPluginDef })
 
     await expect(second).rejects.toBeInstanceOf(AlreadyOpenError)
-    release()
+    stopped.release()
     const { handle } = await first
-    expect(terminal.list()).toEqual([handle])
+    expect(listHandles(terminal)).toEqual([handle])
   })
 
   test('閉じている途中に 2 つの通り道から開くと、先の open は閉じ終わった後に resolve し、後の open は AlreadyOpenError で reject する', async () => {
@@ -267,7 +254,7 @@ describe('同じワークスペースを 2 つ開かない', () => {
     const blocked = plugins.blocking.core.block()
     await blocking.reached
     const events: string[] = []
-    const closing = handle.close().then(() => events.push('closed'))
+    const closing = terminal.remove(handle.id).then(() => events.push('closed'))
     await roundTrip(terminal)
 
     const first = terminal
@@ -284,7 +271,7 @@ describe('同じワークスペースを 2 つ開かない', () => {
     await Promise.all([blocked, closing])
     const reopened = await first
     expect(events).toEqual(['closed', 'reopened'])
-    expect(terminal.list()).toEqual([reopened.handle])
+    expect(listHandles(terminal)).toEqual([reopened.handle])
   })
 
   test('閉じている途中に同じ設定で開くと、前のハンドルが閉じ終わった後に resolve し、別の識別子のハンドルが一覧に加わる', async () => {
@@ -294,7 +281,7 @@ describe('同じワークスペースを 2 つ開かない', () => {
     const events: string[] = []
 
     const closing = terminal
-      .close(first.handle.id)
+      .remove(first.handle.id)
       .then(() => events.push('closed'))
     const second = await terminal
       .open(settings, { tag: tagPluginDef })
@@ -306,12 +293,12 @@ describe('同じワークスペースを 2 つ開かない', () => {
 
     expect(events).toEqual(['closed', 'reopened'])
     expect(second.handle.id).not.toBe(first.handle.id)
-    expect(terminal.list()).toEqual([second.handle])
+    expect(listHandles(terminal)).toEqual([second.handle])
   })
 })
 
-describe('ワークスペースを閉じて一覧から除く', () => {
-  test('識別子で閉じると、閉じたになり、一覧と識別子の引き当てから除かれる。除くのは close の resolve より前', async () => {
+describe('ワークスペースを一覧から外す', () => {
+  test('識別子で外すと、閉じたになり、一覧と識別子の引き当てから除かれる。除くのは remove の resolve より前', async () => {
     const { terminal } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
@@ -321,7 +308,7 @@ describe('ワークスペースを閉じて一覧から除く', () => {
       events.push(detail.type)
     })
 
-    await terminal.close(handle.id).then(() => events.push('closed'))
+    await terminal.remove(handle.id).then(() => events.push('closed'))
 
     expect(handle.getConnection()).toEqual({ status: 'closed' })
     expect(terminal.list()).toEqual([])
@@ -329,7 +316,7 @@ describe('ワークスペースを閉じて一覧から除く', () => {
     expect(events).toEqual(['removed', 'closed'])
   })
 
-  test('閉じている途中の識別子の 2 回目の close は、1 回目と同じときに resolve する', async () => {
+  test('外している途中の識別子の 2 回目の remove は、1 回目と同じときに resolve する', async () => {
     const blocking = createBlockingPluginDef()
     const { terminal } = await setup({
       plugins: [tagPluginDef, blocking.pluginDef],
@@ -342,9 +329,9 @@ describe('ワークスペースを閉じて一覧から除く', () => {
     await blocking.reached
     const events: string[] = []
 
-    const first = terminal.close(handle.id).then(() => events.push('first'))
-    const second = terminal.close(handle.id).then(() => events.push('second'))
-    // 2 回目の close を本体が受け付けてから、列を空ける
+    const first = terminal.remove(handle.id).then(() => events.push('first'))
+    const second = terminal.remove(handle.id).then(() => events.push('second'))
+    // 2 回目の remove を本体が受け付けてから、列を空ける
     await roundTrip(terminal)
     expect(events).toEqual([])
     blocking.release()
@@ -353,7 +340,7 @@ describe('ワークスペースを閉じて一覧から除く', () => {
     expect(events).toEqual(['first', 'second'])
   })
 
-  test('別の通り道から閉じると、こちらのハンドルも閉じたになり、watch が止まり、一覧から除かれて removed が出る', async () => {
+  test('別の通り道から外すと、こちらのハンドルも閉じたになり、watch が止まり、一覧から除かれて removed が出る', async () => {
     const { terminal, connectAnother } = await setup()
     const another = await connectAnother()
     const { handle } = await terminal.open(unreachableSettings(), {
@@ -374,7 +361,7 @@ describe('ワークスペースを閉じて一覧から除く', () => {
       changes.push({ ...detail, listed: another.get(detail.id) !== null })
     })
 
-    await terminal.close(handle.id)
+    await terminal.remove(handle.id)
     await roundTrip(another)
 
     expect(other.getConnection()).toEqual({ status: 'closed' })
@@ -383,20 +370,32 @@ describe('ワークスペースを閉じて一覧から除く', () => {
     expect(changes).toEqual([{ id: handle.id, type: 'removed', listed: false }])
   })
 
-  test('ハンドルを直接閉じると、一覧から除かれる', async () => {
-    const { terminal } = await setup()
+  test('画面の側のハンドルと端末の層、本体の側の端末の層が返すハンドルは、閉じる口を持たない', async () => {
+    const { terminal, host } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
+    const hostHandle = host().get(handle.id)!
+    const [hostEntry] = host().list()
 
-    await handle.close()
-
-    expect(terminal.list()).toEqual([])
+    // 型の検査だけ (関数は実行しない)
+    expect(() => {
+      // @ts-expect-error -- 画面の側のハンドルは閉じる口を持たない (外すのは端末の層の remove)
+      void handle.close
+      // @ts-expect-error -- 画面の側の端末の層は閉じる口を持たない (閉じるのは本体の側の端末の層だけ)
+      void terminal.close
+      // @ts-expect-error -- 本体の側の端末の層が返すハンドルは閉じる口を持たない
+      void hostHandle.close
+      if (hostEntry?.status === 'opened') {
+        // @ts-expect-error -- 本体の側の一覧のハンドルも閉じる口を持たない
+        void hostEntry.handle.close
+      }
+    })
   })
 })
 
 describe('一覧の変化の event', () => {
-  test('開いて閉じると、加えたと除いたの順に呼ばれ、それぞれの時点で一覧の引き当ての結果が変化と合う', async () => {
+  test('開いて外すと、加えたと除いたの順に呼ばれ、それぞれの時点で一覧の引き当ての結果が変化と合う', async () => {
     const { terminal } = await setup()
     const changes: { id: string; type: string; listed: boolean }[] = []
     terminal.addEventListener('changed', ({ detail }) => {
@@ -406,7 +405,7 @@ describe('一覧の変化の event', () => {
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    await terminal.close(handle.id)
+    await terminal.remove(handle.id)
 
     expect(changes).toEqual([
       { id: handle.id, type: 'added', listed: true },

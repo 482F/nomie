@@ -20,7 +20,11 @@ import {
   startRelayServer,
   type RelayServer,
 } from '../helper/c2c.ts'
-import { setupTerminal, unreachableSettings } from '../helper/terminal.ts'
+import {
+  listHandles,
+  setupTerminal,
+  unreachableSettings,
+} from '../helper/terminal.ts'
 
 /**
  * core の呼び出しを数え、型の検査を迂回して JSON の値でない値を返す core を持つテスト用のプラグイン
@@ -125,7 +129,7 @@ describe('境を越える値', () => {
     }
     expect(await plugins.tag.core.getTagByName('todo')).toBeNull()
     expect(handle.getUser()).toBeNull()
-    expect(terminal.list()).toEqual([handle])
+    expect(listHandles(terminal)).toEqual([handle])
   })
 
   test('JSON の値でない戻り値 (Date と undefined) は NotJsonError で失敗し、ハンドルの他の呼び出しはそのまま使える', async () => {

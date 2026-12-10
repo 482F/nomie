@@ -21,10 +21,12 @@ import {
 import type {
   ConnectionSettings,
   ConnectionState,
+  EntryState,
   ErrorSummary,
   HandleState,
   HostMessage,
   Notification,
+  OpenFailure,
   Request,
   TerminalPort,
 } from './type.ts'
@@ -58,6 +60,16 @@ export type WorkspaceHandleEvents = {
 }
 
 export type WorkspaceHandle = ReturnType<typeof createHandle>['handle']
+
+/** 画面の側の一覧の項目。開いた項目はハンドルを、開けなかった項目は理由を持つ */
+export type WorkspaceEntry = {
+  id: string
+  serverUrl: string
+  workspaceName: string
+} & (
+  | { status: 'opened'; handle: WorkspaceHandle }
+  | { status: 'failed'; reason: OpenFailure }
+)
 export type ConnectedTerminal = Awaited<ReturnType<typeof connectTerminal>>
 
 type Requester = (request: Request) => Promise<JsonValue | undefined>
@@ -78,7 +90,6 @@ function createHandle(state: HandleState, request: Requester) {
   const changes = createTypedEventTarget<{ changed: { plugins: string[] } }>()
   /** 動いている watch の止める関数 */
   const watches = new Set<() => void>()
-  let closing: Promise<void> | undefined
 
   function isClosed() {
     return connection.status === 'closed'
@@ -215,11 +226,6 @@ function createHandle(state: HandleState, request: Requester) {
       assertOpen()
       await request({ type: 'logout', workspace: id })
     },
-    /** 閉じる。2 回目以降は 1 回目と同じときに resolve する */
-    close(): Promise<void> {
-      closing ??= request({ type: 'close', workspace: id }).then(() => {})
-      return closing
-    },
   }
 
   return {
@@ -296,8 +302,12 @@ export async function connectTerminal(port: TerminalPort) {
       reject: (error: Error) => void
     }
   >()
-  /** 写しの一覧 (開いた順) */
-  const handles = new Map<string, ReturnType<typeof createHandle>>()
+  /** 写しの一覧 (登録した順)。開いた項目はハンドルと写しを更新する口を持つ */
+  const entries = new Map<
+    string,
+    | { status: 'opened'; replica: ReturnType<typeof createHandle> }
+    | { status: 'failed'; state: Extract<EntryState, { status: 'failed' }> }
+  >()
   const events = createTypedEventTarget<{
     /** ハンドルを一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
     changed: { id: string; type: 'added' | 'removed' }
@@ -319,39 +329,52 @@ export async function connectTerminal(port: TerminalPort) {
     })
   }
 
-  function add(state: HandleState) {
-    handles.set(state.id, createHandle(state, request))
+  function addOpened(state: HandleState) {
+    entries.set(state.id, {
+      status: 'opened',
+      replica: createHandle(state, request),
+    })
   }
 
   function onNotification(notification: Notification) {
     switch (notification.type) {
       case 'state':
         for (const state of notification.workspaces) {
-          add(state)
+          if (state.status === 'opened') {
+            addOpened(state)
+          } else {
+            entries.set(state.id, { status: 'failed', state })
+          }
         }
         ready.resolve()
         return
       case 'added':
-        add(notification.workspace)
+        addOpened(notification.workspace)
         events.dispatchEvent('changed', {
           detail: { id: notification.workspace.id, type: 'added' },
         })
         return
-      case 'closed': {
-        const entry = handles.get(notification.workspace)
+      case 'removed': {
+        const entry = entries.get(notification.workspace)
         if (!entry) {
           return
         }
-        // 閉じたにし、watch を止め、一覧から除き、removed を出す (この順で)
-        entry.markClosed()
-        handles.delete(notification.workspace)
+        // 開いた項目なら閉じたにして watch を止め、一覧から除き、removed を出す (この順で)
+        if (entry.status === 'opened') {
+          entry.replica.markClosed()
+        }
+        entries.delete(notification.workspace)
         events.dispatchEvent('changed', {
           detail: { id: notification.workspace, type: 'removed' },
         })
         return
       }
-      default:
-        handles.get(notification.workspace)?.notify(notification)
+      default: {
+        const entry = entries.get(notification.workspace)
+        if (entry?.status === 'opened') {
+          entry.replica.notify(notification)
+        }
+      }
     }
   }
 
@@ -397,11 +420,12 @@ export async function connectTerminal(port: TerminalPort) {
       if (typeof value !== 'string') {
         throw new Error('invalid response of open')
       }
-      // added の知らせは応答より先に届く。無ければ、応答までの間に閉じた
-      const handle = handles.get(value)?.handle
-      if (!handle) {
+      // added の知らせは応答より先に届く。無ければ、応答までの間に外した
+      const entry = entries.get(value)
+      if (entry?.status !== 'opened') {
         throw new WorkspaceClosedError()
       }
+      const { handle } = entry.replica
       const selected = handle.select(defs)
       if (!selected) {
         throw new Error('the opened plugins are not loaded')
@@ -413,17 +437,34 @@ export async function connectTerminal(port: TerminalPort) {
       assertJsonValue(connection)
       await request({ type: 'createWorkspaceOnServer', connection })
     },
-    /** 識別子のハンドル (写し)。一覧に無ければ null */
+    /** 識別子の開いた項目のハンドル (写し)。一覧に無いか、開けなかった項目なら null */
     get(id: string): WorkspaceHandle | null {
-      return handles.get(id)?.handle ?? null
+      const entry = entries.get(id)
+      return entry?.status === 'opened' ? entry.replica.handle : null
     },
-    /** 開いているワークスペースのハンドル (写し。開いた順) */
-    list(): WorkspaceHandle[] {
-      return [...handles.values()].map(({ handle }) => handle)
+    /** 一覧の項目 (写し。登録した順) */
+    list(): WorkspaceEntry[] {
+      return [...entries.values()].map((entry): WorkspaceEntry => {
+        if (entry.status === 'failed') {
+          const { id, serverUrl, workspaceName, reason } = entry.state
+          return { id, serverUrl, workspaceName, status: 'failed', reason }
+        }
+        const { handle } = entry.replica
+        return {
+          id: handle.id,
+          serverUrl: handle.serverUrl,
+          workspaceName: handle.workspaceName,
+          status: 'opened',
+          handle,
+        }
+      })
     },
-    /** 識別子のワークスペースを閉じ、閉じ終わったら resolve する。開いていた覚えの無い識別子は何もしない */
-    async close(id: string): Promise<void> {
-      await request({ type: 'close', workspace: id })
+    /**
+     * 識別子の項目を外す: 本体で、一覧から除き、開いた項目ならハンドルを閉じ、登録とワークスペース DB を消してから resolve する
+     * (同期していない operation は失われる)。一覧に無い識別子は何もしない
+     */
+    async remove(id: string): Promise<void> {
+      await request({ type: 'remove', workspace: id })
     },
   }
 }

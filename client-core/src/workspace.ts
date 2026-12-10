@@ -1,6 +1,10 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
-import { sqlStoreI, type SqlConnection } from '@my/util/sql-store/interface.ts'
+import {
+  sqlStoreI,
+  type SqlConnection,
+  type SqlStore,
+} from '@my/util/sql-store/interface.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
 import { c2cCommunicatorI } from './communicator/interface.ts'
@@ -89,6 +93,23 @@ const initSqlStoreWithConnection = sqlStoreI.register({
     return connection
   },
 })
+
+/** 開いた接続を、DI のスコープの外で使う store にする (端末 DB に使う) */
+export function openSqlStore(connection: SqlConnection): Promise<SqlStore> {
+  return new Promise((resolve, reject) =>
+    di
+      .main(
+        {
+          dependencies: { sqlStore: sqlStoreI },
+          init(scope) {
+            scope.init(initSqlStoreWithConnection, connection)
+          },
+        },
+        ({ sqlStore }) => resolve(sqlStore)
+      )
+      .catch(reject)
+  )
+}
 
 /** pinipi の websocket の c2c communicator だけを持つ DI のスコープを作る */
 function createCommunicator() {

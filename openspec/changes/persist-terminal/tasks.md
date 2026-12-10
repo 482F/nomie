@@ -18,17 +18,17 @@
 
 ## 2. 登録の永続化と、一覧の項目
 
-- [ ] 2.1 `client-core/src/terminal.ts` に保存先の口の型 (Decision 1) を置き、内部の表の一覧の module `client-core/src/internal-tables.ts` (Decision 15) を作って、
+- [x] 2.1 `client-core/src/terminal.ts` に保存先の口の型 (Decision 1) を置き、内部の表の一覧の module `client-core/src/internal-tables.ts` (Decision 15) を作って、
       端末 DB の登録の表の定義と `operation-log.ts` の DDL をそこに置く (Decision 2・3。書き込みは 1 文、順の整数はメモリの次の値から行を書く直前に同期的に取って `saveAll` で書く。この段階では形式の記録なし。
       端末 DB は、開いて表を用意する関数の中でだけ全体の store の型を使い、端末の層には `transaction` を除いた型で渡す)。
       `createTerminal` を非同期にして、`open` を登録の順 (Decision 6)、用意のときに登録をすべて開く処理と開けなかった項目 (Decision 7。理由は DB が無いとその他の失敗。形式の変化は 3.4)、
       `close` を `remove` (Decision 5) に、ログイン中のユーザの保存 (Decision 8。保存のリスナは `open` と用意の両方が通る 1 つの関数で足し、ハンドルの閉じ終わりで外す。保存の文はリスナの中で待たずに出す)、
       本体の側の端末の層の `close` (途中の `open`・`remove` を待つ。Decision 5) を書く。本体の側の `get`・一覧が返すハンドルの型から `close` を除き、`serve.ts` は閉じ終わりを待つ口を使う。
       `pnpm run type-check` が、直すべき呼び出しを挙げることを確かめる
-- [ ] 2.2 `client-core/src/terminal-channel/` を Decision 10 のとおり替える (状態の項目、要求 `remove`、知らせ `removed`、画面の側の `list()` の項目、`get`、画面の側のハンドルの `close` を除く)。
+- [x] 2.2 `client-core/src/terminal-channel/` を Decision 10 のとおり替える (状態の項目、要求 `remove`、知らせ `removed`、画面の側の `list()` の項目、`get`、画面の側のハンドルの `close` を除く)。
       画面の側のハンドルと端末の層、本体の側の端末の層が返すハンドルに `close` が無いことを `@ts-expect-error -- 理由` のテストで確かめ (specs/terminal の「本体の側のハンドルを閉じる口」)、
       `pnpm run type-check` が通ることを確かめる
-- [ ] 2.3 `test/src/helper/terminal.ts` の `setupTerminal` を Decision 13 のとおりにする (保存先の口を受け取る、省略するとメモリ、ファイルの保存先の口、再起動、DB のファイルを直接開いて記録を書き換える・消す口とログに行を書き足す口、
+- [x] 2.3 `test/src/helper/terminal.ts` の `setupTerminal` を Decision 13 のとおりにする (保存先の口を受け取る、省略するとメモリ、ファイルの保存先の口、再起動、DB のファイルを直接開いて記録を書き換える・消す口とログに行を書き足す口、
       保存先の口の門 (口の 4 つの呼び出しと、端末 DB か actorId を指定したワークスペース DB の文を止めて放す。文は node-sqlite の `beforeCall`。`SQL_YIELD` の 1 拍は門の後に重ねる)、
       消す口の検査 (その actorId の接続が閉じていなければ reject する。メモリとファイルの両方))。
       既存のテストの `close` を `remove` に、`list()` の使い方を項目に直し、`pnpm run test` と `pnpm run test:yield` が通ることを確かめる (直した期待値があれば完了の報告に列挙する)
@@ -45,7 +45,7 @@
       `test/src/client-core/workspace.spec.ts` に置く。次の 3 つは、一時的に壊すと落ちることを確かめてから戻す: 「用意し直したハンドルでのログインも残る」(保存のリスナを `open` の経路でだけ足す)、
       「外して開き直すと新しい actorId」(端末の層が前の actorId を渡す)、「ログインの途中に閉じる」(門で止める手順。ハンドルの `close` がリスナをすぐに外すときと、
       端末の層が閉じたの知らせで保存のリスナを外すときの 2 つ。どちらも `pnpm run test` と `pnpm run test:yield` の両方で落ちること)。`pnpm run test` と `pnpm run test:yield` が通ることを確かめる
-- [ ] 2.6 `client-web/src/host.ts` を Decision 11 のとおりにし (メモリの保存先の口、用意を待ってからつなぐ、用意で開いた項目にも失敗の知らせのリスナを足す)、client-web で `close` を使う箇所を `remove` に替える。
+- [x] 2.6 `client-web/src/host.ts` を Decision 11 のとおりにし (メモリの保存先の口、用意を待ってからつなぐ、用意で開いた項目にも失敗の知らせのリスナを足す)、client-web で `close` を使う箇所を `remove` に替える。
       `pnpm run type-check` と `pnpm run lint` が通り、`node client-web/scripts/browser-console.ts` (サンドボックスの外) でページのエラーが出ないことを確かめる
 - [ ] 2.7 `document/architecture.md` の「端末固有の情報をワークスペース DB に持たない」「ワークスペースを開く関数とハンドル」の「状態」を更新し、
       登録・用意のときに開くこと・`remove` と本体の端末の層の `close` の判断を、前提・考え直す条件・守る仕組みとともに書く。`CLAUDE.md` の構成の `terminal.ts` と `test/src/helper/terminal.ts` の説明を直す。

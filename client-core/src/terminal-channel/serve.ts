@@ -5,10 +5,11 @@ import {
 } from '../errors.ts'
 import { isSamePluginFormat } from '../plugin-format.ts'
 import type { JsonValue } from '../plugin/type.ts'
-import type { Terminal } from '../terminal.ts'
-import { createWorkspaceOnServer, type OpenedWorkspace } from '../workspace.ts'
+import type { Terminal, TerminalEntry, TerminalHandle } from '../terminal.ts'
+import { createWorkspaceOnServer } from '../workspace.ts'
 import { assertJsonValue, decodeMessage, encodeMessage } from './message.ts'
 import type {
+  EntryState,
   HandleState,
   HostMessage,
   Notification,
@@ -25,10 +26,10 @@ import type {
  */
 export function serveTerminal(terminal: Terminal) {
   const ports = new Set<TerminalPort>()
-  /** 識別子からハンドルを引く表。端末の層の一覧とは別に、ハンドルが閉じ終わるまで残す */
-  const handles = new Map<string, OpenedWorkspace>()
+  /** 識別子からハンドルを引く表。端末の層の一覧とは別に、ハンドルが閉じ終わるまで残す (閉じる途中の要求に、ハンドル自身が失敗を返すように) */
+  const handles = new Map<string, TerminalHandle>()
 
-  function stateOf(id: string, handle: OpenedWorkspace): HandleState {
+  function stateOf(id: string, handle: TerminalHandle): HandleState {
     return {
       id,
       serverUrl: handle.serverUrl,
@@ -37,6 +38,13 @@ export function serveTerminal(terminal: Terminal) {
       user: handle.getUser(),
       connection: handle.getConnection(),
     }
+  }
+
+  function entryStateOf(entry: TerminalEntry): EntryState {
+    const { id, serverUrl, workspaceName } = entry
+    return entry.status === 'opened'
+      ? { status: 'opened', ...stateOf(id, entry.handle) }
+      : { status: 'failed', id, serverUrl, workspaceName, reason: entry.reason }
   }
 
   /** 知らせを、つないだ通り道のすべてに送る。JSON の値でなければ送らずにコンソールに出す (リスナから投げない) */
@@ -56,8 +64,11 @@ export function serveTerminal(terminal: Terminal) {
     }
   }
 
-  /** ハンドルにリスナを足し、表に加える。閉じたら「閉じた」を知らせ、閉じ終わったら表から除いてリスナを外す */
-  function attach(id: string, handle: OpenedWorkspace) {
+  /**
+   * ハンドルにリスナを足し、表に加える。閉じ終わったら表から除いてリスナを外す。
+   * 閉じたことは、端末の層の `removed` で知らせる (端末の層は、ハンドルを閉じる前に一覧から除いて `removed` を出す)
+   */
+  function attach(id: string, handle: TerminalHandle) {
     handles.set(id, handle)
     const listeners = [
       handle.addEventListener('changed', ({ detail }) => {
@@ -78,17 +89,7 @@ export function serveTerminal(terminal: Terminal) {
             workspace: id,
             state: detail.state,
           })
-          return
         }
-        // 端末の層の removed は送らない (届く順に頼らず、この 1 つの知らせで画面の側が閉じたにして一覧から除く)
-        broadcast({ type: 'closed', workspace: id })
-        const forget = () => {
-          handles.delete(id)
-          for (const { abort } of listeners) {
-            abort()
-          }
-        }
-        handle.close().then(forget, forget)
       }),
       handle.addEventListener('broken', ({ detail }) => {
         broadcast({ type: 'broken', workspace: id, ...detail })
@@ -100,13 +101,24 @@ export function serveTerminal(terminal: Terminal) {
         broadcast({ type: 'incompatibleAlly', workspace: id, ...detail })
       }),
     ]
+    const forget = () => {
+      handles.delete(id)
+      for (const { abort } of listeners) {
+        abort()
+      }
+    }
+    handle.whenClosed().then(forget, forget)
   }
 
-  for (const { id, handle } of terminal.list()) {
-    attach(id, handle)
+  for (const entry of terminal.list()) {
+    if (entry.status === 'opened') {
+      attach(entry.id, entry.handle)
+    }
   }
   terminal.addEventListener('changed', ({ detail }) => {
-    if (detail.type !== 'added') {
+    if (detail.type === 'removed') {
+      // 画面の側は、この知らせで開いた項目のハンドルを閉じたにして、一覧から除く
+      broadcast({ type: 'removed', workspace: detail.id })
       return
     }
     const handle = terminal.get(detail.id)
@@ -153,8 +165,8 @@ export function serveTerminal(terminal: Terminal) {
       case 'createWorkspaceOnServer':
         await createWorkspaceOnServer(request.connection)
         return undefined
-      case 'close':
-        await terminal.close(request.workspace)
+      case 'remove':
+        await terminal.remove(request.workspace)
         return undefined
       case 'core':
         return {
@@ -246,9 +258,7 @@ export function serveTerminal(terminal: Terminal) {
         kind: 'notification',
         notification: {
           type: 'state',
-          workspaces: terminal
-            .list()
-            .map(({ id, handle }) => stateOf(id, handle)),
+          workspaces: terminal.list().map(entryStateOf),
         },
       })
     },

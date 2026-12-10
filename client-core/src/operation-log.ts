@@ -3,6 +3,10 @@ import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { sqlStoreI } from '@my/util/sql-store/interface.ts'
 import { assertValidUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
+import {
+  operationsTableDdl,
+  operationsUnappliedIndexDdl,
+} from './internal-tables.ts'
 import { WorkspaceClosedError } from './errors.ts'
 import type {
   Operation,
@@ -99,26 +103,8 @@ export const operationLogI = di.defineInjectable({
       diffLimit,
     }: { actorId: string; mode: DbOpenMode; diffLimit: number }
   ) {
-    await sqlStore.sql`
-      CREATE TABLE IF NOT EXISTS operations (
-        id TEXT PRIMARY KEY NOT NULL,
-        plugin TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        lamport INTEGER NOT NULL,
-        type TEXT NOT NULL,
-        version INTEGER NOT NULL,
-        user TEXT,
-        body TEXT NOT NULL,
-        status TEXT NOT NULL
-          CHECK (status IN ('applied', 'ignored', 'waiting', 'broken')),
-        UNIQUE (plugin, actor, seq)
-      )
-    `.execute()
-    await sqlStore.sql`
-      CREATE INDEX IF NOT EXISTS operations_unapplied
-      ON operations (lamport, id) WHERE status IN ('waiting', 'broken')
-    `.execute()
+    await sqlStore.sql([operationsTableDdl]).execute()
+    await sqlStore.sql([operationsUnappliedIndexDdl]).execute()
 
     // exclusive の列の末尾。決着しても reject しない
     let tail: Promise<unknown> = Promise.resolve()

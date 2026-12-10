@@ -23,7 +23,14 @@ export type TerminalPort = {
   onmessage: ((event: MessageEvent) => void) | null
 }
 
-/** 画面の側に写す、ハンドルの状態 */
+/** 開けなかった理由。JSON の値 */
+export type OpenFailure =
+  /** ワークスペース DB が無い */
+  | { kind: 'missing' }
+  /** その他の失敗 */
+  | { kind: 'error'; error: ErrorSummary }
+
+/** 画面の側に写す、開いた項目のハンドルの状態 */
 export type HandleState = {
   id: string
   serverUrl: string
@@ -34,6 +41,17 @@ export type HandleState = {
   connection: ConnectionState
 }
 
+/** 画面の側に写す、一覧の項目の状態。開いた項目はハンドルの状態を、開けなかった項目は理由を持つ (接続の設定のパスワードは含まない) */
+export type EntryState =
+  | ({ status: 'opened' } & HandleState)
+  | {
+      status: 'failed'
+      id: string
+      serverUrl: string
+      workspaceName: string
+      reason: OpenFailure
+    }
+
 /** 画面の側からの要求 */
 export type Request =
   | {
@@ -42,8 +60,8 @@ export type Request =
       plugins: { name: string; format: PluginFormat }[]
     }
   | { type: 'createWorkspaceOnServer'; connection: ConnectionSettings }
-  /** 端末の層の close (ハンドルの close も同じ) */
-  | { type: 'close'; workspace: string }
+  /** 端末の層の remove */
+  | { type: 'remove'; workspace: string }
   | {
       type: 'core'
       workspace: string
@@ -73,12 +91,15 @@ export type Result =
 
 /** 本体からの知らせ。本体で起きた順に届く */
 export type Notification =
-  /** 通り道をつないだときの、今の状態の全体 (開いた順) */
-  | { type: 'state'; workspaces: HandleState[] }
-  /** ハンドルを一覧に加えた */
+  /** 通り道をつないだときの、今の状態の全体 (一覧の項目。登録した順) */
+  | { type: 'state'; workspaces: EntryState[] }
+  /** 開いた項目を一覧に加えた */
   | { type: 'added'; workspace: HandleState }
-  /** ハンドルが閉じた (閉じ始めた)。画面の側は、閉じたにし、watch を止め、一覧から除く */
-  | { type: 'closed'; workspace: string }
+  /**
+   * 項目を一覧から除いた (`remove` と、本体の端末の層の `close`。開いた項目と開けなかった項目の両方)。
+   * 画面の側は、開いた項目のハンドルを閉じたにし、watch を止め、一覧から除く
+   */
+  | { type: 'removed'; workspace: string }
   | { type: 'changed'; workspace: string; plugins: string[] }
   | {
       type: 'userChanged'

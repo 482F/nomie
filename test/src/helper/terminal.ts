@@ -1,13 +1,24 @@
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { SqlConnection } from '@my/util/sql-store/interface.ts'
+import { access, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { SqlConnection, SqlStore } from '@my/util/sql-store/interface.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
-import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
+import {
+  connectTerminal,
+  type ConnectedTerminal,
+  type WorkspaceEntry,
+  type WorkspaceHandle,
+} from '@nomie/client-core/terminal-channel/connect.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
-import { createTerminal } from '@nomie/client-core/terminal.ts'
-import { openMemoryConnection } from './sql-store.ts'
+import {
+  createTerminal,
+  type TerminalStorage,
+} from '@nomie/client-core/terminal.ts'
+import { openConnection, openStore } from './sql-store.ts'
 
 /*
  * 本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意する。
@@ -92,45 +103,283 @@ export async function startDroppingServer() {
   }
 }
 
-/** 接続の `close` が呼ばれた回数を数えるように包む (登録の前後どちらの close も、接続の close を通る) */
-export function countCloses(connection: SqlConnection) {
-  let count = 0
-  const close = connection.close
-  connection.close = () => {
-    count++
-    return close()
+/** 保存先の口の呼び出しの名前 */
+type StorageCall = keyof TerminalStorage
+
+/** 門で止める箇所: 保存先の口の呼び出しか、口が返した接続の文 (端末 DB か、actorId を指定したワークスペース DB) */
+export type GateTarget =
+  | { call: StorageCall }
+  | { statementsOf: 'terminal' | { actorId: string } }
+
+/** 門を通る箇所 */
+type GatePoint =
+  | { call: StorageCall }
+  | { statementsOf: 'terminal' | { actorId: string } }
+
+function matches(target: GateTarget, point: GatePoint): boolean {
+  if ('call' in target) {
+    return 'call' in point && point.call === target.call
   }
-  return { connection, closeCount: () => count }
+  if (!('statementsOf' in point)) {
+    return false
+  }
+  const [a, b] = [target.statementsOf, point.statementsOf]
+  return a === 'terminal' || b === 'terminal'
+    ? a === b
+    : a.actorId === b.actorId
 }
 
 /**
- * 本体の端末の層 (保存先は `SQL_YIELD` に合わせた node-sqlite のメモリ DB、読む範囲の検査は有効) と、それを通り道につなぐ境を用意し、
- * 1 本目の通り道の向こうの画面の側の端末の層を返す。`connectAnother` で同じ本体に 2 本目の通り道をつなぐ。
+ * 保存先の口の門。`stop` の後に止める箇所に来た呼び出しを、`release` まで実行の前で待たせ、最初に来たことを `reached` で知らせる。
+ * 待ち時間でなく門で順を決めるので、`test` と `test:yield` のどちらでも同じ順になる
+ */
+function createGate() {
+  const stops = new Set<{
+    target: GateTarget
+    reached: PromiseWithResolvers<void>
+    released: PromiseWithResolvers<void>
+  }>()
+  return {
+    stop(target: GateTarget) {
+      const stop = {
+        target,
+        reached: Promise.withResolvers<void>(),
+        released: Promise.withResolvers<void>(),
+      }
+      stops.add(stop)
+      return {
+        /** 止める箇所に呼び出しが来た */
+        reached: stop.reached.promise,
+        /** 止めた呼び出しと、以後の呼び出しを通す */
+        release() {
+          stops.delete(stop)
+          stop.released.resolve()
+        },
+      }
+    },
+    /** 止める箇所なら、放されるまで待つ */
+    async pass(point: GatePoint) {
+      for (const stop of [...stops]) {
+        if (matches(stop.target, point)) {
+          stop.reached.resolve()
+          await stop.released.promise
+        }
+      }
+    },
+  }
+}
+
+/** テストの保存先の口。門・消す口の検査・閉じた回数を持つ */
+export type TestStorage = TerminalStorage & {
+  gate: ReturnType<typeof createGate>
+  /** 作ったワークスペース DB の actorId (作った順) */
+  createdActorIds(): string[]
+  /** actorId のワークスペース DB の、作るか開いて返した接続のうち、閉じ終わっていない数 */
+  openCount(actorId: string): number
+  /** 作るか開いて返したワークスペース DB の接続ごとの、`close` が呼ばれた回数 (返した順) */
+  closeCounts(): number[]
+}
+
+/**
+ * 保存先の口の共通の部分 (門・消す口の検査・閉じた回数)。`open` は場所ごとの接続を開く (門の掛かる node-sqlite か、テストが渡す接続)。
+ * 消す口は、その actorId の接続が閉じ終わっていなければ reject する (「開いている間は呼ばない」を守る。node:sqlite は開いたままのファイルを消しても失敗しない)
+ */
+function createTestStorage(places: {
+  openTerminalDb(before: () => Promise<void>): Promise<SqlConnection>
+  createWorkspaceDb(
+    actorId: string,
+    before: () => Promise<void>
+  ): Promise<SqlConnection>
+  openWorkspaceDb(
+    actorId: string,
+    before: () => Promise<void>
+  ): Promise<SqlConnection | null>
+  deleteWorkspaceDb(actorId: string): Promise<void>
+}): TestStorage {
+  const gate = createGate()
+  const created: string[] = []
+  const connections: {
+    actorId: string
+    closes: number
+    closed: boolean
+  }[] = []
+
+  /** ワークスペース DB の接続の close を数え、閉じ終わりを記録する */
+  function track(actorId: string, connection: SqlConnection) {
+    const record = { actorId, closes: 0, closed: false }
+    connections.push(record)
+    const close = connection.close
+    connection.close = () => {
+      record.closes++
+      const closing = close()
+      const settle = () => {
+        record.closed = true
+      }
+      closing.then(settle, settle)
+      return closing
+    }
+    return connection
+  }
+  const statementsOf = (target: 'terminal' | { actorId: string }) => () =>
+    gate.pass({ statementsOf: target })
+
+  return {
+    gate,
+    createdActorIds: () => [...created],
+    openCount: (actorId) =>
+      connections.filter((c) => c.actorId === actorId && !c.closed).length,
+    closeCounts: () => connections.map(({ closes }) => closes),
+    async openTerminalDb() {
+      await gate.pass({ call: 'openTerminalDb' })
+      return await places.openTerminalDb(statementsOf('terminal'))
+    },
+    async createWorkspaceDb(actorId) {
+      await gate.pass({ call: 'createWorkspaceDb' })
+      const connection = await places.createWorkspaceDb(
+        actorId,
+        statementsOf({ actorId })
+      )
+      created.push(actorId)
+      return track(actorId, connection)
+    },
+    async openWorkspaceDb(actorId) {
+      await gate.pass({ call: 'openWorkspaceDb' })
+      const connection = await places.openWorkspaceDb(
+        actorId,
+        statementsOf({ actorId })
+      )
+      return connection === null ? null : track(actorId, connection)
+    },
+    async deleteWorkspaceDb(actorId) {
+      await gate.pass({ call: 'deleteWorkspaceDb' })
+      if (connections.some((c) => c.actorId === actorId && !c.closed)) {
+        throw new Error(`the workspace DB of ${actorId} is still open`)
+      }
+      await places.deleteWorkspaceDb(actorId)
+    },
+  }
+}
+
+/**
+ * メモリの保存先の口 (端末 DB もメモリ)。開く口はいつも null (メモリの DB は閉じると消えるので、用意し直しても登録は無い)。
+ *
+ * @param options.connectWorkspace ワークスペース DB の接続を作る (省略すると、`SQL_YIELD` に合わせた node-sqlite のメモリ DB。
+ *   渡した接続には、文の門は掛からない)
+ */
+export function createMemoryStorage(
+  options: { connectWorkspace?: () => Promise<SqlConnection> } = {}
+): TestStorage {
+  const actorIds = new Set<string>()
+  return createTestStorage({
+    async openTerminalDb(before) {
+      return openConnection(':memory:', before)
+    },
+    async createWorkspaceDb(actorId, before) {
+      if (actorIds.has(actorId)) {
+        throw new Error(`the workspace DB of ${actorId} already exists`)
+      }
+      actorIds.add(actorId)
+      return options.connectWorkspace
+        ? await options.connectWorkspace()
+        : openConnection(':memory:', before)
+    },
+    async openWorkspaceDb() {
+      return null
+    },
+    async deleteWorkspaceDb(actorId) {
+      actorIds.delete(actorId)
+    },
+  })
+}
+
+/** DB のファイルを直接開く対象: 端末 DB か、actorId のワークスペース DB */
+export type DbFileTarget = 'terminal' | { actorId: string }
+
+/**
+ * ファイルの保存先の口。一時ディレクトリの下に、端末 DB と、actorId ごとのワークスペース DB のファイルを置く (`SQL_YIELD` に合わせた node-sqlite)。
+ * 作るときは無いことを、開くときはあることを確かめる。`dispose` でディレクトリを消す
+ */
+export async function createFileStorage() {
+  const dir = await mkdtemp(join(tmpdir(), 'nomie-terminal-'))
+  const pathOf = (target: DbFileTarget) =>
+    join(
+      dir,
+      target === 'terminal'
+        ? 'terminal.sqlite'
+        : `workspace-${target.actorId}.sqlite`
+    )
+  async function exists(path: string) {
+    return await access(path).then(
+      () => true,
+      () => false
+    )
+  }
+  const storage = createTestStorage({
+    async openTerminalDb(before) {
+      return openConnection(pathOf('terminal'), before)
+    },
+    async createWorkspaceDb(actorId, before) {
+      const path = pathOf({ actorId })
+      if (await exists(path)) {
+        throw new Error(`the workspace DB of ${actorId} already exists`)
+      }
+      return openConnection(path, before)
+    },
+    async openWorkspaceDb(actorId, before) {
+      const path = pathOf({ actorId })
+      return (await exists(path)) ? openConnection(path, before) : null
+    },
+    async deleteWorkspaceDb(actorId) {
+      const path = pathOf({ actorId })
+      await rm(path, { force: true })
+      await rm(`${path}-journal`, { force: true })
+    },
+  })
+  return {
+    ...storage,
+    /** ワークスペース DB のファイルがあるか */
+    exists: (actorId: string) => exists(pathOf({ actorId })),
+    /**
+     * DB のファイルを直接開く (門も検査も通らない)。テストが記録を書き換え・消し、ログに行を書き足し、表と索引を読む。
+     * 使い終えたら閉じる
+     */
+    openDbFile: (target: DbFileTarget): Promise<SqlStore> =>
+      openStore(pathOf(target)),
+    /** ディレクトリを消す */
+    async dispose() {
+      await rm(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+/** 画面の側の一覧を、開いた項目はハンドルに、開けなかった項目はそのままにして返す (一覧をハンドルと比べるため) */
+export function listHandles(
+  terminal: ConnectedTerminal
+): (WorkspaceHandle | WorkspaceEntry)[] {
+  return terminal
+    .list()
+    .map((entry) => (entry.status === 'opened' ? entry.handle : entry))
+}
+
+/**
+ * 本体の端末の層 (読む範囲の検査は有効) と、それを通り道につなぐ境を用意し、1 本目の通り道の向こうの画面の側の端末の層を返す。
+ * `connectAnother` で同じ本体に 2 本目の通り道をつなぐ。`restart` で本体の端末の層を閉じ、同じ保存先で用意し直す。
  * 用意 (端末の層の作成) に失敗したら reject する
  *
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
- * @param options.storage 保存先を作る手段 (省略すると、`close` を数えるメモリ DB)
+ * @param options.storage 保存先の口 (省略するとメモリ)
  */
 export async function setupTerminal(
   options: {
     plugins?: readonly PluginDefinition<any>[]
-    storage?: () => Promise<SqlConnection>
+    storage?: TestStorage
   } = {}
 ) {
-  const counted: ReturnType<typeof countCloses>[] = []
-  const terminal = createTerminal({
-    plugins: options.plugins ?? Object.values(builtinPluginDefs),
-    storage:
-      options.storage ??
-      (async () => {
-        const entry = countCloses(openMemoryConnection())
-        counted.push(entry)
-        return entry.connection
-      }),
-    checkReadScope: true,
-  })
-  const served = serveTerminal(terminal)
-  const ports: MessagePort[] = []
+  const storage = options.storage ?? createMemoryStorage()
+  let plugins = options.plugins ?? Object.values(builtinPluginDefs)
+  let host = await createTerminal({ plugins, storage, checkReadScope: true })
+  let served = serveTerminal(host)
+  let ports: MessagePort[] = []
 
   async function connectAnother() {
     const { port1, port2 } = new MessageChannel()
@@ -138,20 +387,37 @@ export async function setupTerminal(
     served.connect(port1)
     return await connectTerminal(port2)
   }
+  function closePorts() {
+    for (const port of ports) {
+      port.close()
+    }
+    ports = []
+  }
 
   return {
     terminal: await connectAnother(),
     connectAnother,
-    /** 保存先として作った接続ごとの、`close` が呼ばれた回数 (作った順) */
-    closeCounts: () => counted.map(({ closeCount }) => closeCount()),
-    /** 開いているワークスペースをすべて閉じ、通り道を閉じる */
+    storage,
+    /** 今の本体の端末の層 */
+    host: () => host,
+    /**
+     * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧 (渡せば替える) で用意し直し、
+     * 新しい通り道の向こうの画面の側の端末の層を返す。用意し直すのに失敗したら reject する (本体は閉じたまま)
+     */
+    async restart(
+      restartOptions: { plugins?: readonly PluginDefinition<any>[] } = {}
+    ): Promise<ConnectedTerminal> {
+      await host.close()
+      closePorts()
+      plugins = restartOptions.plugins ?? plugins
+      host = await createTerminal({ plugins, storage, checkReadScope: true })
+      served = serveTerminal(host)
+      return await connectAnother()
+    },
+    /** 本体の端末の層を閉じ (登録とワークスペース DB は消さない)、通り道を閉じる */
     async dispose() {
-      for (const { id } of terminal.list()) {
-        await terminal.close(id)
-      }
-      for (const port of ports) {
-        port.close()
-      }
+      await host.close()
+      closePorts()
     },
   }
 }
