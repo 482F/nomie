@@ -228,3 +228,58 @@ export const labelPluginDefs = {
   label: labelPluginDef,
   tag: tagPluginDef,
 }
+
+/** テーブル名が tag と重なるテスト用のプラグイン (tag と一緒に読み込むと失敗する) */
+export const clashPluginDef = definePlugin()
+  .name('clash')
+  .table({
+    tags: createTableDef('tags', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    })),
+  })
+  .schema(() => ({ noop: { version: 1, body: {} } }))
+  .consumer(() => ({ async noop() {} }))
+  .operation(() => ({ noop: () => [{}] }))
+  .define()
+
+const actorTable = {
+  records: createTableDef('actorRecords', ({ string }) => ({
+    id: { type: string(), notNull: true },
+    actor: { type: string(), notNull: true },
+  })),
+}
+
+/** operation の actor を記録するプラグイン (`record(label)` の consume で actor を保存し、core の `getActor(label)` で返す。端末の actorId を確かめる) */
+export const actorPluginDef = definePlugin()
+  .name('actor')
+  .table(actorTable)
+  .repository({
+    read: ({ store }) => ({
+      async fetchActor(label: string) {
+        const [row] = await store.table(actorTable.records)
+          .select`WHERE id = ${label}`
+        return row?.actor
+      },
+    }),
+    write: ({ store }) => ({
+      async saveActor(label: string, actor: string) {
+        await store
+          .table(actorTable.records)
+          .saveAll([{ id: actorTable.records.columns.id.as(label), actor }])
+      },
+    }),
+  })
+  .schema(({ string }) => ({
+    record: { version: 1, body: { label: string() } },
+  }))
+  .consumer(({ repo }) => ({
+    async record({ actor }, { label }) {
+      await repo.saveActor(label, actor)
+    },
+  }))
+  .operation(() => ({ record: (label: string) => [{ label }] }))
+  .core(({ repo }) => ({
+    /** label を記録した operation の actor。無ければ null */
+    getActor: async (label: string) => (await repo.fetchActor(label)) ?? null,
+  }))
+  .define()

@@ -421,3 +421,36 @@ export async function setupTerminal(
     },
   }
 }
+
+/**
+ * ファイルの保存先の口で `setupTerminal` を用意する。返す `dispose` は、本体の端末の層を閉じてから保存先のディレクトリを消す。
+ * 用意に失敗したら、ディレクトリを消してから reject する
+ */
+export async function setupFileTerminal(
+  options: { plugins?: readonly PluginDefinition<any>[] } = {}
+) {
+  const storage = await createFileStorage()
+  try {
+    const setup = await setupTerminal({ ...options, storage })
+    return {
+      ...setup,
+      storage,
+      async dispose() {
+        await setup.dispose()
+        await storage.dispose()
+      },
+    }
+  } catch (error) {
+    await storage.dispose()
+    throw error
+  }
+}
+
+/** 保存先の口が最初に作ったワークスペース DB の actorId。まだ作っていなければ throw する */
+export function firstCreatedActorId(storage: TestStorage): string {
+  const [actorId] = storage.createdActorIds()
+  if (actorId === undefined) {
+    throw new Error('no workspace DB has been created')
+  }
+  return actorId
+}

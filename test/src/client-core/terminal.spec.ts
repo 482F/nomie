@@ -23,12 +23,15 @@ import {
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { startRelayServer, type RelayServer } from '../helper/c2c.ts'
 import {
+  clashPluginDef,
   itemPluginDef,
   itemV2PluginDef,
   labelPluginDef,
 } from '../helper/plugin.ts'
 import {
+  firstCreatedActorId,
   listHandles,
+  setupFileTerminal,
   setupTerminal,
   unreachableSettings,
 } from '../helper/terminal.ts'
@@ -45,6 +48,25 @@ async function setup(options: Parameters<typeof setupTerminal>[0] = {}) {
   const setup = await setupTerminal(options)
   disposes.push(setup.dispose)
   return setup
+}
+
+/** ファイルの保存先で用意する (テストの後に、本体を閉じてからディレクトリを消す) */
+async function setupWithFile(
+  options: Parameters<typeof setupFileTerminal>[0] = {}
+) {
+  const setup = await setupFileTerminal(options)
+  disposes.push(setup.dispose)
+  return setup
+}
+
+/** 本体の端末の層を閉じ、actorId のワークスペース DB を保存先から消してから、同じ保存先で用意し直す */
+async function restartWithoutDb(
+  { host, storage, restart }: Awaited<ReturnType<typeof setupFileTerminal>>,
+  actorId: string
+) {
+  await host().close()
+  await storage.deleteWorkspaceDb(actorId)
+  return await restart()
 }
 
 /**
@@ -197,6 +219,25 @@ describe('ワークスペースを開いて一覧に加える', () => {
 
     expect(terminal.get(crypto.randomUUID())).toBeNull()
   })
+
+  test('開くのに失敗したワークスペースは登録されず、用意し直しても一覧は空で、保存先にワークスペース DB が残らない', async () => {
+    const setup = await setupWithFile({
+      plugins: [tagPluginDef, clashPluginDef],
+    })
+
+    await expect(
+      setup.terminal.open(unreachableSettings(), {
+        tag: tagPluginDef,
+        clash: clashPluginDef,
+      })
+    ).rejects.toThrow('is already owned by')
+    // DB を作ってから、読み込みで失敗した
+    const actorId = firstCreatedActorId(setup.storage)
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.exists(actorId)).toBe(false)
+  })
 })
 
 describe('同じワークスペースを 2 つ開かない', () => {
@@ -219,6 +260,31 @@ describe('同じワークスペースを 2 つ開かない', () => {
       terminal.open(settings, { tag: tagPluginDef })
     ).rejects.toBeInstanceOf(AlreadyOpenError)
     expect(terminal.list()).toHaveLength(1)
+  })
+
+  test('ワークスペース DB が無くて開けなかった項目と同じワークスペースを開くと AlreadyOpenError で reject し、一覧はその項目だけ', async () => {
+    const setup = await setupWithFile()
+    const settings = unreachableSettings()
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    const restarted = await restartWithoutDb(
+      setup,
+      firstCreatedActorId(setup.storage)
+    )
+
+    await expect(
+      restarted.open(settings, { tag: tagPluginDef })
+    ).rejects.toBeInstanceOf(AlreadyOpenError)
+    expect(restarted.list()).toEqual([
+      {
+        id: handle.id,
+        serverUrl: settings.server.url,
+        workspaceName: settings.workspace.name,
+        status: 'failed',
+        reason: { kind: 'missing' },
+      },
+    ])
   })
 
   test('開いている途中に別の通り道から開くと AlreadyOpenError で reject し、先の open は resolve する', async () => {
@@ -370,6 +436,240 @@ describe('ワークスペースを一覧から外す', () => {
     expect(changes).toEqual([{ id: handle.id, type: 'removed', listed: false }])
   })
 
+  test('外した登録は、用意し直しても一覧に無く、保存先にワークスペース DB が無い', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const actorId = firstCreatedActorId(setup.storage)
+
+    await setup.terminal.remove(handle.id)
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.exists(actorId)).toBe(false)
+  })
+
+  test('用意し直して開いた項目を外すと、もう一度用意し直しても一覧に無く、保存先にワークスペース DB が無い', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const actorId = firstCreatedActorId(setup.storage)
+    const restarted = await setup.restart()
+
+    await restarted.remove(handle.id)
+    const again = await setup.restart()
+
+    expect(again.list()).toEqual([])
+    expect(await setup.storage.exists(actorId)).toBe(false)
+  })
+
+  test('開けなかった項目を外すと、一覧から除かれ、用意し直しても一覧に無い', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const restarted = await restartWithoutDb(
+      setup,
+      firstCreatedActorId(setup.storage)
+    )
+
+    await restarted.remove(handle.id)
+
+    expect(restarted.list()).toEqual([])
+    expect((await setup.restart()).list()).toEqual([])
+  })
+})
+
+describe('一覧の変化の event', () => {
+  test('開いて外すと、加えたと除いたの順に呼ばれ、それぞれの時点で一覧の引き当ての結果が変化と合う', async () => {
+    const { terminal } = await setup()
+    const changes: { id: string; type: string; listed: boolean }[] = []
+    terminal.addEventListener('changed', ({ detail }) => {
+      changes.push({ ...detail, listed: terminal.get(detail.id) !== null })
+    })
+
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await terminal.remove(handle.id)
+
+    expect(changes).toEqual([
+      { id: handle.id, type: 'added', listed: true },
+      { id: handle.id, type: 'removed', listed: false },
+    ])
+  })
+
+  test('開いて本体の端末の層を閉じると、加えたと除いたの順に呼ばれる', async () => {
+    const { terminal, host } = await setup()
+    const changes: { id: string; type: string }[] = []
+    terminal.addEventListener('changed', ({ detail }) => {
+      changes.push(detail)
+    })
+
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await host().close()
+    // 閉じた後の要求は失敗する。その応答が届いた時点で、閉じるときの知らせは届いている
+    await expect(roundTrip(terminal)).rejects.toThrow('the terminal is closed')
+
+    expect(changes).toEqual([
+      { id: handle.id, type: 'added' },
+      { id: handle.id, type: 'removed' },
+    ])
+  })
+})
+
+describe('登録の永続化と起動時に開く', () => {
+  test('2 つ開いて operator を呼び、用意し直すと、同じ識別子の開いた項目が登録した順に並び、前の operator の結果を読める', async () => {
+    const setup = await setupWithFile()
+    const first = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const second = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await first.plugins.tag.operator.saveTag('first', 'red')
+    await second.plugins.tag.operator.saveTag('second', 'blue')
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list().map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: first.handle.id, status: 'opened' },
+      { id: second.handle.id, status: 'opened' },
+    ])
+    const read = (id: string, name: string) =>
+      restarted
+        .get(id)!
+        .select({ tag: tagPluginDef })!
+        .plugins.tag.core.getTagByName(name)
+    expect(await read(first.handle.id, 'first')).toMatchObject({
+      color: 'red',
+    })
+    expect(await read(second.handle.id, 'second')).toMatchObject({
+      color: 'blue',
+    })
+  })
+})
+
+describe('開けなかった登録', () => {
+  test('ワークスペース DB を消してから用意し直すと、その項目は DB が無いで開けず、ハンドルを引けず、その場所に DB を作らない', async () => {
+    const setup = await setupWithFile()
+    const settings = unreachableSettings()
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    const actorId = firstCreatedActorId(setup.storage)
+
+    const restarted = await restartWithoutDb(setup, actorId)
+
+    expect(restarted.list()).toEqual([
+      {
+        id: handle.id,
+        serverUrl: settings.server.url,
+        workspaceName: settings.workspace.name,
+        status: 'failed',
+        reason: { kind: 'missing' },
+      },
+    ])
+    expect(restarted.get(handle.id)).toBeNull()
+    expect(await setup.storage.exists(actorId)).toBe(false)
+  })
+
+  test('開けるプラグインから無くなった名前を含む登録は、その他の失敗で開けない', async () => {
+    const setup = await setupWithFile({
+      plugins: Object.values(builtinPluginDefs),
+    })
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      message: messagePluginDef,
+    })
+
+    const restarted = await setup.restart({ plugins: [tagPluginDef] })
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: handle.id,
+        status: 'failed',
+        reason: {
+          kind: 'error',
+          error: { message: expect.stringContaining("plugin 'message'") },
+        },
+      },
+    ])
+  })
+
+  test('開けなかった項目のある本体に後からつないだ通り道の一覧に、その項目があり、理由を読める', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await restartWithoutDb(setup, firstCreatedActorId(setup.storage))
+
+    const another = await setup.connectAnother()
+
+    expect(another.list()).toMatchObject([
+      { id: handle.id, status: 'failed', reason: { kind: 'missing' } },
+    ])
+  })
+})
+
+describe('本体の端末の層を閉じる', () => {
+  test('閉じると、通り道の向こうのハンドルも閉じたになり、一覧から除かれる', async () => {
+    const { terminal, host } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    await host().close()
+    await expect(roundTrip(terminal)).rejects.toThrow('the terminal is closed')
+
+    expect(handle.getConnection()).toEqual({ status: 'closed' })
+    expect(terminal.list()).toEqual([])
+  })
+
+  test('開いている途中に閉じると、open と close は resolve し、閉じた後に DB の接続は残らず、用意し直すと開いている', async () => {
+    const setup = await setupWithFile()
+    // DB を作る前で止める
+    const stopped = setup.storage.gate.stop({ call: 'createWorkspaceDb' })
+    // 本体の側で直接開く (画面の側では、応答と閉じたの知らせのどちらが先に届くかが決まらない)
+    const opening = setup
+      .host()
+      .open(unreachableSettings(), [tagPluginDef.name])
+    await stopped.reached
+
+    const closing = setup.host().close()
+    stopped.release()
+    const [opened] = await Promise.all([opening, closing])
+
+    expect(setup.storage.openCount(firstCreatedActorId(setup.storage))).toBe(0)
+    const restarted = await setup.restart()
+    expect(restarted.list()).toMatchObject([
+      { id: opened.id, status: 'opened' },
+    ])
+  })
+
+  test('外している途中に閉じると、remove と close は resolve し、閉じ終わった時点で DB は消えていて、用意し直した一覧は空', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const actorId = firstCreatedActorId(setup.storage)
+    // 登録の行を消した後、DB を消す前で止める
+    const stopped = setup.storage.gate.stop({ call: 'deleteWorkspaceDb' })
+    const removing = setup.terminal.remove(handle.id)
+    await stopped.reached
+
+    const closing = setup.host().close()
+    stopped.release()
+    await closing
+
+    expect(await setup.storage.exists(actorId)).toBe(false)
+    await removing
+    expect((await setup.restart()).list()).toEqual([])
+  })
+
   test('画面の側のハンドルと端末の層、本体の側の端末の層が返すハンドルは、閉じる口を持たない', async () => {
     const { terminal, host } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
@@ -392,25 +692,15 @@ describe('ワークスペースを一覧から外す', () => {
       }
     })
   })
-})
 
-describe('一覧の変化の event', () => {
-  test('開いて外すと、加えたと除いたの順に呼ばれ、それぞれの時点で一覧の引き当ての結果が変化と合う', async () => {
-    const { terminal } = await setup()
-    const changes: { id: string; type: string; listed: boolean }[] = []
-    terminal.addEventListener('changed', ({ detail }) => {
-      changes.push({ ...detail, listed: terminal.get(detail.id) !== null })
-    })
+  test('閉じた後に開くと reject し、保存先にワークスペース DB を作らない', async () => {
+    const { terminal, host, storage } = await setup()
+    await host().close()
 
-    const { handle } = await terminal.open(unreachableSettings(), {
-      tag: tagPluginDef,
-    })
-    await terminal.remove(handle.id)
-
-    expect(changes).toEqual([
-      { id: handle.id, type: 'added', listed: true },
-      { id: handle.id, type: 'removed', listed: false },
-    ])
+    await expect(
+      terminal.open(unreachableSettings(), { tag: tagPluginDef })
+    ).rejects.toThrow('the terminal is closed')
+    expect(storage.createdActorIds()).toEqual([])
   })
 })
 
@@ -420,6 +710,30 @@ describe('別の端末の層との同期', () => {
     server = await startRelayServer(48704)
   })
   afterAll(() => server.close())
+
+  test('サーバに作ったワークスペースを開いて接続済みになってから用意し直すと、そのハンドルが接続済みになる', async () => {
+    const setup = await setupWithFile()
+    const settings = {
+      server: { url: server.url, pass: server.pass },
+      workspace: { name: crypto.randomUUID(), pass: 'pass' },
+    }
+    await setup.terminal.createWorkspaceOnServer(settings)
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    await vi.waitFor(
+      () => expect(handle.getConnection()).toEqual({ status: 'connected' }),
+      { timeout: 10_000 }
+    )
+
+    const restarted = await setup.restart()
+
+    const reopened = restarted.get(handle.id)!
+    await vi.waitFor(
+      () => expect(reopened.getConnection()).toEqual({ status: 'connected' }),
+      { timeout: 10_000 }
+    )
+  })
 
   test('2 つの本体の端末の層で同じワークスペースを開くと、a の post が b の getTimeline に届く', async () => {
     const a = await setup()

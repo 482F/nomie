@@ -7,10 +7,7 @@ import {
   test,
   vi,
 } from 'vitest'
-import {
-  createSqlConnection,
-  createTableDef,
-} from '@my/util/sql-store/interface.ts'
+import { createSqlConnection } from '@my/util/sql-store/interface.ts'
 import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
@@ -37,6 +34,8 @@ import {
   type RelayServer,
 } from '../helper/c2c.ts'
 import {
+  actorPluginDef,
+  clashPluginDef,
   itemPluginDef,
   itemV2PluginDef,
   labelPluginDef,
@@ -44,30 +43,20 @@ import {
 import { openMemoryConnection } from '../helper/sql-store.ts'
 import {
   createMemoryStorage,
+  firstCreatedActorId,
   listHandles,
+  setupFileTerminal,
   setupTerminal,
   startDroppingServer,
   unreachableSettings,
 } from '../helper/terminal.ts'
-
-/** テーブル名が tag と重なるテスト用のプラグイン (読み込みに失敗する) */
-const clashPluginDef = definePlugin()
-  .name('clash')
-  .table({
-    tags: createTableDef('tags', ({ string }) => ({
-      id: { type: string(), notNull: true },
-    })),
-  })
-  .schema(() => ({ noop: { version: 1, body: {} } }))
-  .consumer(() => ({ async noop() {} }))
-  .operation(() => ({ noop: () => [{}] }))
-  .define()
 
 const openable = [
   ...Object.values(builtinPluginDefs),
   labelPluginDef,
   itemPluginDef,
   clashPluginDef,
+  actorPluginDef,
 ]
 
 let server: RelayServer
@@ -88,6 +77,15 @@ async function setup(
   options: Parameters<typeof setupTerminal>[0] = { plugins: openable }
 ) {
   const setup = await setupTerminal(options)
+  disposes.push(setup.dispose)
+  return setup
+}
+
+/** ファイルの保存先で用意する (テストの後に、本体を閉じてからディレクトリを消す) */
+async function setupWithFile(
+  options: Parameters<typeof setupFileTerminal>[0] = { plugins: openable }
+) {
+  const setup = await setupFileTerminal(options)
   disposes.push(setup.dispose)
   return setup
 }
@@ -235,6 +233,58 @@ describe('ワークスペースを開く', () => {
 
     await vi.waitFor(() => expect(addedAllies).toBe(1))
     expect(listHandles(terminal)).toEqual([handle])
+  })
+})
+
+describe('ワークスペースを開く (actorId)', () => {
+  test('用意し直した後も、operation を同じ actorId で記録する', async () => {
+    const setup = await setupWithFile()
+    const { handle, plugins } = await setup.terminal.open(
+      unreachableSettings(),
+      { actor: actorPluginDef }
+    )
+    await plugins.actor.operator.record('before')
+
+    const restarted = await setup.restart()
+    const reopened = restarted.get(handle.id)!.select({
+      actor: actorPluginDef,
+    })!.plugins
+    await reopened.actor.operator.record('after')
+
+    const before = await reopened.actor.core.getActor('before')
+    expect(before).toEqual(expect.any(String))
+    expect(await reopened.actor.core.getActor('after')).toBe(before)
+  })
+
+  test('外して同じ設定で開き直すと、operation を新しい actorId で記録し、その operation も同じワークスペースの別の端末に届く', async () => {
+    const a = await setup()
+    const b = await setup()
+    const settings = await createdSettings(a.terminal)
+    const first = await a.terminal.open(settings, { actor: actorPluginDef })
+    const { handle, plugins } = await b.terminal.open(settings, {
+      actor: actorPluginDef,
+    })
+    await waitForConnection(first.handle, { status: 'connected' })
+    await waitForConnection(handle, { status: 'connected' })
+    await first.plugins.actor.operator.record('first')
+    await vi.waitFor(
+      async () =>
+        expect(await plugins.actor.core.getActor('first')).not.toBeNull(),
+      { timeout: 10_000 }
+    )
+
+    await a.terminal.remove(first.handle.id)
+    const second = await a.terminal.open(settings, { actor: actorPluginDef })
+    await second.plugins.actor.operator.record('second')
+
+    await vi.waitFor(
+      async () =>
+        expect(await plugins.actor.core.getActor('second')).not.toBeNull(),
+      { timeout: 10_000 }
+    )
+    expect(await plugins.actor.core.getActor('second')).not.toBe(
+      await plugins.actor.core.getActor('first')
+    )
   })
 })
 
@@ -478,6 +528,50 @@ describe('ハンドルのログイン', () => {
     await expect(handle.login('Alice', 'Alice')).rejects.toThrow()
 
     expect(handle.getUser()).toBeNull()
+  })
+})
+
+describe('ハンドルのログイン (用意し直す)', () => {
+  test('用意し直しても、ログインしたワークスペースのユーザは alice で、もう一方は null', async () => {
+    const setup = await setupWithFile()
+    const first = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const second = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await first.handle.login('alice', 'Alice')
+
+    const restarted = await setup.restart()
+
+    expect(restarted.get(first.handle.id)!.getUser()).toBe('alice')
+    expect(restarted.get(second.handle.id)!.getUser()).toBeNull()
+  })
+
+  test('用意し直したハンドルでログインすると、もう一度用意し直してもログイン中のユーザが残る', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const restarted = await setup.restart()
+
+    await restarted.get(handle.id)!.login('alice', 'Alice')
+    const again = await setup.restart()
+
+    expect(again.get(handle.id)!.getUser()).toBe('alice')
+  })
+
+  test('ログインしてからログアウトすると、用意し直したハンドルのログイン中のユーザは null', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await handle.login('alice', 'Alice')
+    await handle.logout()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.get(handle.id)!.getUser()).toBeNull()
   })
 })
 
@@ -808,6 +902,33 @@ describe('ハンドルを閉じる', () => {
     await expect(handle.logout()).rejects.toBeInstanceOf(WorkspaceClosedError)
     expect(() => watch(() => null, receivers)).toThrow(WorkspaceClosedError)
     expect(receivers.received).toHaveLength(1)
+  })
+
+  test('ログインの途中に本体の端末の層を閉じると、login と close は resolve し、用意し直したハンドルのログイン中のユーザは alice', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const closedOnScreen = Promise.withResolvers<void>()
+    handle.addEventListener('connectionChanged', ({ detail }) => {
+      if (detail.state.status === 'closed') {
+        closedOnScreen.resolve()
+      }
+    })
+    // ワークスペース DB の文を止める (login の文で止まる)
+    const stopped = setup.storage.gate.stop({
+      statementsOf: { actorId: firstCreatedActorId(setup.storage) },
+    })
+    const loggingIn = handle.login('alice', 'Alice')
+    await stopped.reached
+
+    const closing = setup.host().close()
+    await closedOnScreen.promise
+    stopped.release()
+    await Promise.all([loggingIn, closing])
+
+    const restarted = await setup.restart()
+    expect(restarted.get(handle.id)!.getUser()).toBe('alice')
   })
 
   test('2 回目の remove は、1 回目の remove が終わったときに resolve する', async () => {
