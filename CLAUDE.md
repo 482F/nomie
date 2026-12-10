@@ -43,7 +43,9 @@
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
   - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError` など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)
   - 本体の側 (DB と接続を持つ側): `workspace.ts` (ワークスペースを開く `openWorkspace`。DI の組み立てと初期化の順・接続の状態・ログインの列・閉じる。サーバに作る `createWorkspaceOnServer`)、
-    `terminal.ts` (端末の層 `createTerminal`。開けるプラグインの定義の一覧、開いているハンドルの一覧、同じワークスペースを 2 つ開かない)、
+    `terminal.ts` (端末の層 `createTerminal`。保存先の口 `TerminalStorage` を受け取り、ワークスペースの登録を端末 DB に保存して、用意のときにすべて開く。
+    一覧は登録と 1 対 1 で、開いた項目と開けなかった項目がある。開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (登録とワークスペース DB を消す)、
+    本体の側だけの `close` (登録を残して閉じる)。ハンドルは自分を閉じる口を持たない)、
     `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
   - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層を通り道につなぐ `serveTerminal`)、`connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`)、
     `type.ts` (通り道とメッセージの型)、`message.ts` (メッセージを JSON のテキストにし、JSON の値でなければ `NotJsonError`)
@@ -54,6 +56,10 @@
   `src/host.ts` が本体 (端末の層と境の本体の側) を組み立て、`src/terminal.ts` が同じページの MessageChannel でつないだ画面の側の端末の層を export する
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
+    保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
+    `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、
+    作った actorId の一覧・閉じていない接続の数・閉じた回数を読め、接続が閉じていない actorId の DB を消すと reject する。ファイルの口は DB のファイルを直接開ける (`openDbFile`)。
+    画面の側の一覧をハンドルと比べるときは `listHandles`。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
     使い方の例は `test/src/client-core/workspace.spec.ts`。
     同じファイルの `startDroppingServer` で、接続 (WebSocket の握手) だけを受け付け、最初の要求 (サーバのログイン) で応答せずに接続を切るサーバを立てられる
@@ -69,7 +75,8 @@
     item と note を持つ item、`addItem` の版だけが 2 の item、tag に依存して 1 回の operator で label と tag の operation を出す label)。
     item は `.table` と書く側の store で書き、作った user を保存する。`addNote` の allow は、item が無ければ `WaitingError` を投げ (waiting)、
     item を作った user と operation の user が同じときだけ許可する。`addUncheckedNote` は allow も確認も無く、item が無いと外部キーの違反で失敗する (broken)。
-    consumer が `WaitingError` を投げる例は `test/src/client-core/plugin-runtime.spec.ts` の chain
+    consumer が `WaitingError` を投げる例は `test/src/client-core/plugin-runtime.spec.ts` の chain。
+    ほかに、operation の actor を core で返す actor (actorId のテスト) と、テーブル名が tag と重なる clash (読み込みの失敗のテスト)
   - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインと索引の提供者の形式 (body のスキーマとテーブル定義。提供者は body が空) を
     固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
     固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。

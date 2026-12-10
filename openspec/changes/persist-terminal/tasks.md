@@ -47,7 +47,7 @@
       端末の層が閉じたの知らせで保存のリスナを外すときの 2 つ。どちらも `pnpm run test` と `pnpm run test:yield` の両方で落ちること)。`pnpm run test` と `pnpm run test:yield` が通ることを確かめる
 - [x] 2.6 `client-web/src/host.ts` を Decision 11 のとおりにし (メモリの保存先の口、用意を待ってからつなぐ、用意で開いた項目にも失敗の知らせのリスナを足す)、client-web で `close` を使う箇所を `remove` に替える。
       `pnpm run type-check` と `pnpm run lint` が通り、`node client-web/scripts/browser-console.ts` (サンドボックスの外) でページのエラーが出ないことを確かめる
-- [ ] 2.7 `document/architecture.md` の「端末固有の情報をワークスペース DB に持たない」「ワークスペースを開く関数とハンドル」の「状態」を更新し、
+- [x] 2.7 `document/architecture.md` の「端末固有の情報をワークスペース DB に持たない」「ワークスペースを開く関数とハンドル」の「状態」を更新し、
       登録・用意のときに開くこと・`remove` と本体の端末の層の `close` の判断を、前提・考え直す条件・守る仕組みとともに書く。`CLAUDE.md` の構成の `terminal.ts` と `test/src/helper/terminal.ts` の説明を直す。
       書いた内容が design の Decision 1・2・5〜8 と食い違わないことを読み比べて確かめる
 
