@@ -2,6 +2,7 @@ import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { sqlStoreI } from '@my/util/sql-store/interface.ts'
 import { assertValidUser } from './current-user.ts'
+import type { DbOpenMode } from './db-format.ts'
 import { WorkspaceClosedError } from './errors.ts'
 import type {
   Operation,
@@ -93,7 +94,10 @@ export const operationLogI = di.defineInjectable({
   dependencies: { sqlStore: sqlStoreI },
   async adapt(
     { sqlStore },
-    { actorId, diffLimit }: { actorId: string; diffLimit: number }
+    {
+      actorId,
+      diffLimit,
+    }: { actorId: string; mode: DbOpenMode; diffLimit: number }
   ) {
     await sqlStore.sql`
       CREATE TABLE IF NOT EXISTS operations (
@@ -397,6 +401,7 @@ export const operationLogI = di.defineInjectable({
 
 /**
  * @param options.actorId この端末の actorId。アプリが端末固有の保存先に持ち、ワークスペース DB を新しく作ったら新しくする
+ * @param options.mode ワークスペース DB を新しく作ったか、既存の DB を開いたか
  * @param options.diffLimit 差分の応答の上限の件数
  */
 export const initOperationLog = operationLogI.register({
@@ -404,15 +409,17 @@ export const initOperationLog = operationLogI.register({
     {},
     {
       actorId,
+      mode,
       diffLimit = defaultDiffLimit,
     }: {
       actorId: string
+      mode: DbOpenMode
       diffLimit?: number
     }
   ) {
     if (!Number.isSafeInteger(diffLimit) || diffLimit <= 0) {
       throw new Error(`invalid diffLimit: ${diffLimit}`)
     }
-    return { actorId, diffLimit }
+    return { actorId, mode, diffLimit }
   },
 })

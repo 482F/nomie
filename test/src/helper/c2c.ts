@@ -222,6 +222,8 @@ export function createWorkspace(server: RelayServer) {
                 .init(initCurrentUser, { initial: options.user })
                 .init(initOperationLog, {
                   actorId,
+                  // メモリ上の新しい DB
+                  mode: 'create',
                   diffLimit: options.diffLimit,
                 })
                 .init(initPluginRuntime)

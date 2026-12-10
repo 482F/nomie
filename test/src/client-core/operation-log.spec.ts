@@ -33,6 +33,8 @@ const loadedPlugins = new Set(['tag', 'label'])
 
 type LogOptions = {
   actorId: string
+  /** 省略すると `create` */
+  mode?: 'create' | 'open'
   diffLimit?: number
 }
 
@@ -44,7 +46,9 @@ function createRawOperationLog(options: LogOptions, fileName = ':memory:') {
         {
           dependencies: { operationLog: operationLogI },
           init(scope) {
-            scope.init(initSqlStore, fileName).init(initOperationLog, options)
+            scope
+              .init(initSqlStore, fileName)
+              .init(initOperationLog, { mode: 'create', ...options })
           },
         },
         ({ operationLog }) => resolve(operationLog)
@@ -414,7 +418,10 @@ describe('手元の operation の記録', () => {
       await first.recordLocal([tagOperation('a')])
 
       // 同じワークスペース DB を別の actorId で開く
-      const second = await createOperationLog({ actorId: 'Y' }, fileName)
+      const second = await createOperationLog(
+        { actorId: 'Y', mode: 'open' },
+        fileName
+      )
       const [stamped] = await second.recordLocal([tagOperation('b')])
 
       expect(stamped).toMatchObject({ actor: 'Y', seq: 1 })

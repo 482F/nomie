@@ -133,6 +133,26 @@ describe('同じ名前のプラグイン', () => {
     expect(pluginManager.getPluginByName('tag')).toBeUndefined()
   })
 
+  test('テーブル定義の違う同じ名前の別の定義を後から取得すると、形式の違いでなく、同じ名前の別のプラグインのエラーになる', async () => {
+    const notes = createTableDef('notes', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    const changedNotes = createTableDef('notes', ({ string }) => ({
+      id: { type: string(), notNull: true },
+      text: { type: string() },
+    }))
+    const { pluginManager, plugins } = await setupPlugins({
+      note: defineSimplePlugin('note', { table: { notes } }),
+    })
+
+    await expect(
+      pluginManager.getPlugins({
+        note: defineSimplePlugin('note', { table: { notes: changedNotes } }),
+      })
+    ).rejects.toThrowError("another plugin named 'note' is already loaded")
+    expect(pluginManager.getPluginByName('note')).toBe(plugins.note)
+  })
+
   test('同じ定義を再び取得しても、エラーにならず、同じインスタンスが返る', async () => {
     const { pluginManager, plugins } = await setupPlugins({
       item: itemPluginDef,

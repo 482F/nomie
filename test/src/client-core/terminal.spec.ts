@@ -15,7 +15,11 @@ import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
-import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import {
+  createIndexTableDef,
+  defineIndex,
+  definePlugin,
+} from '@nomie/client-core/plugin/definer/index.ts'
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { startRelayServer, type RelayServer } from '../helper/c2c.ts'
 import {
@@ -100,6 +104,53 @@ describe('端末の層の用意', () => {
     await expect(
       setupTerminal({ plugins: [itemPluginDef, itemV2PluginDef] })
     ).rejects.toThrowError("another plugin named 'item'")
+  })
+
+  test('開けるプラグインの一覧に、同じ名前の別の索引の提供者を宣言するプラグインがあると、用意に失敗する', async () => {
+    // 名前が同じ shared で、テーブルの列が違う 2 つの提供者
+    const sharedIndexDef = defineIndex()
+      .name('shared')
+      .table({
+        records: createIndexTableDef('sharedRecords', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      })
+      .writer(() => ({}))
+      .define()
+    const anotherSharedIndexDef = defineIndex()
+      .name('shared')
+      .table({
+        records: createIndexTableDef('sharedRecords', ({ string }) => ({
+          id: { type: string(), notNull: true },
+          text: { type: string() },
+        })),
+      })
+      .writer(() => ({}))
+      .define()
+    /** 提供者を宣言するプラグイン */
+    function declaringPluginDef(
+      name: string,
+      indexDef: typeof sharedIndexDef | typeof anotherSharedIndexDef
+    ) {
+      return definePlugin()
+        .name(name)
+        .indexes({ shared: indexDef })
+        .schema(() => ({ a: { version: 1, body: {} } }))
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{}] }))
+        .define()
+    }
+
+    await expect(
+      setupTerminal({
+        plugins: [
+          declaringPluginDef('x', sharedIndexDef),
+          declaringPluginDef('y', anotherSharedIndexDef),
+        ],
+      })
+    ).rejects.toThrowError(
+      "another plugin or index named 'shared' is already loaded"
+    )
   })
 })
 

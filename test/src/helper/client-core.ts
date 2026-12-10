@@ -85,6 +85,8 @@ export async function setupPlugins<
               .init(initCurrentUser, { initial: options.user })
               .init(initOperationLog, {
                 actorId,
+                // メモリ上の新しい DB
+                mode: 'create',
                 diffLimit: options.diffLimit,
               })
               .init(initPluginRuntime)

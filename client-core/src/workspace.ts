@@ -5,6 +5,7 @@ import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotat
 import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
 import { c2cCommunicatorI } from './communicator/interface.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
+import type { DbOpenMode } from './db-format.ts'
 import { WorkspaceClosedError, WorkspaceExistsError } from './errors.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'
 import { initOperationSync, operationSyncI } from './operation-sync.ts'
@@ -120,22 +121,31 @@ export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
 
 /**
  * ワークスペースを開く (本体の側)。DI のスコープを組み立て、渡した定義と user プラグインを読み込み、未適用の operation を再試行し、
- * 同期を用意してから接続を始めて、接続の終わりを待たずにハンドルを返す。開くたびに新しい actorId で operation を記録する。
+ * 同期を用意してから接続を始めて、接続の終わりを待たずにハンドルを返す。operation は渡した actorId で記録する。
  * - 組み立てに失敗したら、`storage` が返した接続を閉じてから reject する
  * - 読み込みか再試行に失敗したら、ログと DB を閉じてから reject し、接続を始めない
  *
  * @param options.storage ワークスペース DB の接続を開いて返す
+ * @param options.mode `storage` が返す DB を新しく作ったか、既存の DB を開いたか (開く経路では、空の DB を初期化しない)
+ * @param options.actorId operation を記録する actorId。新しく作った DB には新しい actorId を渡す
+ * @param options.user ログイン中のユーザの初期値。規則に合わなければ reject する
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  */
 export async function openWorkspace({
   connection: settings,
   plugins: pluginDefs,
   storage,
+  mode,
+  actorId,
+  user: initialUser,
   checkReadScope,
 }: {
   connection: ConnectionSettings
   plugins: readonly PluginDefinition<any>[]
   storage: () => Promise<SqlConnection>
+  mode: DbOpenMode
+  actorId: string
+  user: string | null
   checkReadScope: boolean
 }) {
   const connection = await storage()
@@ -163,11 +173,10 @@ export async function openWorkspace({
             init(scope) {
               // 依存されるものから順に init する
               scope
-                .init(initCurrentUser)
+                .init(initCurrentUser, { initial: initialUser })
                 .init(initSqlStoreWithConnection, connection)
                 .init(initPluginManager, { checkReadScope })
-                // 保存先は開くたびに新しい DB なので、actorId も新しくする
-                .init(initOperationLog, { actorId: crypto.randomUUID() })
+                .init(initOperationLog, { actorId, mode })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))
                 .init(initOperationSync)
@@ -259,7 +268,9 @@ export async function openWorkspace({
     }),
   ]
 
-  let closing: Promise<void> | undefined
+  // 閉じた印と、閉じ終わり
+  let closing = false
+  const closed = Promise.withResolvers<void>()
   function assertOpen() {
     if (closing) {
       throw new WorkspaceClosedError()
@@ -436,27 +447,33 @@ export async function openWorkspace({
       await userQueue(async () => currentUser.set(null))
     },
     /**
-     * 閉じる。閉じた印を立て、接続の状態を閉じたにして知らせ、接続を終え、足したリスナを外し、
+     * 閉じる。閉じた印を立て (以後の `login` と `logout` は失敗する)、接続の状態を閉じたにして知らせ、接続を終え、
+     * それより前に受け付けた `login` と `logout` が終わってから (その変化は知らせる)、足したリスナを外し、
      * 実行中の operation の記録と適用が終わってから、ログと DB を閉じる。2 回目以降は 1 回目と同じ Promise を返す
      */
     close(): Promise<void> {
       if (closing) {
-        return closing
+        return closed.promise
       }
-      // 閉じた印 (closing) を、閉じたの知らせを出す前に立てる (知らせのリスナから呼ばれた close が、同じ Promise を返すように)
-      const closed = Promise.withResolvers<void>()
-      closing = closed.promise
+      // 閉じた印を、閉じたの知らせを出す前に立てる (知らせのリスナから呼ばれた close が、同じ Promise を返すように)
+      closing = true
       setState({ status: 'closed' })
       // connect の途中なら、connect の後で終える (connect の決着は待たない)
       abortConnection()
-      for (const abort of listenerAborts) {
-        abort.abort()
-      }
-      operationLog
-        .close()
-        .then(() => connection.close())
-        .then(closed.resolve, closed.reject)
-      return closing
+      void (async () => {
+        // 受け付けた login と logout の変化を知らせてから、リスナを外す (外してから終わると、成功した login が知らされない)
+        await userQueue(async () => {})
+        for (const abort of listenerAborts) {
+          abort.abort()
+        }
+        await operationLog.close()
+        await connection.close()
+      })().then(closed.resolve, closed.reject)
+      return closed.promise
+    },
+    /** 閉じ終わりを待つ。閉じ始めない (閉じるのは `close`) */
+    whenClosed(): Promise<void> {
+      return closed.promise
     },
   }
 }

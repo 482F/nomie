@@ -4,15 +4,15 @@
 
 ## 1. 前提の確認と、定義のたどり方と、開く関数
 
-- [ ] 1.1 design の「確かめていない前提」の、作ると開くの部分を確かめる: `../tsutil/src/sql-store/` の OPFS のテスト (`sqlite-wasm.opfs.browser.spec.ts` など) に、
+- [x] 1.1 design の「確かめていない前提」の、作ると開くの部分を確かめる: `../tsutil/src/sql-store/` の OPFS のテスト (`sqlite-wasm.opfs.browser.spec.ts` など) に、
       `mode: 'create'` で既にある場所が `SqliteWasmAlreadyExistsError`、`mode: 'open'` で無い場所が `SqliteWasmNotFoundError` になることを確かめるテストがあることを読んで確かめ、
       消す API の足し方が `../tsutil/document/backlog.md` にあることを確かめる。どちらかが無ければ、口の形 (Decision 1) の前提が崩れているので、止めて報告する
       (端末 DB を失ったことの検出は B で決める。Decision 1、Risks)
-- [ ] 1.2 定義から依存先と宣言した索引の提供者をたどる関数を `plugin-manager.ts` に 1 つ置き (Decision 12)、同じ名前の別の定義 (プラグインと提供者を通して) と依存の循環をその時点でエラーにする。
+- [x] 1.2 定義から依存先と宣言した索引の提供者をたどる関数を `plugin-manager.ts` に 1 つ置き (Decision 12)、同じ名前の別の定義 (プラグインと提供者を通して) と依存の循環をその時点でエラーにする。
       `getPlugins` は読み込む前にこれで集めて名前を検査し (それまでに読み込んだものとも比べる)、すべて読み込んだ後の今の検査をこれに置き換える。依存先の名前の集合と、`terminal.ts` の `collectDefinitions` もこれを使う。
       specs/plugin の「同じ名前の別の定義を後から読み込む」と specs/terminal の「同じ名前の別の索引の提供者」のテストを足し、
       `test/src/client-core/plugin-manager.spec.ts` の既存の同じ名前のテストが期待するエラーを変えずに通ること、`pnpm run test` と `pnpm run test:yield` が通ることを確かめる
-- [ ] 1.3 `client-core/src/workspace.ts` の `openWorkspace` が actorId とログイン中のユーザの初期値と、DB を作ったか開いたか (`mode`) を引数で受け取り、`initOperationLog` と `initCurrentUser` に渡すようにする (Decision 9。`mode` を使う照合は 3.3)。
+- [x] 1.3 `client-core/src/workspace.ts` の `openWorkspace` が actorId とログイン中のユーザの初期値と、DB を作ったか開いたか (`mode`) を引数で受け取り、`initOperationLog` と `initCurrentUser` に渡すようにする (Decision 9。`mode` を使う照合は 3.3)。
       ハンドルの `close` を、受け付けた `login`・`logout` が終わってからリスナを外すようにし (Decision 8)、閉じ終わりを待つだけの口を足す (Decision 5)。
       端末の層は、この段階では今と同じく開くたびに新しい actorId と null を渡す。`pnpm run type-check` と `pnpm run test` が通ることを確かめる
 

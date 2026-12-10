@@ -3,6 +3,7 @@ import type { SqlConnection } from '@my/util/sql-store/interface.ts'
 import { AlreadyOpenError } from './errors.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
+import { collectDefinitions } from './plugin-manager.ts'
 import type { PluginDefinition } from './plugin/type.ts'
 import {
   openWorkspace,
@@ -19,38 +20,10 @@ export type TerminalEvents = {
 
 export type Terminal = ReturnType<typeof createTerminal>
 
-/** 定義と、その推移的な依存先を、名前ごとにまとめる。同じ名前の別の定義があれば例外を投げる */
-function collectDefinitions(
-  defs: readonly PluginDefinition<any>[]
-): ReadonlyMap<string, PluginDefinition<any>> {
-  const byName = new Map<string, PluginDefinition<any>>()
-  const visit = (def: PluginDefinition<any>) => {
-    const existing = byName.get(def.name)
-    if (existing === def) {
-      return
-    }
-    if (existing !== undefined) {
-      throw new Error(
-        `another plugin named '${def.name}' is in the plugins that can be opened`
-      )
-    }
-    byName.set(def.name, def)
-    for (const dependency of Object.values(
-      def.dependencies as { [key in string]: PluginDefinition<any> }
-    )) {
-      visit(dependency)
-    }
-  }
-  for (const def of defs) {
-    visit(def)
-  }
-  return byName
-}
-
 /**
  * 端末の層 (本体の側)。1 つの端末で開いているワークスペースのハンドルを、識別子ごとにまとめて持つ。
  * 開けるプラグインの定義の一覧 (依存先と user を含める) と、ワークスペース DB の保存先を作る手段を受け取る。
- * 同じ名前の別の定義が一覧に含まれるなら、作る時点で例外を投げる。
+ * 依存先と宣言した索引の提供者まで含めて、同じ名前の別の定義 (プラグインと提供者を通して) が一覧に含まれるなら、作る時点で例外を投げる。
  *
  * @param options.plugins 開けるプラグインの定義の一覧
  * @param options.storage 開くワークスペースごとに、ワークスペース DB の接続を開いて返す
@@ -65,7 +38,13 @@ export function createTerminal({
   storage: () => Promise<SqlConnection>
   checkReadScope: boolean
 }) {
-  const definitions = collectDefinitions([...plugins, userPluginDef])
+  // 依存先と宣言した索引の提供者までたどり、同じ名前の別の定義があれば失敗する
+  const definitions = new Map(
+    [...collectDefinitions([...plugins, userPluginDef])].flatMap(
+      ([name, entry]) =>
+        entry.kind === 'plugin' ? [[name, entry.def] as const] : []
+    )
+  )
   const formats = new Map(
     [...definitions].map(([name, def]) => [name, describePluginFormat(def)])
   )
@@ -143,6 +122,10 @@ export function createTerminal({
           connection,
           plugins: defs,
           storage,
+          // 保存先は開くたびに新しい DB なので、actorId も新しくする
+          mode: 'create',
+          actorId: crypto.randomUUID(),
+          user: null,
           checkReadScope,
         })
         const id = crypto.randomUUID()

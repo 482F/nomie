@@ -56,18 +56,66 @@ function isSameOwner(a: TableOwner, b: TableOwner): boolean {
     : b.kind === a.kind && b.name === a.name
 }
 
-/** 定義と、その推移的な依存先の定義 (自分が先頭)。依存の循環は読み込みが先に検出する */
-function collectDefinitions(
-  def: AnyDefinition,
-  into = new Set<AnyDefinition>()
-): Set<AnyDefinition> {
-  if (!into.has(def)) {
-    into.add(def)
-    for (const dependency of Object.values(def.dependencies as Dependencies)) {
-      collectDefinitions(dependency, into)
+/** 名前で引く、プラグインか索引の提供者の定義 */
+export type NamedDefinition =
+  | { kind: 'plugin'; def: AnyDefinition }
+  | { kind: 'index'; def: AnyIndexDefinition }
+
+/**
+ * 定義から、依存先と宣言した索引の提供者を推移的にたどり、名前ごとにまとめる。
+ * Map の順は、依存先と宣言した提供者が、それを持つプラグインより先になる。
+ * プラグインと提供者を通して、同じ名前の別の定義があれば (`known` にあるものを含む)、名前の重なりの例外を投げる。
+ * 依存の循環も例外を投げる。どちらも、読み込みやテーブルの作成の前に検出するため
+ */
+export function collectDefinitions(
+  defs: Iterable<AnyDefinition>,
+  known: ReadonlyMap<string, NamedDefinition> = new Map()
+): Map<string, NamedDefinition> {
+  const collected = new Map<string, NamedDefinition>()
+  const add = (entry: NamedDefinition) => {
+    const { name } = entry.def
+    const existing = collected.get(name) ?? known.get(name)
+    if (existing === undefined || existing.def === entry.def) {
+      collected.set(name, entry)
+      return
     }
+    throw new Error(
+      entry.kind === 'plugin' && existing.kind === 'plugin'
+        ? `another plugin named '${name}' is already loaded`
+        : `another plugin or index named '${name}' is already loaded`
+    )
   }
-  return into
+  const visit = (def: AnyDefinition, path: readonly AnyDefinition[]) => {
+    if (path.includes(def)) {
+      throw new Error(
+        `circular dependency of plugins: ${[...path, def].map((d) => d.name).join(' -> ')}`
+      )
+    }
+    if (collected.get(def.name)?.def === def) {
+      return
+    }
+    for (const dependency of Object.values(def.dependencies as Dependencies)) {
+      visit(dependency, [...path, def])
+    }
+    for (const index of Object.values(def.indexes as Indexes)) {
+      add({ kind: 'index', def: index })
+    }
+    add({ kind: 'plugin', def })
+  }
+  for (const def of defs) {
+    visit(def, [])
+  }
+  return collected
+}
+
+/** 定義と、その推移的な依存先の定義 (自分が先頭) */
+function pluginDefinitionsOf(def: AnyDefinition): AnyDefinition[] {
+  return [
+    def,
+    ...[...collectDefinitions([def]).values()].flatMap((entry) =>
+      entry.kind === 'plugin' && entry.def !== def ? [entry.def] : []
+    ),
+  ]
 }
 
 /** 2 つのオブジェクトを合わせる。キーが重なればエラー */
@@ -215,7 +263,7 @@ async function instantiate(
   const dependencyRange: ReadRange = {
     readable: [
       ...new Set(
-        [...collectDefinitions(def)].flatMap((d) =>
+        pluginDefinitionsOf(def).flatMap((d) =>
           sqlTableNames(d.table as TableDefs)
         )
       ),
@@ -296,6 +344,8 @@ export const pluginManagerI = di.defineInjectable({
     const loadedIndexes = new Map<AnyIndexDefinition, Promise<AnyLoadedIndex>>()
     // getPlugins で読み込んだ索引の提供者 (名前 -> インスタンス)。プラグインの名前の一覧には出さない
     const indexesByName = new Map<string, AnyLoadedIndex>()
+    // getPlugins で読み込んだプラグインと提供者の定義 (名前 -> 定義)。名前の重なりの検査に使う
+    const named = new Map<string, NamedDefinition>()
     // 読み込んだプラグイン -> 自分と推移的な依存先の名前
     const dependencyNames = new WeakMap<AnyLoadedPlugin, ReadonlySet<string>>()
     // SQL のテーブル名 -> 持ち主。ログの operations は初めから載せる
@@ -391,16 +441,8 @@ export const pluginManagerI = di.defineInjectable({
       return promise
     }
 
-    /** 依存先から深さ優先で読み込む。`path` は読み込み中の定義の並び (循環の検出に使う) */
-    function load(
-      def: AnyDefinition,
-      path: readonly AnyDefinition[]
-    ): Promise<AnyLoadedPlugin> {
-      if (path.includes(def)) {
-        throw new Error(
-          `circular dependency of plugins: ${[...path, def].map((d) => d.name).join(' -> ')}`
-        )
-      }
+    /** 依存先から深さ優先で読み込む。依存の循環は、呼ぶ前に `collectDefinitions` が検出していること */
+    function load(def: AnyDefinition): Promise<AnyLoadedPlugin> {
       const existing = loaded.get(def)
       if (existing) {
         return existing
@@ -410,7 +452,7 @@ export const pluginManagerI = di.defineInjectable({
         for (const [key, dependency] of Object.entries(
           def.dependencies as Dependencies
         )) {
-          dependencies[key] = await load(dependency, [...path, def])
+          dependencies[key] = await load(dependency)
         }
         for (const index of Object.values(def.indexes as Indexes)) {
           await loadIndex(index)
@@ -422,7 +464,7 @@ export const pluginManagerI = di.defineInjectable({
         )
         dependencyNames.set(
           plugin,
-          new Set([...collectDefinitions(def)].map(({ name }) => name))
+          new Set(pluginDefinitionsOf(def).map(({ name }) => name))
         )
         return plugin
       })()
@@ -430,23 +472,6 @@ export const pluginManagerI = di.defineInjectable({
       // 失敗した読み込みは残さない (reject した Promise を抱え続けない)
       promise.catch(() => loaded.delete(def))
       return promise
-    }
-
-    /** 読み込んだプラグインと、その依存先 (推移的に)、それらが宣言した索引の提供者を列挙する */
-    async function collect(
-      plugin: AnyLoadedPlugin,
-      def: AnyDefinition,
-      into: { plugins: Set<AnyLoadedPlugin>; indexes: Set<AnyLoadedIndex> }
-    ) {
-      into.plugins.add(plugin)
-      for (const index of Object.values(def.indexes as Indexes)) {
-        into.indexes.add(await loadIndex(index))
-      }
-      for (const dependency of Object.values(
-        def.dependencies as Dependencies
-      )) {
-        await collect(await load(dependency, []), dependency, into)
-      }
     }
 
     return {
@@ -460,49 +485,23 @@ export const pluginManagerI = di.defineInjectable({
       async getPlugins<const Defs extends { [key in string]: AnyDefinition }>(
         defs: Defs
       ): Promise<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }> {
+        // 読み込む前に、プラグインと提供者の名前 (それまでに読み込んだものとも) と依存の循環を検査する
+        const collected = collectDefinitions(Object.values(defs), named)
         const plugins: { [key in string]: AnyLoadedPlugin } = {}
-        const all = {
-          plugins: new Set<AnyLoadedPlugin>(),
-          indexes: new Set<AnyLoadedIndex>(),
-        }
         for (const [key, def] of Object.entries(defs)) {
-          const plugin = await load(def, [])
-          plugins[key] = plugin
-          await collect(plugin, def, all)
+          plugins[key] = await load(def)
         }
-        // プラグインと提供者の名前を合わせて比べる。1 つでも重なれば何も加えない
-        const addedPlugins = new Map(pluginsByName)
-        const addedIndexes = new Map(indexesByName)
-        type Named = {
-          item: AnyLoadedPlugin | AnyLoadedIndex
-          kind: 'plugin' | 'index'
-        }
-        const named = new Map<string, Named>([
-          ...[...pluginsByName].map(([name, item]): [string, Named] => [
-            name,
-            { item, kind: 'plugin' },
-          ]),
-          ...[...indexesByName].map(([name, item]): [string, Named] => [
-            name,
-            { item, kind: 'index' },
-          ]),
-        ])
-        for (const [kind, items, added] of [
-          ['plugin', all.plugins, addedPlugins],
-          ['index', all.indexes, addedIndexes],
-        ] as const) {
-          for (const item of items) {
-            const existing = named.get(item.name)
-            if (existing !== undefined && existing.item !== item) {
-              throw new Error(
-                kind === 'plugin' && existing.kind === 'plugin'
-                  ? `another plugin named '${item.name}' is already loaded`
-                  : `another plugin or index named '${item.name}' is already loaded`
-              )
-            }
-            named.set(item.name, { item, kind })
-            added.set(item.name, item as any)
+        const addedPlugins = new Map<string, AnyLoadedPlugin>()
+        const addedIndexes = new Map<string, AnyLoadedIndex>()
+        for (const [name, entry] of collected) {
+          if (entry.kind === 'plugin') {
+            addedPlugins.set(name, await load(entry.def))
+          } else {
+            addedIndexes.set(name, await loadIndex(entry.def))
           }
+        }
+        for (const [name, entry] of collected) {
+          named.set(name, entry)
         }
         for (const [name, plugin] of addedPlugins) {
           pluginsByName.set(name, plugin)

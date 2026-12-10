@@ -12,6 +12,7 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import type { OperationStatus } from '@nomie/client-core/operation-log.ts'
 import { compareOperations } from '@nomie/client-core/operation-order.ts'
+import { collectDefinitions } from '@nomie/client-core/plugin-manager.ts'
 import type {
   ExposedFace,
   IndexDefinition,
@@ -387,22 +388,16 @@ async function deliver(
   return terminal
 }
 
-/** 定義と、その依存先の定義をたどり、名前 -> 定義にする */
-function collectDefinitions(pluginDefs: AnyPluginDefs) {
-  const definitions = new Map<string, PluginDefinition<any>>()
-  const visit = (def: PluginDefinition<any>) => {
-    if (definitions.has(def.name)) {
-      return
-    }
-    definitions.set(def.name, def)
-    for (const dependency of Object.values(def.dependencies as AnyPluginDefs)) {
-      visit(dependency)
-    }
-  }
-  for (const def of Object.values(pluginDefs)) {
-    visit(def)
-  }
-  return definitions
+/** 定義と、その依存先の定義をたどり、名前 -> 定義にする (索引の提供者は除く) */
+function pluginDefinitionsByName(
+  pluginDefs: AnyPluginDefs
+): Map<string, PluginDefinition<any>> {
+  return new Map(
+    [...collectDefinitions(Object.values(pluginDefs))].flatMap(
+      ([name, entry]) =>
+        entry.kind === 'plugin' ? [[name, entry.def] as const] : []
+    )
+  )
 }
 
 function compareCodeUnits(a: string, b: string) {
@@ -645,7 +640,7 @@ export async function checkConvergence(
   } = {}
 ): Promise<ConvergenceViolation[]> {
   const pluginDefs: AnyPluginDefs = fixture.pluginDefs
-  const definitions = collectDefinitions(pluginDefs)
+  const definitions = pluginDefinitionsByName(pluginDefs)
   const target = definitions.get(name)
   if (!target) {
     throw new Error(`the fixture does not load the plugin '${name}'`)
