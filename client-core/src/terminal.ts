@@ -6,7 +6,12 @@ import {
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
 import { AlreadyOpenError } from './errors.ts'
-import { registrationsTableDef } from './internal-tables.ts'
+import {
+  DbMissingError,
+  FormatChangedError,
+  reconcileFormats,
+} from './db-format.ts'
+import { internalOwners, registrationsTableDef } from './internal-tables.ts'
 import type { OpenFailure } from './terminal-channel/type.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
@@ -79,15 +84,18 @@ type Entry = {
 const registrationColumns = registrationsTableDef.columns
 
 /**
- * 端末 DB の接続を store にし、登録の表を用意する。全体の store の型はこの中でだけ使い、`transaction` を除いた型で返す。
- * 失敗したら接続を閉じてから reject する
+ * 端末 DB の接続を store にし、内部の表の一覧の端末 DB の持ち主 (形式の記録の表と登録の表) を照合して用意する。
+ * 表が 1 つも無ければ作る経路として扱う (初めての起動と端末 DB を失ったことを区別しない。Decision 1)。
+ * 全体の store の型はこの中でだけ使い、`transaction` を除いた型で返す。失敗したら接続を閉じてから reject する
  */
 async function prepareTerminalDb(
   connection: SqlConnection
 ): Promise<TerminalDbStore> {
   try {
     const store: SqlStore = await openSqlStore(connection)
-    await store.table(registrationsTableDef).init()
+    await reconcileFormats(store, internalOwners.terminal, {
+      route: 'createIfEmpty',
+    })
     return store
   } catch (error) {
     await connection.close()
@@ -474,7 +482,26 @@ export async function createTerminal({
   }
 }
 
-/** 開けなかった理由を、例外から決める */
+/**
+ * 開けなかった理由を、例外から決める。例外とその `cause` の連鎖 (DI の用意の失敗は `cause` に包まれる) から、
+ * `FormatChangedError` を探して形式の変化 (違った持ち主) に、`DbMissingError` をワークスペース DB が無いことにする。
+ * どちらも無ければ、その他の失敗 (渡した例外の名前と message)
+ */
 function failureOf(error: unknown): OpenFailure {
+  const seen = new Set<unknown>()
+  for (
+    let current: unknown = error;
+    current instanceof Error && !seen.has(current);
+    current = current.cause
+  ) {
+    seen.add(current)
+    if (current instanceof FormatChangedError) {
+      const { kind, name } = current.owner
+      return { kind: 'formatChanged', owner: { kind, name } }
+    }
+    if (current instanceof DbMissingError) {
+      return { kind: 'missing' }
+    }
+  }
   return { kind: 'error', error: toErrorSummary(error) }
 }

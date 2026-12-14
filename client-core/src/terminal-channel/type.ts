@@ -1,3 +1,4 @@
+import type { FormatOwner } from '../db-format.ts'
 import type { Failure } from '../errors.ts'
 import type { PluginFormat } from '../plugin-format.ts'
 import type { JsonValue, StampedOperation } from '../plugin/type.ts'
@@ -25,6 +26,8 @@ export type TerminalPort = {
 
 /** 開けなかった理由。JSON の値 */
 export type OpenFailure =
+  /** DB の形式の記録が今の形式と違う (違った持ち主。違った持ち主のうち、種類と名前の順で最初のもの) */
+  | { kind: 'formatChanged'; owner: FormatOwner }
   /** ワークスペース DB が無い */
   | { kind: 'missing' }
   /** その他の失敗 */
