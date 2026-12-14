@@ -352,8 +352,11 @@ tsutil の `sqlite-wasm.ts` に、OPFS のディレクトリを受け取り、�
 - `remove` の後に、そのワークスペース DB のディレクトリが無い
 - ワークスペース DB の形式の記録を書き換えて開き直すと「形式の変化」の項目に、端末 DB の記録を書き換えて開き直すとつなぐ処理が `TerminalSetupFailedError` になる (sqlite-wasm で形式の変化を見つける経路を通す)。
   記録は、確認用のページ (`client-web/scripts/` の下の HTML。dev サーバだけが配り、ビルドに入れない) から tsutil で DB を直接開いて書き換える。
-  本体の Worker に確認用の口は足さない。確認用のページの module には、sql-store を import してよい eslint の例外を置く
-- スクリプトの dev サーバは、今の `browser-console.ts` と同じく OS に番号を選ばせる (`port: 0`)。毎回別の origin になり、使っている保存場所 (Decision 12) に触れない
+  本体の Worker に確認用の口は足さない。確認用のページの module には、sql-store と、client-core の `workspace.ts`・`internal-tables.ts` を import してよい eslint の例外を置く
+  (client-core の 2 つは、形式の記録の表の名前と型を確認用のページに二重に書かないため。実装で足した。2026-12-14 にユーザーが承認)
+- スクリプトの dev サーバは、今の `browser-console.ts` と同じく番号を固定しない (`port: 0`、`strictPort: false`)。使っている保存場所 (Decision 12) に触れない。
+  vite は 0 を未指定として扱い、既定の 5173 (使われていれば次の番号) で配るので、毎回別の origin にはならない (実装で分かった。2026-12-14 にユーザーが承認)。
+  確認の保存場所が空なのは、シナリオごとに新しいブラウザのコンテキストを使うため
 
 - 理由: 引き継ぎと再読み込みは、ページを複数開くか読み込み直す必要があり、vitest の browser mode (1 つのページの中で走る) では書きにくい。tsutil は Worker・OPFS・Web Locks の単体を browser mode で確かめている
 - サンドボックスの中では Chromium が起動しないので、サンドボックスの外で走らせる (tsutil の `check:all` と同じ)。`check` に入らないので、走らせ忘れても気づかない (書くだけの規約)
@@ -374,7 +377,7 @@ tsutil の `sqlite-wasm.ts` に、OPFS のディレクトリを受け取り、�
 `client-web/vite.config.ts` に `server.port: 35942` と `strictPort: true` を足す (今はどちらも無い。2026-12-14 にユーザーが決めた)。35942 が使われていれば、別の番号に移らずに起動しない (「ユーザーが判断する点」の 4)。
 
 - `vite preview` (既定は 4173) と将来の配布先は、別の origin なので別の保存場所になる。web 版の登録は dev サーバの `localhost:35942` に置く、と CLAUDE.md に書く
-- ブラウザでの確認のスクリプトは、設定を上書きして `port: 0` のまま (Decision 10)
+- ブラウザでの確認のスクリプトは、設定を上書きして `port: 0` のまま (Decision 10。実際は 5173 か次の番号で配る)
 - 守る仕組み: vite の `strictPort` (番号が使えなければ起動しない)
 - 考え直す条件: 配布先を決めるとき (その origin が web 版の保存場所になる)
 - 戻せる (設定だけ。ただし別の origin に保存したデータは、その origin でしか見えない)
