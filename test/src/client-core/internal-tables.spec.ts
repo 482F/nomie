@@ -102,7 +102,11 @@ describe('内部の表の形式の固定', () => {
         ])
       )
     ).toEqual({
-      workspace: ['formats table_formats', 'log operations'],
+      workspace: [
+        'formats table_formats',
+        'log operations',
+        'identity workspace_identity',
+      ],
       terminal: ['formats table_formats', 'terminal registrations'],
     })
     expect(lock?.samples['plugin']).toMatchObject({ indexes: ['sampleIndex'] })

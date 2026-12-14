@@ -25,6 +25,19 @@
           ],
           "coreFormatVersion": 1
         }
+      },
+      {
+        "kind": "identity",
+        "name": "workspace_identity",
+        "format": {
+          "names": ["workspace_identity"],
+          "table": {
+            "types": { "workspace_id": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"workspace_id\" TEXT PRIMARY KEY NOT NULL)STRICT"
+            ]
+          }
+        }
       }
     ],
     "terminal": [

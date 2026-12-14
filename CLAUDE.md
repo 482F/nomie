@@ -46,7 +46,7 @@
   - `db-format.ts`: DB ごとの形式の記録の照合 (`reconcileFormats`。持ち主の種類と名前ごとの形式を記録の表 `table_formats` に持ち、
     何かを作る前に 1 つのトランザクションですべて比べ、違えば何も作らずに `FormatChangedError`、無ければ記録の無い持ち主を作って記録する)。
     経路は、ワークスペース DB を作る・開く (表が 1 つも無ければ `DbMissingError`)、端末 DB (空なら作る)、プラグインと提供者 (`getPlugins`。持ち主が減ったことと、記録の無いプラグインの operation がログにあることも違いにする)
-  - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
+  - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、ワークスペースの識別子の表 `workspace_identity` (`readWorkspaceId`・`saveWorkspaceId`)、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
     照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
   - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
@@ -62,7 +62,7 @@
   - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層の用意の promise を受け取り、通り道をすぐにつなぐ `serveTerminal`。用意の失敗・閉じた・終えた (`end`) を知らせる)、
     `connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`。用意の失敗と閉じたで reject し、閉じた後の要求は `TerminalClosedError`)、
     `type.ts` (通り道とメッセージの型)、`message.ts` (メッセージを JSON のテキストにし、JSON の値でなければ `NotJsonError`)
-  - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行う
+  - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行い、アプリが `allowSync()` で許すまで同期しない (ワークスペースの識別子を保存してから許す)
   - `operation-order.ts`: operation の順序の比較 (lamport → id)
   - `communicator/interface.ts`: 端末間でやりとりする c2c RPC の定義
 - `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)。
@@ -77,7 +77,7 @@
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
     `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、
-    作った actorId の一覧・閉じていない接続の数・閉じた回数を読め、接続が閉じていない actorId の DB を消すと reject する。ファイルの口は DB のファイルを直接開ける (`openDbFile`)。
+    作った actorId の一覧・閉じていない接続の数・閉じた回数を読め、ファイルの口はワークスペース DB の文を SQL の字面で待たせられ (`beforeWorkspaceStatement`。`sql-store.ts` の `openStatementGatedConnection`)、接続が閉じていない actorId の DB を消すと reject する。ファイルの口は DB のファイルを直接開ける (`openDbFile`)。
     画面の側の一覧をハンドルと比べるときは `listHandles`。
     用意の promise を境の本体の側に渡す形 (用意の失敗・用意の前につなぐ・境を終える) を試すときは、同じファイルの `serveSetup` (通り道を何本でもつなげる。`end` と `closePorts` を持つ)。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
@@ -90,6 +90,7 @@
   - `test/src/helper/c2c.ts` で、pinipi の中継サーバと、DI スコープを分けた複数の端末を同じプロセスに立てて試せる
     (`startRelayServer` → `createWorkspace` → `join`)。端末は operationSync を持ち、接続すると operation を同期する。
     `joinProbe` で、同期の仕組みを持たず受信ハンドラをテストで与える c2c communicator も参加させられる。
+    端末の `connect` はログインのあとで同期を許し (`allowSync`)、`connectWithoutSync` は許さずに接続する。
     使い方の例は `test/src/client-core/operation-sync.spec.ts`
   - `test/src/helper/plugin.ts` にテスト用のプラグイン (consume が失敗し、allow が user `'guest'` を拒否する failing、
     item と note を持つ item、`addItem` の版だけが 2 の item、tag に依存して 1 回の operator で label と tag の operation を出す label)。

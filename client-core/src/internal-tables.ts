@@ -134,6 +134,45 @@ const logOwner: InternalOwner = {
   },
 }
 
+/**
+ * ワークスペース DB の、サーバのワークスペースの識別子の表。最初のワークスペースのログインの成功で受け取った識別子を 1 行だけ持つ
+ * (DB を作るときは行が無い)。1 行であることは、書く口を `saveWorkspaceId` の 1 つにして守る
+ * (tsutil の `createTableDef` は、表に 1 行を強いる制約を書けない)。主キーは識別子の列 (既定の `id` の列を足さない)
+ */
+export const workspaceIdentityTableDef = createTableDef(
+  'workspaceIdentity',
+  ({ string }) => ({
+    workspaceId: { type: string(), notNull: true },
+  }),
+  { primaryKey: ['workspaceId'] }
+)
+
+/** 保存したサーバのワークスペースの識別子。無ければ null */
+export async function readWorkspaceId(store: SqlStore): Promise<string | null> {
+  const rows = await store.table(workspaceIdentityTableDef).select``
+  const [row, ...rest] = rows
+  if (0 < rest.length) {
+    throw new Error(
+      `${sqlTableName(workspaceIdentityTableDef)} has ${rows.length} rows`
+    )
+  }
+  return row?.workspaceId ?? null
+}
+
+/**
+ * サーバのワークスペースの識別子を保存する。既に保存していれば例外を投げる (書き換えない)。
+ * 読んでから書くまでに、ほかの書き込みが挟まらない所 (ログの `exclusive` の中) で呼ぶ
+ */
+export async function saveWorkspaceId(
+  store: SqlStore,
+  workspaceId: string
+): Promise<void> {
+  if ((await readWorkspaceId(store)) !== null) {
+    throw new Error('the workspace ID has already been saved')
+  }
+  await store.table(workspaceIdentityTableDef).saveAll([{ workspaceId }])
+}
+
 /** DB の種類 */
 export type DbKind = 'workspace' | 'terminal'
 
@@ -144,6 +183,10 @@ export type DbKind = 'workspace' | 'terminal'
 export const internalOwners: {
   readonly [db in DbKind]: readonly InternalOwner[]
 } = {
-  workspace: [formatsOwner, logOwner],
+  workspace: [
+    formatsOwner,
+    logOwner,
+    tableOwner('identity', workspaceIdentityTableDef),
+  ],
   terminal: [formatsOwner, tableOwner('terminal', registrationsTableDef)],
 }

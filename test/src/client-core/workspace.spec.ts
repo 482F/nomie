@@ -7,19 +7,23 @@ import {
   test,
   vi,
 } from 'vitest'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { createSqlConnection } from '@my/util/sql-store/interface.ts'
 import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { coreFormatVersion } from '@nomie/client-core/core-format.ts'
 import {
   ResultUnknownError,
   WorkspaceClosedError,
   WorkspaceExistsError,
 } from '@nomie/client-core/errors.ts'
+import { readWorkspaceId } from '@nomie/client-core/internal-tables.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import type {
   ConnectedTerminal,
   Selected,
@@ -41,7 +45,10 @@ import {
   itemV2PluginDef,
   labelPluginDef,
 } from '../helper/plugin.ts'
-import { openMemoryConnection } from '../helper/sql-store.ts'
+import {
+  openMemoryConnection,
+  openStatementGatedConnection,
+} from '../helper/sql-store.ts'
 import {
   createMemoryStorage,
   firstCreatedActorId,
@@ -176,6 +183,37 @@ function gatedCloseStorage() {
  */
 async function flushResponses(terminal: ConnectedTerminal) {
   await terminal.remove('not-opened')
+}
+
+/** 識別子の表に書く文 (`saveWorkspaceId`) か */
+function isWorkspaceIdWrite(sql: string) {
+  return /^\s*INSERT\b/i.test(sql) && sql.includes('"workspace_identity"')
+}
+
+/** 識別子の表に書く文を、release まで待たせる (ワークスペース DB の文の直前に呼ぶ) */
+function gateWorkspaceIdWrite() {
+  const gate = createGate()
+  return {
+    gate,
+    async beforeStatement(sql: string) {
+      if (isWorkspaceIdWrite(sql)) {
+        await gate.wait()
+      }
+    },
+  }
+}
+
+/** ワークスペース DB のファイルの識別子 (本体の端末の層を閉じてから読む) */
+async function storedWorkspaceId(
+  setup: Awaited<ReturnType<typeof setupWithFile>>,
+  actorId: string
+) {
+  const store = await setup.storage.openDbFile({ actorId })
+  try {
+    return await readWorkspaceId(store)
+  } finally {
+    await store.close()
+  }
 }
 
 /** 受け取り手に渡された値と例外を記録する */
@@ -690,6 +728,176 @@ describe('接続の状態', () => {
       { status: 'connected' },
       { status: 'disconnected' },
     ])
+  })
+})
+
+describe('接続の状態 (ワークスペースの識別子)', () => {
+  /** c2c の helper でサーバにワークスペースを作り、そのワークスペースにログインした probe と設定を返す */
+  async function createdByProbe() {
+    const workspace = createWorkspace(server)
+    const probe = await workspace.joinProbe({})
+    return { settings: workspace.settings, probe }
+  }
+
+  /** probe のワークスペースをサーバで削除し、同じ名前とパスワードで作り直す */
+  async function recreate(
+    { settings, probe }: Awaited<ReturnType<typeof createdByProbe>>,
+    terminal: ConnectedTerminal
+  ) {
+    if (!probe.c2c.connected) {
+      throw new Error('the probe is not connected')
+    }
+    await probe.c2c.deleteWorkspace()
+    await terminal.createWorkspaceOnServer(settings)
+  }
+
+  test('新しく開いて接続済みになると受け取った識別子を保存し、開き直したハンドルはその識別子でログインして接続済みになる', async () => {
+    const setup = await setupWithFile()
+    const settings = await createdSettings(setup.terminal)
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    await waitForConnection(handle, { status: 'connected' })
+    const actorId = firstCreatedActorId(setup.storage)
+    await setup.host().close()
+    const saved = await storedWorkspaceId(setup, actorId)
+
+    const restarted = await setup.restart()
+
+    expect(saved).toEqual(expect.any(String))
+    await waitForConnection(restarted.get(handle.id)!, { status: 'connected' })
+    await setup.host().close()
+    expect(await storedWorkspaceId(setup, actorId)).toBe(saved)
+  })
+
+  test('サーバで作り直したワークスペースを、作り直す前に保存した識別子で開き直すと、ワークスペースの識別子の失敗になり、その後も operator の結果を core で読める', async () => {
+    const file = await setupWithFile()
+    const other = await setup()
+    const created = await createdByProbe()
+    const { handle } = await file.terminal.open(created.settings, {
+      tag: tagPluginDef,
+    })
+    await waitForConnection(handle, { status: 'connected' })
+    await file.host().close()
+    await recreate(created, other.terminal)
+
+    const restarted = await file.restart()
+    const reopened = restarted.get(handle.id)!
+    await waitForConnection(reopened, {
+      status: 'failed',
+      stage: 'workspaceId',
+    })
+    const { plugins } = reopened.select({ tag: tagPluginDef })!
+    await plugins.tag.operator.saveTag('todo', 'red')
+
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      name: 'todo',
+    })
+  })
+
+  test('サーバで作り直したワークスペースを、別の保存先で新しく開くと、接続済みになる', async () => {
+    const { terminal } = await setup()
+    const created = await createdByProbe()
+    await recreate(created, terminal)
+
+    const { handle } = await terminal.open(created.settings, {
+      tag: tagPluginDef,
+    })
+
+    await waitForConnection(handle, { status: 'connected' })
+  })
+
+  test('ワークスペースのログインが成功してから識別子の保存が終わる前に閉じると、接続済みにならずに閉じたになり、開き直すと接続済みになる', async () => {
+    const { gate, beforeStatement } = gateWorkspaceIdWrite()
+    const setup = await setupWithFile({
+      plugins: openable,
+      beforeWorkspaceStatement: (_, sql) => beforeStatement(sql),
+    })
+    const settings = await createdSettings(setup.terminal)
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    const states = recordConnection(handle)
+    await gate.reached
+
+    const closing = setup.host().close()
+    await waitForConnection(handle, { status: 'closed' })
+    gate.release()
+    await closing
+    const restarted = await setup.restart()
+
+    expect(states).toEqual([{ status: 'connecting' }, { status: 'closed' }])
+    await waitForConnection(restarted.get(handle.id)!, { status: 'connected' })
+  })
+})
+
+describe('識別子を保存するまで同期しない', () => {
+  test('ワークスペースのログインが成功してから識別子の保存が終わるまで、ally にプラグインの一覧の問い合わせを送らず、届いた配布をログに書かない。保存が終わると取り寄せて consume する', async () => {
+    const workspace = createWorkspace(server)
+    const operation: StampedOperation = {
+      id: uuidv7(),
+      plugin: 'tag',
+      type: 'saveTag',
+      version: 1,
+      user: null,
+      body: { tagId: uuidv7(), name: 'fromA', color: 'red' },
+      actor: 'A',
+      seq: 1,
+      lamport: 1,
+    }
+    const received: string[] = []
+    const a = await workspace.joinProbe({
+      getPluginNames() {
+        received.push('getPluginNames')
+        return { version: coreFormatVersion, plugins: ['tag'] }
+      },
+      getOperationsAfter(_, request) {
+        received.push('getOperationsAfter')
+        const fetched = !request.summary.some(
+          ({ plugin, actor }) => plugin === 'tag' && actor === 'A'
+        )
+        return {
+          version: coreFormatVersion,
+          operations: fetched ? [operation] : [],
+          hasMore: false,
+        }
+      },
+      operate: () => null,
+    })
+    const { gate, beforeStatement } = gateWorkspaceIdWrite()
+    const { terminal } = await setup({
+      plugins: openable,
+      storage: createMemoryStorage({
+        connectWorkspace: async () =>
+          openStatementGatedConnection(':memory:', beforeStatement),
+      }),
+    })
+    const { handle, plugins } = await terminal.open(workspace.settings, {
+      tag: tagPluginDef,
+    })
+    await gate.reached
+    await vi.waitFor(() => expect(a.allyIds.size).toBe(1))
+
+    const { responses } = await a.senderToSoleAlly().operate({
+      version: coreFormatVersion,
+      operations: [operation],
+    })
+
+    expect(Object.values(responses)).toEqual([{ succeeded: true, value: null }])
+    expect(received).toEqual([])
+    expect(handle.getConnection()).toEqual({ status: 'connecting' })
+
+    gate.release()
+
+    await waitForConnection(handle, { status: 'connected' })
+    await vi.waitFor(
+      async () =>
+        expect(await plugins.tag.core.getTagByName('fromA')).toMatchObject({
+          name: 'fromA',
+        }),
+      { timeout: 10_000 }
+    )
+    expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
   })
 })
 

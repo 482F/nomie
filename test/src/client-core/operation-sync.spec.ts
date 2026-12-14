@@ -131,6 +131,99 @@ describe('接続はアプリが行う', () => {
   })
 })
 
+describe('アプリが許すまで同期しない', () => {
+  test('許す前に ally から届いた配布はログに書かずに成功を応答し、許したあとの取り寄せで受け取って consume する', async () => {
+    const workspace = createWorkspace(server)
+    const operation = probeTagOperation(1, 'beforeAllow')
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
+      getOperationsAfter: (_, request) => respondFrom([operation], request),
+      operate: () => null,
+    })
+    const b = await workspace.createClient(pluginDefs)
+    await b.connectWithoutSync()
+    await workspace.waitForAllies()
+
+    const { responses } = await probe
+      .senderToSoleAlly()
+      .operate(operateRequest([operation]))
+
+    expect(Object.values(responses)).toEqual([{ succeeded: true, value: null }])
+    expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+
+    b.operationSync.allowSync()
+
+    await waitForTag(b, 'beforeAllow')
+  })
+
+  test('許す前は ally にプラグインの一覧の問い合わせも取り寄せの要求も送らず、ally からの取り寄せの要求には応答する。許したら送る', async () => {
+    const workspace = createWorkspace(server)
+    const received: string[] = []
+    const probe = await workspace.joinProbe({
+      getPluginNames() {
+        received.push('getPluginNames')
+        return pluginNamesResponse('label', 'tag')
+      },
+      getOperationsAfter() {
+        received.push('getOperationsAfter')
+        return noOperationsResponse()
+      },
+      operate: () => null,
+    })
+    const b = await workspace.createClient(pluginDefs)
+    await b.connectWithoutSync()
+    await workspace.waitForAllies()
+    await b.exposed.tag.operator.saveTag('fromB', 'red')
+
+    const { responses } = await probe.senderToSoleAlly().getOperationsAfter({
+      version: coreFormatVersion,
+      plugins: ['tag'],
+      summary: [],
+    })
+
+    expect(Object.values(responses)).toMatchObject([
+      {
+        succeeded: true,
+        value: {
+          version: coreFormatVersion,
+          operations: [{ plugin: 'tag', actor: b.actorId, seq: 1 }],
+          hasMore: false,
+        },
+      },
+    ])
+    expect(received).toEqual([])
+
+    b.operationSync.allowSync()
+
+    await waitFor(() =>
+      expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
+    )
+  })
+
+  test('接続が終わったあとで許しても、接続し直したあとは許すまで ally から届いた配布をログに書かない', async () => {
+    const workspace = createWorkspace(server)
+    const operation = probeTagOperation(1, 'afterReconnect')
+    const probe = await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('label', 'tag'),
+      getOperationsAfter: (_, request) => respondFrom([], request),
+      operate: () => null,
+    })
+    const b = await workspace.join(pluginDefs)
+    await workspace.waitForAllies()
+
+    b.disconnect()
+    b.operationSync.allowSync()
+    await b.connectWithoutSync()
+    await workspace.waitForAllies()
+    const { responses } = await probe
+      .senderToSoleAlly()
+      .operate(operateRequest([operation]))
+
+    expect(Object.values(responses)).toEqual([{ succeeded: true, value: null }])
+    expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
+  })
+})
+
 describe('リアルタイムの配布', () => {
   test('先に接続していた ally に、あとで expose した operator の operation を配布する', async () => {
     const workspace = createWorkspace(server)

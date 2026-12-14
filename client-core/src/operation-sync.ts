@@ -119,6 +119,10 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
  *
  * 接続・ログイン・再接続はアプリが行う。ally の検知を取りこぼさないよう、接続より前に作る。
  * プラグインは接続より前に読み込んでおく。
+ *
+ * 同期は、アプリが接続ごとに許す (`allowSync`) まで始めない。許す前は、検知した ally を記録するだけで問い合わせも取り寄せも送らず、
+ * 自身の operation も配布せず、ally からの配布はログに書かずに成功を応答する (許したあとの取り寄せが取り戻す)。
+ * 読むだけの要求 (`getPluginNames` / `getOperationsAfter`) には、許す前でも応答する。自身の接続が終わったら、許していない状態に戻る
  */
 export const operationSyncI = di.defineInjectable({
   dependencies: {
@@ -146,6 +150,11 @@ export const operationSyncI = di.defineInjectable({
     }>()
 
     const allies = new Map<AllyId, Ally>()
+
+    // 同期を許したか。自身の接続が終わったら戻す
+    let allowed = false
+    // 許す前に検知した ally (検知した順)。許したら、この順に同期を始める
+    const pendingAllies: AllyId[] = []
 
     function loadedPlugins() {
       return new Set(pluginManager.getPluginNames())
@@ -437,6 +446,10 @@ export const operationSyncI = di.defineInjectable({
           return null
         }
         assertRequest('operate', messageSchemas.operate.request, request)
+        if (!allowed) {
+          // 許す前の配布はログに書かない (許したあとの取り寄せが取り戻す)
+          return null
+        }
         await receive(request.operations)
         return null
       },
@@ -447,10 +460,18 @@ export const operationSyncI = di.defineInjectable({
       for (const { type, allyId } of detail) {
         switch (type) {
           case 'added': {
-            addAlly(allyId)
+            if (allowed) {
+              addAlly(allyId)
+            } else if (!pendingAllies.includes(allyId)) {
+              pendingAllies.push(allyId)
+            }
             break
           }
           case 'removed': {
+            const i = pendingAllies.indexOf(allyId)
+            if (0 <= i) {
+              pendingAllies.splice(i, 1)
+            }
             removeAlly(allyId)
             break
           }
@@ -460,6 +481,11 @@ export const operationSyncI = di.defineInjectable({
           }
         }
       }
+    })
+    c2c.addEventListener('disconnect', () => {
+      // 次の接続では、アプリが改めて許す
+      allowed = false
+      pendingAllies.length = 0
     })
     pluginRuntime.addEventListener('applied', ({ detail }) => {
       // 受信した operation は配り直さない (送った端末か、取り寄せで届く)
@@ -473,6 +499,19 @@ export const operationSyncI = di.defineInjectable({
 
     return {
       addEventListener: events.addEventListener,
+      /**
+       * 今の接続で同期を許す。許す前に検知した ally の問い合わせと取り寄せを、検知した順に始める。
+       * 接続していないときと、既に許したときは何もしない (許した印を次の接続に残さない)
+       */
+      allowSync(): void {
+        if (!c2c.connected || allowed) {
+          return
+        }
+        allowed = true
+        for (const allyId of pendingAllies.splice(0)) {
+          addAlly(allyId)
+        }
+      },
     }
   },
 })

@@ -161,8 +161,11 @@ export function createWorkspace(server: RelayServer) {
 
   const clients: { c2c: C2cCommunicator; allyIds: Set<AllyId> }[] = []
 
-  /** サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する */
-  async function connect(c2c: C2cCommunicator) {
+  /**
+   * サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する。
+   * ワークスペースの識別子は送らない (端末は識別子を保存しない)。ログインの後で `afterLogin` (同期を許す) を呼ぶ
+   */
+  async function connect(c2c: C2cCommunicator, afterLogin?: () => void) {
     await c2c.connect(connectOptions)
     if (!c2c.connected) {
       throw new Error('invalid state')
@@ -171,9 +174,11 @@ export function createWorkspace(server: RelayServer) {
       throw new Error('failed to log in to the server')
     }
     await createOnce(c2c)
-    if (!(await c2c.loginWorkspace())) {
-      throw new Error('failed to log in to the workspace')
+    const login = await c2c.loginWorkspace(null)
+    if (login.result !== 'loggedIn') {
+      throw new Error(`failed to log in to the workspace: ${login.result}`)
     }
+    afterLogin?.()
   }
 
   /** 自身のセッションを終える */
@@ -250,8 +255,10 @@ export function createWorkspace(server: RelayServer) {
       exposed: injecteds.pluginRuntime.expose(plugins),
       /** 同じワークスペースにいる他の端末。接続中の ally の追加・削除を反映する */
       allyIds,
-      /** サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する */
-      connect: () => connect(c2c),
+      /** サーバに接続し、サーバとワークスペースにログインして、同期を許す。切断後に呼べば再び接続する */
+      connect: () => connect(c2c, () => injecteds.operationSync.allowSync()),
+      /** サーバに接続し、サーバとワークスペースにログインするが、同期を許さない (許すのは `operationSync.allowSync`) */
+      connectWithoutSync: () => connect(c2c),
       /** 自身のセッションを終える */
       disconnect: () => disconnect(c2c),
     }

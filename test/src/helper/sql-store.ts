@@ -1,5 +1,7 @@
+import { DatabaseSync } from 'node:sqlite'
 import * as di from '@my/util/di/injectable.ts'
 import {
+  createSqlConnection,
   sqlStoreI,
   type SqlConnection,
   type SqlStore,
@@ -35,6 +37,57 @@ export function openConnection(
       await before?.()
       if (yields) {
         await nextTask()
+      }
+    },
+  })
+}
+
+/**
+ * 文を選んで止められる、`SQL_YIELD` に合わせた node:sqlite の接続を開く。文の実行 (`BEGIN` / `COMMIT` / `ROLLBACK` を含む) の直前に、
+ * その文を `beforeStatement` に渡して待つ (`SQL_YIELD` の 1 拍は、その後に待つ)。
+ * tsutil の node-sqlite の `beforeCall` は文を受け取らないので、文を 1 つ実行する役を同じ形でここに持つ
+ * (前に呼ばれた文が終わってから、次の文の `beforeStatement` を呼ぶ)
+ */
+export function openStatementGatedConnection(
+  fileName: string,
+  beforeStatement: (sql: string) => Promise<void>
+): SqlConnection {
+  const db = new DatabaseSync(fileName, { enableForeignKeyConstraints: true })
+  function assertTransaction(requireTransaction: boolean) {
+    if (requireTransaction && !db.isTransaction) {
+      throw new Error(
+        'the transaction has been rolled back by SQLite; the statement is not executed'
+      )
+    }
+  }
+  let previous: Promise<unknown> = Promise.resolve()
+  function inCallOrder<T>(sql: string, execute: () => T): Promise<T> {
+    const result = previous.then(async () => {
+      await beforeStatement(sql)
+      if (yields) {
+        await nextTask()
+      }
+      return execute()
+    })
+    previous = Promise.allSettled([result])
+    return result
+  }
+  return createSqlConnection({
+    all(sql, values, { requireTransaction }) {
+      return inCallOrder(sql, () => {
+        assertTransaction(requireTransaction)
+        return db.prepare(sql).all(...values)
+      })
+    },
+    run(sql, values, { requireTransaction }) {
+      return inCallOrder(sql, () => {
+        assertTransaction(requireTransaction)
+        db.prepare(sql).run(...values)
+      })
+    },
+    async close() {
+      if (db.isOpen) {
+        db.close()
       }
     },
   })

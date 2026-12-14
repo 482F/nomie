@@ -14,12 +14,14 @@ export type DbOpenMode = 'create' | 'open'
  * テーブルの持ち主の種類。
  * - `formats`: 形式の記録の表自身
  * - `log`: ログ (`operations` の表と索引)
+ * - `identity`: ワークスペースの識別子の表 (ワークスペース DB だけ)
  * - `plugin` / `index`: プラグインと索引の提供者
  * - `terminal`: 端末 DB の表
  */
 export type FormatOwnerKind =
   | 'formats'
   | 'log'
+  | 'identity'
   | 'plugin'
   | 'index'
   | 'terminal'

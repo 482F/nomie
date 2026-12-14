@@ -11,6 +11,7 @@ import { c2cCommunicatorI } from './communicator/interface.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import { WorkspaceClosedError, WorkspaceExistsError } from './errors.ts'
+import { readWorkspaceId, saveWorkspaceId } from './internal-tables.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'
 import { initOperationSync, operationSyncI } from './operation-sync.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
@@ -39,11 +40,20 @@ export type ConnectionSettings = {
   workspace: { name: string; pass: string }
 }
 
-/** 接続の状態。失敗は、どの段階 (サーバへの接続・サーバのログイン・ワークスペースのログイン) で失敗したかを持つ */
+/** 接続中の段階 (失敗したときの段階)。`workspaceId` は、ワークスペースのログインで、保存した識別子とサーバの識別子が違った */
+export type ConnectionStage =
+  | 'connect'
+  | 'serverLogin'
+  | 'workspaceLogin'
+  | 'workspaceId'
+
+/**
+ * 接続の状態。失敗は、どの段階 (サーバへの接続・サーバのログイン・ワークスペースのログイン・ワークスペースの識別子) で失敗したかを持つ
+ */
 export type ConnectionState =
   | { status: 'connecting' }
   | { status: 'connected' }
-  | { status: 'failed'; stage: 'connect' | 'serverLogin' | 'workspaceLogin' }
+  | { status: 'failed'; stage: ConnectionStage }
   | { status: 'disconnected' }
   | { status: 'closed' }
 
@@ -177,6 +187,7 @@ export async function openWorkspace({
     pluginRuntime: ExtractAnnotatedPropTypes<typeof pluginRuntimeI>['instance']
     c2c: C2cCommunicator
     operationSync: ExtractAnnotatedPropTypes<typeof operationSyncI>['instance']
+    sqlStore: SqlStore
   }
   try {
     injecteds = await new Promise((resolve, reject) =>
@@ -190,6 +201,7 @@ export async function openWorkspace({
               pluginRuntime: pluginRuntimeI,
               c2c: c2cCommunicatorI,
               operationSync: operationSyncI,
+              sqlStore: sqlStoreI,
             },
             init(scope) {
               // 依存されるものから順に init する
@@ -218,6 +230,7 @@ export async function openWorkspace({
     pluginRuntime,
     c2c,
     operationSync,
+    sqlStore,
   } = injecteds
 
   let user: LoadedPluginOf<typeof userPluginDef>
@@ -301,7 +314,7 @@ export async function openWorkspace({
   // 接続の状態の機械
   let state: ConnectionState = { status: 'connecting' }
   // 接続中の段階 (失敗したときの段階)
-  let stage: 'connect' | 'serverLogin' | 'workspaceLogin' = 'connect'
+  let stage: ConnectionStage = 'connect'
   function setState(next: ConnectionState) {
     state = next
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
@@ -338,10 +351,18 @@ export async function openWorkspace({
 
   /**
    * 接続とログインを、待たずに進める。各段階の後で、閉じたか失敗 (切断) になっていたら次に進まない
-   * (閉じている途中に connect が終わったら、ここで接続を終える)
+   * (閉じている途中に connect が終わったら、ここで接続を終える)。
+   * ワークスペースのログインでは保存した識別子を送り、保存していなければ受け取った識別子を保存してから、同期を許して接続済みにする
    */
   async function connect() {
     try {
+      // サーバのログインのあとで読むと、exclusive の待ちがサーバの認証の上限に掛かりうるので、接続の前に読む
+      const storedWorkspaceId = await operationLog.exclusive(() =>
+        readWorkspaceId(sqlStore)
+      )
+      if (state.status !== 'connecting') {
+        return
+      }
       await c2c.connect(settings)
       if (state.status !== 'connecting') {
         abortConnection()
@@ -360,14 +381,40 @@ export async function openWorkspace({
         return
       }
       stage = 'workspaceLogin'
-      const workspaceLoggedIn = await c2c.loginWorkspace()
+      const workspaceLogin = await c2c.loginWorkspace(storedWorkspaceId)
       if (state.status !== 'connecting') {
         return
       }
-      if (!workspaceLoggedIn) {
-        fail(new Error('the workspace rejected the login'))
-        return
+      switch (workspaceLogin.result) {
+        case 'loggedIn':
+          break
+        case 'rejected':
+          fail(new Error('the workspace rejected the login'))
+          return
+        case 'workspaceIdMismatch':
+          stage = 'workspaceId'
+          fail(
+            new Error(
+              'the workspace on the server is not the one this workspace DB belongs to'
+            )
+          )
+          return
+        default: {
+          const neverResult: never = workspaceLogin
+          throw new Error(`invalid result: ${JSON.stringify(neverResult)}`)
+        }
       }
+      if (storedWorkspaceId === null) {
+        // 途中で閉じても、サーバの照合を通った識別子なので保存は終える (閉じる処理が exclusive の中の書き込みを待つ)
+        const { workspaceId } = workspaceLogin
+        await operationLog.exclusive(() =>
+          saveWorkspaceId(sqlStore, workspaceId)
+        )
+        if (state.status !== 'connecting') {
+          return
+        }
+      }
+      operationSync.allowSync()
       setState({ status: 'connected' })
     } catch (error) {
       fail(error)

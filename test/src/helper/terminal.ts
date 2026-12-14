@@ -18,7 +18,11 @@ import {
   createTerminal,
   type TerminalStorage,
 } from '@nomie/client-core/terminal.ts'
-import { openConnection, openStore } from './sql-store.ts'
+import {
+  openConnection,
+  openStatementGatedConnection,
+  openStore,
+} from './sql-store.ts'
 
 /*
  * 本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意する。
@@ -318,8 +322,14 @@ export type DbFileTarget = 'terminal' | { actorId: string }
 /**
  * ファイルの保存先の口。一時ディレクトリの下に、端末 DB と、actorId ごとのワークスペース DB のファイルを置く (`SQL_YIELD` に合わせた node-sqlite)。
  * 作るときは無いことを、開くときはあることを確かめる。`dispose` でディレクトリを消す
+ *
+ * @param options.beforeWorkspaceStatement ワークスペース DB の文の実行の直前に、actorId と文を渡して待つ (文を選んで止めるテスト。門の後に待つ)
  */
-export async function createFileStorage() {
+export async function createFileStorage(
+  options: {
+    beforeWorkspaceStatement?: (actorId: string, sql: string) => Promise<void>
+  } = {}
+) {
   const dir = await mkdtemp(join(tmpdir(), 'nomie-terminal-'))
   const pathOf = (target: DbFileTarget) =>
     join(
@@ -328,6 +338,17 @@ export async function createFileStorage() {
         ? 'terminal.sqlite'
         : `workspace-${target.actorId}.sqlite`
     )
+  /** ワークスペース DB のファイルの接続を開く */
+  function openWorkspaceFile(actorId: string, before: () => Promise<void>) {
+    const path = pathOf({ actorId })
+    const hook = options.beforeWorkspaceStatement
+    return hook
+      ? openStatementGatedConnection(path, async (sql) => {
+          await before()
+          await hook(actorId, sql)
+        })
+      : openConnection(path, before)
+  }
   async function exists(path: string) {
     return await access(path).then(
       () => true,
@@ -343,11 +364,11 @@ export async function createFileStorage() {
       if (await exists(path)) {
         throw new Error(`the workspace DB of ${actorId} already exists`)
       }
-      return openConnection(path, before)
+      return openWorkspaceFile(actorId, before)
     },
     async openWorkspaceDb(actorId, before) {
       const path = pathOf({ actorId })
-      return (await exists(path)) ? openConnection(path, before) : null
+      return (await exists(path)) ? openWorkspaceFile(actorId, before) : null
     },
     async deleteWorkspaceDb(actorId) {
       const path = pathOf({ actorId })
@@ -484,13 +505,18 @@ export async function setupTerminal(
 /**
  * ファイルの保存先の口で `setupTerminal` を用意する。返す `dispose` は、本体の端末の層を閉じてから保存先のディレクトリを消す。
  * 用意に失敗したら、ディレクトリを消してから reject する
+ *
+ * @param options.beforeWorkspaceStatement `createFileStorage` に渡す (ワークスペース DB の文を選んで止める)
  */
 export async function setupFileTerminal(
-  options: { plugins?: readonly PluginDefinition<any>[] } = {}
+  options: {
+    plugins?: readonly PluginDefinition<any>[]
+  } & Parameters<typeof createFileStorage>[0] = {}
 ) {
-  const storage = await createFileStorage()
+  const { beforeWorkspaceStatement, ...rest } = options
+  const storage = await createFileStorage({ beforeWorkspaceStatement })
   try {
-    const setup = await setupTerminal({ ...options, storage })
+    const setup = await setupTerminal({ ...rest, storage })
     return {
       ...setup,
       storage,

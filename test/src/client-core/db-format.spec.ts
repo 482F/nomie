@@ -272,6 +272,20 @@ describe('内部の持ち主の形式', () => {
       },
     ])
   })
+
+  test('ワークスペースを開いて閉じると、記録の表に識別子の表の記録があり、DB に識別子の表がある', async () => {
+    const { setup, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchRecordedOwners(store)).toContainEqual({
+        kind: 'identity',
+        name: 'workspace_identity',
+      })
+      expect(await fetchSchemaNames(store)).toContain('workspace_identity')
+    })
+  })
 })
 
 describe('記録の無い持ち主のテーブルを作る', () => {
@@ -580,6 +594,31 @@ describe('形式の違う DB を開かない', () => {
     await setup.host().close()
     await withDbFile(setup, { actorId }, async (store) => {
       expect(await fetchFormatRecord(store, log)).toBeUndefined()
+    })
+  })
+
+  test('識別子の表の記録の行と表を消して用意し直すと、形式の変化 (識別子の表) で開けず、識別子の表は作られていない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    const identity = { kind: 'identity', name: 'workspace_identity' } as const
+    await withDbFile(setup, { actorId }, async (store) => {
+      await deleteFormatRecord(store, identity)
+      await dropTable(store, 'workspace_identity')
+    })
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: { kind: 'formatChanged', owner: identity },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('workspace_identity')
     })
   })
 
