@@ -178,6 +178,8 @@ export type TestStorage = TerminalStorage & {
   openCount(actorId: string): number
   /** 作るか開いて返したワークスペース DB の接続ごとの、`close` が呼ばれた回数 (返した順) */
   closeCounts(): number[]
+  /** 端末 DB の接続のうち、閉じ終わっていない数 */
+  terminalOpenCount(): number
 }
 
 /**
@@ -204,10 +206,21 @@ function createTestStorage(places: {
     closed: boolean
   }[] = []
 
+  /** 端末 DB の接続の close の数と閉じ終わり */
+  const terminalConnections: { closes: number; closed: boolean }[] = []
+
   /** ワークスペース DB の接続の close を数え、閉じ終わりを記録する */
   function track(actorId: string, connection: SqlConnection) {
     const record = { actorId, closes: 0, closed: false }
     connections.push(record)
+    return recordClose(record, connection)
+  }
+
+  /** 接続の close を数え、閉じ終わりを記録する */
+  function recordClose(
+    record: { closes: number; closed: boolean },
+    connection: SqlConnection
+  ) {
     const close = connection.close
     connection.close = () => {
       record.closes++
@@ -229,9 +242,16 @@ function createTestStorage(places: {
     openCount: (actorId) =>
       connections.filter((c) => c.actorId === actorId && !c.closed).length,
     closeCounts: () => connections.map(({ closes }) => closes),
+    terminalOpenCount: () =>
+      terminalConnections.filter(({ closed }) => !closed).length,
     async openTerminalDb() {
       await gate.pass({ call: 'openTerminalDb' })
-      return await places.openTerminalDb(statementsOf('terminal'))
+      const record = { closes: 0, closed: false }
+      terminalConnections.push(record)
+      return recordClose(
+        record,
+        await places.openTerminalDb(statementsOf('terminal'))
+      )
     },
     async createWorkspaceDb(actorId) {
       await gate.pass({ call: 'createWorkspaceDb' })

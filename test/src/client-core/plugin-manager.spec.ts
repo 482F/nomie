@@ -8,6 +8,7 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import { initSqlStore } from '../helper/sql-store.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { FormatChangedError } from '@nomie/client-core/db-format.ts'
 import { initOperationLog } from '@nomie/client-core/operation-log.ts'
 import {
   initPluginManager,
@@ -26,6 +27,7 @@ import {
 import type { AnyTableDef, TableDefs } from '@nomie/client-core/plugin/store.ts'
 import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
 import { setupPlugins, type PluginManager } from '../helper/client-core.ts'
+import { rewriteFormatRecord } from '../helper/db-format.ts'
 import {
   failingPluginDef,
   itemPluginDef,
@@ -1102,5 +1104,37 @@ describe('読む範囲の検査', () => {
       expect(message).toContain("owned by plugin 'user'")
       expect(message).toContain('outside consume and allow')
     })
+  })
+})
+
+describe('形式の記録の照合', () => {
+  test('ログの用意の後で記録の表自身の記録が変わると、getPlugins は形式の変化 (記録の表) で失敗し、プラグインのテーブルも記録も作らない', async () => {
+    const x = defineSimplePlugin('x', {
+      table: {
+        extras: createTableDef('xExtras', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const { pluginManager, sqlStore } = await setupPlugins({})
+    await rewriteFormatRecord(
+      sqlStore,
+      { kind: 'formats', name: 'table_formats' },
+      (format) => ({ ...format, changed: true })
+    )
+
+    const error: unknown = await pluginManager
+      .getPlugins({ x })
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(FormatChangedError)
+    expect(error).toMatchObject({
+      owner: { kind: 'formats', name: 'table_formats' },
+    })
+    expect(pluginManager.getPluginByName('x')).toBeUndefined()
+    expect(await fetchTableNames(sqlStore)).not.toContain('x_extras')
+    expect(
+      await sqlStore.sql`SELECT kind, name FROM table_formats WHERE kind = 'plugin'`.fetch()
+    ).toStrictEqual([])
   })
 })

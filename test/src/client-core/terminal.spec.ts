@@ -214,10 +214,23 @@ describe('ワークスペースを開いて一覧に加える', () => {
     expect(terminal.list()).toEqual([])
   })
 
+  test('開けるプラグインが宣言する索引の提供者の名前は、開くプラグインとして指定すると開かずに reject し、形式も返さない', async () => {
+    const { host } = await setup({ plugins: [messagePluginDef] })
+
+    await expect(
+      host().open(unreachableSettings(), ['searchable'])
+    ).rejects.toThrowError(
+      "plugin 'searchable' is not in the plugins that can be opened"
+    )
+    expect(host().formatOf('searchable')).toBeUndefined()
+    expect(host().list()).toEqual([])
+  })
+
   test('開いていない識別子で引くと、無いことを返す', async () => {
-    const { terminal } = await setup()
+    const { terminal, host } = await setup()
 
     expect(terminal.get(crypto.randomUUID())).toBeNull()
+    expect(host().get(crypto.randomUUID())).toBeUndefined()
   })
 
   test('開くのに失敗したワークスペースは登録されず、用意し直しても一覧は空で、保存先にワークスペース DB が残らない', async () => {
@@ -237,6 +250,25 @@ describe('ワークスペースを開いて一覧に加える', () => {
 
     expect(restarted.list()).toEqual([])
     expect(await setup.storage.exists(actorId)).toBe(false)
+  })
+})
+
+describe('登録の行を書くのに失敗したとき', () => {
+  test('登録の行を書くのに失敗すると reject し、開いたハンドルを閉じ、作ったワークスペース DB を消し、一覧は変わらない', async () => {
+    const setup = await setupWithFile()
+    // 本体が開いている端末 DB のファイルを別の接続で開き、登録の表を消す (登録の行を書く文が失敗する)
+    const store = await setup.storage.openDbFile('terminal')
+    await store.sql`DROP TABLE registrations`.execute()
+    await store.close()
+
+    await expect(
+      setup.host().open(unreachableSettings(), [tagPluginDef.name])
+    ).rejects.toThrowError('no such table')
+
+    const actorId = firstCreatedActorId(setup.storage)
+    expect(setup.storage.openCount(actorId)).toBe(0)
+    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(setup.host().list()).toEqual([])
   })
 })
 
@@ -554,6 +586,33 @@ describe('登録の永続化と起動時に開く', () => {
   })
 })
 
+describe('ログイン中のユーザの保存の失敗', () => {
+  test('ログイン中のユーザを登録に保存するのに失敗すると、console.error に出し、ログインは成功する', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    // 本体が開いている端末 DB のファイルを別の接続で開き、登録の表を消す (保存の文が失敗する)
+    const store = await setup.storage.openDbFile('terminal')
+    await store.sql`DROP TABLE registrations`.execute()
+    await store.close()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    disposes.push(() => consoleError.mockRestore())
+
+    await handle.login('alice', 'Alice')
+    expect(handle.getUser()).toBe('alice')
+    // 保存の文は、端末 DB を閉じる前に終わる
+    await setup.host().close()
+
+    expect(consoleError).toHaveBeenCalledWith(
+      'failed to save the logged-in user',
+      expect.objectContaining({
+        message: expect.stringContaining('no such table'),
+      })
+    )
+  })
+})
+
 describe('開けなかった登録', () => {
   test('ワークスペース DB を消してから用意し直すと、その項目は DB が無いで開けず、ハンドルを引けず、その場所に DB を作らない', async () => {
     const setup = await setupWithFile()
@@ -628,6 +687,35 @@ describe('開けなかった登録', () => {
     ])
   })
 
+  test('同じキーの登録が 2 つある端末 DB で用意し直すと、後の登録は開かずにその他の失敗 (AlreadyOpenError) になり、前の登録は開いている', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await setup.host().close()
+    // 正規化が変わったときなどにできる、同じキーの 2 つ目の登録 (識別子・actorId・登録した順だけが違う)
+    const duplicatedId = crypto.randomUUID()
+    const store = await setup.storage.openDbFile('terminal')
+    await store.sql`
+      INSERT INTO registrations
+        (id, position, server_url, server_pass, workspace_name, workspace_pass, plugins, actor_id, user)
+      SELECT ${duplicatedId}, position + 1, server_url, server_pass, workspace_name, workspace_pass, plugins, ${crypto.randomUUID()}, user
+      FROM registrations
+    `.execute()
+    await store.close()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'opened' },
+      {
+        id: duplicatedId,
+        status: 'failed',
+        reason: { kind: 'error', error: { name: 'AlreadyOpenError' } },
+      },
+    ])
+  })
+
   test('開けなかった項目のある本体に後からつないだ通り道の一覧に、その項目があり、理由を読める', async () => {
     const setup = await setupWithFile()
     const { handle } = await setup.terminal.open(unreachableSettings(), {
@@ -644,8 +732,8 @@ describe('開けなかった登録', () => {
 })
 
 describe('本体の端末の層を閉じる', () => {
-  test('閉じると、通り道の向こうのハンドルも閉じたになり、一覧から除かれる', async () => {
-    const { terminal, host } = await setup()
+  test('閉じると、通り道の向こうのハンドルも閉じたになり、本体と画面の側の一覧から除かれ、端末 DB を閉じる', async () => {
+    const { terminal, host, storage } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
@@ -655,6 +743,8 @@ describe('本体の端末の層を閉じる', () => {
 
     expect(handle.getConnection()).toEqual({ status: 'closed' })
     expect(terminal.list()).toEqual([])
+    expect(host().list()).toEqual([])
+    expect(storage.terminalOpenCount()).toBe(0)
   })
 
   test('開いている途中に閉じると、open と close は resolve し、閉じた後に DB の接続は残らず、用意し直すと開いている', async () => {

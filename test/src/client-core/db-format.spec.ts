@@ -208,14 +208,28 @@ describe('持ち主ごとの形式の記録', () => {
       .table({ records: createIndexTableDef('secondIndexRecords', idColumns) })
       .writer(() => ({}))
       .define()
+    const thirdIndexDef = defineIndex()
+      .name('thirdIndex')
+      .table({ records: createIndexTableDef('thirdIndexRecords', idColumns) })
+      .writer(() => ({}))
+      .define()
     const aTable = idTable('orderedA')
     const bTable = idTable('orderedB')
+    // 提供者は 3 つにし、名前の順と違う宣言の順を 2 通り使う (2 つだと、崩れた比較でも並べ替えの結果が揃いうる)
     const ordered = defineTestPlugin('ordered', {
-      indexes: { first: firstIndexDef, second: secondIndexDef },
+      indexes: {
+        third: thirdIndexDef,
+        first: firstIndexDef,
+        second: secondIndexDef,
+      },
       table: { a: aTable, b: bTable },
     })
     const reordered = defineTestPlugin('ordered', {
-      indexes: { second: secondIndexDef, first: firstIndexDef },
+      indexes: {
+        second: secondIndexDef,
+        third: thirdIndexDef,
+        first: firstIndexDef,
+      },
       table: { b: bTable, a: aTable },
     })
     const { setup, id } = await openAndClose([ordered], { ordered })
@@ -424,6 +438,80 @@ describe('形式の違う DB を開かない', () => {
     })
   })
 
+  test('いくつもの持ち主の記録を書き換えて用意し直すと、違った持ち主のうち種類と名前の順で最初の持ち主の形式の変化で開けない', async () => {
+    const zuluIndexDef = defineIndex()
+      .name('zuluIndex')
+      .table({ records: createIndexTableDef('zuluIndexRecords', idColumns) })
+      .writer(() => ({}))
+      .define()
+    const charlie = defineTestPlugin('charlie', {
+      table: { notes: idTable('charlieNotes') },
+    })
+    const alpha = defineTestPlugin('alpha', {
+      table: { notes: idTable('alphaNotes') },
+    })
+    const bravo = defineTestPlugin('bravo', {
+      indexes: { zulu: zuluIndexDef },
+      table: { notes: idTable('bravoNotes') },
+    })
+    // 読み込みの順 (charlie・alpha・zuluIndex・bravo) は、種類と名前の順と違う
+    const { setup, id, actorId } = await openAndClose([charlie, alpha, bravo], {
+      charlie,
+      alpha,
+      bravo,
+    })
+    const changedOwners = [
+      { kind: 'plugin', name: 'charlie' },
+      { kind: 'plugin', name: 'alpha' },
+      { kind: 'index', name: 'zuluIndex' },
+      { kind: 'plugin', name: 'bravo' },
+    ] as const
+    await withDbFile(setup, { actorId }, async (store) => {
+      for (const owner of changedOwners) {
+        await rewriteFormatRecord(store, owner, (format) => ({
+          ...format,
+          changed: true,
+        }))
+      }
+    })
+
+    const restarted = await setup.restart()
+
+    // 種類が先 (index は plugin より前。名前は zuluIndex の方が後でも)
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'index', name: 'zuluIndex' },
+        },
+      },
+    ])
+
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, (store) =>
+      rewriteFormatRecord(
+        store,
+        { kind: 'index', name: 'zuluIndex' },
+        ({ changed: _, ...format }) => format
+      )
+    )
+    const restoredIndex = await setup.restart()
+
+    // 同じ種類の中は名前の順
+    expect(statusesOf(restoredIndex)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'alpha' },
+        },
+      },
+    ])
+  })
+
   test('依存先を外した定義で用意し直すと、形式の変化 (外れたプラグイン) で開けない', async () => {
     const { setup, id } = await openAndClose([hostWithExtraPluginDef], {
       host: hostWithExtraPluginDef,
@@ -542,7 +630,7 @@ describe('形式の違う DB を開かない', () => {
     ])
   })
 
-  test('端末 DB の記録の表を消して用意し直すと、用意が失敗し、端末 DB に記録の表は作られていない', async () => {
+  test('端末 DB の記録の表を消して用意し直すと、用意が失敗して端末 DB を閉じ、端末 DB に記録の表は作られていない', async () => {
     const { setup } = await openAndClose([tagPluginDef], {
       tag: tagPluginDef,
     })
@@ -553,6 +641,7 @@ describe('形式の違う DB を開かない', () => {
     await expect(setup.restart()).rejects.toThrowError(
       "the format of formats 'table_formats' in the DB has changed"
     )
+    expect(setup.storage.terminalOpenCount()).toBe(0)
     await withDbFile(setup, 'terminal', async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('table_formats')
     })
