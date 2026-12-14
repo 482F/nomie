@@ -129,12 +129,23 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 
 ## 6. 仕上げ
 
-- [ ] 6.1 `pnpm run check` と `pnpm run test:yield` を走らせる。変更したファイルに `pnpm exec prettier --check` を走らせる。
+- [x] 6.1 `pnpm run check` と `pnpm run test:yield` を走らせる。変更したファイルに `pnpm exec prettier --check` を走らせる。
       確認: すべて通る
-- [ ] 6.2 サンドボックスの外で、`node client-web/scripts/browser-console.ts --wait-for tagSample` と 4.7 のブラウザでの確認のスクリプト (dev サーバとビルドしたもの) を走らせる。
+      結果: check (test 607) と test:yield (607) が通る。この change で変えたファイル (4af3dd2 からの差分) に prettier の検査が通る
+- [x] 6.2 サンドボックスの外で、`node client-web/scripts/browser-console.ts --wait-for tagSample` と 4.7 のブラウザでの確認のスクリプト (dev サーバとビルドしたもの) を走らせる。
       確認: すべて通り、結果を完了の報告に書く
-- [ ] 6.3 `node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせる。
+      結果: `browser-console.ts --wait-for tagSample` は通り、`persistent storage requested: false` と tagSample を出した (port 0 のため 5173 で配った。4.6)。
+      `browser-check.ts` は全 29 件が通った (dev サーバの 9 シナリオ、2 つの競合は各 10 回、ビルドしたもの 1 件)
+- [x] 6.3 `node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせる。
       確認: 生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し、そうでなければ理由 (届かない防御、結果の変わらない変異) を完了の報告に書く
+      結果: 66 件の変異のうち生き残りは 5 件。
+      (1)(2) connect.ts の閉じた状態の再入の防止 (`if (closed)`) と serve.ts の終えた後の要求を受けない (`if (ending)`): 引き継がれた本体の順 (閉じてから終える) で、
+      閉じたの event が 1 回だけ出ることと、終え始めた後に本体が受けた要求が最後の知らせで決着することを確かめるテストを足し、両方の変異で落ちることを確かめた
+      (既存の「終えた後に…operator」のテストは、本体が要求を受ける前に `operate` の呼び出しを見るので、変異を見逃していた)
+      (3) connect.ts の最後の知らせでの `pending.clear()`: 結果の変わらない変異。閉じた後は要求を送らず、最後の知らせの後に本体は応答しないので、残った項目は使われない
+      (4) connect.ts の失敗の後のメッセージを読まない (`if (failed)`): 結果の変わらない変異。失敗の後に届きうるのは最後の知らせだけで、つなぐ処理をもう一度 reject するだけ (状態の前は要求を送れない)
+      (5) serve.ts の加えたの知らせのハンドルの有無 (`if (!handle)`): 届かない防御。加えたの event は一覧に開いた項目を入れた直後に同期的に出る (この change の前からある行で、関数の移動で差分に入った)。
+      変異テストは client-core だけを見る。`client-web/src/host.ts` と `terminal.ts` は 4.7 のブラウザでの確認と、そこで入れた変異 (引き継ぎの閉じる処理) で確かめた
 
 ## Workflow follow-up
 

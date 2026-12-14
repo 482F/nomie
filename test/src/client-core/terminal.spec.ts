@@ -992,6 +992,35 @@ describe('境の本体の側を終える', () => {
     expect(operating).not.toHaveBeenCalled()
     expect(terminal.isClosed()).toBe(true)
   })
+  test('本体の端末の層を閉じてから終えると (引き継がれた本体の順)、閉じたの event は 1 回だけ出て、終え始めた後に本体が受けた要求は最後の知らせの TerminalClosedError で決着する', async () => {
+    const blocking = createBlockingPluginDef()
+    const { terminal, host, end } = await setup({
+      plugins: [...Object.values(builtinPluginDefs), blocking.pluginDef],
+    })
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      blocking: blocking.pluginDef,
+    })
+    let closedEvents = 0
+    terminal.addEventListener('closed', () => {
+      closedEvents++
+    })
+    // 本体が受けた要求を止めておき、最後の知らせを閉じたの知らせより後にする
+    const calling = plugins.blocking.core.block()
+    await blocking.reached
+
+    const closing = host().close()
+    // 本体はこれを終え始めた後に受けるので、実行も応答もしない (ハンドルはまだ閉じ終わっていない)
+    const late = plugins.blocking.operator.noop()
+    const ending = end()
+    await whenClosed(terminal)
+    blocking.release()
+    await calling
+    await expect(late).rejects.toBeInstanceOf(TerminalClosedError)
+
+    expect(closedEvents).toBe(1)
+    await closing
+    await ending
+  })
 })
 
 describe('別の端末の層との同期', () => {
