@@ -18,18 +18,15 @@
   - design-critic を 4 回通した。review.md は 4 回目 (直したところだけを見た点検) の結果で、その 1 つの指摘 (「起動した」を `host.ts` の一番外のコードの最後の文で送る) は直してある。
     4 回目は範囲を絞ったので、実装の前に全体の点検をもう一度走らせてもよい
   - 「ユーザーが判断する点」はすべて決まった (2026-12-14)。design に「決定」と書いてある (下の「決まったこと」)
-- tsutil の消す API の change (tasks の 2): `../tsutil/openspec/changes/delete-sqlite-wasm-opfs/` に下書きがある (tsutil `claude-duet/dev` に commit 済み。コードは書いていない)
-  - design-critic を 1 回通し、結論は「直してから進める」(その review.md)。まだ直していない。主な指摘:
-    接続を持つ Worker が失われた後の `close` は、ロックが手放されるのを待たずに成功するので、直後に消すと多くの場合 `SqliteWasmAlreadyOpenError` になる
-    (素の API で、Worker の `terminate()` 直後の `ifAvailable` が 20 回中 19 回取れなかった)。tsutil の D2 の「待たない」と、nomie の Decision 2 の「待たない」を見直す必要がある
-  - 勧める直しの案 (まだユーザーに聞いていない): 消す処理にも開く処理と同じ `ifOpen` (既定は `'fail'`) と `signal` を持たせ、nomie は `'wait'` で呼ぶ (nomie の Decision 1 で開く処理を待たせるのと同じ理由)。
-    消せずに残ると、登録を外した後に DB がどこからも指されずに残るので、ユーザーに判断を求める
-  - 同じ review の推測の指摘: 途中で止まった削除で「DB だけ残りジャーナルが消える」状態は、sahpool の中で DB のファイルを先に消せば防げる見込み (design の案 A〜C より小さい案)
+- tsutil の消す API の change (tasks の 2): `../tsutil/openspec/changes/delete-sqlite-wasm-opfs/` に設計がある (tsutil `claude-duet/dev` に commit 済み。コードは書いていない)
+  - ユーザーの決定 (2026-12-14): 消す処理にも開く処理と同じ `ifOpen` (既定は `'fail'`) と `signal` を持たせる。nomie は `'wait'` と本体の中止の signal で呼ぶ (nomie の Decision 1・2)
+  - design-critic を 2 回通した。2 回目の唯一の指摘 (待ちの中止のシナリオが、ロックの要求に signal を渡し忘れた実装でも通る) は、シナリオと tasks を直してある。
+    直した後の点検はしていないので、tsutil の change をユーザーに見せる前にもう一度走らせてもよい
+  - tsutil の change はまだユーザーに全体を見せていない (待つかどうかだけ確かめた)。tsutil の CLAUDE.md の流れどおり、実装の前にユーザーの確認を取る
 
 ## 次の一歩
 
-1. tsutil の change `delete-sqlite-wasm-opfs` の review.md の指摘を直す (上の勧める直しの案をユーザーに確かめる)。nomie の Decision 2 も合わせて直す。
-   design-critic を走らせ直し、tsutil の change をユーザーに確かめてから実装する (`check:all` まで)
+1. tsutil の change `delete-sqlite-wasm-opfs` をユーザーに確かめてから実装し、`check:all` を通して archive する
 2. nomie の tasks の 1 (確かめていない前提) をブラウザで確かめる。崩れたら止めて報告する
 3. 残りの tasks を実装し、6 の仕上げ (check・test:yield・prettier・ブラウザでの確認・ミューテーション) の後に archive して、各リポジトリの `claude-duet/dev` に commit する
 
@@ -49,12 +46,13 @@
   - 端末 DB の形式が変わったら、原因を示して失敗する (自動で作り直さない)
   - 新しいタブは、前のタブが DB を手放すまで待つ
   - 本体の喪失の検出は、この change から外す (`SessionEndedError` の写しは残す)
+  - tsutil の消す処理も待てるようにし、nomie は待つ形で呼ぶ
   - dev サーバの番号は 35942 に固定し、使えなければ起動しない (5173 は vite の既定でほかのプロジェクトと重なるので不可。ユーザーの指示で乱数で選んだ)
   - テストと本番の SQLite の差は、この change では揃えない (ブラウザでの確認で並べた operator を通す)
 
 ## 未決の点
 
-- tsutil の消す API が待つかどうか (上の「勧める直しの案」)
+- tsutil の消す API の change の全体の確認 (待つ扱いは決定済み)
 - design の「確かめていない前提に乗る判断」(ビルドした画面の入れ子の Worker、sqlite-wasm での形式の照合、本体の Worker の評価の途中の失敗が `error` になること)
 - 確かめていない: `operationLog.close()` が reject しうるか、式の深さが sqlite-wasm の上限 1000 を超える文が無いか
 

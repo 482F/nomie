@@ -30,7 +30,7 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 - [ ] 2.1 `../tsutil` で、Decision 2 の振る舞いの change を起票する (tsutil の CLAUDE.md の作業の流れ: `openspec-propose`、`design-critic`、ユーザーの確認)。
       nomie の名前や置き場所を持ち込まない (汎用の「開いていない OPFS の DB を消す」として書く)。
       確認: tsutil の change のファイルを grep して `nomie` が無いこと
-- [ ] 2.2 承認の後に実装し、tsutil のブラウザの検査 (消した後の `mode: 'open'` が `SqliteWasmNotFoundError`、開いている DB を消すと `SqliteWasmAlreadyOpenError` で中身が残る、入れ子の DB が残る、閉じた直後に消せる、無いディレクトリは何もしない) を足す。
+- [ ] 2.2 承認の後に実装し、tsutil のブラウザの検査 (消した後の `mode: 'open'` が `SqliteWasmNotFoundError`、開いている DB を既定の扱いで消すと `SqliteWasmAlreadyOpenError` で中身が残る、待つ扱いでは閉じられた後に消える、待ちを中止すると何も消えない、入れ子の DB が残る、閉じた直後に消せる、無いディレクトリは何もしない) を足す。
       確認: tsutil の `pnpm run check:all` が通り、nomie の `pnpm run check` が通る。消す処理のロックの取得を一時的に外すと、「開いている DB を消すと失敗する」の検査が落ちることを確かめてから戻す
 - [ ] 2.3 tsutil の change を archive し、tsutil の backlog の「DB の削除を足すときは」の項を消す (`navigator.storage.persist` の項は利用側が決めることなので、そのまま残す)。
       確認: tsutil の `document/backlog.md` に利用側の名前が入っていないことを grep で確かめる
@@ -63,7 +63,7 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 
 ## 4. client-web: 本体の Worker、OPFS の保存先、引き継ぎ
 
-- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、ワークスペース DB の作るを除いて中止の signal を渡す。消すは 2 の tsutil の API)、
+- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、ワークスペース DB の作るを除いて中止の signal を渡す。消すは 2 の tsutil の API を `ifOpen: 'wait'` と中止の signal で呼ぶ)、
       本体のロックを `steal` で取ってから端末の層を用意し、用意の promise を `serveTerminal` に渡す、引き継がれたら signal を `TerminalClosedError` で中止し、用意が resolve していれば端末の層を閉じ、
       閉じる処理が決着したら境の本体の側の `end` が決着するのを待ってから `self.close()` する (Decision 4)、ページから受け取った通り道をつなぐ。失敗の知らせをコンソールに出すリスナは今のまま。
       確認: `pnpm run type-check` が通る

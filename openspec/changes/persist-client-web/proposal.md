@@ -14,7 +14,7 @@ Web Locks の `steal` での引き継ぎ、Worker が終わると DB のロッ�
 - client-web の保存先の口を OPFS (tsutil の sqlite-wasm の opfs-sahpool) にする。端末 DB は `/nomie/terminal`、ワークスペース DB は `/nomie/workspaces/<actorId>`。
   端末 DB は「開く」で開き、無ければ「作る」で作り、ほかの本体が先に作っていれば (空の origin で 2 つのタブが並ぶ) もう一度「開く」。
   ワークスペース DB は登録で「作る」、用意で「開く」(無ければ無いことを返す)、外すときに tsutil の消す API で消す
-- tsutil に、開いていない OPFS の DB を消す API を足す (保存先のロックを取り、`.sahpool` を消し、空になったディレクトリを消す。開いている DB は消さずに失敗する)。
+- tsutil に、開いていない OPFS の DB を消す API を足す (保存先のロックを取り、`.sahpool` を消し、空になったディレクトリを消す。開いている DB は消さない。既定では失敗し、開く処理と同じ `ifOpen: 'wait'` で閉じられるまで待てる。nomie は待つ扱いで呼ぶ)。
   tsutil は汎用のまま保つので、tsutil の別の change として起票する (design の Decision 2)
 - **BREAKING** client-web の本体 (端末の層と境の本体の側) を、ページから専用の Worker に移す。画面とは MessagePort でつなぐ。
   ワークスペース DB と端末 DB の接続は、本体の Worker の中で、DB ごとの sqlite の Worker (tsutil) に置く (入れ子の Worker)。
