@@ -20,7 +20,7 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
       (a) タブ B と C を待たずに続けて開くと、本体のロックを持つ本体が 1 つだけ残り、どちらの画面も止まらないこと (10 回)、
       (b) 試作の本体が、引き継がれた後に端末の層の `close` の結果を待ってから知らせを送り、すぐに `self.close()` すると、ページにその知らせが届き、B が開けること。
       `close` の中でワークスペース DB を閉じずに reject するように一時的に変えても、`self.close()` の後に B が開けること、
-      (c) 本体の Worker の入口が読み込めない (存在しない module を import する) とき、ページの Worker に `error` が届くこと、
+      (c) 本体の Worker の入口が読み込めない (存在しない module を import する) ときと、入口の一番外のコードが「起動した」の直前で投げるときに、どちらも「起動した」の前にページの Worker に `error` が届くこと (種類も記録する)、
       (d) CDP の `Page.crash` でタブ A のレンダラを落とした後に B を開くと、ふつうに開くこと、
       (e) OPFS の空の origin で、タブ B と C を待たずに続けて開くことを 10 回繰り返し、試作の「開いて、無ければ作る」で `SqliteWasmAlreadyExistsError` による用意の失敗が起きるかを記録する (design の「破れる不変条件」の 2 つ目)。
       確認: (a)〜(d) が崩れたら止めて報告する。(e) は起きた回数を完了の報告に書く (起きなくても、Decision 1 の開き方は変えない。直した後は 4.7 の「空の origin で 2 つのタブをほぼ同時に開く」で確かめる)
@@ -50,25 +50,29 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
       specs/terminal の「用意の結果を通り道の向こうに知らせる」のシナリオのテストを置く。
       確認: `pnpm run test` と `pnpm run test:yield` が通る。用意の失敗を送らないように一時的に変えると「端末 DB の形式の変化」が (vitest の上限で) 落ち、
       理由で分けずに用意の失敗を送るように一時的に変えると「用意が閉じたことで終わる」が落ちることを確かめてから戻す
-- [ ] 3.4 境の本体の側 (`serve.ts`) で、要求の失敗が pinipi の `SessionEndedError` なら `ResultUnknownError` (cause に元の失敗) にしてから失敗の種類にする (Decision 8)。
+- [ ] 3.4 境の本体の側に `end` と最後の知らせ `terminalEnded` を足し、画面の側が最後の知らせで、待っているすべての要求 (ハンドルの要求も) を `TerminalClosedError` で reject するようにする (Decision 7)。
+      `test/src/helper/terminal.ts` に、境の本体の側の `end` を呼ぶ口を足す。specs/terminal の「境の本体の側を終える」のシナリオのテストを `test/src/client-core/terminal.spec.ts` に置く。
+      確認: `pnpm run test` と `pnpm run test:yield` が通る。画面の側が最後の知らせで reject しないように一時的に変えると「終えた後に着いた要求」が (vitest の上限で) 落ち、
+      `end` が受けた要求の応答を待たずに resolve するように一時的に変えると「終える途中の要求」が落ちることを確かめてから戻す
+- [ ] 3.5 境の本体の側 (`serve.ts`) で、要求の失敗が pinipi の `SessionEndedError` なら `ResultUnknownError` (cause に元の失敗) にしてから失敗の種類にする (Decision 8)。
       `test/src/client-core/workspace.spec.ts` の「サーバのログインに応答する前にサーバが接続を切る」の作る関数のテストを、失敗が `ResultUnknownError` であることを確かめるように直す (期待値を spec の変更に合わせる)。
       確認: `pnpm run test` が通る。写しを一時的に外すと、そのテストが落ちることを確かめてから戻す。「サーバのパスワードが違う」のテストの失敗が `ResultUnknownError` でないことを読んで確かめる
       (`ResultUnknownError` なら、サーバが応答の前に接続を切っているので、止めて報告する)
-- [ ] 3.5 client-core の `tsconfig.json` の `lib` を `ESNext` と `WebWorker` (DOM なし) にする (Decision 3)。
+- [ ] 3.6 client-core の `tsconfig.json` の `lib` を `ESNext` と `WebWorker` (DOM なし) にする (Decision 3)。
       確認: `pnpm run type-check` が通る。通らず、直すのに DOM だけの型が要るなら、design の前提が崩れているので止めて報告する
 
 ## 4. client-web: 本体の Worker、OPFS の保存先、引き継ぎ
 
-- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、どの開く処理にも中止の signal。消すは 2 の tsutil の API)、
+- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、ワークスペース DB の作るを除いて中止の signal を渡す。消すは 2 の tsutil の API)、
       本体のロックを `steal` で取ってから端末の層を用意し、用意の promise を `serveTerminal` に渡す、引き継がれたら signal を `TerminalClosedError` で中止し、用意が resolve していれば端末の層を閉じ、
-      閉じる処理が決着したら受けた要求に応答してから `self.close()` する (Decision 4)、ページから受け取った通り道をつなぐ。失敗の知らせをコンソールに出すリスナは今のまま。
+      閉じる処理が決着したら境の本体の側の `end` が決着するのを待ってから `self.close()` する (Decision 4)、ページから受け取った通り道をつなぐ。失敗の知らせをコンソールに出すリスナは今のまま。
       確認: `pnpm run type-check` が通る
 - [ ] 4.2 `client-web/tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`、`include` は `host.ts`) を足して `tsconfig.json` の references に入れ、`tsconfig.app.json` から `host.ts` を外す (Decision 3)。
       `eslint.config.ts` の client-web の規則を Decision 3 のとおりにする (`host.ts` は相対の import をせず、どこからも import されない、本体の側を import できるのは `host.ts` だけ)。
       確認: `pnpm run type-check` と `pnpm run lint` が通る。`host.ts` で `navigator.storage.persist()` を一時的に呼ぶと型エラーに、`host.ts` から `./terminal.ts` を、`terminal.ts` から `./host.ts` を一時的に import すると lint が落ちることを確かめてから戻す。
       DOM だけの型に当たって通らなければ止めて報告する
 - [ ] 4.3 `client-web/src/terminal.ts` (ページ) が Worker を作り、`navigator.storage.persist()` を呼んで結果をコンソールに出し (Decision 9)、通り道を Worker に渡して `connectTerminal` する。
-      つなぐ処理が決着する前に Worker の `error` が来たら、`TerminalSetupFailedError` で reject して Worker を `terminate()` し、決着した後の `error` はコンソールに出す (Decision 5)。
+      `host.ts` が一番外のコードの最後の文 (境の本体の側と listener の後) で「起動した」を知らせ、ページは「起動した」の前かつつなぐ処理の決着の前の Worker の `error` (種類によらず) で `TerminalSetupFailedError` (`WorkerLoadError`) で reject して Worker を `terminate()` し、その後の `error` はコンソールに出すだけにする (Decision 5)。
       確認: `pnpm run type-check` と `pnpm run lint` が通る
 - [ ] 4.4 `App.vue` を Decision 11 のとおりにする (同じワークスペースの開いた項目があれば使い、開けなかった項目なら理由を `console.warn` に、つなぐ処理の失敗をコンソールに出す)。
       確認: `pnpm run lint` が通る
