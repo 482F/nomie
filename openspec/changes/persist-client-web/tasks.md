@@ -76,8 +76,8 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
       確認: `pnpm run type-check` と `pnpm run lint` が通る
 - [ ] 4.4 `App.vue` を Decision 11 のとおりにする (同じワークスペースの開いた項目があれば使い、開けなかった項目なら理由を `console.warn` に、つなぐ処理の失敗をコンソールに出す)。
       確認: `pnpm run lint` が通る
-- [ ] 4.5 `client-web/vite.config.ts` に `server.port: 5173` と `strictPort: true` を足し (Decision 12)、1.2 で設定が要ると分かったらそれも足す。
-      確認: `pnpm --filter @nomie/client-web run build` が通る。5173 を別のプロセスで使った状態で `pnpm --filter @nomie/client-web run dev` が起動しないことを確かめる
+- [ ] 4.5 `client-web/vite.config.ts` に `server.port: 35942` と `strictPort: true` を足し (Decision 12)、1.2 で設定が要ると分かったらそれも足す。
+      確認: `pnpm --filter @nomie/client-web run build` が通る。35942 を別のプロセスで使った状態で `pnpm --filter @nomie/client-web run dev` が起動しないことを確かめる
 - [ ] 4.6 `node client-web/scripts/browser-console.ts --wait-for tagSample` を走らせる (サンドボックスの外)。
       確認: ページのエラーと `console.error` が出ず、持続化の要求の結果がコンソールに出る
 - [ ] 4.7 ブラウザでの確認のスクリプトを `client-web/scripts/` に置き (Decision 10。`browser-console.ts` と共通の部分 (dev サーバ、ブラウザの起動、コンソールの書き出し) は 1 か所にまとめる)、
@@ -96,7 +96,7 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
       「サーバは中継のみ」か `createWorkspaceOnServer` の記述に `SessionEndedError` の写し。足す判断には、前提・考え直す条件・守る仕組み (無ければ無いと) を書く。
       確認: 書いた内容が design の Decision 1・3〜9・12 と食い違わないことを読み比べる
 - [ ] 5.2 `CLAUDE.md` の構成 (client-web の `host.ts` が本体の Worker の入口であること、`terminal.ts`、`tsconfig.host.json`、ブラウザでの確認のスクリプトと確認用のページ、`errors.ts` の種類、test の helper の用意の失敗の口) と
-      規約 (client-web の import の境界、本体の Worker の型の境界、client-core の `lib`) と、開発環境と検証 (ブラウザでの確認のスクリプトの走らせ方。サンドボックスの外。web 版の登録は dev サーバの `localhost:5173` に置くこと) を直す。
+      規約 (client-web の import の境界、本体の Worker の型の境界、client-core の `lib`) と、開発環境と検証 (ブラウザでの確認のスクリプトの走らせ方。サンドボックスの外。web 版の登録は dev サーバの `localhost:35942` に置くこと) を直す。
       確認: eslint の規則と tsconfig と CLAUDE.md の記述を読み比べる
 - [ ] 5.3 `document/backlog.md` を更新する: 「次に作る順」の 1 の B の済んだ項目を消し、画面と一緒に作る change に送った項目 (入れ直す口とプラグインを足す口、端末 DB を失ったことの検出、起動時の broken の知らせ、保存の失敗の知らせ、
       端末 DB の形式が変わったときにやり直す口) と、パスワードの暗号化は別の PoC であることを残す。[4] の永続化と常駐の端末の項 (`navigator.storage.persist()` は起動時に求めると決めた) を直す。

@@ -27,7 +27,7 @@ Web Locks の `steal` での引き継ぎ、Worker が終わると DB のロッ�
   (今は本体の側の閉じた後の `open`・`remove` が名前の無い `Error` で、境では `other` になる)
 - **BREAKING** 境の本体の側は、pinipi の `SessionEndedError` を新しい失敗の種類「結果が分からない」(`ResultUnknownError`) に写して返す (`createWorkspaceOnServer` が途中で接続が終わったときの失敗。change `rely-on-session-end` の Decision 4 の残り)
 - 起動時に、ページで `navigator.storage.persist()` を求める (結果は問わない)
-- dev サーバの番号を 5173 に固定し、使えなければ起動しない (OPFS は origin ごとなので、番号が移ると保存したものが見えなくなる)
+- dev サーバの番号を 35942 に固定し、使えなければ起動しない (OPFS は origin ごとなので、番号が移ると保存したものが見えなくなる)
 - 動作確認の画面 (`App.vue`) を、再読み込みの後に登録済みのワークスペースを使うようにする (今は毎回同じワークスペースを開き、2 回目は `AlreadyOpenError` になる)
 - ブラウザでの確認: 再読み込み・並べて呼んだ operator・引き継ぎ・2 つのタブの競合 (空の origin を含む)・形式の変化を、headless の Chromium で複数のページを開いて確かめるスクリプトを置く (`pnpm run check` には入らない)
 
@@ -67,4 +67,4 @@ backlog の「次に作る順」の 1 の B の項目の扱い:
 - tsutil: OPFS の DB を消す API (別の change)
 - test: `test/src/helper/terminal.ts` (用意の失敗を通り道の向こうで受ける口)、境と `createWorkspaceOnServer` のテスト
 - 保存したデータに残るもの: この change から、ブラウザの OPFS に実際に保存される。A で決めた形 (端末 DB の登録の表、両方の DB の形式の記録、ログの DDL とコアの形式の版、ビルトインの形式) と、
-  この change で決める OPFS の置き場所の名前が、ここから戻せなくなる。保存先は dev サーバの origin (`localhost:5173`)
+  この change で決める OPFS の置き場所の名前が、ここから戻せなくなる。保存先は dev サーバの origin (`localhost:35942`)
