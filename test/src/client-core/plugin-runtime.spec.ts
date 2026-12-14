@@ -536,7 +536,8 @@ describe('受信した operation の適用', () => {
 
     // 前提が満たされた (プラグインの更新などで) ことにする
     await sqlStore.sql`
-      INSERT INTO items (id, name) VALUES (${itemId}, ${'a'})
+      INSERT INTO items (id, name, created_operation_id, created_lamport)
+      VALUES (${itemId}, ${'a'}, ${uuidv7()}, ${1})
     `.execute()
     await pluginRuntime.retryUnapplied()
 
@@ -569,7 +570,8 @@ describe('受信した operation の適用', () => {
     expect(await operationLog.getUnapplied()).toEqual([notes[1], notes[0]])
 
     await sqlStore.sql`
-      INSERT INTO items (id, name) VALUES (${itemId}, ${'a'})
+      INSERT INTO items (id, name, created_operation_id, created_lamport)
+      VALUES (${itemId}, ${'a'}, ${uuidv7()}, ${1})
     `.execute()
     await pluginRuntime.retryUnapplied()
 

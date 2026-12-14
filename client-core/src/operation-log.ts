@@ -105,6 +105,39 @@ export async function hasOperations(
   return 0 < rows.length
 }
 
+/**
+ * ログに、プラグインの operation のうち、`versions` にある type でその版より小さい版のものか、`removed` の type のものがあるか。
+ * 形式の照合 (`db-format.ts`) が、記録の違うプラグインを作り直す前に、照合のトランザクションの store で確かめる
+ * (upcaster が無いので、作り直すとその operation は broken になる)
+ */
+export async function hasStaleOperations(
+  store: SqlStore,
+  plugin: string,
+  {
+    versions,
+    removed,
+  }: { versions: ReadonlyMap<string, number>; removed: readonly string[] }
+): Promise<boolean> {
+  const stale = [
+    ...[...versions].map(([type, version]) => ({ type, version })),
+    // 無くなった type は、どの版も古い
+    ...removed.map((type) => ({ type, version: Number.MAX_SAFE_INTEGER })),
+  ]
+  if (stale.length <= 0) {
+    return false
+  }
+  // (plugin, actor, seq) のユニーク索引で、プラグインの operation だけを読む
+  const rows = await store.sql`
+    SELECT 1 AS found FROM ${raw(operationsTableName)} AS o
+    INNER JOIN json_each(${JSON.stringify(stale)}) AS s
+      ON o.type = json_extract(s.value, '$.type')
+      AND o.version < json_extract(s.value, '$.version')
+    WHERE o.plugin = ${plugin}
+    LIMIT 1
+  `.fetch()
+  return 0 < rows.length
+}
+
 export const operationLogI = di.defineInjectable({
   dependencies: { sqlStore: sqlStoreI },
   async adapt(
@@ -322,19 +355,54 @@ export const operationLogI = di.defineInjectable({
         closed ??= tail.then(() => {})
         return closed
       },
-      /** 未適用の operation のうち、状態が `statuses` のどれかのものを (`lamport`, `id`) の順に返す */
+      /**
+       * 未適用の operation のうち、状態が `statuses` のどれかのものを (`lamport`, `id`) の順に返す。
+       * `plugin` を渡せば、そのプラグインのものだけを返す
+       */
       async getUnapplied(
-        statuses: readonly UnappliedStatus[] = ['waiting', 'broken']
+        statuses: readonly UnappliedStatus[] = ['waiting', 'broken'],
+        plugin?: string
       ): Promise<StampedOperation[]> {
         if (statuses.length <= 0) {
           return []
         }
-        const rows = await sqlStore.sql`
-          SELECT * FROM operations
-          WHERE status IN ${[...statuses]}
-          ORDER BY lamport, id
-        `.fetch<OperationRow>()
+        const rows =
+          plugin === undefined
+            ? await sqlStore.sql`
+                SELECT * FROM operations
+                WHERE status IN ${[...statuses]}
+                ORDER BY lamport, id
+              `.fetch<OperationRow>()
+            : await sqlStore.sql`
+                SELECT * FROM operations
+                WHERE status IN ${[...statuses]} AND plugin = ${plugin}
+                ORDER BY lamport, id
+              `.fetch<OperationRow>()
         return rows.map(fromRow)
+      },
+      /**
+       * プラグインのすべての operation (どの状態のものも) の id を、ログの順 (`lamport`, `id`) に返す。
+       * 本体は `getOperations` で少しずつ読む (作り直しで、すべての本体を 1 度にメモリに載せない)
+       */
+      async getOperationIds(plugin: string): Promise<string[]> {
+        const rows = await sqlStore.sql`
+          SELECT id FROM operations WHERE plugin = ${plugin} ORDER BY lamport, id
+        `.fetch<{ id: string }>()
+        return rows.map(({ id }) => id)
+      },
+      /** id の operation を、渡した順に返す。ログに無い id は除く */
+      async getOperations(ids: readonly string[]): Promise<StampedOperation[]> {
+        if (ids.length <= 0) {
+          return []
+        }
+        const rows = await sqlStore.sql`
+          SELECT * FROM operations WHERE id IN ${[...ids]}
+        `.fetch<OperationRow>()
+        const byId = new Map(rows.map((row) => [row.id, row]))
+        return ids.flatMap((id) => {
+          const row = byId.get(id)
+          return row === undefined ? [] : [fromRow(row)]
+        })
       },
       /** operation の状態。ログに無ければ undefined */
       async getStatus(id: string): Promise<OperationStatus | undefined> {

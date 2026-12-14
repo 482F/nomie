@@ -1,9 +1,12 @@
 import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { compareOperations } from '@nomie/client-core/operation-order.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import {
   definePlugin,
+  RebuildRequiredError,
   WaitingError,
 } from '@nomie/client-core/plugin/definer/index.ts'
+import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
 
 // テスト用のプラグイン
 
@@ -22,11 +25,14 @@ export const failingPluginDef = definePlugin()
 
 const itemTable = {
   // 参照先のテーブル名は SQL のテーブル名と同じ形 (1 語) にする (外部キーは定義の名前で参照先を書くため)
-  items: createTableDef('items', ({ string }) => ({
+  items: createTableDef('items', ({ string, integer }) => ({
     id: { type: string(), notNull: true },
     name: { type: string(), notNull: true },
     // item を作った operation の user
     createdBy: { type: string() },
+    // item を作った addItem の operation の id と lamport (重なった addItem のうち、ログの順で前のものを残す)
+    createdOperationId: { type: string(), notNull: true },
+    createdLamport: { type: integer(), notNull: true },
   })),
 }
 const noteTable = {
@@ -41,7 +47,8 @@ const table = { ...itemTable, ...noteTable }
 
 /**
  * item と、item を参照する note を持つプラグイン。
- * - `addItem` は item を作った user を保存する
+ * - `addItem` は item を作った user を保存する。同じ ID の `addItem` が重なれば、ログの順で前のものを残し、
+ *   前のものが後から届いたら `RebuildRequiredError` を投げる (`addNote` の allow が読む、作った user を変えないため)
  * - `addNote` の allow は、参照先の item が無いと `WaitingError` を投げ (waiting)、item を作った user と operation の user が同じときだけ許可する
  * - `addUncheckedNote` の consume は、item の有無を確かめずに保存し、参照先が無いと外部キーの違反で失敗する (broken)
  * - `addItem(name, true)` は、item の operation のあとに failing の operation を生成する (false なら item の operation だけ)
@@ -56,6 +63,13 @@ function defineItemPlugin(addItemVersion: number) {
     .table(table)
     .repository({
       read: ({ store }) => ({
+        /** item を作った addItem の operation の id と lamport。item が無ければ undefined */
+        async fetchCreatedOperation(id: string) {
+          const [row] = await store.sql`
+            SELECT created_operation_id, created_lamport FROM items WHERE id = ${id}
+          `.fetch<{ createdOperationId: string; createdLamport: number }>()
+          return row && { id: row.createdOperationId, lamport: row.createdLamport }
+        },
         /** item を作った user。item が無ければ undefined */
         async fetchCreator(id: string) {
           const [row] = await store.sql`
@@ -82,10 +96,21 @@ function defineItemPlugin(addItemVersion: number) {
         },
       }),
       write: ({ store }) => ({
-        async saveItem(id: string, name: string, createdBy: string | null) {
-          await store
-            .table(table.items)
-            .saveAll([{ id: table.items.columns.id.as(id), name, createdBy }])
+        async saveItem(
+          id: string,
+          name: string,
+          createdBy: string | null,
+          created: { id: string; lamport: number }
+        ) {
+          await store.table(table.items).saveAll([
+            {
+              id: table.items.columns.id.as(id),
+              name,
+              createdBy,
+              createdOperationId: created.id,
+              createdLamport: created.lamport,
+            },
+          ])
         },
         async saveNote(id: string, itemId: string, text: string) {
           await store.table(table.notes).saveAll([
@@ -111,8 +136,17 @@ function defineItemPlugin(addItemVersion: number) {
       addBrokenItem: { version: 1, body: { id: string(), name: string() } },
     }))
     .consumer(({ repo }) => ({
-      async addItem({ user }, { id, name }) {
-        await repo.saveItem(id, name, user)
+      async addItem({ id: operationId, lamport, user }, { id, name }) {
+        const created = await repo.fetchCreatedOperation(id)
+        if (created) {
+          if (compareOperations(created, { id: operationId, lamport }) <= 0) {
+            return
+          }
+          throw new RebuildRequiredError(
+            `an earlier addItem of item ${id} has arrived`
+          )
+        }
+        await repo.saveItem(id, name, user, { id: operationId, lamport })
       },
       async addNote({ id }, { itemId, text }) {
         await repo.saveNote(id, itemId, text)
@@ -120,8 +154,8 @@ function defineItemPlugin(addItemVersion: number) {
       async addUncheckedNote({ id }, { itemId, text }) {
         await repo.saveNote(id, itemId, text)
       },
-      async addBrokenItem({ user }, { id, name }) {
-        await repo.saveItem(id, name, user)
+      async addBrokenItem({ id: operationId, lamport, user }, { id, name }) {
+        await repo.saveItem(id, name, user, { id: operationId, lamport })
         throw new Error('broken item')
       },
     }))
@@ -159,6 +193,38 @@ export const itemPluginDef = defineItemPlugin(1)
 
 /** `addItem` の版が 2 の item プラグイン (同じ名前の、新しい版の定義) */
 export const itemV2PluginDef = defineItemPlugin(2)
+
+function omitKey<T extends {}>(object: T, key: string): T {
+  const { [key]: _, ...rest } = object as { [key in string]: unknown }
+  return rest as T
+}
+
+/** `addNote` を持たない item プラグイン (type を消した定義を模す) */
+export const itemWithoutNotePluginDef: PluginDefinition<any> = {
+  ...itemPluginDef,
+  schema: omitKey(itemPluginDef.schema, 'addNote'),
+  consumer: (context) =>
+    omitKey(itemPluginDef.consumer(context as any), 'addNote'),
+  allow: () => ({}),
+  operation: (context) =>
+    omitKey(itemPluginDef.operation(context as any), 'addNote'),
+}
+
+/** item の表に列を 1 つ足しただけの item プラグイン (テーブル定義だけを変えた定義を模す) */
+export const itemWithExtraColumnPluginDef: PluginDefinition<any> = {
+  ...itemPluginDef,
+  table: {
+    ...table,
+    items: createTableDef('items', ({ string, integer }) => ({
+      id: { type: string(), notNull: true },
+      name: { type: string(), notNull: true },
+      createdBy: { type: string() },
+      createdOperationId: { type: string(), notNull: true },
+      createdLamport: { type: integer(), notNull: true },
+      extra: { type: string() },
+    })),
+  },
+}
 
 /** item プラグインと、その依存 (failing) */
 export const itemPluginDefs = {

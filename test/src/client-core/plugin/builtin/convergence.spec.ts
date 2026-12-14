@@ -73,6 +73,31 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       'tag_relations',
       'tags',
     ])
+    // 同じタグ ID の saveTag が重なっても、タグは (lamport, id) が前の saveTag のとおり
+    type TagBody = { tagId: string; name: string; color: string }
+    const saves = snapshot.operations
+      .filter(({ type }) => type === 'saveTag')
+      .toSorted(compareOperations)
+    const firstSaves = new Map<string, (typeof saves)[number]>()
+    for (const save of saves) {
+      const { tagId } = save.body as TagBody
+      if (!firstSaves.has(tagId)) firstSaves.set(tagId, save)
+    }
+    expect(saves.length).toBeGreaterThan(firstSaves.size)
+    expect(snapshot.rows['tags']).toEqual(
+      expect.arrayContaining(
+        [...firstSaves.values()].map((save) => {
+          const { tagId, name, color } = save.body as TagBody
+          return expect.objectContaining({
+            id: tagId,
+            name,
+            color,
+            operationId: save.id,
+            lamport: save.lamport,
+          })
+        })
+      )
+    )
     expect(snapshot.rows['tags']).toHaveLength(2)
     expect(snapshot.rows['searchable_records']).toEqual([
       expect.objectContaining({ source: 'tag', type: 'tags' }),
@@ -118,13 +143,18 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
       new Set(['post', 'edit', 'delete'])
     )
-    // 投稿者でないユーザが作ったことにした operation (forge) だけが ignored で、残りは applied
-    for (const { plugin, status, user } of snapshot.operations) {
+    // 投稿者でないユーザが作ったことにした edit と delete (forge) だけが ignored で、残りは applied。
+    // 既にある ID での mallory の post は、前の post が残るので applied でも何も変えない
+    for (const { plugin, type, status, user } of snapshot.operations) {
       expect({ plugin, status }).toEqual({
         plugin: 'message',
-        status: user === 'mallory' ? 'ignored' : 'applied',
+        status: user === 'mallory' && type !== 'post' ? 'ignored' : 'applied',
       })
     }
+    const forgedPosts = snapshot.operations.filter(
+      ({ type, user }) => type === 'post' && user === 'mallory'
+    )
+    expect(forgedPosts).toHaveLength(1)
     const ignored = snapshot.operations.filter(
       ({ status }) => status === 'ignored'
     )
@@ -137,11 +167,29 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       'messages',
       'searchable_records',
     ])
-    // 版は applied の post と edit の operation ごとに 1 つ (ignored の edit は版を作らない)
+    // 版は applied の post と edit の operation ごとに 1 つ (ignored の edit と、偽造した post は版を作らない)
     expect(snapshot.rows['message_versions']).toHaveLength(
       snapshot.operations.filter(
         ({ type, status }) => type !== 'delete' && status === 'applied'
-      ).length
+      ).length - forgedPosts.length
+    )
+    // 偽造した post の message は、前の post (bob の post) のとおり bob が投稿者のまま
+    const messageIdOf = ({ body }: { body: unknown }) =>
+      (body as { messageId: string }).messageId
+    const forgedId = messageIdOf(forgedPosts[0]!)
+    const original = snapshot.operations.find(
+      (operation) =>
+        operation.type === 'post' &&
+        operation.user === 'bob' &&
+        messageIdOf(operation) === forgedId
+    )!
+    expect(snapshot.rows['messages']).toContainEqual(
+      expect.objectContaining({
+        id: forgedId,
+        author: 'bob',
+        postId: original.id,
+        postLamport: original.lamport,
+      })
     )
     // 削除した message は検索対象から外れ、残りの message だけが元が message の行として残る (ignored の delete は削除しない)
     const messages = snapshot.rows['messages'] as {

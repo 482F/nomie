@@ -385,6 +385,23 @@ export class WaitingError extends Error {
   }
 }
 
+/**
+ * consumer が、ログの順で前の operation が後から届いたので、そのプラグインを作り直さなければ状態が届く順によってしまうことを示すエラー。
+ * `throw new RebuildRequiredError(reason)` と書く (allow が読む、一度書いたら変わらない事実を、ログの順で前の operation が書き換えるとき)。
+ * 受信した operation の consume でこれが投げられると、plugin-runtime は、その consume をロールバックしてプラグインをログから作り直す。
+ * 作り直しの中で投げられたもの、allow が投げたもの、手元の operator の consume で投げられたものは、ふつうの例外として扱う
+ */
+export class RebuildRequiredError extends Error {
+  override name = 'RebuildRequiredError'
+  /** 作り直す理由 */
+  readonly reason: string
+
+  constructor(reason: string) {
+    super(reason)
+    this.reason = reason
+  }
+}
+
 /** スキーマの中の `jsonObject` の位置。無ければ undefined */
 function findJsonObject(
   node: SchemaNode,
@@ -657,6 +674,15 @@ export function createConsume(
     try {
       // 第 1 引数は user だけを渡す (id や actor で判定させない)
       return (await allowFn({ user }, body)) === true
+    } catch (error) {
+      // allow は作り直しを求めない (allow が読んでよい事実は、consumer が作り直しを求めて守る)。規則の違反として、ふつうの例外にする
+      if (error instanceof RebuildRequiredError) {
+        throw new Error(
+          `allow of ${name}.${type} threw RebuildRequiredError: ${error.reason}`,
+          { cause: error }
+        )
+      }
+      throw error
     } finally {
       endAllow()
     }

@@ -82,17 +82,38 @@ export async function dropTable(store: SqlStore, name: string): Promise<void> {
 }
 
 /**
- * ワークスペース DB のログに、プラグインの operation の行を 1 つ書き足す (適用済み。actor はランダム、seq と lamport は 1)。
- * ログの列の知識はここに閉じる
+ * ワークスペース DB のログに、プラグインの operation の行を 1 つ書き足す (actor はランダム、seq と lamport は 1。
+ * 版の既定は 1、状態の既定は適用済み)。ログの列の知識はここに閉じる
  */
 export async function appendLogRow(
   store: SqlStore,
-  { plugin, type }: { plugin: string; type: string }
+  {
+    plugin,
+    type,
+    version = 1,
+    status = 'applied',
+  }: {
+    plugin: string
+    type: string
+    version?: number
+    status?: 'applied' | 'ignored' | 'waiting' | 'broken'
+  }
 ): Promise<void> {
   await store.sql`
     INSERT INTO ${raw(operationsTableName)}
       (id, plugin, actor, seq, lamport, type, version, user, body, status)
     VALUES
-      (${uuidv7()}, ${plugin}, ${crypto.randomUUID()}, 1, 1, ${type}, 1, NULL, '{}', 'applied')
+      (${uuidv7()}, ${plugin}, ${crypto.randomUUID()}, 1, 1, ${type}, ${version}, NULL, '{}', ${status})
   `.execute()
+}
+
+/** ワークスペース DB のログの、プラグインの operation の type と状態 (ログの順) */
+export async function fetchLogStatuses(
+  store: SqlStore,
+  plugin: string
+): Promise<{ type: string; status: string }[]> {
+  return await store.sql`
+    SELECT type, status FROM ${raw(operationsTableName)}
+    WHERE plugin = ${plugin} ORDER BY lamport, id
+  `.fetch<{ type: string; status: string }>()
 }

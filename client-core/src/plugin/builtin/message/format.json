@@ -32,10 +32,12 @@
         "author": "string",
         "created_at": "integer",
         "deleted": "boolean",
-        "id": "string"
+        "id": "string",
+        "post_id": "string",
+        "post_lamport": "integer"
       },
       "sql": [
-        "CREATE TABLE \"t\"(\"author\" TEXT,\"created_at\" INTEGER NOT NULL,\"deleted\" INTEGER NOT NULL CHECK(\"deleted\" IN(0,1)),\"id\" TEXT PRIMARY KEY NOT NULL)STRICT"
+        "CREATE TABLE \"t\"(\"author\" TEXT,\"created_at\" INTEGER NOT NULL,\"deleted\" INTEGER NOT NULL CHECK(\"deleted\" IN(0,1)),\"id\" TEXT PRIMARY KEY NOT NULL,\"post_id\" TEXT NOT NULL,\"post_lamport\" INTEGER NOT NULL)STRICT"
       ]
     },
     "message_versions": {

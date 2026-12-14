@@ -5,13 +5,20 @@ import {
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
 import {
+  beginPluginRebuild,
+  finishPluginRebuild,
+  readFormatRecord,
   reconcileFormats,
   type FormatOwner,
   type OwnerFormat,
   type RecordedFormat,
 } from './db-format.ts'
 import { internalOwners } from './internal-tables.ts'
-import { hasOperations, operationLogI } from './operation-log.ts'
+import {
+  hasOperations,
+  hasStaleOperations,
+  operationLogI,
+} from './operation-log.ts'
 import { describePluginFormat } from './plugin-format.ts'
 import { createConsume } from './plugin/definer/index.ts'
 import {
@@ -387,6 +394,8 @@ export const pluginManagerI = di.defineInjectable({
     )
     // 実行中の getPlugins があるか
     let running = false
+    // 作り直しを待つプラグイン (名前 -> 始め (表の作り直しと印) を済ませたか)。plugin-runtime が排他の入口で片付ける
+    const pendingRebuilds = new Map<string, { begun: boolean }>()
 
     // 文の読むテーブルを求める部品。検査が無効なら作らない
     const finder = checkReadScope ? createReadTableFinder(sqlStore) : undefined
@@ -531,15 +540,18 @@ export const pluginManagerI = di.defineInjectable({
         )
       }
       // 4. 照合を通らなかった定義は「それまでに読み込んだ」に数えない (named に載せるのは照合の後)
-      await reconcileFormats(
+      const { rebuilding } = await reconcileFormats(
         sqlStore,
         [...collected.values()].map(ownerFormatOf),
         {
           route: 'loaded',
-          known: [...named.values()].map(ownerOf),
-          hasOperations,
+          known: [...named.values()].map(ownerFormatOf),
+          log: { hasOperations, hasStaleOperations },
         }
       )
+      for (const name of rebuilding) {
+        pendingRebuilds.set(name, { begun: true })
+      }
       // 5.
       for (const [tableName, owner] of addedTables) {
         tableOwners.set(tableName, owner)
@@ -562,6 +574,15 @@ export const pluginManagerI = di.defineInjectable({
           indexesByName.set(name, loadedIndex(entry.def))
         }
       }
+    }
+
+    /** 読み込んだプラグインの、形式の照合に渡す形式と作り方。読み込んでいなければ例外 */
+    function loadedPluginFormat(name: string): OwnerFormat {
+      const entry = named.get(name)
+      if (entry?.kind !== 'plugin') {
+        throw new Error(`plugin '${name}' is not loaded`)
+      }
+      return ownerFormatOf(entry)
     }
 
     function loadedPlugin(def: AnyDefinition): AnyLoadedPlugin {
@@ -606,6 +627,47 @@ export const pluginManagerI = di.defineInjectable({
         return Object.fromEntries(
           Object.entries(defs).map(([key, def]) => [key, loadedPlugin(def)])
         ) as { [key in keyof Defs]: LoadedPluginOf<Defs[key]> }
+      },
+      /**
+       * 作り直しを待つプラグインの名前と、始め (表の作り直しと印。table-rebuild の手順 1) を済ませたか。
+       * getPlugins の照合で作り直すと決めたもの (始めは照合のトランザクションで済ませる) と、`requireRebuild` で積んだもの
+       */
+      getPendingRebuilds(): { name: string; begun: boolean }[] {
+        return [...pendingRebuilds].map(([name, { begun }]) => ({
+          name,
+          begun,
+        }))
+      },
+      /** プラグインを作り直しを待つものに積む (始めはまだ)。作り直しが途中で失敗したときに、次の機会にやり直すため */
+      requireRebuild(name: string) {
+        loadedPluginFormat(name)
+        pendingRebuilds.set(name, { begun: false })
+      },
+      /**
+       * プラグインの作り直しの始め (table-rebuild の手順 1)。表を捨てて作り、宣言した提供者から行を消し、記録を印に書き換え、作り直しを待つものに積む。
+       * 呼ぶ側がトランザクションの中で呼ぶ (照合と同じ db-format の関数を使う)
+       */
+      async beginRebuild(name: string) {
+        const plugin = loadedPluginFormat(name)
+        const providers = new Map(
+          [...named.values()].flatMap((entry) =>
+            entry.kind === 'index'
+              ? [[entry.def.name, ownerFormatOf(entry)] as const]
+              : []
+          )
+        )
+        await beginPluginRebuild(
+          sqlStore,
+          plugin,
+          await readFormatRecord(sqlStore, plugin.owner),
+          providers
+        )
+        pendingRebuilds.set(name, { begun: true })
+      },
+      /** プラグインの作り直しの終わり (手順 4)。今の形式を記録し、作り直しを待つものから外す。呼ぶ側がトランザクションの中で呼ぶ */
+      async finishRebuild(name: string) {
+        await finishPluginRebuild(sqlStore, loadedPluginFormat(name))
+        pendingRebuilds.delete(name)
       },
       getPluginByName(name: string): AnyLoadedPlugin | undefined {
         return pluginsByName.get(name)

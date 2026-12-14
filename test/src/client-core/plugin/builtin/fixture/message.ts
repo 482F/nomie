@@ -6,7 +6,7 @@ import { defineFixture } from '../../../../helper/convergence.ts'
  * message の収束のテストの fixture。
  * タグを付けた投稿、同じ heads を元にした並行な編集 (同じ lamport の競合) とそのマージ、マージと並行な削除、
  * 削除のあとの編集、他のユーザ (bob) の message の編集、
- * 投稿者でないユーザによる編集と削除 (allow が拒否して ignored になる) を含む。
+ * 投稿者でないユーザによる編集と削除 (allow が拒否して ignored になる)、既にある message の ID での post の偽造とその削除を含む。
  * 逆順やランダムな順では、post より先に edit と delete が届き、waiting から applied になる
  */
 export const messageFixture = defineFixture(
@@ -51,6 +51,15 @@ export const messageFixture = defineFixture(
     // 逆順やランダムな順では post より先に届き、waiting から ignored になる
     await forge('mallory', [
       ...(await a.operation.message.edit(bob.id, bob.heads, 'hijacked')),
+      ...(await a.operation.message.delete(bob.id)),
+    ])
+
+    // 投稿者でないユーザ (mallory) が、既にある bob の message の ID で post を偽造し、続けて削除する。
+    // ログの順では bob の post が前なので mallory の post は効かず、削除も ignored になる。
+    // 逆順やランダムな順では mallory の post が先に届き、あとから bob の post が届いた時点で message を作り直す
+    const [forgedPost] = await a.operation.message.post('forged', [])
+    await forge('mallory', [
+      { ...forgedPost!, body: { ...forgedPost!.body, messageId: bob.id } },
       ...(await a.operation.message.delete(bob.id)),
     ])
   }

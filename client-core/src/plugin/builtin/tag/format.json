@@ -31,9 +31,15 @@
   },
   "tables": {
     "tags": {
-      "types": { "color": "string", "id": "string", "name": "string" },
+      "types": {
+        "color": "string",
+        "id": "string",
+        "lamport": "integer",
+        "name": "string",
+        "operation_id": "string"
+      },
       "sql": [
-        "CREATE TABLE \"t\"(\"color\" TEXT NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL,\"name\" TEXT NOT NULL)STRICT"
+        "CREATE TABLE \"t\"(\"color\" TEXT NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL,\"lamport\" INTEGER NOT NULL,\"name\" TEXT NOT NULL,\"operation_id\" TEXT NOT NULL)STRICT"
       ]
     },
     "tag_aliases": {

@@ -3,7 +3,7 @@ import {
   type ExtractRecordType,
 } from '@my/util/sql-store/interface.ts'
 
-export const tags = createTableDef('tags', ({ string }) => ({
+export const tags = createTableDef('tags', ({ string, integer }) => ({
   id: {
     type: string(),
     notNull: true,
@@ -16,8 +16,23 @@ export const tags = createTableDef('tags', ({ string }) => ({
     type: string(),
     notNull: true,
   },
+  /** タグを作った saveTag の operation の id と lamport (同じタグ ID の saveTag が重なったとき、ログの順で前のものを残すのに使う) */
+  operationId: {
+    type: string(),
+    notNull: true,
+  },
+  lamport: {
+    type: integer(),
+    notNull: true,
+  },
 }))
-export type Tag = ExtractRecordType<typeof tags.columns>
+/** タグ (作った operation の列を除く) */
+export type Tag = Omit<
+  ExtractRecordType<typeof tags.columns>,
+  'operationId' | 'lamport'
+>
+/** tags の表の行 */
+export type TagRow = ExtractRecordType<typeof tags.columns>
 
 export const aliases = createTableDef('tagAliases', ({ string }) => ({
   alias: {

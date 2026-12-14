@@ -10,7 +10,10 @@ import {
   type UnappliedStatus,
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
-import { WaitingError } from './plugin/definer/index.ts'
+import {
+  RebuildRequiredError,
+  WaitingError,
+} from './plugin/definer/index.ts'
 import { watchReads, type WatchReceivers } from './watch.ts'
 import type {
   ExposedFace,
@@ -27,10 +30,14 @@ import type {
  *   applied なら 1 件ずつのコミットの後に `applied` (`origin: 'received'`)、broken なら `broken` を発行する
  * - 適用して変える処理の 1 回の呼び出しごとに、applied になった operation のプラグインの名前を `changed` で 1 回出す
  * - 公開面の core と、`watch` の読む関数の core の呼び出しは、operation の記録・適用・判定と同じ列 (exclusive) で順に読む
+ * - 作り直しを待つプラグイン (plugin-manager が積む) は、列 (exclusive) に入った処理の始めに、その処理より先に作り直す (table-rebuild)
  *
  * 端末間の配布は行わない (operationSync が `origin: 'local'` の `applied` を受けて配布する)。
  * ログを書く手段は用意するときに取り出すので、同じ scope の他の処理はログを書けない。
  */
+/** 作り直しで、operation の本体を 1 度に読む件数 */
+const rebuildBatchSize = 200
+
 export const pluginRuntimeI = di.defineInjectable({
   dependencies: {
     pluginManager: pluginManagerI,
@@ -55,9 +62,10 @@ export const pluginRuntimeI = di.defineInjectable({
        */
       seqConflict: { operation: StampedOperation; existingId: string }
       /**
-       * operation を適用して変える処理 (手元の operator、受信した operation の適用、未適用の operation の再試行) の 1 回の呼び出しが、
-       * exclusive を出た後 (成功でも失敗でも) に、その呼び出しで applied になった operation のプラグインの名前を、
-       * 適用した順に重複なく並べて 1 回だけ出す。applied が 0 件なら出さない。
+       * operation を適用して変える処理 (手元の operator、受信した operation の適用、未適用の operation の再試行) と、
+       * 待っていた作り直しを行った処理 (`can`・公開面の core・`watch` の読み取りを含む) の 1 回の呼び出しが、
+       * exclusive を出た後 (成功でも失敗でも) に、その呼び出しで applied になった operation と作り直したプラグインの名前を、
+       * 重複なく並べて 1 回だけ出す。どちらも無ければ出さない (作り直しの replay では `applied` を出さない)。
        * 索引の提供者の名前は載せない (提供者の行は、それを宣言したプラグインの consume だけが書く)。
        * exclusive の外で出すので、リスナから公開面の core を呼べる
        */
@@ -81,6 +89,70 @@ export const pluginRuntimeI = di.defineInjectable({
 
     function consume(operation: StampedOperation) {
       return getPlugin(operation.plugin).consume(operation)
+    }
+
+    /**
+     * 処理を operation の記録・適用・判定の列 (operationLog の `exclusive`) で行う。plugin-runtime が列に入るのはこの関数だけ。
+     * 列に入った直後に、作り直しを待つプラグインを先に作り直す。`fn` は、その呼び出しで変わったプラグインの名前を足す集合を受け取る。
+     * 列を出た後に (成功でも失敗でも)、集合を `changed` で知らせる
+     */
+    async function exclusive<T>(
+      fn: (changed: Set<string>) => Promise<T>
+    ): Promise<T> {
+      const changed = new Set<string>()
+      try {
+        return await operationLog.exclusive(async () => {
+          for (const { name, begun } of pluginManager.getPendingRebuilds()) {
+            await rebuild(name, begun, changed)
+          }
+          return await fn(changed)
+        })
+      } finally {
+        notifyChanged(changed)
+      }
+    }
+
+    /**
+     * プラグインを作り直す (table-rebuild の「プラグインの作り直し」)。exclusive の中で呼ぶ。
+     * 1. 始め (`begun` なら済んでいる)
+     * 2. ログにあるそのプラグインの operation をすべて、ログの順に、受信した operation と同じ規則で consume し直す (`applied` は出さない)
+     * 3. waiting が残れば、applied になるものが無くなるまで、そのプラグインの waiting の周を繰り返す
+     * 4. 終わり
+     * 途中で失敗したら、そのプラグインを始めからやり直すものとして積み直して、例外を投げる
+     */
+    async function rebuild(name: string, begun: boolean, changed: Set<string>) {
+      try {
+        if (!begun) {
+          await writer.transaction(() => pluginManager.beginRebuild(name))
+        }
+        const ids = await operationLog.getOperationIds(name)
+        let appliedCount = 0
+        for (let i = 0; i < ids.length; i += rebuildBatchSize) {
+          for (const operation of await operationLog.getOperations(
+            ids.slice(i, i + rebuildBatchSize)
+          )) {
+            if ((await apply(operation, changed, 'replay')) === 'applied') {
+              appliedCount++
+            }
+          }
+        }
+        while (0 < appliedCount) {
+          appliedCount = 0
+          for (const operation of await operationLog.getUnapplied(
+            ['waiting'],
+            name
+          )) {
+            if ((await apply(operation, changed, 'replay')) === 'applied') {
+              appliedCount++
+            }
+          }
+        }
+        await writer.transaction(() => pluginManager.finishRebuild(name))
+      } catch (error) {
+        pluginManager.requireRebuild(name)
+        throw error
+      }
+      changed.add(name)
     }
 
     /**
@@ -112,9 +184,9 @@ export const pluginRuntimeI = di.defineInjectable({
       produce: () => Promise<Operation[]>,
       user: string | null
     ) {
-      const stampedOperations = await operationLog.exclusive(async () => {
+      await exclusive(async (changed) => {
         const versioned = (await produce()).map(withVersion)
-        return await writer.transaction(async () => {
+        const stampedOperations = await writer.transaction(async () => {
           const stampedOperations = await writer.recordLocal(versioned, user)
           for (const operation of stampedOperations) {
             if ((await consume(operation)) === 'ignored') {
@@ -123,23 +195,29 @@ export const pluginRuntimeI = di.defineInjectable({
           }
           return stampedOperations
         })
+        events.dispatchEvent('applied', {
+          detail: { operations: stampedOperations, origin: 'local' },
+        })
+        for (const { plugin } of stampedOperations) {
+          changed.add(plugin)
+        }
       })
-      events.dispatchEvent('applied', {
-        detail: { operations: stampedOperations, origin: 'local' },
-      })
-      notifyChanged(new Set(stampedOperations.map(({ plugin }) => plugin)))
     }
 
     /**
-     * 記録済みで未適用の operation を、consume と状態の書き換えを 1 つのトランザクションで行って適用し、結果の状態を返す。
+     * 記録済みの operation を、consume と状態の書き換えを 1 つのトランザクションで行って適用し、結果の状態を返す。
      * allow で拒否されたら ignored (失敗にはしない)。
      * 例外ならロールバックし、`WaitingError` なら waiting、他は broken を別のトランザクションで書く。
-     * applied ではコミットの後に `applied` を発行してプラグインの名前を `changed` に足し、broken では `broken` を発行する。exclusive の中で呼ぶ
+     * applied ではコミットの後に `applied` を発行してプラグインの名前を `changed` に足し、broken では `broken` を発行する。exclusive の中で呼ぶ。
+     * - `received` (受信と再試行): consumer が `RebuildRequiredError` を投げたら、ロールバックしてそのプラグインを作り直し、`'rebuilt'` を返す
+     *   (その operation の状態は作り直しで決まる)
+     * - `replay` (作り直しの consume し直し): `applied` を出さず、`changed` に足さない。`RebuildRequiredError` はほかの例外と同じく broken にする
      */
     async function apply(
       operation: StampedOperation,
-      changed: Set<string>
-    ): Promise<OperationStatus> {
+      changed: Set<string>,
+      mode: 'received' | 'replay'
+    ): Promise<OperationStatus | 'rebuilt'> {
       let result: 'applied' | 'ignored'
       try {
         result = await writer.transaction(async () => {
@@ -148,6 +226,10 @@ export const pluginRuntimeI = di.defineInjectable({
           return result
         })
       } catch (error) {
+        if (mode === 'received' && error instanceof RebuildRequiredError) {
+          await rebuild(operation.plugin, false, changed)
+          return 'rebuilt'
+        }
         const status = error instanceof WaitingError ? 'waiting' : 'broken'
         await writer.transaction(() => writer.setStatus(operation.id, status))
         if (status === 'broken') {
@@ -155,7 +237,7 @@ export const pluginRuntimeI = di.defineInjectable({
         }
         return status
       }
-      if (result === 'applied') {
+      if (result === 'applied' && mode === 'received') {
         changed.add(operation.plugin)
         events.dispatchEvent('applied', {
           detail: { operations: [operation], origin: 'received' },
@@ -164,14 +246,25 @@ export const pluginRuntimeI = di.defineInjectable({
       return result
     }
 
-    /** operation を順に適用し、applied になった件数を返す。exclusive の中で呼ぶ */
+    /**
+     * operation を順に適用し、applied になった件数 (作り直しも 1 件と数える) を返す。exclusive の中で呼ぶ。
+     * 作り直したプラグインの残りの operation は、作り直しで状態が決まったので適用しない
+     */
     async function applyAll(
       operations: readonly StampedOperation[],
       changed: Set<string>
     ) {
       let appliedCount = 0
+      const rebuilt = new Set<string>()
       for (const operation of operations) {
-        if ((await apply(operation, changed)) === 'applied') {
+        if (rebuilt.has(operation.plugin)) {
+          continue
+        }
+        const status = await apply(operation, changed, 'received')
+        if (status === 'rebuilt') {
+          rebuilt.add(operation.plugin)
+        }
+        if (status === 'applied' || status === 'rebuilt') {
           appliedCount++
         }
       }
@@ -207,7 +300,7 @@ export const pluginRuntimeI = di.defineInjectable({
     function can(operationFn: () => Promise<Operation[]>) {
       // 前の処理を待つ間にユーザが切り替わっても、呼んだ時点のユーザで判定する
       const user = currentUser.get()
-      return operationLog.exclusive(async () => {
+      return exclusive(async () => {
         const operations = (await operationFn()).map(withVersion)
         for (const operation of operations) {
           // 受信側と同じく、JSON で往復させた body で判定する
@@ -243,7 +336,7 @@ export const pluginRuntimeI = di.defineInjectable({
         Object.keys(core).map((fn) => [
           fn,
           async (...args: any[]) =>
-            await operationLog.exclusive(async () => await core[fn]!(...args)),
+            await exclusive(async () => await core[fn]!(...args)),
         ])
       )
     }
@@ -332,36 +425,24 @@ export const pluginRuntimeI = di.defineInjectable({
             })
           }
         }
-        // 途中で失敗しても、それより前に 1 件ずつコミットした分を知らせる
-        const changed = new Set<string>()
-        try {
-          return await operationLog.exclusive(async () => {
-            const loadedPlugins = new Set(pluginManager.getPluginNames())
-            const { recorded, conflicts } = await writer.transaction(() =>
-              writer.recordReceived(valid, loadedPlugins)
-            )
-            for (const conflict of conflicts) {
-              events.dispatchEvent('seqConflict', { detail: conflict })
-            }
-            if (0 < (await applyAll(recorded, changed))) {
-              await retry(['waiting'], changed)
-            }
-            return recorded
-          })
-        } finally {
-          notifyChanged(changed)
-        }
-      },
-      /** waiting と broken の operation を (lamport, id) の順に再試行する (起動時など) */
-      async retryUnapplied() {
-        const changed = new Set<string>()
-        try {
-          await operationLog.exclusive(() =>
-            retry(['waiting', 'broken'], changed)
+        // 途中で失敗しても、それより前に 1 件ずつコミットした分を知らせる (exclusive が知らせる)
+        return await exclusive(async (changed) => {
+          const loadedPlugins = new Set(pluginManager.getPluginNames())
+          const { recorded, conflicts } = await writer.transaction(() =>
+            writer.recordReceived(valid, loadedPlugins)
           )
-        } finally {
-          notifyChanged(changed)
-        }
+          for (const conflict of conflicts) {
+            events.dispatchEvent('seqConflict', { detail: conflict })
+          }
+          if (0 < (await applyAll(recorded, changed))) {
+            await retry(['waiting'], changed)
+          }
+          return recorded
+        })
+      },
+      /** waiting と broken の operation を (lamport, id) の順に再試行する (起動時など)。作り直しを待つプラグインは、その前に作り直す */
+      async retryUnapplied() {
+        await exclusive((changed) => retry(['waiting', 'broken'], changed))
       },
       /**
        * 読む関数 `fn` をすぐに 1 回実行し、結果を `next` に (例外か reject なら `error` に) 渡す。その後、依存に当たる `changed` が出るたびに実行し直す。
@@ -385,9 +466,7 @@ export const pluginRuntimeI = di.defineInjectable({
               const core = byName.get(name)!.core as {
                 [fn in string]: (...args: unknown[]) => unknown
               }
-              return await operationLog.exclusive(
-                async () => await core[coreFn]!(...args)
-              )
+              return await exclusive(async () => await core[coreFn]!(...args))
             },
             getDependencies: (name) => pluginManager.getDependencies(name),
             subscribeChanged(listener) {

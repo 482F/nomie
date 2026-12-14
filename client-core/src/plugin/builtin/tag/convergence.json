@@ -1,7 +1,7 @@
 {
   "format": {
     "versions": { "attach": 1, "detach": 1, "saveTag": 1 },
-    "tables": "74a50dfcd11a3d8e4f4c8977c855c05beb6f1eeb417f0df387d1f0689da66f1d"
+    "tables": "fa4d148e3f51d933d91835ca586f43df1282e5a56231c8638a405be820547078"
   },
   "operations": [
     {
@@ -140,6 +140,22 @@
         "recordId": "record-2"
       },
       "status": "applied"
+    },
+    {
+      "id": "019b76da-a80a-7451-81e8-dd0a341413b5",
+      "plugin": "tag",
+      "actor": "actor-forged",
+      "seq": 1,
+      "lamport": 6,
+      "type": "saveTag",
+      "version": 1,
+      "user": null,
+      "body": {
+        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "name": "forged",
+        "color": "black"
+      },
+      "status": "applied"
     }
   ],
   "rows": {
@@ -147,12 +163,16 @@
       {
         "color": "green",
         "id": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "name": "done"
+        "lamport": 1,
+        "name": "done",
+        "operationId": "019b76da-a802-7cf1-865b-58b739d9efbc"
       },
       {
         "color": "red",
         "id": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "name": "todo"
+        "lamport": 1,
+        "name": "todo",
+        "operationId": "019b76da-a801-7a66-af67-b0643516d628"
       }
     ],
     "tag_aliases": [],

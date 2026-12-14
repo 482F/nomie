@@ -1,7 +1,7 @@
 {
   "format": {
     "versions": { "delete": 1, "edit": 1, "post": 1 },
-    "tables": "beca744233c6b8c69bf1bbe8fd6533882e9008a835236771d6f824d2204cf86b"
+    "tables": "280aacbd87e80cd3e76026eef7ca427e79272356a807e8403ac69b50753b3f27"
   },
   "operations": [
     {
@@ -156,6 +156,33 @@
       "user": "mallory",
       "body": { "messageId": "019b76da-a803-7173-b1a2-26af27fa9573" },
       "status": "ignored"
+    },
+    {
+      "id": "019b76da-a80b-72ab-a42b-558beba8a140",
+      "plugin": "message",
+      "actor": "actor-forged",
+      "seq": 3,
+      "lamport": 9,
+      "type": "post",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "text": "forged"
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80b-7fdc-8666-e2065c0446eb",
+      "plugin": "message",
+      "actor": "actor-forged",
+      "seq": 4,
+      "lamport": 10,
+      "type": "delete",
+      "version": 1,
+      "user": "mallory",
+      "body": { "messageId": "019b76da-a803-7173-b1a2-26af27fa9573" },
+      "status": "ignored"
     }
   ],
   "rows": {
@@ -164,13 +191,17 @@
         "author": "alice",
         "createdAt": 1767225600002,
         "deleted": true,
-        "id": "019b76da-a802-715c-9e23-a0ea225e520b"
+        "id": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "postId": "019b76da-a802-7cf1-865b-58b739d9efbc",
+        "postLamport": 2
       },
       {
         "author": "bob",
         "createdAt": 1767225600003,
         "deleted": false,
-        "id": "019b76da-a803-7173-b1a2-26af27fa9573"
+        "id": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "postId": "019b76da-a803-72f0-8d4d-b31f71144e24",
+        "postLamport": 2
       }
     ],
     "message_versions": [

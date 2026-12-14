@@ -3,12 +3,13 @@ import { defineFixture } from '../../../../helper/convergence.ts'
 
 /**
  * tag の収束のテストの fixture。
- * 2 つの端末でのタグの作成、同じ組への並行な付け外し (同じ lamport)、付けたことの無い組の detach、同期のあとの付け直しを含む。
+ * 2 つの端末でのタグの作成、同じ組への並行な付け外し (同じ lamport)、付けたことの無い組の detach、同期のあとの付け直し、
+ * 既にあるタグ ID での saveTag の偽造を含む。
  * 逆順やランダムな順では、タグより先に付け外しが届き、waiting から applied になる
  */
 export const tagFixture = defineFixture(
   { tag: tagPluginDef },
-  async ({ a, b, sync }) => {
+  async ({ a, b, sync, forge }) => {
     await a.plugins.tag.operator.saveTag('todo', 'red')
     await b.plugins.tag.operator.saveTag('done', 'green')
     await sync()
@@ -27,5 +28,12 @@ export const tagFixture = defineFixture(
     await b.plugins.tag.operator.attach(todo.id, 'record-1')
     await a.plugins.tag.operator.detach(todo.id, 'record-1')
     await a.plugins.tag.operator.attach(done.id, 'record-2')
+
+    // 既にある todo のタグ ID で saveTag を偽造する。ログの順では元の saveTag が前なので名前も色も変わらない。
+    // 逆順やランダムな順では偽造した saveTag が先に届き、あとから元の saveTag が届いた時点で tag を作り直す
+    const [forgedTag] = await a.operation.tag.saveTag('forged', 'black')
+    await forge(null, [
+      { ...forgedTag!, body: { ...forgedTag!.body, tagId: todo.id } },
+    ])
   }
 )

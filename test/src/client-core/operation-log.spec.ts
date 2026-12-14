@@ -135,6 +135,8 @@ describe('ログを書く手段', () => {
       'actorId',
       'close',
       'exclusive',
+      'getOperationIds',
+      'getOperations',
       'getOperationsAfter',
       'getStatus',
       'getSummary',

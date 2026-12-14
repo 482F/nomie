@@ -52,7 +52,8 @@ export const tagPluginDef = definePlugin()
       },
     }),
     write: ({ store }) => ({
-      saveTags: (tags: table.Tag[]) => store.table(table.tags).saveAll(tags),
+      /** タグの行を upsert する */
+      saveTag: (tag: table.TagRow) => store.table(table.tags).saveAll([tag]),
       /** 組の行を upsert する */
       saveTagRecord: (row: table.TagRecord) =>
         store.table(table.tagsRecords).saveAll([row]),
@@ -109,8 +110,22 @@ export const tagPluginDef = definePlugin()
       })
     }
     return {
-      async saveTag(_meta, { tagId, name, color }) {
-        await repo.saveTags([{ id: tagId, name, color }])
+      /**
+       * タグを保存する。同じタグ ID のタグが既にあれば、それを作った saveTag とログの順で比べ、前のものを残す
+       * (タグの有無は、どちらの saveTag でも変わらないので、付け外しの判定は届く順によらず、作り直さない)
+       */
+      async saveTag({ id, lamport }, { tagId, name, color }) {
+        const existing = await repo.fetchTagById(tagId)
+        if (
+          existing &&
+          compareOperations(
+            { lamport: existing.lamport, id: existing.operationId },
+            { lamport, id }
+          ) <= 0
+        ) {
+          return
+        }
+        await repo.saveTag({ id: tagId, name, color, operationId: id, lamport })
         // 検索対象への登録は派生データなので、operation にせず書き口で手元に作る
         await derived.searchable.put(table.tags, tagId)
       },
@@ -132,8 +147,9 @@ export const tagPluginDef = definePlugin()
   }))
   .core(({ repo }) => ({
     /** 名前が name のタグ。無ければ null */
-    async getTagByName(name: string) {
-      return (await repo.fetchTagByName(name)) ?? null
+    async getTagByName(name: string): Promise<table.Tag | null> {
+      const row = await repo.fetchTagByName(name)
+      return row ? { id: row.id, name: row.name, color: row.color } : null
     },
     /** record に付いているタグ (タグの名前の順)。外したタグは含めない */
     async getTagsByRecordId(recordId: string) {

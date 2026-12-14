@@ -24,6 +24,16 @@ export const messages = createTableDef(
       type: boolean(),
       notNull: true,
     },
+    /** message を作った post の operation の id (同じ messageId の post が重なったとき、ログの順で前のものを残すのに使う) */
+    postId: {
+      type: string(),
+      notNull: true,
+    },
+    /** message を作った post の operation の lamport */
+    postLamport: {
+      type: integer(),
+      notNull: true,
+    },
   })
 )
 export type Message = ExtractRecordType<typeof messages.columns>

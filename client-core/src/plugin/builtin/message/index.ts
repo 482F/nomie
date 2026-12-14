@@ -1,5 +1,10 @@
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
-import { definePlugin, WaitingError } from '../../definer/index.ts'
+import { compareOperations } from '../../../operation-order.ts'
+import {
+  definePlugin,
+  RebuildRequiredError,
+  WaitingError,
+} from '../../definer/index.ts'
 import { searchableIndexDef } from '../searchable/index.ts'
 import { tagPluginDef } from '../tag/index.ts'
 import type { Tag } from '../tag/table.ts'
@@ -180,11 +185,29 @@ export const messagePluginDef = definePlugin()
   }))
   .consumer(({ repo, derived }) => ({
     async post({ id, lamport, user, time }, { messageId, text }) {
+      // 同じ messageId の post が重なれば、ログの順で前のものを残す (投稿者は allow が読む、変わらない事実)
+      const existing = await repo.fetchMessage(messageId)
+      if (existing) {
+        if (
+          compareOperations(
+            { lamport: existing.postLamport, id: existing.postId },
+            { lamport, id }
+          ) <= 0
+        ) {
+          return
+        }
+        // 前の post が後から届いた: 投稿者が変わり、評価済みの edit と delete の許可が変わりうるので作り直す
+        throw new RebuildRequiredError(
+          `an earlier post of message ${messageId} has arrived`
+        )
+      }
       await repo.saveMessage({
         id: messageId,
         author: user,
         createdAt: time,
         deleted: false,
+        postId: id,
+        postLamport: lamport,
       })
       // 版の ID は、版を作った operation の id
       await repo.saveVersion({
@@ -229,7 +252,7 @@ export const messagePluginDef = definePlugin()
       }
       return author === user
     }
-    // 投稿者は post の後で変わらないので、判定の結果は届く順によらない。post は誰でもできる
+    // 投稿者は、ログの順で最初の post のもので変わらない (前の post が後から届いたら作り直す) ので、判定の結果は届く順によらない。post は誰でもできる
     return {
       edit: ({ user }, { messageId }) => isAuthor(user, messageId),
       delete: ({ user }, { messageId }) => isAuthor(user, messageId),
