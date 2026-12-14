@@ -51,25 +51,35 @@
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
   - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
-  - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError` など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)
+  - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError`・`TerminalClosedError` (端末の層が閉じた後の要求)・
+    `ResultUnknownError` (境の本体の側が pinipi の `SessionEndedError` を写す) など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)。
+    `TerminalSetupFailedError` (本体の用意の失敗。原因を持つ) は表に載せない (要求の応答ではなく、つなぐときの知らせで越える)
   - 本体の側 (DB と接続を持つ側): `workspace.ts` (ワークスペースを開く `openWorkspace`。DI の組み立てと初期化の順・接続の状態・ログインの列・閉じる。サーバに作る `createWorkspaceOnServer`)、
     `terminal.ts` (端末の層 `createTerminal`。保存先の口 `TerminalStorage` を受け取り、ワークスペースの登録を端末 DB に保存して、用意のときにすべて開く。
     一覧は登録と 1 対 1 で、開いた項目と開けなかった項目がある。開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (登録とワークスペース DB を消す)、
     本体の側だけの `close` (登録を残して閉じる)。ハンドルは自分を閉じる口を持たない)、
     `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
-  - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層を通り道につなぐ `serveTerminal`)、`connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`)、
+  - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層の用意の promise を受け取り、通り道をすぐにつなぐ `serveTerminal`。用意の失敗・閉じた・終えた (`end`) を知らせる)、
+    `connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`。用意の失敗と閉じたで reject し、閉じた後の要求は `TerminalClosedError`)、
     `type.ts` (通り道とメッセージの型)、`message.ts` (メッセージを JSON のテキストにし、JSON の値でなければ `NotJsonError`)
   - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行う
   - `operation-order.ts`: operation の順序の比較 (lamport → id)
   - `communicator/interface.ts`: 端末間でやりとりする c2c RPC の定義
 - `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)。
-  `src/host.ts` が本体 (端末の層と境の本体の側) を組み立て、`src/terminal.ts` が同じページの MessageChannel でつないだ画面の側の端末の層を export する
+  - `src/host.ts`: 本体の Worker の入口。本体 (端末の層・境の本体の側・OPFS の保存先の口。置き場所の名前はここの 1 か所) を組み立てる。
+    本体のロック `nomie:host` を `steal` で取ってから用意し、引き継がれたら待ちを取り下げて端末の層を閉じ、境を終えてから Worker を終える。一番外のコードの最後の文で `'started'` を送る。
+    型は `tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`。DOM なし) で検査する
+  - `src/terminal.ts`: ページの側。本体の Worker を作って MessagePort を渡し、画面の側の端末の層を export する。`navigator.storage.persist()` を呼んで結果をコンソールに出し、
+    `'started'` の前の Worker の `error` を `TerminalSetupFailedError` (名前 `WorkerLoadError`) にする
+  - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`) と、`browser-check.ts` が開く確認用のページ
+    (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
     `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、
     作った actorId の一覧・閉じていない接続の数・閉じた回数を読め、接続が閉じていない actorId の DB を消すと reject する。ファイルの口は DB のファイルを直接開ける (`openDbFile`)。
     画面の側の一覧をハンドルと比べるときは `listHandles`。
+    用意の promise を境の本体の側に渡す形 (用意の失敗・用意の前につなぐ・境を終える) を試すときは、同じファイルの `serveSetup` (通り道を何本でもつなげる。`end` と `closePorts` を持つ)。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
     使い方の例は `test/src/client-core/workspace.spec.ts`。
     同じファイルの `startDroppingServer` で、接続 (WebSocket の握手) だけを受け付け、最初の要求 (サーバのログイン) で応答せずに接続を切るサーバを立てられる
@@ -142,6 +152,12 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - ブラウザは `nix develop` の `PLAYWRIGHT_BROWSERS_PATH` (nixpkgs の `playwright-driver.browsers`) を使う。
     client-web の devDependencies の `playwright` は、その版 (`nix eval --inputs-from . --raw nixpkgs#playwright-driver.version`) に固定する
   - ホストの `LD_LIBRARY_PATH` (別の nixpkgs の alsa-lib) が混ざると glibc の版が合わずに落ちるので、スクリプトはブラウザの起動時に外している
+- web 版の本体の確認 (openspec の web-host のシナリオ: 再読み込み・並べた operator・外す・形式の変化・引き継ぎ・2 つのタブの競合・ビルドしたもの) は
+  `node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <競合の回数。既定 10>] [--verbose]` で行う。
+  `pnpm run check` に入らないので、client-web の本体・保存先・境を変えたら走らせる (サンドボックスの外。サンドボックスの中では chromium が起動しない)。
+  シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使い、vite の dev サーバと、ビルドしたものの preview を空いている番号で立てる
+- web 版の登録とワークスペース DB は、dev サーバの origin (`localhost:35942`) の OPFS に置く。dev サーバは 35942 でだけ起動し、使われていれば起動しない。
+  preview (`vite preview`) や別の番号は別の保存場所になる。端末 DB の形式が変わったら、web 版はつなぐ処理の失敗で止まる (戻すにはサイトのデータを消す)
 
 ## 規約
 
@@ -152,7 +168,11 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - パッケージの依存の向きと、動く環境の境界は eslint で守る (`eslint.config.ts`。パッケージごとの pattern の一覧から、静的な import の `no-restricted-imports` と動的な `import()` の `no-restricted-syntax` を作る)。
   client-core は client-web・test・vue・`node:`・sql-store の実装 (`interface.ts` 以外) を import しない (ブラウザでも動き、画面に依存しない)。
   client-web は test を import しない。client-web で本体の側 (client-core の画面の側に許す一覧の外・`@pinipi/client`・`@my/util/sql-store`) を import するのは `host.ts` だけで、
-  `host.ts` を import するのは `terminal.ts` だけ (`connectHost` だけ)。境界を変えるときは、この規則と一緒に変える
+  `host.ts` (本体の Worker の入口) は client-web の module を相対で import せず、どこからも import されない (ページは `new URL('./host.ts', import.meta.url)` で Worker として作る。
+  `new URL` は lint が見ない)。確認用のページ (`client-web/scripts/check-page/`) だけは、sql-store と、client-core の `workspace.ts`・`internal-tables.ts` を import してよい
+  (本体を通さずに形式の記録を書き換えるため)。境界を変えるときは、この規則と一緒に変える
+- 本体の側は Window だけの API を使わない: client-core の `lib` と `client-web/tsconfig.host.json` の `lib` は `ESNext` と `WebWorker` (DOM なし)。
+  ページだけの API (`navigator.storage.persist()` など) は client-web のページの側で呼ぶ
 - core と operation の関数が受け渡す値 (core の引数と戻り値、operation の引数) は JSON の値で、型は type の別名で書く (interface は型エラーになる)。無いことは null で表し、省略できる引数を使わない
   (画面と本体の境を越えるため。定義の builder の型と、境の実行時の検査が守る)
 - EventTarget のリスナ解除は `{ signal }` オプションに頼らず明示的に行う (Node で GC により取りこぼされることがある)

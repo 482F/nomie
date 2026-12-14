@@ -313,9 +313,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 未適用の印はワークスペース DB のログに持つ。「どの端末か」ではなく、そのワークスペース DB のテーブルがログをどこまで反映しているかを表す状態で、
   consume と同じトランザクションで更新する必要があるため。全端末ですべて適用できれば、印も同一になる。
 - 状態: 端末固有の保存先のうち、端末 DB の登録 (識別子・登録した順・接続の設定・開くプラグインの名前・actorId・ログイン中のユーザ) は実装済み
-  (change `persist-terminal`。`client-core/src/terminal.ts`・`internal-tables.ts`)。パスワードは平文で保存する (「保存しない」選択肢かマスターパスフレーズかは、ブラウザの永続化の change で決める)。
-  保存先そのもの (端末 DB と、actorId の場所のワークスペース DB) は保存先の口の実装が決め、今あるのは test の helper (node:sqlite のファイルとメモリ) と client-web のメモリだけ。
-  client-web は端末 DB もメモリなので、読み込みのたびに登録は消える (OPFS は [4])。下書きと blob は未実装。
+  (change `persist-terminal`。`client-core/src/terminal.ts`・`internal-tables.ts`)。パスワードは平文で保存する (「保存しない」選択肢かマスターパスフレーズでの暗号化かは、別の PoC で扱う。2026-12-14 にユーザーが決めた)。
+  保存先そのもの (端末 DB と、actorId の場所のワークスペース DB) は保存先の口の実装が決め、今あるのは test の helper (node:sqlite のファイルとメモリ) と client-web の OPFS
+  (change `persist-client-web`。`client-web/src/host.ts` の 1 か所に、端末 DB は `/nomie/terminal`、ワークスペース DB は `/nomie/workspaces/<actorId>` と書く)。
+  OPFS は origin ごとなので、web 版の登録は dev サーバの `localhost:35942` に置き (番号を固定し、使えなければ起動しない)、preview や将来の配布先とは別の保存場所になる。
+  パスワードは平文のまま OPFS に残る (2026-12-14 にユーザーが受け入れた。暗号化は別の PoC)。下書きと blob は未実装。
 
 ### operation の形式の版
 
@@ -424,7 +426,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   (ログの順の replay を基準にして届いた順の端末と比べ、プラグインごとの replay で、そのプラグインの operation だけからテーブルを作り直せることも確かめる)。
 - 作り直しで直るのは、プラグインと提供者の記録の違いだけ。ログ・記録の表自身・端末 DB の表の記録の違いは、作り直しでも直らず、移行を書くか捨てるしかない (「DB ごとの形式の記録」)。
 - 状態: 作り直しは未実装 ([2] の後に、[4] の DB の永続化と同時かその後で作る)。定義か版が変わったことは、形式の記録が検出して、そのワークスペースを開かない (change `persist-terminal`。「DB ごとの形式の記録」)。
-  作り直しは [2] の派生データの書き口 (行に付く元のプラグインの名前) を前提にする。client-web はメモリ上の DB を読み込みのたびに作るので、[4] までは作り直す対象が無い。
+  作り直しは [2] の派生データの書き口 (行に付く元のプラグインの名前) を前提にする。client-web は DB を OPFS に残す (change `persist-client-web`) ので、定義か版が変わると、そのワークスペースは開けなかった項目のまま残る。
   それまでは、テーブルの定義か版が変わったらワークスペースを捨てる (開けなかった項目を `remove` する)。
 
 ### 大きい中身は blob にしてログの外に置く
@@ -689,33 +691,60 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 画面の側: ハンドルは識別子・サーバ・ワークスペースの名前、`select`、ログイン中のユーザと `login`・`logout`、接続の状態、失敗の event を持つ。端末の層は一覧 (開けなかった項目と理由を含む) と `open`・`remove` を持つ。
   公開面と `watch` は、定義の組で `select` して得る (定義の名前と形式で、読み込んだプラグインと照合する。名前が同じで形式の違う定義は読み込んでいないものとする)
 - 前提: 端末の層と開く関数は、テスト (Node の MessageChannel を通した画面の側。保存先は node:sqlite のファイルとメモリ) で確かめた。
-  保存先の口の形が sqlite-wasm の OPFS に合うこと、OPFS で開いたまま DB を消したときの振る舞い、Tauri の本体の置き場所 (「画面と本体を分ける」) は未確認
-- 考え直す条件: OPFS の口を作るときに、作ると開くを分けられないと分かったとき。開く処理が別のタブを待つと分かったとき (用意をすぐに resolve し、項目に「開いている途中」を足す)
+  保存先の口の形 (作る・開く (無ければ null)・消す) は、sqlite-wasm の OPFS に合うことを確かめた (2026-12-14。change `persist-client-web` の試作とブラウザでの確認。開く経路の形式の照合も sqlite-wasm で通る)。
+  OPFS の DB は、tsutil の `deleteSqliteWasmOpfs` を `ifOpen: 'wait'` で呼んで消す (開いている DB は消さず、閉じられるまで待つ)。
+  web 版の用意は、引き継いだタブで前の本体が DB を閉じるのを待つ。前の本体はすべての DB を 1 回の `close` でまとめて閉じるので、1 つの登録だけが長く待つ場面は無いと見て、用意はすべての登録を待つまま。
+  Tauri の本体の置き場所 (「画面と本体を分ける」) は未確認
+- 考え直す条件: 前のタブを待って一覧が出ないことが実際に起きたとき。登録が増えて用意が目に見えて遅いと分かったとき (どちらも、用意をすぐに resolve し、項目に「開いている途中」を足す)
 - 守る仕組み: 型 (開く口の戻り値の null、`openWorkspace` の必須の `mode`、画面の側と本体の側のハンドルと画面の側の端末の層に `close` が無い (型のテスト)、
   端末 DB の store は `transaction` と `close` を除いた型)。テスト (`test/src/client-core/workspace.spec.ts`・`terminal.spec.ts`・`terminal-channel.spec.ts`。画面の側のテストはすべて通り道を通る。
   test の helper の保存先の口は、口の呼び出しと文を門で止められ、接続が閉じていない actorId の DB を消すと reject する)、
   eslint (client-web で本体の側を import するのは `host.ts` だけ。test では helper の `terminal.ts` だけ)。
-  消す口の「開いている間は呼ばない」は、helper の外の口 (client-web のメモリ、OPFS) では検査しない。端末 DB を失ったことと初めての起動は区別しない (検出は [4])
-- 状態: 実装済み (change `workspace-handle` と `persist-terminal`。`client-core/src/workspace.ts`・`terminal.ts`・`internal-tables.ts`・`terminal-channel/`、`client-web/src/host.ts`・`terminal.ts`)。
-  client-web の保存先の口はメモリ (端末 DB もメモリ) で、読み込みのたびに登録が消える (OPFS は [4])
+  消す口の「開いている間は呼ばない」は、helper の外の口 (client-web の OPFS) では検査しない (web 版で破ると、失敗せずに閉じられるまで待つ)。端末 DB を失ったことと初めての起動は区別しない (検出は [4])。
+  OPFS の口は、tsutil の検査 (`mode` 必須、開いている DB を消さない) と、ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らず、走らせ忘れても気づかない) で確かめる
+- 状態: 実装済み (change `workspace-handle`・`persist-terminal`・`persist-client-web`。`client-core/src/workspace.ts`・`terminal.ts`・`internal-tables.ts`・`terminal-channel/`、`client-web/src/host.ts`・`terminal.ts`)。
+  client-web の保存先の口は OPFS で、再読み込みしても登録とワークスペース DB が残る
 
 ### 画面と本体を分ける
 
 - DB と接続を持つ本体を 1 か所に置き、各画面の文脈 (Tauri のウィンドウ、後の web のタブ) は通り道 (MessagePort の形) の向こうから端末の層とハンドルを使う。
-  1 つの本体に複数の通り道をつなげる。今の client-web は同じページの MessageChannel でつなぐ (本体を Worker に置くのは次の change)
+  1 つの本体に複数の通り道をつなげる
   - 理由: Tauri 版はウィンドウを複数開けることが必須で、ウィンドウごとに JS の文脈が分かれる (2026-12-03 にユーザーと確認)
+- web 版の本体は、ページが作る専用の Worker (`client-web/src/host.ts`) に置き、ページ (`client-web/src/terminal.ts`) とは MessageChannel でつなぐ。DB は本体の Worker の中で、tsutil が作る DB ごとの Worker に置く
+  - 理由: 画面の描画と DB の処理を同じスレッドで競わせない。境の向こうに本体を置く形を web 版でも実際に通す (同じページの MessageChannel では、用意の失敗の扱いが試されない)
+  - 本体の Worker の入口は、Window だけの API を使わない (`tsconfig.host.json` の `lib` は `ESNext` と `WebWorker`。client-core の `lib` も同じ)。そのため `navigator.storage.persist()` はページで呼ぶ (結果は問わない)
+- web 版では、origin の中で DB を開いて使う本体は 1 つだけで、後から開いたタブが引き継ぐ (本体のロック `nomie:host` を `steal` で取る。前のタブが凍結されていても本体のロックで止まらない)
+  - 引き継がれた本体は、開く処理の待ちを `TerminalClosedError` で取り下げ、用意が resolve していれば端末の層を閉じ、閉じる処理が決着したら (失敗しても) 境の本体の側を終えて
+    (`end`。受けた要求に応答し、最後の知らせを送る)、Worker を終える。Worker が終わると DB の Worker も終わるので、閉じる処理が失敗しても新しいタブは待ち続けない。
+    引き継いだ本体は、前の本体が DB を閉じるのを待ってから開く
+  - 引き継がれたタブは、再読み込みするまで使えず、自動で取り戻さない (2 つのタブが取り合い続けるため)
+  - 理由: 複数のタブを同時に使うには、タブの間で本体を共有する仕組みが要る。web 版は試用で、1 つのタブで足りる
+- 画面の側は、本体の端末の層が閉じたこと (`terminalClosed`) と、境の本体の側を終えたこと (`terminalEnded`。待っている要求をすべて `TerminalClosedError` で reject する) を受け取り、閉じた状態になる。
+  閉じた後の要求は送らずに `TerminalClosedError` で失敗する。最後の知らせで reject するのは、Worker が終わった後に着いた要求に誰も応答せず、画面の側の要求が決着しなくなるため
+- 用意の失敗 (端末 DB の形式の変化など) は、境の本体の側が知らせ、画面の側のつなぐ処理が `TerminalSetupFailedError` (原因を持つ) で reject する。用意が引き継ぎで終わったら `TerminalClosedError` で reject する。
+  web 版のページは、本体の Worker が「起動した」を送る前の Worker の `error` (module の読み込みや評価の失敗) も `TerminalSetupFailedError` にして、Worker を終える。「起動した」の後の `error` はコンソールに出すだけ
+  (動いている Worker の捕捉されない失敗は Worker を止めないので、用意の間に中継サーバの経路で 1 つ起きても本体を終えない)
 - 境を越える値は JSON の値に限る (core の関数の引数と戻り値、operation の関数の引数。無いことは null、省略できる引数を使わない)。
   境の両側はメッセージをすべて JSON のテキストにして送り、送る前に JSON の値かを調べる (外れたら `NotJsonError`。値は運ばず位置だけを持つ)
   - 理由: どの通り道 (Tauri の通り道、別のプロセスとの WebSocket) でも送れる。構造化複製に頼ると、JSON しか運べない通り道を作るまで漏れが見つからない
   - バイト列 (`Json<Uint8Array>`、c2c と同じ範囲) に広げるのは、型の制約を緩め、境の符号化を替える向きの変更で、プラグインは直さずに済む (backlog の「遅延読み込みと添付ファイル」)
 - 定義は関数を含み境を越えないので、画面の側は名前と形式 (`plugin-format.ts`) で本体のプラグインと照合する
 - 失敗は種類と種類ごとの項目で渡し、画面の側で同じクラスに作り直す (`errors.ts` の表 `errorKinds`。表に無いクラスは message だけの `Error`)
+  - pinipi の `SessionEndedError` (要求の途中で接続が終わった) は、境の本体の側の 1 か所で `ResultUnknownError` (結果が分からない。`cause` に元の失敗) に写す。
+    今これが起きるのは `createWorkspaceOnServer` だけで、自動ではやり直さない (作られていれば、作り直すと `WorkspaceExistsError` で分かる)。理由: 接続を待つ要求を後から足しても写し忘れない
 - 本体は通り道ごとのリスナや購読を持たない (端末の層とハンドルに 1 回だけリスナを足し、つないだ通り道に知らせを配る)。画面の側は状態を写し、知らせで更新してから event を出す
-- 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認 (client-tauri が無い)
-- 考え直す条件: client-tauri で、どの置き場所にも本体を置けないと分かったとき。通り道が構造化複製を運べると分かり、JSON の制約がプラグインを書く邪魔になっていると分かったとき
+- 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認 (client-tauri が無い)。
+  web 版は、PC の Chromium だけで確かめた (入れ子の Worker、ビルドしたもの、引き継ぎ、2 つのタブの競合、Worker の読み込みの失敗が `error` になること)。
+  前の本体の `close` が決着すること (崩れると、引き継いだタブの一覧が出ない)。
+  状態を受け取った後に本体の Worker だけが失われる場面は扱わない (待っている要求は決着しない。PC の Chromium でそうなる経路は見つかっていない)
+- 考え直す条件: client-tauri で、どの置き場所にも本体を置けないと分かったとき。通り道が構造化複製を運べると分かり、JSON の制約がプラグインを書く邪魔になっていると分かったとき。
+  web 版で複数のタブを同時に使うと決めたとき。画面が生きていて本体の Worker だけが失われる場面が実際に見つかったとき
 - 守る仕組み: 型 (定義の builder が JSON の値でない引数と戻り値を関数ごとに型エラーにする。`any` は通る)、境の実行時の検査 (メッセージの全体を調べてからテキストにする)、
-  テスト (画面の側のテストはすべて通り道を通る)、eslint (本体の側を import できる場所を限る)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
-- 状態: 実装済み (change `workspace-handle`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`)
+  テスト (画面の側のテストはすべて通り道を通る。閉じた・終えた・用意の失敗の知らせと、`end` の途中に送った要求が決着すること)、
+  eslint (本体の側を import できる場所を限る。web 版の本体の Worker の入口は client-web の module を import せず、どこからも import されない)、
+  型 (本体の Worker の入口と client-core の `lib` に DOM を入れない)、Web Locks (本体のロックの持ち主は 1 つ。tsutil の DB ごとのロックが、同じ DB を 2 か所で開かないことを別に守る)、
+  ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らない)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
+- 状態: 実装済み (change `workspace-handle` と `persist-client-web`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
 
 ### ワークスペースを横断する検索
 

@@ -107,19 +107,25 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 
 ## 5. ドキュメント
 
-- [ ] 5.1 `document/architecture.md` を更新する: 「画面と本体を分ける」(web 版の本体は専用の Worker、1 つのタブだけが使い後から開いたタブが引き継ぐ、引き継がれた本体は閉じてから Worker を終える、
+- [x] 5.1 `document/architecture.md` を更新する: 「画面と本体を分ける」(web 版の本体は専用の Worker、1 つのタブだけが使い後から開いたタブが引き継ぐ、引き継がれた本体は閉じてから Worker を終える、
       用意の失敗をつなぐ処理の失敗にする、閉じたことの知らせ、状態の後の本体の喪失は扱わないこと、状態)、
       「端末固有の情報をワークスペース DB に持たない」と「ワークスペースを開く関数とハンドル」の状態 (client-web は OPFS。置き場所の名前と origin、口の形が OPFS に合うことを確かめたこと)、
       「サーバは中継のみ」か `createWorkspaceOnServer` の記述に `SessionEndedError` の写し。足す判断には、前提・考え直す条件・守る仕組み (無ければ無いと) を書く。
       確認: 書いた内容が design の Decision 1・3〜9・12 と食い違わないことを読み比べる
-- [ ] 5.2 `CLAUDE.md` の構成 (client-web の `host.ts` が本体の Worker の入口であること、`terminal.ts`、`tsconfig.host.json`、ブラウザでの確認のスクリプトと確認用のページ、`errors.ts` の種類、test の helper の用意の失敗の口) と
+      結果: Decision 1・3〜9・12 と読み比べ、食い違いは無い。`SessionEndedError` の写しは「画面と本体を分ける」の失敗の項に書いた。
+      ついでに、「端末固有の情報…」の状態のパスワードの記述 (「ブラウザの永続化の change で決める」) と、「テーブルの作り直し」の状態の client-web はメモリの記述を直した。
+      直していない古い記述: 51 行目付近の「ログイン中のユーザの永続化は未実装 ([4])」(`persist-terminal` で済んでいる。この change の範囲の外なので報告に書く)
+- [x] 5.2 `CLAUDE.md` の構成 (client-web の `host.ts` が本体の Worker の入口であること、`terminal.ts`、`tsconfig.host.json`、ブラウザでの確認のスクリプトと確認用のページ、`errors.ts` の種類、test の helper の用意の失敗の口) と
       規約 (client-web の import の境界、本体の Worker の型の境界、client-core の `lib`) と、開発環境と検証 (ブラウザでの確認のスクリプトの走らせ方。サンドボックスの外。web 版の登録は dev サーバの `localhost:35942` に置くこと) を直す。
       確認: eslint の規則と tsconfig と CLAUDE.md の記述を読み比べる
-- [ ] 5.3 `document/backlog.md` を更新する: 「次に作る順」の 1 の B の済んだ項目を消し、画面と一緒に作る change に送った項目 (入れ直す口とプラグインを足す口、端末 DB を失ったことの検出、起動時の broken の知らせ、保存の失敗の知らせ、
+      結果: eslint の規則 (`host.ts` の相対 import の禁止、どこからも import しないこと、確認用のページの例外) と、tsconfig の `lib` (client-core と `tsconfig.host.json` は `ESNext`・`WebWorker`) と読み比べ、食い違いは無い
+- [x] 5.3 `document/backlog.md` を更新する: 「次に作る順」の 1 の B の済んだ項目を消し、画面と一緒に作る change に送った項目 (入れ直す口とプラグインを足す口、端末 DB を失ったことの検出、起動時の broken の知らせ、保存の失敗の知らせ、
       端末 DB の形式が変わったときにやり直す口) と、パスワードの暗号化は別の PoC であることを残す。[4] の永続化と常駐の端末の項 (`navigator.storage.persist()` は起動時に求めると決めた) を直す。
       状態の後の本体の喪失の検出 (考え直す条件: 画面が生きていて本体の Worker だけが失われる場面が実際に見つかったとき)、前のタブを待つことの扱い、
       DB の Worker だけが失われたときの検出 (Non-Goals)、テストの実行環境と本番の SQLite の差 (今の項を残し、operationLog の直列化はブラウザでの確認で並べた operator を通したことを足す) を書く。
       確認: 書いた内容を design の「ユーザーが判断する点」と Non-Goals と Risks と読み比べる
+      結果: 「ユーザーが判断する点」(置き場所・平文・判断 1〜5) と Non-Goals と Risks と読み比べた。Risks の「引き継がれた本体の `end` が `createWorkspaceOnServer` の応答を待つ」と
+      「本体のロックの名前を変えるとき」も、[4] の該当する項に足した。client-web の節に、用意の失敗と引き継がれたことの画面での扱いを足した
 
 ## 6. 仕上げ
 
