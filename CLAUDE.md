@@ -23,10 +23,12 @@
     pluginRuntime が依存し、公開面の operator と `can` を呼んだ時点の値を、手元の operation の user と許可の判定に使う (operationLog は読まず、記録に渡された user を同じ規則で検査する)。pluginRuntime より先に init する
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
-  - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、テーブルの作成、
-    store と repository の用意、書き口の用意、各部分の関数の呼び出しを行う。同じ名前の別のプラグインか提供者はエラー。
-    提供者はプラグインの名前の一覧に出ず、`getIndexByName` で引く)。
-    SQL のテーブル名 → 持ち主 (プラグイン・提供者・ログの `operations`) の表を持ち、別の持ち主とテーブル名が重なる読み込みはテーブルを作らずにエラー。
+  - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、
+    DB に触らない読み込み (store と repository の用意、書き口の用意、各部分の関数の呼び出し) の後で、持ち主の組の全体の形式を照合してテーブルを作る (`db-format.ts`)。
+    同じ名前の別のプラグインか提供者はエラー。同じ pluginManager の `getPlugins` の並行な呼び出しは入口でエラー。
+    提供者はプラグインの名前の一覧に出ず、`getIndexByName` で引く)。記録に書くプラグインの形式は `describeRecordFormat` (`describePluginFormat` に宣言した提供者の名前の一覧を足す)。
+    SQL のテーブル名 → 持ち主 (プラグイン・提供者と、内部の表の一覧のワークスペース DB の持ち主の表と索引) の表を持ち、別の持ち主とテーブル名が重なる読み込みはテーブルを作らずにエラー。
+    pluginManager は operationLog に依存する (ログの照合が済んでから用意される)。
     `getDependencies(name)` は自分と推移的な依存先の名前の集合。
     `initPluginManager` の `{ checkReadScope: true }` で、読む側の store が文の読むテーブルを文脈ごとの範囲 (core・query・operation は自分と推移的な依存先、
     consume と allow は自分だけ、提供者の query は提供者だけ) と比べ、外れたら実行の前に例外を投げる (既定は無効。client-web は開発時だけ有効)
@@ -38,7 +40,15 @@
     受信した operation の consume の結果を 4 つの状態 (applied / ignored (allow で拒否) / waiting (`WaitingError`) / broken) に分け、
     waiting は受信のたび、broken は `retryUnapplied` だけで再試行する。適用は `applied` (`origin: 'local' | 'received'`)、
     broken は `broken` の event で知らせる。ログを書く手段 (`takeWriter`) を取り出す唯一の場所
-  - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、状態の `status` 列、summary と差分、処理の直列化、`close` の後の処理の拒否)
+  - `operation-log.ts`: operation のログ (付帯情報の付与、重複と重なりの区別、状態の `status` 列、summary と差分、処理の直列化、`close` の後の処理の拒否)。
+    `adapt` が、作るか開くか (`initOperationLog` の `mode`) を受け取って、ワークスペース DB の内部の持ち主の形式を照合する。
+    ログにプラグインの operation があるかを返す `hasOperations` (プラグインの照合が使う) もここに置く
+  - `db-format.ts`: DB ごとの形式の記録の照合 (`reconcileFormats`。持ち主の種類と名前ごとの形式を記録の表 `table_formats` に持ち、
+    何かを作る前に 1 つのトランザクションですべて比べ、違えば何も作らずに `FormatChangedError`、無ければ記録の無い持ち主を作って記録する)。
+    経路は、ワークスペース DB を作る・開く (表が 1 つも無ければ `DbMissingError`)、端末 DB (空なら作る)、プラグインと提供者 (`getPlugins`。持ち主が減ったことと、記録の無いプラグインの operation がログにあることも違いにする)
+  - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
+    照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
+    固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
   - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
   - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError` など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)
@@ -80,7 +90,10 @@
   - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインと索引の提供者の形式 (body のスキーマとテーブル定義。提供者は body が空) を
     固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
     固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。
-    コアの形式の固定は `test/src/client-core/core-format.spec.ts` が同じ仕組みで検査する
+    コアの形式の固定は `test/src/client-core/core-format.spec.ts` が同じ仕組みで検査する。
+    内部の表の形式の固定は `test/src/client-core/internal-tables.spec.ts` が同じ仕組みで検査するが、更新用の実行は固定ファイルが無いときに作るだけで、
+    違いも持ち主の追加も書き換えない (手で直す。作り直しでは直らない記録のため)。記録の組み立ての見本のプラグインと提供者は、このテストの中にだけ置く
+  - `test/src/client-core/db-format.spec.ts` が、形式の記録の照合を、ファイルの保存先で端末の層を用意し直して確かめる (記録を書き換える helper は `test/src/helper/db-format.ts`)
   - `test/src/helper/completion.ts` で、fixture のカーソルの印の位置の補完の候補を確かめられる (LanguageService)。
     使い方の例は `test/src/client-core/plugin/definer.completion.spec.ts`
   - `test/src/helper/convergence.ts` で、収束のテストができる。プラグインの fixture (`defineFixture`。2 つの端末 a, b の公開面・`setUser`・`sync()` で operator を呼ぶ手順) から operation を作り、

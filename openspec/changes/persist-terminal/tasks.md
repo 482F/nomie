@@ -91,7 +91,7 @@
       `UPDATE_FORMAT=1 pnpm run test` で固定ファイルを作り、`operations` の DDL を一時的に変えると、また一覧にワークスペース DB の持ち主を一時的に足すと、
       `pnpm run test` も `UPDATE_FORMAT=1 pnpm run test` も落ちて固定ファイルが変わらないことを確かめてから戻す。
       `pnpm run lint` が通ることを確かめる
-- [ ] 3.7 `document/architecture.md` に形式の記録の判断 (Decision 3・4・14。前提・考え直す条件・守る仕組み) を足し、「テーブルは作り直す」の「状態」を、検出して開かないことまで作ったと直す
+- [x] 3.7 `document/architecture.md` に形式の記録の判断 (Decision 3・4・14。前提・考え直す条件・守る仕組み) を足し、「テーブルは作り直す」の「状態」を、検出して開かないことまで作ったと直す
       (作り直しで直るのはプラグインと提供者の記録の違いだけ、と書く)。内部の表の一覧と、照合の外の表を見つけるテスト (Decision 15) も書く。
       「導入していないプラグインの operation はやりとりしない」に、形式の記録がこの判断に依ること (Decision 3 の前提) を書く。
       `CLAUDE.md` の構成に `db-format.ts`・`internal-tables.ts` と内部の表の固定ファイルを足す。書いた内容が design と食い違わないことを読み比べて確かめる
