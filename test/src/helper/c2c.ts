@@ -217,8 +217,6 @@ export function createWorkspace(server: RelayServer) {
               // 依存されるものから順に init する
               scope
                 .init(initSqlStore, ':memory:')
-                // テストでは常に読む範囲を検査する
-                .init(initPluginManager, { checkReadScope: true })
                 .init(initCurrentUser, { initial: options.user })
                 .init(initOperationLog, {
                   actorId,
@@ -226,6 +224,8 @@ export function createWorkspace(server: RelayServer) {
                   mode: 'create',
                   diffLimit: options.diffLimit,
                 })
+                // テストでは常に読む範囲を検査する
+                .init(initPluginManager, { checkReadScope: true })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))
                 .init(initOperationSync, {

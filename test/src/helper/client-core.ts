@@ -80,8 +80,6 @@ export async function setupPlugins<
             // 依存されるものから順に init する
             scope
               .init(initSqlStore, ':memory:')
-              // テストでは常に読む範囲を検査する
-              .init(initPluginManager, { checkReadScope: true })
               .init(initCurrentUser, { initial: options.user })
               .init(initOperationLog, {
                 actorId,
@@ -89,6 +87,8 @@ export async function setupPlugins<
                 mode: 'create',
                 diffLimit: options.diffLimit,
               })
+              // テストでは常に読む範囲を検査する
+              .init(initPluginManager, { checkReadScope: true })
               .init(initPluginRuntime)
           },
         },

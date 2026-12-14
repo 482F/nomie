@@ -1,12 +1,9 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
-import { sqlStoreI } from '@my/util/sql-store/interface.ts'
+import { raw, sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
 import { assertValidUser } from './current-user.ts'
-import type { DbOpenMode } from './db-format.ts'
-import {
-  operationsTableDdl,
-  operationsUnappliedIndexDdl,
-} from './internal-tables.ts'
+import { reconcileFormats, type DbOpenMode } from './db-format.ts'
+import { internalOwners, operationsTableName } from './internal-tables.ts'
 import { WorkspaceClosedError } from './errors.ts'
 import type {
   Operation,
@@ -94,6 +91,20 @@ function seqInSummary(summary: Summary, plugin: string, actor: string) {
  * - actorId はワークスペース DB に保存せず、初期化の引数で受け取る
  * - 手元で生成した operation の user は、記録を頼む側 (plugin-runtime) が渡す値。ログはログイン中のユーザを読まない
  */
+/**
+ * ログに、プラグインの operation が 1 件でもあるか。形式の照合 (`db-format.ts`) が、記録の無いプラグインの持ち主を作る前に、
+ * 照合のトランザクションの store で確かめる (ログの列の知識をこの module に閉じる)
+ */
+export async function hasOperations(
+  store: SqlStore,
+  plugin: string
+): Promise<boolean> {
+  const rows = await store.sql`
+    SELECT 1 AS found FROM ${raw(operationsTableName)} WHERE plugin = ${plugin} LIMIT 1
+  `.fetch()
+  return 0 < rows.length
+}
+
 export const operationLogI = di.defineInjectable({
   dependencies: { sqlStore: sqlStoreI },
   async adapt(
@@ -101,10 +112,11 @@ export const operationLogI = di.defineInjectable({
     {
       actorId,
       diffLimit,
+      mode,
     }: { actorId: string; mode: DbOpenMode; diffLimit: number }
   ) {
-    await sqlStore.sql([operationsTableDdl]).execute()
-    await sqlStore.sql([operationsUnappliedIndexDdl]).execute()
+    // ワークスペース DB の内部の持ち主 (記録の表自身とログ) を照合する。作る経路でだけ作り、開く経路では作らない
+    await reconcileFormats(sqlStore, internalOwners.workspace, { route: mode })
 
     // exclusive の列の末尾。決着しても reject しない
     let tail: Promise<unknown> = Promise.resolve()

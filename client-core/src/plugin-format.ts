@@ -49,7 +49,11 @@ export function isSamePluginFormat(a: PluginFormat, b: PluginFormat): boolean {
   return isSameJson(a, b)
 }
 
-function isSameJson(a: unknown, b: unknown): boolean {
+/**
+ * 2 つの JSON の値が等しいか。オブジェクトはキーの順によらず、配列は順も含めて比べる
+ * (プラグインの形式の照合と、DB の形式の記録の照合が共有する)
+ */
+export function isSameJson(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true
   }

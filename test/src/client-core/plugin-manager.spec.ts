@@ -8,6 +8,7 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import { initSqlStore } from '../helper/sql-store.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
+import { initOperationLog } from '@nomie/client-core/operation-log.ts'
 import {
   initPluginManager,
   pluginManagerI,
@@ -746,7 +747,11 @@ describe('読む範囲の検査', () => {
                 pluginManager: pluginManagerI,
               },
               init(scope) {
-                scope.init(initSqlStore, ':memory:').init(initPluginManager)
+                // pluginManager はログに依存する (ログの用意が DB の内部の持ち主を照合する)
+                scope
+                  .init(initSqlStore, ':memory:')
+                  .init(initOperationLog, { actorId: uuidv7(), mode: 'create' })
+                  .init(initPluginManager)
               },
             },
             resolve

@@ -4,6 +4,15 @@ import {
   sqlTableName,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
+import {
+  reconcileFormats,
+  type FormatOwner,
+  type OwnerFormat,
+  type RecordedFormat,
+} from './db-format.ts'
+import { internalOwners } from './internal-tables.ts'
+import { hasOperations, operationLogI } from './operation-log.ts'
+import { describePluginFormat } from './plugin-format.ts'
 import { createConsume } from './plugin/definer/index.ts'
 import {
   createIndexWriteStore,
@@ -37,23 +46,23 @@ type Indexes = PluginTypes['indexes']
 /** 読む側の store の、1 つの文脈の範囲。`context` はエラーのメッセージに書く文脈 */
 type ReadRange = { readable: readonly string[]; context?: string }
 
-/** テーブルの持ち主。ログの `operations` は `log` */
-type TableOwner = { kind: 'plugin' | 'index'; name: string } | { kind: 'log' }
-
 /** エラーのメッセージに書く、テーブルの持ち主 */
-function describeOwner(owner: TableOwner | undefined): string {
+function describeOwner(owner: FormatOwner | undefined): string {
   if (owner === undefined) {
     return 'no plugin or index'
   }
-  return owner.kind === 'log'
-    ? 'the operation log'
-    : `${owner.kind} '${owner.name}'`
+  switch (owner.kind) {
+    case 'log':
+      return 'the operation log'
+    case 'formats':
+      return 'the format records'
+    default:
+      return `${owner.kind} '${owner.name}'`
+  }
 }
 
-function isSameOwner(a: TableOwner, b: TableOwner): boolean {
-  return a.kind === 'log'
-    ? b.kind === 'log'
-    : b.kind === a.kind && b.name === a.name
+function isSameOwner(a: FormatOwner, b: FormatOwner): boolean {
+  return a.kind === b.kind && a.name === b.name
 }
 
 /** 名前で引く、プラグインか索引の提供者の定義 */
@@ -106,6 +115,30 @@ export function collectDefinitions(
     visit(def, [])
   }
   return collected
+}
+
+/** 名前で引く定義の、テーブルの持ち主 */
+function ownerOf(entry: NamedDefinition): FormatOwner {
+  return { kind: entry.kind, name: entry.def.name }
+}
+
+/**
+ * プラグインか索引の提供者の、形式の記録に書く形式 (db-format)。
+ * 索引の提供者は `describePluginFormat`。プラグインは `describePluginFormat` に、宣言した索引の提供者の名前の一覧
+ * (名前の符号単位の順に並べ、重なりを除く。`.indexes({ ... })` のキーの順だけの変化を違いにしない) を足したもの
+ * (提供者の行は宣言したプラグインの consume が作るので、宣言の増減は、ログにある operation から作るべき行の増減になる)
+ */
+export function describeRecordFormat(entry: NamedDefinition): RecordedFormat {
+  const format = describePluginFormat(entry.def)
+  if (entry.kind === 'index') {
+    return format
+  }
+  const indexes = [
+    ...new Set(
+      Object.values(entry.def.indexes as Indexes).map(({ name }) => name)
+    ),
+  ].sort((a, b) => (a < b ? -1 : b < a ? 1 : 0))
+  return { ...format, indexes }
 }
 
 /** 定義と、その推移的な依存先の定義 (自分が先頭) */
@@ -215,20 +248,18 @@ function sqlTableNames(tables: TableDefs): string[] {
 }
 
 /**
- * 定義を 1 つ読み込む。依存先は、読み込み済みの依存先面として受け取る。索引の提供者のテーブルは読み込み済みであること。
- * - テーブルは `initTables` で作る (名前の重なりを調べてから作る)
+ * 定義を 1 つ読み込む。依存先は、読み込み済みの依存先面として受け取る。
+ * - DB に触らない (テーブルを作らない。作るのは形式の照合)。store・repository・書き口・各部分の関数を作るだけ
  * - 読む側の store の範囲は `createReadScope` で作る (検査が無効なら undefined)。
  *   consume (consumer) と allow の間は `restricted` の印を立て、自分のテーブルだけを範囲にする。
  *   他 (core・query・operation の関数) は、自分と推移的な依存先のテーブルを範囲にする
  */
-async function instantiate(
+function instantiate(
   {
     sqlStore,
-    initTables,
     createReadScope,
   }: {
     sqlStore: SqlStore
-    initTables: (owner: TableOwner, tables: TableDefs) => Promise<void>
     createReadScope: (
       subject: string,
       getRange: () => ReadRange
@@ -236,7 +267,7 @@ async function instantiate(
   },
   def: AnyDefinition,
   dependencies: { [key in string]: AnyLoadedPlugin }
-): Promise<AnyLoadedPlugin> {
+): AnyLoadedPlugin {
   const { name, schema, table } = def
   // 依存先面だけを取り出す (consume などの完全な形を渡さない)
   const plugins = Object.fromEntries(
@@ -249,8 +280,6 @@ async function instantiate(
       } satisfies DependencyFace<AnyDefinition>,
     ])
   )
-
-  await initTables({ kind: 'plugin', name }, table)
 
   // 書き込みの許可 (consumer の間)
   let consuming = false
@@ -334,48 +363,30 @@ async function instantiate(
 }
 
 export const pluginManagerI = di.defineInjectable({
-  dependencies: { sqlStore: sqlStoreI },
+  // 照合 (getPlugins) は、同じ DB の内部の持ち主 (形式の記録の表とログ) の照合が済んでいることを前提にする。
+  // その順を、ログへの依存で守る (ログの adapt が内部の持ち主を照合する)
+  dependencies: { sqlStore: sqlStoreI, operationLog: operationLogI },
   adapt({ sqlStore }, { checkReadScope }: { checkReadScope: boolean }) {
-    // 定義 -> 読み込み中・読み込み済みのプラグイン。同じ定義はいつも同じインスタンスになる
-    const loaded = new Map<AnyDefinition, Promise<AnyLoadedPlugin>>()
+    // 定義 -> 読み込んだプラグイン。同じ定義はいつも同じインスタンスになる
+    const loaded = new Map<AnyDefinition, AnyLoadedPlugin>()
     // getPlugins で読み込んだプラグイン (名前 -> インスタンス)
     const pluginsByName = new Map<string, AnyLoadedPlugin>()
-    // 定義 -> 読み込み中・読み込み済みの索引の提供者。同じ定義はいつも同じインスタンスになる
-    const loadedIndexes = new Map<AnyIndexDefinition, Promise<AnyLoadedIndex>>()
+    // 定義 -> 読み込んだ索引の提供者。同じ定義はいつも同じインスタンスになる
+    const loadedIndexes = new Map<AnyIndexDefinition, AnyLoadedIndex>()
     // getPlugins で読み込んだ索引の提供者 (名前 -> インスタンス)。プラグインの名前の一覧には出さない
     const indexesByName = new Map<string, AnyLoadedIndex>()
-    // getPlugins で読み込んだプラグインと提供者の定義 (名前 -> 定義)。名前の重なりの検査に使う
+    // getPlugins で読み込んだプラグインと提供者の定義 (名前 -> 定義)。名前の重なりの検査と、形式の照合の「それまでに読み込んだ」に使う
     const named = new Map<string, NamedDefinition>()
     // 読み込んだプラグイン -> 自分と推移的な依存先の名前
     const dependencyNames = new WeakMap<AnyLoadedPlugin, ReadonlySet<string>>()
-    // SQL のテーブル名 -> 持ち主。ログの operations は初めから載せる
-    const tableOwners = new Map<string, TableOwner>([
-      ['operations', { kind: 'log' }],
-    ])
-
-    /**
-     * 持ち主のテーブルを作る。作る前にテーブルの SQL の名前を持ち主の表と突き合わせ、別の持ち主かログと重なれば、
-     * どれも作らずに例外を投げる。同じ名前の持ち主 (同じ名前の別の定義) は通す (名前の重なりのエラーに任せる)
-     */
-    async function initTables(owner: TableOwner, tables: TableDefs) {
-      const tableDefs = Object.values(tables)
-      for (const tableDef of tableDefs) {
-        const tableName = sqlTableName(tableDef)
-        const existing = tableOwners.get(tableName)
-        if (existing !== undefined && !isSameOwner(existing, owner)) {
-          throw new Error(
-            `table ${tableName} of ${describeOwner(owner)} is already owned by ${describeOwner(existing)}`
-          )
-        }
-      }
-      // 待つ前に載せる (並行に読み込む別の持ち主との重なりも見つけるため)
-      for (const tableDef of tableDefs) {
-        tableOwners.set(sqlTableName(tableDef), owner)
-      }
-      for (const tableDef of tableDefs) {
-        await sqlStore.table(tableDef).init()
-      }
-    }
+    // SQL のテーブル名 -> 持ち主。ワークスペース DB の内部の表と索引 (形式の記録の表とログ) は初めから載せる
+    const tableOwners = new Map<string, FormatOwner>(
+      internalOwners.workspace.flatMap(({ owner, names }) =>
+        names.map((name) => [name, owner] as const)
+      )
+    )
+    // 実行中の getPlugins があるか
+    let running = false
 
     // 文の読むテーブルを求める部品。検査が無効なら作らない
     const finder = checkReadScope ? createReadTableFinder(sqlStore) : undefined
@@ -415,101 +426,186 @@ export const pluginManagerI = di.defineInjectable({
       }
     }
 
-    /** 索引の提供者を読み込む (テーブルを作り、query を作る)。提供者は他に依存しない */
-    function loadIndex(def: AnyIndexDefinition): Promise<AnyLoadedIndex> {
-      const existing = loadedIndexes.get(def)
-      if (existing) {
-        return existing
+    /** 索引の提供者のインスタンスを作る (DB に触らない)。提供者は他に依存しない */
+    function instantiateIndex(def: AnyIndexDefinition): AnyLoadedIndex {
+      // 提供者の query は、提供者のテーブルだけを読める
+      const range: ReadRange = { readable: sqlTableNames(def.table) }
+      return {
+        name: def.name,
+        table: def.table,
+        query: def.query({
+          store: createReadStore(
+            sqlStore,
+            createReadScope(`${def.name} index`, () => range)
+          ),
+        }),
       }
-      const promise = (async (): Promise<AnyLoadedIndex> => {
-        await initTables({ kind: 'index', name: def.name }, def.table)
-        // 提供者の query は、提供者のテーブルだけを読める
-        const range: ReadRange = { readable: sqlTableNames(def.table) }
-        return {
-          name: def.name,
-          table: def.table,
-          query: def.query({
-            store: createReadStore(
-              sqlStore,
-              createReadScope(`${def.name} index`, () => range)
-            ),
-          }),
-        }
-      })()
-      loadedIndexes.set(def, promise)
-      promise.catch(() => loadedIndexes.delete(def))
-      return promise
     }
 
-    /** 依存先から深さ優先で読み込む。依存の循環は、呼ぶ前に `collectDefinitions` が検出していること */
-    function load(def: AnyDefinition): Promise<AnyLoadedPlugin> {
-      const existing = loaded.get(def)
-      if (existing) {
-        return existing
+    /**
+     * 持ち主の組のテーブルの SQL の名前を、持ち主の表 (それまでに読み込んだものと内部の表と索引) と組の中で突き合わせ、
+     * 別の持ち主と重なれば例外を投げる。組のテーブル名 -> 持ち主を返す (持ち主の表には載せない)
+     */
+    function checkTableNames(
+      entries: readonly NamedDefinition[]
+    ): Map<string, FormatOwner> {
+      const added = new Map<string, FormatOwner>()
+      for (const entry of entries) {
+        const owner = ownerOf(entry)
+        for (const tableName of sqlTableNames(entry.def.table as TableDefs)) {
+          const existing = added.get(tableName) ?? tableOwners.get(tableName)
+          if (existing !== undefined && !isSameOwner(existing, owner)) {
+            throw new Error(
+              `table ${tableName} of ${describeOwner(owner)} is already owned by ${describeOwner(existing)}`
+            )
+          }
+          added.set(tableName, owner)
+        }
       }
-      const promise = (async () => {
-        const dependencies: { [key in string]: AnyLoadedPlugin } = {}
-        for (const [key, dependency] of Object.entries(
-          def.dependencies as Dependencies
-        )) {
-          dependencies[key] = await load(dependency)
-        }
-        for (const index of Object.values(def.indexes as Indexes)) {
-          await loadIndex(index)
-        }
-        const plugin = await instantiate(
-          { sqlStore, initTables, createReadScope },
-          def,
-          dependencies
+      return added
+    }
+
+    /** 持ち主の、形式の照合に渡す形式と作り方 */
+    function ownerFormatOf(entry: NamedDefinition): OwnerFormat {
+      return {
+        owner: ownerOf(entry),
+        format: describeRecordFormat(entry),
+        async create(store) {
+          for (const tableDef of Object.values(entry.def.table as TableDefs)) {
+            await store.table(tableDef).init()
+          }
+        },
+      }
+    }
+
+    /**
+     * 定義と、その依存先を定義からたどってすべて読み込む (getPlugins の本体)。次の順に行い、1〜4 のどこで失敗しても、
+     * 名前から引けるものも持ち主の表も変えず、DB にも書かない (Decision 3)
+     * 1. 依存先と宣言した提供者をたどって持ち主の組を集め、名前の重なり (それまでに読み込んだものとも) と依存の循環を検査する
+     * 2. テーブル名の重なりを、メモリ上の持ち主の表で検査する
+     * 3. まだ読み込んでいない定義を instantiate する (DB に触らない)
+     * 4. 組の全体を 1 回で照合し、記録の無い持ち主のテーブルを作って記録する (1 つのトランザクション)
+     * 5. 名前と持ち主の表に載せ、読み込んだものとして持つ
+     */
+    async function loadAll(defs: readonly AnyDefinition[]): Promise<void> {
+      // 1.
+      const collected = collectDefinitions(defs, named)
+      // 2.
+      const addedTables = checkTableNames(
+        [...collected.values()].filter(
+          (entry) => named.get(entry.def.name)?.def !== entry.def
         )
+      )
+      // 3. collected の順は、依存先と宣言した提供者が、それを持つプラグインより先になる
+      const newPlugins = new Map<AnyDefinition, AnyLoadedPlugin>()
+      const newIndexes = new Map<AnyIndexDefinition, AnyLoadedIndex>()
+      for (const entry of collected.values()) {
+        if (entry.kind === 'index') {
+          if (!loadedIndexes.has(entry.def)) {
+            newIndexes.set(entry.def, instantiateIndex(entry.def))
+          }
+          continue
+        }
+        const { def } = entry
+        if (loaded.has(def)) {
+          continue
+        }
+        const dependencies = Object.fromEntries(
+          Object.entries(def.dependencies as Dependencies).map(
+            ([key, dependency]) => {
+              const plugin =
+                loaded.get(dependency) ?? newPlugins.get(dependency)
+              if (plugin === undefined) {
+                // collectDefinitions の順から起こらない
+                throw new Error(
+                  `dependency '${dependency.name}' of plugin '${def.name}' is not instantiated`
+                )
+              }
+              return [key, plugin]
+            }
+          )
+        )
+        newPlugins.set(
+          def,
+          instantiate({ sqlStore, createReadScope }, def, dependencies)
+        )
+      }
+      // 4. 照合を通らなかった定義は「それまでに読み込んだ」に数えない (named に載せるのは照合の後)
+      await reconcileFormats(
+        sqlStore,
+        [...collected.values()].map(ownerFormatOf),
+        {
+          route: 'loaded',
+          known: [...named.values()].map(ownerOf),
+          hasOperations,
+        }
+      )
+      // 5.
+      for (const [tableName, owner] of addedTables) {
+        tableOwners.set(tableName, owner)
+      }
+      for (const [def, index] of newIndexes) {
+        loadedIndexes.set(def, index)
+      }
+      for (const [def, plugin] of newPlugins) {
+        loaded.set(def, plugin)
         dependencyNames.set(
           plugin,
           new Set(pluginDefinitionsOf(def).map(({ name }) => name))
         )
-        return plugin
-      })()
-      loaded.set(def, promise)
-      // 失敗した読み込みは残さない (reject した Promise を抱え続けない)
-      promise.catch(() => loaded.delete(def))
-      return promise
+      }
+      for (const [name, entry] of collected) {
+        named.set(name, entry)
+        if (entry.kind === 'plugin') {
+          pluginsByName.set(name, loadedPlugin(entry.def))
+        } else {
+          indexesByName.set(name, loadedIndex(entry.def))
+        }
+      }
+    }
+
+    function loadedPlugin(def: AnyDefinition): AnyLoadedPlugin {
+      const plugin = loaded.get(def)
+      if (plugin === undefined) {
+        throw new Error(`plugin '${def.name}' is not loaded`)
+      }
+      return plugin
+    }
+
+    function loadedIndex(def: AnyIndexDefinition): AnyLoadedIndex {
+      const index = loadedIndexes.get(def)
+      if (index === undefined) {
+        throw new Error(`index '${def.name}' is not loaded`)
+      }
+      return index
     }
 
     return {
       /**
        * 定義と、その依存先を定義からたどってすべて読み込み、渡したキーごとに読み込んだプラグインを返し、名前から引けるようにする。
-       * 読み込むときに、`table` のテーブルを作り、`repository` と各部分の関数を呼ぶ。
+       * 読み込むときに、`repository` と各部分の関数を呼び、`table` のテーブルを形式の記録 (db-format) に従って作る。
        * 宣言した索引の提供者も読み込み、`getIndexByName` で引けるようにする (プラグインの名前の一覧には出さない)。
        * 既に読み込んだプラグインか提供者と同じ名前の、別の定義があれば例外を投げ、名前から引けるものを置き換えない。
-       * 同じ定義の再読み込み (他のプラグインの依存としての読み込みを含む) は、同じインスタンスを返す
+       * 同じ定義の再読み込み (他のプラグインの依存としての読み込みを含む) は、同じインスタンスを返す。
+       * 同じ pluginManager で実行中の getPlugins があれば、入口で例外を投げる
        */
       async getPlugins<const Defs extends { [key in string]: AnyDefinition }>(
         defs: Defs
       ): Promise<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }> {
-        // 読み込む前に、プラグインと提供者の名前 (それまでに読み込んだものとも) と依存の循環を検査する
-        const collected = collectDefinitions(Object.values(defs), named)
-        const plugins: { [key in string]: AnyLoadedPlugin } = {}
-        for (const [key, def] of Object.entries(defs)) {
-          plugins[key] = await load(def)
+        if (running) {
+          throw new Error(
+            'getPlugins is called while another getPlugins of the same plugin manager is running'
+          )
         }
-        const addedPlugins = new Map<string, AnyLoadedPlugin>()
-        const addedIndexes = new Map<string, AnyLoadedIndex>()
-        for (const [name, entry] of collected) {
-          if (entry.kind === 'plugin') {
-            addedPlugins.set(name, await load(entry.def))
-          } else {
-            addedIndexes.set(name, await loadIndex(entry.def))
-          }
+        running = true
+        try {
+          await loadAll(Object.values(defs))
+        } finally {
+          running = false
         }
-        for (const [name, entry] of collected) {
-          named.set(name, entry)
-        }
-        for (const [name, plugin] of addedPlugins) {
-          pluginsByName.set(name, plugin)
-        }
-        for (const [name, index] of addedIndexes) {
-          indexesByName.set(name, index)
-        }
-        return plugins as { [key in keyof Defs]: LoadedPluginOf<Defs[key]> }
+        return Object.fromEntries(
+          Object.entries(defs).map(([key, def]) => [key, loadedPlugin(def)])
+        ) as { [key in keyof Defs]: LoadedPluginOf<Defs[key]> }
       },
       getPluginByName(name: string): AnyLoadedPlugin | undefined {
         return pluginsByName.get(name)

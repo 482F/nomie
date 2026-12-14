@@ -196,8 +196,8 @@ export async function openWorkspace({
               scope
                 .init(initCurrentUser, { initial: initialUser })
                 .init(initSqlStoreWithConnection, connection)
-                .init(initPluginManager, { checkReadScope })
                 .init(initOperationLog, { actorId, mode })
+                .init(initPluginManager, { checkReadScope })
                 .init(initPluginRuntime)
                 .init(initWebsocketClient(c2cCommunicatorI))
                 .init(initOperationSync)
