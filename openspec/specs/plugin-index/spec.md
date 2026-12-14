@@ -90,7 +90,7 @@ store の `table(def)` は提供者の `table` の定義だけを受け付ける
 
 ### Requirement: 索引の提供者の読み込み
 
-plugin-manager は、プラグインを読み込むときに、`.indexes` に宣言した索引の提供者も読み込み、`table` のテーブルがまだ無ければ作 SHALL る。
+plugin-manager は、プラグインを読み込むときに、`.indexes` に宣言した索引の提供者も読み込み、`table` のテーブルを、プラグインのテーブルと同じく形式の記録に従って作 SHALL る (plugin の「テーブルの作成」、db-format を参照)。
 同じ定義の提供者は 1 つのインスタンスとして共有される。提供者は `getPluginByName` で引けず、プラグインの名前の一覧に含まれない。
 提供者の名前が、読み込んだプラグインか別の提供者の名前と同じ場合、`getPlugins` はエラーになる。
 
