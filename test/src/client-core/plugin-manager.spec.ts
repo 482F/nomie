@@ -559,6 +559,80 @@ describe('テーブル名の重なりの禁止', () => {
     ).toStrictEqual([])
   })
 
+  test('形式の記録の表 table_formats と重なると、getPlugins がエラーになり、記録は変わらない', async () => {
+    const x = defineSimplePlugin('x', {
+      table: {
+        extras: createTableDef('xExtras', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+        formats: createTableDef('tableFormats', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const { pluginManager, sqlStore } = await setupPlugins({})
+    const recordsBefore =
+      await sqlStore.sql`SELECT kind, name FROM table_formats ORDER BY kind, name`.fetch()
+
+    await expect(pluginManager.getPlugins({ x })).rejects.toThrowError(
+      "table table_formats of plugin 'x' is already owned by the format records"
+    )
+    expect(pluginManager.getPluginByName('x')).toBeUndefined()
+    expect(await fetchTableNames(sqlStore)).not.toContain('x_extras')
+    expect(
+      await sqlStore.sql`SELECT kind, name FROM table_formats ORDER BY kind, name`.fetch()
+    ).toStrictEqual(recordsBefore)
+  })
+
+  test('ログの索引 operations_unapplied と重なると、getPlugins がエラーになる', async () => {
+    const x = defineSimplePlugin('x', {
+      table: {
+        extras: createTableDef('xExtras', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+        unapplied: createTableDef('operationsUnapplied', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const { pluginManager, sqlStore } = await setupPlugins({})
+
+    await expect(pluginManager.getPlugins({ x })).rejects.toThrowError(
+      "table operations_unapplied of plugin 'x' is already owned by the operation log"
+    )
+    expect(pluginManager.getPluginByName('x')).toBeUndefined()
+    expect(await fetchTableNames(sqlStore)).not.toContain('x_extras')
+  })
+
+  test('同じ pluginManager で、決着を待たずに別の定義で getPlugins を呼ぶと、2 回目はエラーになり、1 回目は resolve する', async () => {
+    const a = defineSimplePlugin('a', {
+      table: {
+        notes: createTableDef('aNotes', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const b = defineSimplePlugin('b', {
+      table: {
+        notes: createTableDef('bNotes', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const { pluginManager, sqlStore } = await setupPlugins({})
+
+    const first = pluginManager.getPlugins({ a })
+    await expect(pluginManager.getPlugins({ b })).rejects.toThrowError(
+      'getPlugins is called while another getPlugins of the same plugin manager is running'
+    )
+    const { a: loadedA } = await first
+    expect(pluginManager.getPluginByName('a')).toBe(loadedA)
+    expect(pluginManager.getPluginByName('b')).toBeUndefined()
+    const tables = await fetchTableNames(sqlStore)
+    expect(tables).toContain('a_notes')
+    expect(tables).not.toContain('b_notes')
+  })
+
   test('searchable を宣言した tag と message (提供者の共有) と、同じ定義の再読み込みはエラーにならない', async () => {
     const { pluginManager, plugins } = await setupPlugins(builtinPluginDefs)
 
