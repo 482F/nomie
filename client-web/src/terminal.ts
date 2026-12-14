@@ -1,12 +1,77 @@
+import { TerminalSetupFailedError } from '@nomie/client-core/errors.ts'
 import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
-import { connectHost } from './host.ts'
+
+/*
+ * 画面の側の端末の層。本体の Worker (`host.ts`) を作り、MessageChannel の片方を渡してつなぐ。
+ *
+ * 本体の Worker との約束 (本体の側は `host.ts`):
+ * - 通り道 (MessagePort) をそのまま message として渡す (transfer する)
+ * - 本体の Worker は、一番外のコードの最後の文で `'started'` を送る
+ */
+
+/** 保存領域の持続化を求め、結果をコンソールに出す。結果を待たず、結果によって何も変えない。呼べない環境では呼ばない */
+function requestPersistentStorage() {
+  if (typeof navigator.storage?.persist !== 'function') {
+    return
+  }
+  navigator.storage.persist().then(
+    (persisted) => console.info('persistent storage requested:', persisted),
+    // ブラウザでの確認がページの失敗として落ちないよう、console.error にしない
+    (e: unknown) => console.warn('failed to request persistent storage', e)
+  )
+}
 
 /**
- * 画面の側の端末の層。同じページの MessageChannel の片方を本体につなぎ、もう片方の向こうから使う。
- * 画面はこれだけを使う (本体の側の部品を直接使わない)
+ * 本体の Worker を作ってつなぐ。つなぐ処理は、本体の用意の失敗 (境の知らせ) か、
+ * 「起動した」の前の Worker の `error` (module の読み込みや評価の失敗) で `TerminalSetupFailedError` になる
  */
-export const terminal = (() => {
+function startHost() {
+  requestPersistentStorage()
+  const worker = new Worker(new URL('./host.ts', import.meta.url), {
+    type: 'module',
+  })
+  let started = false
+  let settled = false
+  worker.addEventListener('message', ({ data }: MessageEvent) => {
+    if (data === 'started') {
+      started = true
+    }
+  })
+  const loadFailed = new Promise<never>((_resolve, reject) => {
+    worker.addEventListener('error', (event) => {
+      if (!started && !settled) {
+        // 読み込みの失敗は message の無い Event、評価の途中の失敗は ErrorEvent。種類によらず用意の失敗にする
+        worker.terminate()
+        reject(
+          new TerminalSetupFailedError({
+            reason: {
+              kind: 'error',
+              error: {
+                name: 'WorkerLoadError',
+                message:
+                  (event instanceof ErrorEvent && event.message) ||
+                  'failed to start the host worker',
+              },
+            },
+          })
+        )
+        return
+      }
+      // 動いている Worker の中の捕捉されない失敗は Worker を止めないので、用意の失敗にせずコンソールに出すだけ
+      console.error(
+        'uncaught error in the host worker',
+        event instanceof ErrorEvent ? event.message : event
+      )
+    })
+  })
   const { port1, port2 } = new MessageChannel()
-  connectHost(port1)
-  return connectTerminal(port2)
-})()
+  worker.postMessage(port1, [port1])
+  const connected = Promise.race([connectTerminal(port2), loadFailed])
+  connected.then(
+    () => (settled = true),
+    () => (settled = true)
+  )
+  return connected
+}
+
+export const terminal = startHost()

@@ -68,23 +68,30 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 
 ## 4. client-web: 本体の Worker、OPFS の保存先、引き継ぎ
 
-- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、ワークスペース DB の作るを除いて中止の signal を渡す。消すは 2 の tsutil の API を `ifOpen: 'wait'` と中止の signal で呼ぶ)、
+- [x] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、ワークスペース DB の作るを除いて中止の signal を渡す。消すは 2 の tsutil の API を `ifOpen: 'wait'` と中止の signal で呼ぶ)、
       本体のロックを `steal` で取ってから端末の層を用意し、用意の promise を `serveTerminal` に渡す、引き継がれたら signal を `TerminalClosedError` で中止し、用意が resolve していれば端末の層を閉じ、
       閉じる処理が決着したら境の本体の側の `end` が決着するのを待ってから `self.close()` する (Decision 4)、ページから受け取った通り道をつなぐ。失敗の知らせをコンソールに出すリスナは今のまま。
       確認: `pnpm run type-check` が通る
-- [ ] 4.2 `client-web/tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`、`include` は `host.ts`) を足して `tsconfig.json` の references に入れ、`tsconfig.app.json` から `host.ts` を外す (Decision 3)。
+- [x] 4.2 `client-web/tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`、`include` は `host.ts`) を足して `tsconfig.json` の references に入れ、`tsconfig.app.json` から `host.ts` を外す (Decision 3)。
       `eslint.config.ts` の client-web の規則を Decision 3 のとおりにする (`host.ts` は相対の import をせず、どこからも import されない、本体の側を import できるのは `host.ts` だけ)。
       確認: `pnpm run type-check` と `pnpm run lint` が通る。`host.ts` で `navigator.storage.persist()` を一時的に呼ぶと型エラーに、`host.ts` から `./terminal.ts` を、`terminal.ts` から `./host.ts` を一時的に import すると lint が落ちることを確かめてから戻す。
       DOM だけの型に当たって通らなければ止めて報告する
-- [ ] 4.3 `client-web/src/terminal.ts` (ページ) が Worker を作り、`navigator.storage.persist()` を呼んで結果をコンソールに出し (Decision 9)、通り道を Worker に渡して `connectTerminal` する。
+      結果 (2026-12-14): type-check と lint が通った。`host.ts` で `navigator.storage.persist()` を呼ぶと TS2551 (`persist` が `StorageManager` に無い)、`host.ts` から `./terminal.ts` を、`terminal.ts` から `./host.ts` を import すると lint が落ちた。
+      `terminal.ts` から `terminal-channel/serve.ts` を import しても落ちた。どれも戻した。DOM だけの型には当たらなかった
+- [x] 4.3 `client-web/src/terminal.ts` (ページ) が Worker を作り、`navigator.storage.persist()` を呼んで結果をコンソールに出し (Decision 9)、通り道を Worker に渡して `connectTerminal` する。
       `host.ts` が一番外のコードの最後の文 (境の本体の側と listener の後) で「起動した」を知らせ、ページは「起動した」の前かつつなぐ処理の決着の前の Worker の `error` (種類によらず) で `TerminalSetupFailedError` (`WorkerLoadError`) で reject して Worker を `terminate()` し、その後の `error` はコンソールに出すだけにする (Decision 5)。
       確認: `pnpm run type-check` と `pnpm run lint` が通る
-- [ ] 4.4 `App.vue` を Decision 11 のとおりにする (同じワークスペースの開いた項目があれば使い、開けなかった項目なら理由を `console.warn` に、つなぐ処理の失敗をコンソールに出す)。
+      結果: ページと本体の Worker の約束 (ページは MessagePort をそのまま渡し、本体は `'started'` を送る) は、`host.ts` と `terminal.ts` の両方の冒頭に書いた (型で共有しない。`host.ts` は相対の import をしないため)
+- [x] 4.4 `App.vue` を Decision 11 のとおりにする (同じワークスペースの開いた項目があれば使い、開けなかった項目なら理由を `console.warn` に、つなぐ処理の失敗をコンソールに出す)。
       確認: `pnpm run lint` が通る
-- [ ] 4.5 `client-web/vite.config.ts` に `server.port: 35942` と `strictPort: true` を足し (Decision 12)、1.2 で設定が要ると分かったらそれも足す。
+- [x] 4.5 `client-web/vite.config.ts` に `server.port: 35942` と `strictPort: true` を足し (Decision 12)、1.2 で設定が要ると分かったらそれも足す。
       確認: `pnpm --filter @nomie/client-web run build` が通る。35942 を別のプロセスで使った状態で `pnpm --filter @nomie/client-web run dev` が起動しないことを確かめる
-- [ ] 4.6 `node client-web/scripts/browser-console.ts --wait-for tagSample` を走らせる (サンドボックスの外)。
+      結果: build は通った (`worker.format` の設定は要らなかった)。35942 を別のプロセスで listen した状態で dev を起動すると、`Port 35942 is already in use` で終了コード 1 になった
+- [x] 4.6 `node client-web/scripts/browser-console.ts --wait-for tagSample` を走らせる (サンドボックスの外)。
       確認: ページのエラーと `console.error` が出ず、持続化の要求の結果がコンソールに出る
+      結果: 通った (`persistent storage requested: false`、`tagSample` が出た。エラー無し)。
+      食い違い: スクリプトの dev サーバは `port: 0` を渡しているが、vite は 0 を指定なしとして扱い、5173 (使われていれば次の空き番号) で立った。design の Decision 10 の「毎回別の origin になる」は成り立たない。
+      ただし、スクリプトは毎回新しいプロファイルのブラウザを起動するので、保存場所は毎回空で、35942 にも触れない
 - [ ] 4.7 ブラウザでの確認のスクリプトを `client-web/scripts/` に置き (Decision 10。`browser-console.ts` と共通の部分 (dev サーバ、ブラウザの起動、コンソールの書き出し) は 1 か所にまとめる)、
       specs/web-host のシナリオをすべて確かめる。2 つのタブの競合は、空の origin とそうでない origin でそれぞれ 10 回繰り返す。
       形式の記録の書き換えは確認用のページ (`client-web/scripts/` の下の HTML) で行い、その module に sql-store を import してよい eslint の例外を置く。

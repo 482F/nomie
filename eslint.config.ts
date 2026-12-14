@@ -97,7 +97,7 @@ const webUiPatterns: ImportPattern[] = [
   },
 ]
 
-/** client-web の host.ts (本体の組み立て) を import する */
+/** client-web の host.ts (本体の Worker の入口) を import する */
 const hostModule = '^\\.{1,2}/(.*/)?host\\.ts$'
 
 /** test: sqlite は helper の sql-store.ts を通す */
@@ -173,33 +173,27 @@ export default defineConfig([
   },
   {
     files: ['client-web/**/*.{ts,vue}'],
-    ignores: ['client-web/src/host.ts', 'client-web/src/terminal.ts'],
+    ignores: ['client-web/src/host.ts'],
     rules: restrictImports([
       ...webPatterns,
       ...webUiPatterns,
       {
         regex: hostModule,
         message:
-          'host.ts (本体の組み立て) を import できるのは client-web/src/terminal.ts だけ。',
-      },
-    ]),
-  },
-  {
-    files: ['client-web/src/terminal.ts'],
-    rules: restrictImports([
-      ...webPatterns,
-      ...webUiPatterns,
-      {
-        regex: hostModule,
-        message:
-          'host.ts からは、通り道をつなぐ connectHost だけを import する。',
-        allowImportNames: ['connectHost'],
+          'host.ts は本体の Worker の入口で、どこからも import しない (ページは terminal.ts で Worker として作る)。',
       },
     ]),
   },
   {
     files: ['client-web/src/host.ts'],
-    rules: restrictImports(webPatterns),
+    rules: restrictImports([
+      ...webPatterns,
+      {
+        regex: '^\\.{1,2}/',
+        message:
+          'host.ts (本体の Worker の入口) は client-web の module を import しない (ページの module を本体の Worker に入れない)。',
+      },
+    ]),
   },
   {
     files: ['test/**/*.ts'],
