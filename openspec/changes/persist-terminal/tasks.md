@@ -98,7 +98,7 @@
 
 ## 4. 仕上げ
 
-- [ ] 4.1 `pnpm run check` と `pnpm run test:yield` が通り、変更したファイルが `pnpm exec prettier --check` を通ることを確かめる。
+- [x] 4.1 `pnpm run check` と `pnpm run test:yield` が通り、変更したファイルが `pnpm exec prettier --check` を通ることを確かめる。
       `node client-web/scripts/browser-console.ts --wait-for tagSample` (サンドボックスの外) で、形式の記録を入れた後の端末 DB とワークスペース DB の照合と登録が、
       メモリ上の sqlite-wasm でページのエラー無しに通ることを確かめる
 - [x] 4.2 `node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせ、生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し、
