@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest'
 import {
   createTableDef,
+  findNonCanonicalTables,
   sqlTableName,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
@@ -278,9 +279,10 @@ describe('記録の無い持ち主のテーブルを作る', () => {
     const broken = defineTestPlugin('broken', {
       table: {
         first: idTable('brokenFirst'),
-        // 列の名前を引用しないので、予約語の列の名前は SQL の誤りになる
+        // 2 つの列が同じ SQL の列の名前 (snake_case) になるので、表の作成が SQL の誤りになる
         second: createTableDef('brokenSecond', ({ string }) => ({
-          group: { type: string(), notNull: true },
+          groupName: { type: string(), notNull: true },
+          group_name: { type: string(), notNull: true },
         })),
       },
     })
@@ -289,7 +291,7 @@ describe('記録の無い持ち主のテーブルを作る', () => {
 
     await expect(
       pluginManager.getPlugins({ tag: tagPluginDef, broken })
-    ).rejects.toThrowError(/syntax error/)
+    ).rejects.toThrowError(/duplicate column name/)
 
     expect(await fetchSchemaNames(sqlStore)).not.toContain('broken_first')
     expect(await fetchRecordedOwners(sqlStore)).toEqual(ownersBefore)
@@ -715,6 +717,28 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
             plugins
           )
         )
+      })
+    }
+  })
+})
+
+describe('DB の表は正規の形', () => {
+  test('ビルトインのプラグインをすべて入れて開いて operator を呼んでログインし、閉じると、ワークスペース DB と端末 DB のどの表も、findNonCanonicalTables が報告しない', async () => {
+    const setup = await setupWithFile({
+      plugins: Object.values(builtinPluginDefs),
+    })
+    const { handle, plugins: opened } = await setup.terminal.open(
+      unreachableSettings(),
+      builtinPluginDefs
+    )
+    const actorId = firstCreatedActorId(setup.storage)
+    await opened.tag.operator.saveTag('todo', 'red')
+    await handle.login('alice', 'Alice')
+    await setup.host().close()
+
+    for (const target of [{ actorId }, 'terminal'] as const) {
+      await withDbFile(setup, target, async (store) => {
+        expect(await findNonCanonicalTables(store)).toEqual([])
       })
     }
   })

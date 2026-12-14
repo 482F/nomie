@@ -2,41 +2,15 @@
   "bodies": {},
   "tables": {
     "searchable_records": {
-      "columns": {
-        "created_at": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        },
-        "id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "source": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "type": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        }
+      "types": {
+        "created_at": "integer",
+        "id": "string",
+        "source": "string",
+        "type": "string"
       },
-      "uniques": [["id", "source"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"created_at\" INTEGER,\"id\" TEXT NOT NULL,\"source\" TEXT NOT NULL,\"type\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT"
+      ]
     }
   }
 }

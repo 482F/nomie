@@ -26,6 +26,20 @@ const builtinDefs: {
   [name in string]: Parameters<typeof describePluginFormat>[0]
 } = { ...builtinPluginDefs, ...builtinIndexDefs }
 
+/** tag の固定ファイルの tag_records (id 列を持たず、主キーは (record_id, tag_id)、外部キーは tag_id だけ) */
+const tagRecordsFormat = {
+  types: {
+    attached: 'boolean',
+    lamport: 'integer',
+    operation_id: 'string',
+    record_id: 'string',
+    tag_id: 'string',
+  },
+  sql: [
+    'CREATE TABLE "t"("attached" INTEGER NOT NULL CHECK("attached" IN(0,1)),"lamport" INTEGER NOT NULL,"operation_id" TEXT NOT NULL,"record_id" TEXT NOT NULL,"tag_id" TEXT NOT NULL,PRIMARY KEY("record_id","tag_id"),FOREIGN KEY("tag_id")REFERENCES "tags"("id"))STRICT',
+  ],
+}
+
 describe('ビルトインのプラグインの形式の固定', () => {
   test.each(Object.keys(builtinDefs))('%s', async (name) => {
     // 定義のデータ (schema と table) から直接読むので、読み込まない
@@ -64,24 +78,7 @@ describe('ビルトインのプラグインの形式の固定', () => {
 
   test('tag の固定ファイルの tag_records は id 列を持たず、record_id と tag_id を主キーの列にする', async () => {
     const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
-    const columns = (
-      tag?.tables['tag_records'] as {
-        columns: { [name in string]: { primary: boolean; notNull: boolean } }
-      }
-    ).columns
-    expect(Object.keys(columns).sort()).toEqual([
-      'attached',
-      'lamport',
-      'operation_id',
-      'record_id',
-      'tag_id',
-    ])
-    expect(
-      Object.entries(columns)
-        .filter(([, { primary }]) => primary)
-        .map(([name]) => name)
-        .sort()
-    ).toEqual(['record_id', 'tag_id'])
+    expect(tag?.tables['tag_records']).toStrictEqual(tagRecordsFormat)
   })
 
   test('searchable の固定ファイルは body を持たず、source と id を主キーの列にした searchable_records を持つ', async () => {
@@ -89,32 +86,25 @@ describe('ビルトインのプラグインの形式の固定', () => {
       'searchable'
     )
     expect(searchable?.bodies).toStrictEqual({})
-    expect(Object.keys(searchable?.tables ?? {})).toEqual([
-      'searchable_records',
-    ])
-    const columns = (
-      searchable?.tables['searchable_records'] as {
-        columns: { [name in string]: { primary: boolean; notNull: boolean } }
-      }
-    ).columns
-    expect(columns['source']).toMatchObject({ primary: true, notNull: true })
-    expect(
-      Object.entries(columns)
-        .filter(([, { primary }]) => primary)
-        .map(([name]) => name)
-        .sort()
-    ).toEqual(['id', 'source'])
+    expect(searchable?.tables).toStrictEqual({
+      searchable_records: {
+        types: {
+          created_at: 'integer',
+          id: 'string',
+          source: 'string',
+          type: 'string',
+        },
+        sql: [
+          'CREATE TABLE "t"("created_at" INTEGER,"id" TEXT NOT NULL,"source" TEXT NOT NULL,"type" TEXT NOT NULL,PRIMARY KEY("source","id"))STRICT',
+        ],
+      },
+    })
   })
 
   test('tag の固定ファイルの tag_records は、record_id を外部キーにしない', async () => {
     const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
-    const columns = (
-      tag?.tables['tag_records'] as {
-        columns: { [name in string]: { references: string | null } }
-      }
-    ).columns
-    expect(columns['record_id']?.references).toBeNull()
-    expect(columns['tag_id']?.references).toBe('tags.id')
+    // 外部キーは tag_id だけ
+    expect(tag?.tables['tag_records']).toStrictEqual(tagRecordsFormat)
   })
 
   test('message の固定ファイルは post / edit / delete の版 1 と 3 つのテーブルを持ち、message_version_bases.base_id を外部キーにしない', async () => {
@@ -134,22 +124,17 @@ describe('ビルトインのプラグインの形式の固定', () => {
       'message_versions',
       'messages',
     ])
-    const columns = (
-      message?.tables['message_version_bases'] as {
-        columns: {
-          [name in string]: { primary: boolean; references: string | null }
-        }
-      }
-    ).columns
-    expect(columns['base_id']?.references).toBeNull()
-    expect(columns['message_id']?.references).toBe('messages.id')
-    expect(columns['version_id']?.references).toBe('message_versions.id')
-    expect(
-      Object.entries(columns)
-        .filter(([, { primary }]) => primary)
-        .map(([name]) => name)
-        .sort()
-    ).toEqual(['base_id', 'message_id', 'version_id'])
+    // 外部キーは message_id と version_id だけ
+    expect(message?.tables['message_version_bases']).toStrictEqual({
+      types: {
+        base_id: 'string',
+        message_id: 'string',
+        version_id: 'string',
+      },
+      sql: [
+        'CREATE TABLE "t"("base_id" TEXT NOT NULL,"message_id" TEXT NOT NULL,"version_id" TEXT NOT NULL,PRIMARY KEY("message_id","base_id","version_id"),FOREIGN KEY("message_id")REFERENCES "messages"("id"),FOREIGN KEY("version_id")REFERENCES "message_versions"("id"))STRICT',
+      ],
+    })
   })
 
   test('user の固定ファイルは register / rename の版 1 と users を持ち、handle を主キーにして、変更の 3 列を nullable にする', async () => {
@@ -161,32 +146,23 @@ describe('ビルトインのプラグインの形式の固定', () => {
     for (const type of ['register', 'rename']) {
       expect(Object.keys(user?.bodies[type] ?? {})).toEqual(['1'])
     }
-    expect(Object.keys(user?.tables ?? {})).toEqual(['users'])
-    const columns = (
-      user?.tables['users'] as {
-        columns: { [name in string]: { primary: boolean; notNull: boolean } }
-      }
-    ).columns
-    expect(Object.keys(columns).sort()).toEqual([
-      'handle',
-      'register_lamport',
-      'register_operation_id',
-      'registered_name',
-      'rename_lamport',
-      'rename_operation_id',
-      'renamed_name',
-    ])
-    expect(
-      Object.entries(columns)
-        .filter(([, { primary }]) => primary)
-        .map(([name]) => name)
-    ).toEqual(['handle'])
-    expect(
-      Object.entries(columns)
-        .filter(([, { notNull }]) => !notNull)
-        .map(([name]) => name)
-        .sort()
-    ).toEqual(['rename_lamport', 'rename_operation_id', 'renamed_name'])
+    // 変更の 3 列 (rename_lamport・rename_operation_id・renamed_name) だけが NOT NULL でない
+    expect(user?.tables).toStrictEqual({
+      users: {
+        types: {
+          handle: 'string',
+          register_lamport: 'integer',
+          register_operation_id: 'string',
+          registered_name: 'string',
+          rename_lamport: 'integer',
+          rename_operation_id: 'string',
+          renamed_name: 'string',
+        },
+        sql: [
+          'CREATE TABLE "t"("handle" TEXT PRIMARY KEY NOT NULL,"register_lamport" INTEGER NOT NULL,"register_operation_id" TEXT NOT NULL,"registered_name" TEXT NOT NULL,"rename_lamport" INTEGER,"rename_operation_id" TEXT,"renamed_name" TEXT)STRICT',
+        ],
+      },
+    })
   })
 
   test('固定ファイルのあるプラグインと索引の提供者は、ビルトインの一覧にある', () => {

@@ -847,33 +847,10 @@ describe('索引の提供者の構成', () => {
     const records = createRecordsDef()
     assertIsNotAny(records.columns.source.notNull).is<true>()
     expect(serializeTableDef(records)).toStrictEqual({
-      columns: {
-        id: {
-          type: 'string',
-          declaration: 'TEXT',
-          check: null,
-          notNull: true,
-          primary: true,
-          references: null,
-        },
-        source: {
-          type: 'string',
-          declaration: 'TEXT',
-          check: null,
-          notNull: true,
-          primary: true,
-          references: null,
-        },
-        type: {
-          type: 'string',
-          declaration: 'TEXT',
-          check: null,
-          notNull: true,
-          primary: false,
-          references: null,
-        },
-      },
-      uniques: [['id', 'source']],
+      types: { id: 'string', source: 'string', type: 'string' },
+      sql: [
+        'CREATE TABLE "t"("id" TEXT NOT NULL,"source" TEXT NOT NULL,"type" TEXT NOT NULL,PRIMARY KEY("source","id"))STRICT',
+      ],
     })
   })
 

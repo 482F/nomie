@@ -186,11 +186,14 @@ export function createReadTableFinder(sqlStore: SqlStore): ReadTableFinder {
       find(['sql', ...strings].join('\0'), strings, values),
     select(tableDef, strings, values) {
       const tableName = sqlTableName(tableDef)
-      // tsutil の select と同じ文を組む
+      // tsutil の select と同じ文を組む (表の名前は、tsutil と同じく引用符で囲み、中の `"` は 2 つ重ねる)
       const [first = '', ...rest] = strings
       return find(
         ['select', tableName, ...strings].join('\0'),
-        [`SELECT * FROM ${tableName}\n${first}`, ...rest],
+        [
+          `SELECT * FROM "${tableName.replaceAll('"', '""')}"\n${first}`,
+          ...rest,
+        ],
         values
       )
     },

@@ -21,65 +21,18 @@
   },
   "tables": {
     "users": {
-      "columns": {
-        "handle": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "register_lamport": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "register_operation_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "registered_name": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "rename_lamport": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        },
-        "rename_operation_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        },
-        "renamed_name": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        }
+      "types": {
+        "handle": "string",
+        "register_lamport": "integer",
+        "register_operation_id": "string",
+        "registered_name": "string",
+        "rename_lamport": "integer",
+        "rename_operation_id": "string",
+        "renamed_name": "string"
       },
-      "uniques": [["handle"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"handle\" TEXT PRIMARY KEY NOT NULL,\"register_lamport\" INTEGER NOT NULL,\"register_operation_id\" TEXT NOT NULL,\"registered_name\" TEXT NOT NULL,\"rename_lamport\" INTEGER,\"rename_operation_id\" TEXT,\"renamed_name\" TEXT)STRICT"
+      ]
     }
   }
 }

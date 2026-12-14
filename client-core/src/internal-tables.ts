@@ -1,5 +1,6 @@
 import {
   createTableDef,
+  normalizeSqlText,
   serializeTableDef,
   sqlTableName,
   type SqlStore,
@@ -61,27 +62,34 @@ export const operationsTableName = 'operations'
 /** ワークスペース DB の、未適用の operation を引くログの索引の名前 */
 export const operationsUnappliedIndexName = 'operations_unapplied'
 
+/*
+ * ログの表と索引の DDL は手で書くので、tsutil が `createTableDef` の表に作る DDL と同じ正規の形にそろえる
+ * (列は名前の順 (UTF-16 の符号単位の順)、表と列の名前は引用符で囲む、一意の組の中は指定の順、STRICT)。
+ * 正規の形かは、テスト (`db-format.spec.ts` の「DB の表は正規の形」) が tsutil の `findNonCanonicalTables` で確かめる。
+ * 文の列を並べ替えるとログの形式が変わる (形式は文そのもの)
+ */
+
 /** ログの `operations` の表の DDL */
 export const operationsTableDdl = `
-CREATE TABLE IF NOT EXISTS ${operationsTableName} (
-  id TEXT PRIMARY KEY NOT NULL,
-  plugin TEXT NOT NULL,
-  actor TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  lamport INTEGER NOT NULL,
-  type TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  user TEXT,
-  body TEXT NOT NULL,
-  status TEXT NOT NULL
-    CHECK (status IN ('applied', 'ignored', 'waiting', 'broken')),
-  UNIQUE (plugin, actor, seq)
-)`
+CREATE TABLE IF NOT EXISTS "${operationsTableName}" (
+  "actor" TEXT NOT NULL,
+  "body" TEXT NOT NULL,
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "lamport" INTEGER NOT NULL,
+  "plugin" TEXT NOT NULL,
+  "seq" INTEGER NOT NULL,
+  "status" TEXT NOT NULL
+    CHECK ("status" IN ('applied', 'ignored', 'waiting', 'broken')),
+  "type" TEXT NOT NULL,
+  "user" TEXT,
+  "version" INTEGER NOT NULL,
+  UNIQUE ("plugin", "actor", "seq")
+) STRICT`
 
 /** ログの索引 `operations_unapplied` の DDL */
 export const operationsUnappliedIndexDdl = `
-CREATE INDEX IF NOT EXISTS ${operationsUnappliedIndexName}
-ON ${operationsTableName} (lamport, id) WHERE status IN ('waiting', 'broken')`
+CREATE INDEX IF NOT EXISTS "${operationsUnappliedIndexName}"
+ON "${operationsTableName}" ("lamport", "id") WHERE "status" IN ('waiting', 'broken')`
 
 /**
  * 端末 DB の、登録したワークスペースの表 (登録ごとに 1 行)。
@@ -106,13 +114,18 @@ export const registrationsTableDef = createTableDef(
 )
 registrationsTableDef.setUniques(registrationsTableDef.columns.actorId)
 
-/** ログ (`operations` の表と索引)。形式は、表と索引の名前と DDL の組と、コアの形式の版 (ログの行の外枠はコアの形式の版が決める) */
+/**
+ * ログ (`operations` の表と索引)。形式は、表と索引の名前と DDL の組と、コアの形式の版 (ログの行の外枠はコアの形式の版が決める)。
+ * 形式の DDL は、実行する文を `normalizeSqlText` で整えたもの (改行・空白・大文字小文字だけの違いを、形式の違いにしない)
+ */
 const logOwner: InternalOwner = {
   owner: { kind: 'log', name: operationsTableName },
   names: [operationsTableName, operationsUnappliedIndexName],
   format: {
     names: [operationsTableName, operationsUnappliedIndexName],
-    ddl: [operationsTableDdl, operationsUnappliedIndexDdl],
+    ddl: [operationsTableDdl, operationsUnappliedIndexDdl].map(
+      normalizeSqlText
+    ),
     coreFormatVersion,
   },
   async create(store: SqlStore) {

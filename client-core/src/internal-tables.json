@@ -7,33 +7,10 @@
         "format": {
           "names": ["table_formats"],
           "table": {
-            "columns": {
-              "format": {
-                "type": "json",
-                "declaration": "TEXT",
-                "check": "\"format\" IS NULL OR CASE WHEN json_valid(\"format\") THEN json_type(\"format\") <> 'null' ELSE 0 END",
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "kind": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": true,
-                "references": null
-              },
-              "name": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": true,
-                "references": null
-              }
-            },
-            "uniques": [["kind", "name"]]
+            "types": { "format": "json", "kind": "string", "name": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"format\" TEXT NOT NULL CHECK(\"format\" IS NULL OR CASE WHEN JSON_VALID(\"format\")THEN JSON_TYPE(\"format\")<> 'null' ELSE 0 END),\"kind\" TEXT NOT NULL,\"name\" TEXT NOT NULL,PRIMARY KEY(\"kind\",\"name\"))STRICT"
+            ]
           }
         }
       },
@@ -43,8 +20,8 @@
         "format": {
           "names": ["operations", "operations_unapplied"],
           "ddl": [
-            "\nCREATE TABLE IF NOT EXISTS operations (\n  id TEXT PRIMARY KEY NOT NULL,\n  plugin TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  seq INTEGER NOT NULL,\n  lamport INTEGER NOT NULL,\n  type TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  user TEXT,\n  body TEXT NOT NULL,\n  status TEXT NOT NULL\n    CHECK (status IN ('applied', 'ignored', 'waiting', 'broken')),\n  UNIQUE (plugin, actor, seq)\n)",
-            "\nCREATE INDEX IF NOT EXISTS operations_unapplied\nON operations (lamport, id) WHERE status IN ('waiting', 'broken')"
+            "CREATE TABLE IF NOT EXISTS \"operations\"(\"actor\" TEXT NOT NULL,\"body\" TEXT NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL,\"lamport\" INTEGER NOT NULL,\"plugin\" TEXT NOT NULL,\"seq\" INTEGER NOT NULL,\"status\" TEXT NOT NULL CHECK(\"status\" IN('applied','ignored','waiting','broken')),\"type\" TEXT NOT NULL,\"user\" TEXT,\"version\" INTEGER NOT NULL,UNIQUE(\"plugin\",\"actor\",\"seq\"))STRICT",
+            "CREATE INDEX IF NOT EXISTS \"operations_unapplied\" ON \"operations\"(\"lamport\",\"id\")WHERE \"status\" IN('waiting','broken')"
           ],
           "coreFormatVersion": 1
         }
@@ -57,33 +34,10 @@
         "format": {
           "names": ["table_formats"],
           "table": {
-            "columns": {
-              "format": {
-                "type": "json",
-                "declaration": "TEXT",
-                "check": "\"format\" IS NULL OR CASE WHEN json_valid(\"format\") THEN json_type(\"format\") <> 'null' ELSE 0 END",
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "kind": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": true,
-                "references": null
-              },
-              "name": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": true,
-                "references": null
-              }
-            },
-            "uniques": [["kind", "name"]]
+            "types": { "format": "json", "kind": "string", "name": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"format\" TEXT NOT NULL CHECK(\"format\" IS NULL OR CASE WHEN JSON_VALID(\"format\")THEN JSON_TYPE(\"format\")<> 'null' ELSE 0 END),\"kind\" TEXT NOT NULL,\"name\" TEXT NOT NULL,PRIMARY KEY(\"kind\",\"name\"))STRICT"
+            ]
           }
         }
       },
@@ -93,81 +47,20 @@
         "format": {
           "names": ["registrations"],
           "table": {
-            "columns": {
-              "actor_id": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "id": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": true,
-                "references": null
-              },
-              "plugins": {
-                "type": "json",
-                "declaration": "TEXT",
-                "check": "\"plugins\" IS NULL OR CASE WHEN json_valid(\"plugins\") THEN json_type(\"plugins\") <> 'null' ELSE 0 END",
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "position": {
-                "type": "integer",
-                "declaration": "INTEGER",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "server_pass": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "server_url": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "user": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": false,
-                "primary": false,
-                "references": null
-              },
-              "workspace_name": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              },
-              "workspace_pass": {
-                "type": "string",
-                "declaration": "TEXT",
-                "check": null,
-                "notNull": true,
-                "primary": false,
-                "references": null
-              }
+            "types": {
+              "actor_id": "string",
+              "id": "string",
+              "plugins": "json",
+              "position": "integer",
+              "server_pass": "string",
+              "server_url": "string",
+              "user": "string",
+              "workspace_name": "string",
+              "workspace_pass": "string"
             },
-            "uniques": [["actor_id"], ["id"]]
+            "sql": [
+              "CREATE TABLE \"t\"(\"actor_id\" TEXT NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL,\"plugins\" TEXT NOT NULL CHECK(\"plugins\" IS NULL OR CASE WHEN JSON_VALID(\"plugins\")THEN JSON_TYPE(\"plugins\")<> 'null' ELSE 0 END),\"position\" INTEGER NOT NULL,\"server_pass\" TEXT NOT NULL,\"server_url\" TEXT NOT NULL,\"user\" TEXT,\"workspace_name\" TEXT NOT NULL,\"workspace_pass\" TEXT NOT NULL,UNIQUE(\"actor_id\"))STRICT"
+            ]
           }
         }
       }
@@ -180,25 +73,10 @@
       },
       "tables": {
         "sample_notes": {
-          "columns": {
-            "count": {
-              "type": "integer",
-              "declaration": "INTEGER",
-              "check": null,
-              "notNull": true,
-              "primary": false,
-              "references": null
-            },
-            "id": {
-              "type": "string",
-              "declaration": "TEXT",
-              "check": null,
-              "notNull": true,
-              "primary": true,
-              "references": null
-            }
-          },
-          "uniques": [["id"]]
+          "types": { "count": "integer", "id": "string" },
+          "sql": [
+            "CREATE TABLE \"t\"(\"count\" INTEGER NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL)STRICT"
+          ]
         }
       },
       "indexes": ["sampleIndex"]
@@ -207,33 +85,10 @@
       "bodies": {},
       "tables": {
         "sample_index_records": {
-          "columns": {
-            "id": {
-              "type": "string",
-              "declaration": "TEXT",
-              "check": null,
-              "notNull": true,
-              "primary": true,
-              "references": null
-            },
-            "label": {
-              "type": "string",
-              "declaration": "TEXT",
-              "check": null,
-              "notNull": false,
-              "primary": false,
-              "references": null
-            },
-            "source": {
-              "type": "string",
-              "declaration": "TEXT",
-              "check": null,
-              "notNull": true,
-              "primary": true,
-              "references": null
-            }
-          },
-          "uniques": [["id", "source"]]
+          "types": { "id": "string", "label": "string", "source": "string" },
+          "sql": [
+            "CREATE TABLE \"t\"(\"id\" TEXT NOT NULL,\"label\" TEXT,\"source\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT"
+          ]
         }
       }
     }

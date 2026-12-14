@@ -31,136 +31,34 @@
   },
   "tables": {
     "tags": {
-      "columns": {
-        "color": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "name": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        }
-      },
-      "uniques": [["id"]]
+      "types": { "color": "string", "id": "string", "name": "string" },
+      "sql": [
+        "CREATE TABLE \"t\"(\"color\" TEXT NOT NULL,\"id\" TEXT PRIMARY KEY NOT NULL,\"name\" TEXT NOT NULL)STRICT"
+      ]
     },
     "tag_aliases": {
-      "columns": {
-        "alias": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "id": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": false,
-          "primary": true,
-          "references": null
-        },
-        "tag_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": "tags.id"
-        }
-      },
-      "uniques": [["alias"], ["id"]]
+      "types": { "alias": "string", "id": "integer", "tag_id": "string" },
+      "sql": [
+        "CREATE TABLE \"t\"(\"alias\" TEXT NOT NULL,\"id\" INTEGER PRIMARY KEY,\"tag_id\" TEXT NOT NULL,UNIQUE(\"alias\"),FOREIGN KEY(\"tag_id\")REFERENCES \"tags\"(\"id\"))STRICT"
+      ]
     },
     "tag_relations": {
-      "columns": {
-        "child_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": "tags.id"
-        },
-        "id": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": false,
-          "primary": true,
-          "references": null
-        },
-        "parent_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": "tags.id"
-        }
-      },
-      "uniques": [["id"]]
+      "types": { "child_id": "string", "id": "integer", "parent_id": "string" },
+      "sql": [
+        "CREATE TABLE \"t\"(\"child_id\" TEXT NOT NULL,\"id\" INTEGER PRIMARY KEY,\"parent_id\" TEXT NOT NULL,FOREIGN KEY(\"child_id\")REFERENCES \"tags\"(\"id\"),FOREIGN KEY(\"parent_id\")REFERENCES \"tags\"(\"id\"))STRICT"
+      ]
     },
     "tag_records": {
-      "columns": {
-        "attached": {
-          "type": "boolean",
-          "declaration": "INTEGER",
-          "check": "\"attached\" IN (0, 1)",
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "lamport": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "operation_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "record_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "tag_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": "tags.id"
-        }
+      "types": {
+        "attached": "boolean",
+        "lamport": "integer",
+        "operation_id": "string",
+        "record_id": "string",
+        "tag_id": "string"
       },
-      "uniques": [["record_id", "tag_id"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"attached\" INTEGER NOT NULL CHECK(\"attached\" IN(0,1)),\"lamport\" INTEGER NOT NULL,\"operation_id\" TEXT NOT NULL,\"record_id\" TEXT NOT NULL,\"tag_id\" TEXT NOT NULL,PRIMARY KEY(\"record_id\",\"tag_id\"),FOREIGN KEY(\"tag_id\")REFERENCES \"tags\"(\"id\"))STRICT"
+      ]
     }
   }
 }

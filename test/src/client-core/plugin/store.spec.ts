@@ -191,6 +191,19 @@ describe('文の読むテーブル', () => {
     ).toStrictEqual(new Set(['notes', 'others']))
   })
 
+  test('select の文は、SQL の予約語の名前のテーブルも求める', async () => {
+    const { sqlStore } = await setup()
+    const order = createTableDef('order', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    await sqlStore.table(order).init()
+    const finder = createReadTableFinder(sqlStore)
+
+    expect(await finder.select(order, [''], [])).toStrictEqual(
+      new Set(['order'])
+    )
+  })
+
   test('テーブルを読まない文は空になる', async () => {
     const { sqlStore } = await setup()
     const finder = createReadTableFinder(sqlStore)

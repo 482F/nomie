@@ -381,8 +381,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     記録の無いプラグインの operation がログにあることも違いにする (前者は依存先から外れたプラグインの行が共有の提供者に残ることと、同じテーブル名の新しい持ち主が古い表を使うことを防ぐ。
     後者は「導入していないプラグインの operation はやりとりしない」の前提の実行時の検査)
   - 形式の中身: プラグインは `describePluginFormat` に宣言した索引の提供者の名前の一覧を足したもの (提供者の行は、宣言したプラグインの consume がログから作るため)、提供者は `describePluginFormat`、
-    ログは `operations` の表と索引の DDL の組とコアの形式の版、記録の表と端末 DB の登録の表は tsutil の `serializeTableDef`。内部の持ち主は作る表と索引の名前も含む
-  - 比べ方は、形式の全体を JSON の値の等しさで比べる。type の追加や DDL の空白の違いでも止まる。
+    ログは `operations` の表と索引の DDL (tsutil の `normalizeSqlText` で整えた文) の組とコアの形式の版、記録の表と端末 DB の登録の表は tsutil の `serializeTableDef`
+    (列の型の名前と、`init()` が実行する DDL を同じ関数で組み立てて整えた文)。内部の持ち主は作る表と索引の名前も含む
+  - 比べ方は、形式の全体を JSON の値の等しさで比べる。type の追加でも止まる (DDL の改行・空白・大文字小文字だけの違いは、記録する前に整えるので違いにならない)。
     理由: 何が作り直しを要する違いか (ignored・waiting・broken の扱い) は作り直しの change の未決事項で、作り直しの無い今は止めることのほかにできることが無い。
     記録は全体を持つので、判定を絞るときに保存した記録を変えずに済む
   - 理由: 定義が変わった後に `CREATE TABLE IF NOT EXISTS` が古い表を黙って使い続け、ログと食い違うことを防ぐ。
@@ -399,7 +400,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 前提:
   - 記録の無い持ち主を空で作ってよいのは、その持ち主のデータがログにまだ無い operation からしか生じないとき (「導入していないプラグインの operation はやりとりしない」)
   - 列の値の保存の形 (tsutil の `typeDefs` の変換) は記録に出ない。tsutil の `store.suite.ts` が固定するが、nomie の `check` は走らせない
-  - プラグインと提供者の記録 (`serializeTableDef` の出力) が、tsutil の `init()` が組む DDL を漏れなく映すこと。対応を固定するテストは無い (tsutil の backlog)
+  - プラグインと提供者の記録 (`serializeTableDef` の出力) は、tsutil の `init()` が実行する DDL の文そのものを含むので、DDL の違いは記録に出る (tsutil の sql-store の spec。上の値の保存の形を除く)
+  - DDL を手で書く表はログの表と索引だけ (プラグインと提供者の表は `createTableDef` の定義から tsutil が作り、プラグインに渡す生の SQL は読み取りだけ)。
+    ログの DDL も tsutil の表と同じ正規の形 (列は名前の順、名前を引用符で囲む、STRICT) にそろえる。ログの形式は文そのものなので、文の列を並べ替えるとログの形式が変わる
   - 照合は開く途中で、公開面を出す前にだけ呼ぶ (トランザクションは接続全体にかかり、外から出た文は黙って中に入るため)。守る仕組みは無い (照合の関数のコメント)
 - 残る穴: 照合の後の `retryUnapplied` が DB の失敗で止まると、作った持ち主の記録が残り、その後で依存先を外すと「持ち主が減った」で開けない。
   永続化した DB を 1 回の `getPlugins` で読み込むことを守る仕組みは無い (破れると開けない側に倒れる)
@@ -408,7 +411,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   開いた後で表を作る機能を足すとき (照合に通すか、開いた DB の表と索引のテストの手順に足す)
 - 守る仕組み: 型 (持ち主の型は db-format の 1 つ、照合・持ち主の表・固定は内部の持ち主の一覧を受け取る)、DI の依存 (pluginManager は operationLog に依存し、ログの照合の後にしか用意されない)、
   `getPlugins` の並行な呼び出しを入口で拒む検査、テスト (`test/src/client-core/db-format.spec.ts` の各シナリオと「開いた DB の表と索引」、
-  `plugin-manager.spec.ts` の内部の表とのテーブル名の重なり、`internal-tables.spec.ts` の内部の表の形式の固定。固定ファイルは `client-core/src/internal-tables.json`)。
+  `plugin-manager.spec.ts` の内部の表とのテーブル名の重なり、`internal-tables.spec.ts` の内部の表の形式の固定。固定ファイルは `client-core/src/internal-tables.json`。
+  `db-format.spec.ts` の「DB の表は正規の形」が、ビルトインのプラグインをすべて入れたワークスペース DB と端末 DB の表を tsutil の `findNonCanonicalTables` で確かめる)。
   固定ファイルを手で直せば通るので、直すことを止める仕組みは無い (差分がレビューに出る)
 - 状態: 実装済み (change `persist-terminal`。`client-core/src/db-format.ts`・`internal-tables.ts`・`operation-log.ts`・`plugin-manager.ts`・`terminal.ts`)。
   開けなかった理由には「形式の変化 (持ち主の種類と名前)」がある。直す手段は、作り直しの change までは `remove` (ワークスペース DB を消す) だけ

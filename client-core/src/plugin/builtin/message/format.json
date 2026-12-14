@@ -28,115 +28,37 @@
   },
   "tables": {
     "messages": {
-      "columns": {
-        "author": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        },
-        "created_at": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "deleted": {
-          "type": "boolean",
-          "declaration": "INTEGER",
-          "check": "\"deleted\" IN (0, 1)",
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        }
+      "types": {
+        "author": "string",
+        "created_at": "integer",
+        "deleted": "boolean",
+        "id": "string"
       },
-      "uniques": [["id"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"author\" TEXT,\"created_at\" INTEGER NOT NULL,\"deleted\" INTEGER NOT NULL CHECK(\"deleted\" IN(0,1)),\"id\" TEXT PRIMARY KEY NOT NULL)STRICT"
+      ]
     },
     "message_versions": {
-      "columns": {
-        "id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "lamport": {
-          "type": "integer",
-          "declaration": "INTEGER",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "message_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": "messages.id"
-        },
-        "text": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": false,
-          "references": null
-        },
-        "user": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": false,
-          "primary": false,
-          "references": null
-        }
+      "types": {
+        "id": "string",
+        "lamport": "integer",
+        "message_id": "string",
+        "text": "string",
+        "user": "string"
       },
-      "uniques": [["id"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"id\" TEXT PRIMARY KEY NOT NULL,\"lamport\" INTEGER NOT NULL,\"message_id\" TEXT NOT NULL,\"text\" TEXT NOT NULL,\"user\" TEXT,FOREIGN KEY(\"message_id\")REFERENCES \"messages\"(\"id\"))STRICT"
+      ]
     },
     "message_version_bases": {
-      "columns": {
-        "base_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": null
-        },
-        "message_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": "messages.id"
-        },
-        "version_id": {
-          "type": "string",
-          "declaration": "TEXT",
-          "check": null,
-          "notNull": true,
-          "primary": true,
-          "references": "message_versions.id"
-        }
+      "types": {
+        "base_id": "string",
+        "message_id": "string",
+        "version_id": "string"
       },
-      "uniques": [["base_id", "message_id", "version_id"]]
+      "sql": [
+        "CREATE TABLE \"t\"(\"base_id\" TEXT NOT NULL,\"message_id\" TEXT NOT NULL,\"version_id\" TEXT NOT NULL,PRIMARY KEY(\"message_id\",\"base_id\",\"version_id\"),FOREIGN KEY(\"message_id\")REFERENCES \"messages\"(\"id\"),FOREIGN KEY(\"version_id\")REFERENCES \"message_versions\"(\"id\"))STRICT"
+      ]
     }
   }
 }
