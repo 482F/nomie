@@ -382,9 +382,60 @@ export function listHandles(
 }
 
 /**
+ * 本体の端末の層 (読む範囲の検査は有効) の用意を始め、その用意の promise を境の本体の側に渡す。用意の決着は待たない。
+ * `connect` で通り道をつなぎ、通り道の向こうの画面の側のつなぐ処理を返す (用意が reject した本体にもつなげる)。
+ * `end` で境の本体の側を終える。`dispose` で、用意できていれば本体の端末の層を閉じ、通り道を閉じる
+ *
+ * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
+ * @param options.storage 保存先の口 (省略するとメモリ)
+ */
+export function serveSetup(
+  options: {
+    plugins?: readonly PluginDefinition<any>[]
+    storage?: TerminalStorage
+  } = {}
+) {
+  const setup = createTerminal({
+    plugins: options.plugins ?? Object.values(builtinPluginDefs),
+    storage: options.storage ?? createMemoryStorage(),
+    checkReadScope: true,
+  })
+  const served = serveTerminal(setup)
+  let ports: MessagePort[] = []
+
+  function closePorts() {
+    for (const port of ports) {
+      port.close()
+    }
+    ports = []
+  }
+
+  return {
+    /** 本体の端末の層の用意 */
+    setup,
+    /** 通り道をつなぎ、通り道の向こうの画面の側のつなぐ処理を返す */
+    connect(): Promise<ConnectedTerminal> {
+      const { port1, port2 } = new MessageChannel()
+      ports.push(port1, port2)
+      served.connect(port1)
+      return connectTerminal(port2)
+    },
+    /** 境の本体の側を終える (端末の層は閉じない) */
+    end: () => served.end(),
+    closePorts,
+    /** 用意できていれば本体の端末の層を閉じ、通り道を閉じる */
+    async dispose() {
+      const terminal = await setup.catch(() => undefined)
+      await terminal?.close()
+      closePorts()
+    },
+  }
+}
+
+/**
  * 本体の端末の層 (読む範囲の検査は有効) と、それを通り道につなぐ境を用意し、1 本目の通り道の向こうの画面の側の端末の層を返す。
  * `connectAnother` で同じ本体に 2 本目の通り道をつなぐ。`restart` で本体の端末の層を閉じ、同じ保存先で用意し直す。
- * 用意 (端末の層の作成) に失敗したら reject する
+ * `end` で今の境の本体の側を終える。用意 (端末の層の作成) に失敗したら reject する
  *
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
  * @param options.storage 保存先の口 (省略するとメモリ)
@@ -397,29 +448,17 @@ export async function setupTerminal(
 ) {
   const storage = options.storage ?? createMemoryStorage()
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
-  let host = await createTerminal({ plugins, storage, checkReadScope: true })
-  let served = serveTerminal(host)
-  let ports: MessagePort[] = []
-
-  async function connectAnother() {
-    const { port1, port2 } = new MessageChannel()
-    ports.push(port1, port2)
-    served.connect(port1)
-    return await connectTerminal(port2)
-  }
-  function closePorts() {
-    for (const port of ports) {
-      port.close()
-    }
-    ports = []
-  }
+  let served = serveSetup({ plugins, storage })
+  let host = await served.setup
 
   return {
-    terminal: await connectAnother(),
-    connectAnother,
+    terminal: await served.connect(),
+    connectAnother: () => served.connect(),
     storage,
     /** 今の本体の端末の層 */
     host: () => host,
+    /** 今の境の本体の側を終える (端末の層は閉じない) */
+    end: () => served.end(),
     /**
      * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧 (渡せば替える) で用意し直し、
      * 新しい通り道の向こうの画面の側の端末の層を返す。用意し直すのに失敗したら reject する (本体は閉じたまま)
@@ -428,16 +467,16 @@ export async function setupTerminal(
       restartOptions: { plugins?: readonly PluginDefinition<any>[] } = {}
     ): Promise<ConnectedTerminal> {
       await host.close()
-      closePorts()
+      served.closePorts()
       plugins = restartOptions.plugins ?? plugins
-      host = await createTerminal({ plugins, storage, checkReadScope: true })
-      served = serveTerminal(host)
-      return await connectAnother()
+      served = serveSetup({ plugins, storage })
+      host = await served.setup
+      return await served.connect()
     },
     /** 本体の端末の層を閉じ (登録とワークスペース DB は消さない)、通り道を閉じる */
     async dispose() {
       await host.close()
-      closePorts()
+      served.closePorts()
     },
   }
 }

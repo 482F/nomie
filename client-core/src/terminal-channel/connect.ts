@@ -1,6 +1,11 @@
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
-import { fromFailure, WorkspaceClosedError } from '../errors.ts'
+import {
+  fromFailure,
+  TerminalClosedError,
+  TerminalSetupFailedError,
+  WorkspaceClosedError,
+} from '../errors.ts'
 import { describePluginFormat, isSamePluginFormat } from '../plugin-format.ts'
 import type {
   ExposedFace,
@@ -291,7 +296,11 @@ function createHandle(state: HandleState, request: Requester) {
 
 /**
  * 通り道の向こうの本体の端末の層を使う (画面の側)。本体から今の状態の全体を受け取ってから resolve する。
- * 以後は本体からの知らせで写し (開いているワークスペースの一覧と、各ハンドルの状態) を更新してから、画面の側の event を出す
+ * 状態の前に、用意の失敗を受けたら `TerminalSetupFailedError` (原因を持つ) で、閉じたことを受けたら `TerminalClosedError` で reject し、
+ * その後に届いた知らせは捨てる。
+ * resolve の後は、本体からの知らせで写し (開いているワークスペースの一覧と、各ハンドルの状態) を更新してから、画面の側の event を出す。
+ * 本体の端末の層が閉じたことか最後の知らせを受けると閉じた状態になり、`closed` を出す。閉じた後の要求は、送らずに `TerminalClosedError` で失敗する。
+ * 最後の知らせを受けると、応答を待っているすべての要求も `TerminalClosedError` で reject する
  */
 export async function connectTerminal(port: TerminalPort) {
   let nextId = 0
@@ -311,11 +320,22 @@ export async function connectTerminal(port: TerminalPort) {
   const events = createTypedEventTarget<{
     /** ハンドルを一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
     changed: { id: string; type: 'added' | 'removed' }
+    /** 本体の端末の層が閉じた (か、境の本体の側を終えた)。1 回だけ出す */
+    closed: undefined
   }>()
   const ready = Promise.withResolvers<void>()
+  /** 状態を受け取った */
+  let connected = false
+  /** 状態の前に失敗の知らせを受けて reject した (以後の知らせを捨てる) */
+  let failed = false
+  /** 閉じた状態 */
+  let closed = false
 
-  /** 要求を送り、結果を待つ。JSON の値でなければ送らずに `NotJsonError` で reject する */
+  /** 要求を送り、結果を待つ。閉じた後は送らずに `TerminalClosedError` で、JSON の値でなければ送らずに `NotJsonError` で reject する */
   function request(request: Request): Promise<JsonValue | undefined> {
+    if (closed) {
+      return Promise.reject(new TerminalClosedError())
+    }
     const id = nextId++
     let text: string
     try {
@@ -336,6 +356,25 @@ export async function connectTerminal(port: TerminalPort) {
     })
   }
 
+  /** 状態の前の失敗で、つなぐ処理を reject する */
+  function fail(error: Error) {
+    failed = true
+    ready.reject(error)
+  }
+
+  /** 閉じた状態にし、`closed` を出す。状態の前なら、つなぐ処理を `TerminalClosedError` で reject する */
+  function markClosed() {
+    if (!connected) {
+      fail(new TerminalClosedError())
+      return
+    }
+    if (closed) {
+      return
+    }
+    closed = true
+    events.dispatchEvent('closed', { detail: undefined })
+  }
+
   function onNotification(notification: Notification) {
     switch (notification.type) {
       case 'state':
@@ -346,8 +385,25 @@ export async function connectTerminal(port: TerminalPort) {
             entries.set(state.id, { status: 'failed', state })
           }
         }
+        connected = true
         ready.resolve()
         return
+      case 'setupFailed':
+        fail(new TerminalSetupFailedError({ reason: notification.reason }))
+        return
+      case 'terminalClosed':
+        markClosed()
+        return
+      case 'terminalEnded': {
+        // 本体はこれより後に応答しない。残る要求は本体が実行していない
+        const waiting = [...pending.values()]
+        pending.clear()
+        markClosed()
+        for (const { reject } of waiting) {
+          reject(new TerminalClosedError())
+        }
+        return
+      }
       case 'added':
         addOpened(notification.workspace)
         events.dispatchEvent('changed', {
@@ -379,6 +435,9 @@ export async function connectTerminal(port: TerminalPort) {
   }
 
   port.onmessage = (event) => {
+    if (failed) {
+      return
+    }
     const message = decodeMessage<HostMessage>(event.data)
     if (message.kind === 'notification') {
       onNotification(message.notification)
@@ -400,6 +459,10 @@ export async function connectTerminal(port: TerminalPort) {
 
   return {
     addEventListener: events.addEventListener,
+    /** 閉じた状態か (本体の端末の層が閉じたか、境の本体の側を終えた) */
+    isClosed(): boolean {
+      return closed
+    },
     /**
      * 接続の設定とプラグインの定義の組でワークスペースを開き、ハンドルと、渡した定義の組の公開面と `watch` を返す。
      * 本体で、開けるプラグインの一覧から名前で定義を引き、形式を照合してから開く (違えば `FormatMismatchError`)。接続の終わりは待たない

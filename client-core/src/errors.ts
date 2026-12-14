@@ -1,5 +1,6 @@
 import type { JsonPath } from '@my/util/json/index.ts'
 import { formatSchemaPath } from '@my/util/json/schema.ts'
+import type { OpenFailure } from './terminal-channel/type.ts'
 
 /*
  * 画面と本体の両方が使うエラーのクラス。画面の側は、本体から種類を付けて受け取った失敗を、ここのクラスに作り直す
@@ -70,6 +71,56 @@ export class NotJsonError extends Error {
   }
 }
 
+/**
+ * 要求の途中で本体とサーバの接続が終わったので、要求の結果 (サーバで効いたかどうか) が分からないことを表すエラー。
+ * 本体の側で、接続が終わったことによる失敗 (pinipi の `SessionEndedError`) を、境を越える前にこれに写す (元の失敗は `cause`)
+ */
+export class ResultUnknownError extends Error {
+  override name = 'ResultUnknownError'
+
+  constructor(options?: ErrorOptions) {
+    super(
+      'the result of the request is unknown because the connection ended',
+      options
+    )
+  }
+}
+
+/** 本体の端末の層が閉じた (か閉じている途中な) ので、要求を行わなかったことを表すエラー */
+export class TerminalClosedError extends Error {
+  override name = 'TerminalClosedError'
+
+  constructor() {
+    super('the terminal is closed')
+  }
+}
+
+/**
+ * 本体の端末の層の用意に失敗したので、画面の側からつなげなかったことを表すエラー。
+ * 原因は、開けなかった登録の理由と同じ規則で決めた値 (JSON の値)。用意では、ワークスペース DB が無いこと (`missing`) は起きない。
+ * 要求の応答の失敗ではない (つなぐときの知らせで境を越える) ので、種類の表に載せない
+ */
+export class TerminalSetupFailedError extends Error {
+  override name = 'TerminalSetupFailedError'
+  readonly reason: OpenFailure
+
+  constructor({ reason }: { reason: OpenFailure }) {
+    super(`failed to set up the terminal: ${describeOpenFailure(reason)}`)
+    this.reason = reason
+  }
+}
+
+function describeOpenFailure(reason: OpenFailure): string {
+  switch (reason.kind) {
+    case 'formatChanged':
+      return `the format of ${reason.owner.kind} '${reason.owner.name}' has changed`
+    case 'missing':
+      return 'the DB is missing'
+    case 'error':
+      return `${reason.error.name}: ${reason.error.message}`
+  }
+}
+
 /** 境を越える失敗の、種類ごとの項目 (JSON の値) */
 type ErrorFields = {
   notAllowed: { plugin: string; type: string }
@@ -78,6 +129,8 @@ type ErrorFields = {
   workspaceClosed: {}
   workspaceExists: {}
   alreadyOpen: {}
+  resultUnknown: {}
+  terminalClosed: {}
 }
 type ErrorKind = keyof ErrorFields
 
@@ -151,6 +204,18 @@ const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
     AlreadyOpenError,
     () => ({}),
     () => new AlreadyOpenError()
+  ),
+  resultUnknown: entry(
+    'resultUnknown',
+    ResultUnknownError,
+    () => ({}),
+    () => new ResultUnknownError()
+  ),
+  terminalClosed: entry(
+    'terminalClosed',
+    TerminalClosedError,
+    () => ({}),
+    () => new TerminalClosedError()
   ),
 }
 

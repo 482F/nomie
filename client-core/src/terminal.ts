@@ -5,7 +5,7 @@ import {
   type SqlConnection,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
-import { AlreadyOpenError } from './errors.ts'
+import { AlreadyOpenError, TerminalClosedError } from './errors.ts'
 import {
   DbMissingError,
   FormatChangedError,
@@ -58,6 +58,8 @@ export type TerminalEntry = {
 export type TerminalEvents = {
   /** 項目を一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
   changed: { id: string; type: 'added' | 'removed' }
+  /** 閉じた (`close` で一覧の項目をすべて除いた後。ハンドルと端末 DB が閉じ終わるのは待たない)。1 回だけ出す */
+  closed: undefined
 }
 
 export type Terminal = Awaited<ReturnType<typeof createTerminal>>
@@ -190,7 +192,7 @@ export async function createTerminal({
 
   function assertOpen() {
     if (closing) {
-      throw new Error('the terminal is closed')
+      throw new TerminalClosedError()
     }
   }
 
@@ -403,7 +405,7 @@ export async function createTerminal({
      * 同じワークスペース (`workspaceKey`) が一覧にあるか (開けなかった項目を含む) 開いている途中なら `AlreadyOpenError` で失敗し、
      * 外している途中なら前のハンドルが閉じ終わるのを待ってから開く (待つ間は開いている途中に数える)。
      * 開けるプラグインの一覧に無い名前があれば、開かずに失敗する。開くか登録に失敗したら、作った DB を閉じて消してから失敗する。
-     * 閉じた後は失敗する
+     * 閉じた後は `TerminalClosedError` で失敗する
      */
     open(
       connection: ConnectionSettings,
@@ -440,7 +442,7 @@ export async function createTerminal({
     /**
      * 識別子の項目を外す: 一覧から除いて `removed` を出し (外し始めた時点)、開いた項目ならハンドルを閉じ、登録を端末 DB から消し、
      * ワークスペース DB を消してから resolve する。外している途中の識別子なら、その外し終わりで resolve する。
-     * 一覧に無い識別子は何もしない。閉じた後は失敗する
+     * 一覧に無い識別子は何もしない。閉じた後は `TerminalClosedError` で失敗する
      */
     async remove(id: string): Promise<void> {
       assertOpen()
@@ -453,7 +455,7 @@ export async function createTerminal({
     },
     /**
      * 閉じる (本体の側だけの口)。閉じた印を立て、途中の `open` と `remove` が決着するのを待ってから (止めない)、
-     * 一覧のすべての項目を除いて `removed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録とワークスペース DB は消さない。
+     * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録とワークスペース DB は消さない。
      * 2 回目以降は 1 回目と同じ Promise を返す
      */
     close(): Promise<void> {
@@ -464,6 +466,7 @@ export async function createTerminal({
           entries.delete(id)
           events.dispatchEvent('changed', { detail: { id, type: 'removed' } })
         }
+        events.dispatchEvent('closed', { detail: undefined })
         const closed = await Promise.allSettled(
           all.map((entry) =>
             entry.status === 'opened' ? entry.handle.close() : undefined
@@ -485,9 +488,9 @@ export async function createTerminal({
 /**
  * 開けなかった理由を、例外から決める。例外とその `cause` の連鎖 (DI の用意の失敗は `cause` に包まれる) から、
  * `FormatChangedError` を探して形式の変化 (違った持ち主) に、`DbMissingError` をワークスペース DB が無いことにする。
- * どちらも無ければ、その他の失敗 (渡した例外の名前と message)
+ * どちらも無ければ、その他の失敗 (渡した例外の名前と message)。境の本体の側が、用意の失敗の原因を決めるのにも使う
  */
-function failureOf(error: unknown): OpenFailure {
+export function failureOf(error: unknown): OpenFailure {
   const seen = new Set<unknown>()
   for (
     let current: unknown = error;

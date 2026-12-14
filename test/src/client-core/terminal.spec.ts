@@ -10,7 +10,10 @@ import {
 import {
   AlreadyOpenError,
   FormatMismatchError,
+  TerminalClosedError,
+  TerminalSetupFailedError,
 } from '@nomie/client-core/errors.ts'
+import { internalOwners } from '@nomie/client-core/internal-tables.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
@@ -22,6 +25,7 @@ import {
 } from '@nomie/client-core/plugin/definer/index.ts'
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { startRelayServer, type RelayServer } from '../helper/c2c.ts'
+import { rewriteFormatRecord } from '../helper/db-format.ts'
 import {
   clashPluginDef,
   itemPluginDef,
@@ -29,8 +33,10 @@ import {
   labelPluginDef,
 } from '../helper/plugin.ts'
 import {
+  createMemoryStorage,
   firstCreatedActorId,
   listHandles,
+  serveSetup,
   setupFileTerminal,
   setupTerminal,
   unreachableSettings,
@@ -77,6 +83,26 @@ async function roundTrip(terminal: ConnectedTerminal) {
   // 一覧に無い識別子の remove は何もしない
   await terminal.remove(crypto.randomUUID())
 }
+
+/** 本体の端末の層の用意を始めて境につなぐ (テストの後に、用意できていれば本体を閉じ、通り道を閉じる) */
+function serve(options: Parameters<typeof serveSetup>[0] = {}) {
+  const served = serveSetup(options)
+  disposes.push(served.dispose)
+  return served
+}
+
+/** 画面の側の端末の層が閉じた状態になるまで待つ (閉じた状態なら、すぐに resolve する) */
+async function whenClosed(terminal: ConnectedTerminal) {
+  if (terminal.isClosed()) {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    terminal.addEventListener('closed', () => resolve())
+  })
+}
+
+/** 端末 DB の登録の表の形式の記録の持ち主 */
+const registrationsOwner = internalOwners.terminal[1]!.owner
 
 /** core の中で外から与えた Promise を待つ (ログの列を塞ぐ) テスト用のプラグイン */
 function createBlockingPluginDef() {
@@ -545,7 +571,9 @@ describe('一覧の変化の event', () => {
     })
     await host().close()
     // 閉じた後の要求は失敗する。その応答が届いた時点で、閉じるときの知らせは届いている
-    await expect(roundTrip(terminal)).rejects.toThrow('the terminal is closed')
+    await expect(roundTrip(terminal)).rejects.toBeInstanceOf(
+      TerminalClosedError
+    )
 
     expect(changes).toEqual([
       { id: handle.id, type: 'added' },
@@ -739,7 +767,9 @@ describe('本体の端末の層を閉じる', () => {
     })
 
     await host().close()
-    await expect(roundTrip(terminal)).rejects.toThrow('the terminal is closed')
+    await expect(roundTrip(terminal)).rejects.toBeInstanceOf(
+      TerminalClosedError
+    )
 
     expect(handle.getConnection()).toEqual({ status: 'closed' })
     expect(terminal.list()).toEqual([])
@@ -811,14 +841,156 @@ describe('本体の端末の層を閉じる', () => {
     })
   })
 
-  test('閉じた後に開くと reject し、保存先にワークスペース DB を作らない', async () => {
-    const { terminal, host, storage } = await setup()
+  test('閉じると、通り道の向こうの端末の層も閉じた状態になり、閉じたの event を 1 回出す。その時点で一覧は空', async () => {
+    const { terminal, host } = await setup()
+    const listed: number[] = []
+    terminal.addEventListener('closed', () => {
+      listed.push(terminal.list().length)
+    })
+    await terminal.open(unreachableSettings(), { tag: tagPluginDef })
+
     await host().close()
+    await whenClosed(terminal)
+
+    expect(listed).toEqual([0])
+    expect(terminal.isClosed()).toBe(true)
+  })
+
+  test('閉じた後につないだ通り道の向こうの端末の層は、一覧が空で、閉じた状態になる', async () => {
+    const { host, connectAnother } = await setup()
+    await host().close()
+
+    const second = await connectAnother()
+    await whenClosed(second)
+
+    expect(second.list()).toEqual([])
+    expect(second.isClosed()).toBe(true)
+  })
+
+  test('閉じた後に通り道の向こうで開くと、本体に送らずに TerminalClosedError で reject し、保存先にワークスペース DB を作らない', async () => {
+    const { terminal, host, storage } = await setup()
+    const opening = vi.spyOn(host(), 'open')
+    await host().close()
+    await whenClosed(terminal)
 
     await expect(
       terminal.open(unreachableSettings(), { tag: tagPluginDef })
-    ).rejects.toThrow('the terminal is closed')
+    ).rejects.toBeInstanceOf(TerminalClosedError)
+    expect(opening).not.toHaveBeenCalled()
     expect(storage.createdActorIds()).toEqual([])
+  })
+
+  test('閉じた後に本体の側で開くと TerminalClosedError で reject し、保存先にワークスペース DB を作らない', async () => {
+    const { host, storage } = await setup()
+    await host().close()
+
+    await expect(
+      host().open(unreachableSettings(), [tagPluginDef.name])
+    ).rejects.toBeInstanceOf(TerminalClosedError)
+    expect(storage.createdActorIds()).toEqual([])
+  })
+})
+
+describe('用意の結果を通り道の向こうに知らせる', () => {
+  /** ファイルの保存先で用意して閉じ、端末 DB の登録の表の形式の記録を書き換える */
+  async function storageWithChangedTerminalFormat() {
+    const { host, storage } = await setupWithFile()
+    await host().close()
+    const store = await storage.openDbFile('terminal')
+    try {
+      await rewriteFormatRecord(store, registrationsOwner, (format) => ({
+        ...format,
+        changed: true,
+      }))
+    } finally {
+      await store.close()
+    }
+    return storage
+  }
+
+  test('端末 DB の形式が変わっていると、つなぐ処理は TerminalSetupFailedError で reject し、原因は形式の変化 (登録の表)', async () => {
+    const storage = await storageWithChangedTerminalFormat()
+
+    const connecting = serve({ storage }).connect()
+
+    await expect(connecting).rejects.toBeInstanceOf(TerminalSetupFailedError)
+    await expect(connecting).rejects.toMatchObject({
+      reason: { kind: 'formatChanged', owner: registrationsOwner },
+    })
+  })
+
+  test('用意が reject した後につないだ通り道も、TerminalSetupFailedError で reject する', async () => {
+    const storage = await storageWithChangedTerminalFormat()
+    const served = serve({ storage })
+    const first = served.connect()
+    await expect(served.setup).rejects.toThrow()
+
+    const second = served.connect()
+
+    await expect(first).rejects.toBeInstanceOf(TerminalSetupFailedError)
+    await expect(second).rejects.toBeInstanceOf(TerminalSetupFailedError)
+  })
+
+  test('用意が TerminalClosedError で終わると、つなぐ処理は TerminalClosedError で reject する', async () => {
+    const storage = {
+      ...createMemoryStorage(),
+      async openTerminalDb(): Promise<never> {
+        throw new TerminalClosedError()
+      },
+    }
+
+    const connecting = serve({ storage }).connect()
+
+    await expect(connecting).rejects.toBeInstanceOf(TerminalClosedError)
+  })
+
+  test('用意の前につないだ通り道のつなぐ処理は、用意の後に resolve し、一覧は空', async () => {
+    const storage = createMemoryStorage()
+    const stopped = storage.gate.stop({ call: 'openTerminalDb' })
+    const served = serve({ storage })
+    const connecting = served.connect()
+    await stopped.reached
+
+    stopped.release()
+
+    expect((await connecting).list()).toEqual([])
+  })
+})
+
+describe('境の本体の側を終える', () => {
+  test('受けた要求の処理の途中に終えると、その処理が終わるまで end は resolve せず、要求は本体の応答で resolve する', async () => {
+    const blocking = createBlockingPluginDef()
+    const { terminal, end } = await setup({
+      plugins: [...Object.values(builtinPluginDefs), blocking.pluginDef],
+    })
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      blocking: blocking.pluginDef,
+    })
+    const calling = plugins.blocking.core.block()
+    await blocking.reached
+
+    let released = false
+    const ending = end().then(() => released)
+    released = true
+    blocking.release()
+
+    await expect(calling).resolves.toBeNull()
+    expect(await ending).toBe(true)
+  })
+
+  test('終えた後に、最後の知らせを受ける前の画面の側から呼んだ operator は、本体で実行されずに TerminalClosedError で reject する', async () => {
+    const { terminal, host, end } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const operating = vi.spyOn(host().get(handle.id)!, 'operate')
+
+    await end()
+    const result = plugins.tag.operator.saveTag('late', 'red')
+
+    await expect(result).rejects.toBeInstanceOf(TerminalClosedError)
+    expect(operating).not.toHaveBeenCalled()
+    expect(terminal.isClosed()).toBe(true)
   })
 })
 

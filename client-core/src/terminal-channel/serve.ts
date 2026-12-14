@@ -1,11 +1,19 @@
+import { SessionEndedError } from '@pinipi/client/communicator/interface.ts'
 import {
   FormatMismatchError,
+  ResultUnknownError,
+  TerminalClosedError,
   toFailure,
   WorkspaceClosedError,
 } from '../errors.ts'
 import { isSamePluginFormat } from '../plugin-format.ts'
 import type { JsonValue } from '../plugin/type.ts'
-import type { Terminal, TerminalEntry, TerminalHandle } from '../terminal.ts'
+import {
+  failureOf,
+  type Terminal,
+  type TerminalEntry,
+  type TerminalHandle,
+} from '../terminal.ts'
 import { createWorkspaceOnServer } from '../workspace.ts'
 import { assertJsonValue, decodeMessage, encodeMessage } from './message.ts'
 import type {
@@ -20,12 +28,36 @@ import type {
 } from './type.ts'
 
 /**
- * 本体の端末の層を、通り道につなげるようにする (本体の側)。
- * 端末の層と各ハンドルに 1 回だけリスナを足し、つないだ通り道の集合に知らせを配る。
+ * 要求の失敗を、境を越える失敗にする。接続が終わったことによる失敗 (pinipi の `SessionEndedError`) は、要求の種類によらず
+ * 「結果が分からない」(`ResultUnknownError`。cause に元の失敗) に写してから種類を付ける
+ */
+function toRequestFailure(error: unknown) {
+  return toFailure(
+    error instanceof SessionEndedError
+      ? new ResultUnknownError({ cause: error })
+      : error
+  )
+}
+
+/**
+ * 本体の端末の層を、通り道につなげるようにする (本体の側)。端末の層の用意の promise を受け取り、用意の前から通り道をつなげる。
+ * 用意が resolve したら、端末の層と各ハンドルに 1 回だけリスナを足し、つないだ通り道に今の状態を送り、以後は通り道の集合に知らせを配る。
+ * reject したら、理由が `TerminalClosedError` なら閉じたことを、それ以外なら用意の失敗を、つないだ通り道とその後につないだ通り道に知らせる。
  * 通り道ごとのリスナや購読は足さない (購読は画面の側で行う)。1 つの本体に複数の通り道をつなげる
  */
-export function serveTerminal(terminal: Terminal) {
+export function serveTerminal(setup: Promise<Terminal>) {
   const ports = new Set<TerminalPort>()
+  /** 用意の結果。決着するまでは undefined */
+  let outcome:
+    | { status: 'ready'; terminal: Terminal }
+    | { status: 'failed'; notification: Notification }
+    | undefined
+  /** 本体の端末の層が閉じた (`closed` を受けた) */
+  let closed = false
+  /** 受けて応答し終えていない要求 (`end` が待つ) */
+  const inflight = new Set<Promise<void>>()
+  /** `end` を呼んだ。立っていれば、新しい要求を受けない */
+  let ending: Promise<void> | undefined
   /** 識別子からハンドルを引く表。端末の層の一覧とは別に、ハンドルが閉じ終わるまで残す (閉じる途中の要求に、ハンドル自身が失敗を返すように) */
   const handles = new Map<string, TerminalHandle>()
 
@@ -110,25 +142,67 @@ export function serveTerminal(terminal: Terminal) {
     handle.whenClosed().then(forget, forget)
   }
 
-  for (const entry of terminal.list()) {
-    if (entry.status === 'opened') {
-      attach(entry.id, entry.handle)
+  /** 用意できた端末の層にリスナを足す */
+  function listen(terminal: Terminal) {
+    for (const entry of terminal.list()) {
+      if (entry.status === 'opened') {
+        attach(entry.id, entry.handle)
+      }
+    }
+    terminal.addEventListener('changed', ({ detail }) => {
+      if (detail.type === 'removed') {
+        // 画面の側は、この知らせで開いた項目のハンドルを閉じたにして、一覧から除く
+        broadcast({ type: 'removed', workspace: detail.id })
+        return
+      }
+      const handle = terminal.get(detail.id)
+      if (!handle) {
+        return
+      }
+      // リスナを足してから今の状態を読む (開いてからここまでの変化を、写しが取りこぼさないため)
+      attach(detail.id, handle)
+      broadcast({ type: 'added', workspace: stateOf(detail.id, handle) })
+    })
+    terminal.addEventListener('closed', () => {
+      closed = true
+      broadcast({ type: 'terminalClosed' })
+    })
+  }
+
+  /** 通り道に、用意できた端末の層の今の状態を送る。閉じた後なら、続けて閉じたことを送る */
+  function sendState(port: TerminalPort, terminal: Terminal) {
+    send(port, {
+      kind: 'notification',
+      notification: {
+        type: 'state',
+        workspaces: terminal.list().map(entryStateOf),
+      },
+    })
+    if (closed) {
+      send(port, {
+        kind: 'notification',
+        notification: { type: 'terminalClosed' },
+      })
     }
   }
-  terminal.addEventListener('changed', ({ detail }) => {
-    if (detail.type === 'removed') {
-      // 画面の側は、この知らせで開いた項目のハンドルを閉じたにして、一覧から除く
-      broadcast({ type: 'removed', workspace: detail.id })
-      return
+
+  setup.then(
+    (terminal) => {
+      outcome = { status: 'ready', terminal }
+      listen(terminal)
+      for (const port of ports) {
+        sendState(port, terminal)
+      }
+    },
+    (reason: unknown) => {
+      const notification: Notification =
+        reason instanceof TerminalClosedError
+          ? { type: 'terminalClosed' }
+          : { type: 'setupFailed', reason: failureOf(reason) }
+      outcome = { status: 'failed', notification }
+      broadcast(notification)
     }
-    const handle = terminal.get(detail.id)
-    if (!handle) {
-      return
-    }
-    // リスナを足してから今の状態を読む (開いてからここまでの変化を、写しが取りこぼさないため)
-    attach(detail.id, handle)
-    broadcast({ type: 'added', workspace: stateOf(detail.id, handle) })
-  })
+  )
 
   /** 識別子のハンドル。表に無ければ `WorkspaceClosedError` */
   function handleOf(id: string) {
@@ -143,6 +217,8 @@ export function serveTerminal(terminal: Terminal) {
   async function perform(
     request: Request
   ): Promise<{ value: unknown } | undefined> {
+    // 画面の側は状態を受け取ってから要求を送るので、ここでは用意が resolve している
+    const terminal = await setup
     switch (request.type) {
       case 'open': {
         for (const { name, format } of request.plugins) {
@@ -218,7 +294,7 @@ export function serveTerminal(terminal: Terminal) {
       assertJsonValue(value)
       return { succeeded: true, value: value satisfies JsonValue }
     } catch (error) {
-      return { succeeded: false, failure: toFailure(error) }
+      return { succeeded: false, failure: toRequestFailure(error) }
     }
   }
 
@@ -226,7 +302,17 @@ export function serveTerminal(terminal: Terminal) {
     port.postMessage(encodeMessage(message))
   }
 
-  async function receive(port: TerminalPort, data: unknown) {
+  /** 要求を受けて応答する。`end` の後に着いた要求は、実行も応答もしない (画面の側は最後の知らせで reject する) */
+  function receive(port: TerminalPort, data: unknown) {
+    if (ending) {
+      return
+    }
+    const responding = respond(port, data)
+    inflight.add(responding)
+    void responding.finally(() => inflight.delete(responding))
+  }
+
+  async function respond(port: TerminalPort, data: unknown) {
     let message: RequestMessage
     try {
       message = decodeMessage<RequestMessage>(data)
@@ -248,19 +334,31 @@ export function serveTerminal(terminal: Terminal) {
   }
 
   return {
-    /** 通り道をつなぎ、今の状態の全体を送る。以後、その通り道からの要求に応え、知らせを配る */
+    /**
+     * 通り道をつなぐ。用意できていれば今の状態の全体を (閉じた後なら続けて閉じたことを)、用意に失敗していればその知らせを送る。
+     * 用意の途中なら、用意が決着したときに送る。以後、その通り道からの要求に応え、知らせを配る
+     */
     connect(port: TerminalPort) {
       ports.add(port)
       port.onmessage = (event) => {
-        void receive(port, event.data)
+        receive(port, event.data)
       }
-      send(port, {
-        kind: 'notification',
-        notification: {
-          type: 'state',
-          workspaces: terminal.list().map(entryStateOf),
-        },
-      })
+      if (outcome?.status === 'ready') {
+        sendState(port, outcome.terminal)
+      } else if (outcome?.status === 'failed') {
+        send(port, { kind: 'notification', notification: outcome.notification })
+      }
+    },
+    /**
+     * 終える: 新しい要求を受けるのをやめ、受けた要求に応答し終えてから、つないだすべての通り道に最後の知らせを送って resolve する。
+     * 端末の層は閉じない (閉じてから呼ぶ)。2 回目以降は 1 回目と同じ Promise を返す
+     */
+    end(): Promise<void> {
+      ending ??= (async () => {
+        await Promise.allSettled([...inflight])
+        broadcast({ type: 'terminalEnded' })
+      })()
+      return ending
     },
   }
 }

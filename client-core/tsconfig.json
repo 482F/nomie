@@ -1,5 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // 本体の Worker でも画面でも動く。DOM だけの型を使わない (WebWorker と DOM は同時に入れられない)
+    "lib": ["ESNext", "WebWorker"]
+  },
   "references": [],
   "include": ["./src/**/*"]
 }

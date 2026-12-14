@@ -11,6 +11,7 @@ import { createSqlConnection } from '@my/util/sql-store/interface.ts'
 import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
+  ResultUnknownError,
   WorkspaceClosedError,
   WorkspaceExistsError,
 } from '@nomie/client-core/errors.ts'
@@ -1017,14 +1018,14 @@ describe('サーバにワークスペースを作る', () => {
     await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)
   })
 
-  test('サーバのログインに応答する前にサーバが接続を切ると、待ち続けずに reject する (既存の名前の失敗ではない)', async () => {
+  test('サーバのログインに応答する前にサーバが接続を切ると、待ち続けずに ResultUnknownError で reject する (既存の名前の失敗ではない)', async () => {
     const dropping = await startDroppingServer()
     disposes.push(dropping.close)
     const { terminal } = await setup()
 
     const result = terminal.createWorkspaceOnServer(dropping.settings())
 
-    await expect(result).rejects.toThrow()
+    await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
     await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)
   })
 })

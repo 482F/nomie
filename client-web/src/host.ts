@@ -38,7 +38,7 @@ function reportFailures(handle: TerminalHandle) {
   })
 }
 
-/** 本体を用意し、境の本体の側を返す。用意で開いた項目と、後で開いた項目の両方に、失敗の知らせのリスナを足す */
+/** 本体の端末の層を用意する。用意で開いた項目と、後で開いた項目の両方に、失敗の知らせのリスナを足す */
 async function setupHost() {
   const terminal = await createTerminal({
     plugins: Object.values(builtinPluginDefs),
@@ -57,19 +57,13 @@ async function setupHost() {
       reportFailures(handle)
     }
   })
-  return serveTerminal(terminal)
+  return terminal
 }
 
-const served = setupHost()
-// 用意に失敗したら、コンソールに出す (画面の側は状態を受け取れずに待つ。本体の喪失と一緒に次の change で扱う)
-served.catch((error: unknown) => {
-  console.error('failed to set up the terminal', error)
-})
+// 用意の失敗は、境の本体の側がつないだ通り道に知らせる
+const served = serveTerminal(setupHost())
 
-/** 通り道を本体につなぐ。本体の用意の前に渡された通り道は、用意の後につなぐ */
+/** 通り道を本体につなぐ (本体の用意の前でもつなげる) */
 export function connectHost(port: TerminalPort) {
-  void served.then(
-    (host) => host.connect(port),
-    () => {}
-  )
+  served.connect(port)
 }

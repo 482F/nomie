@@ -8,7 +8,12 @@ import {
   vi,
 } from 'vitest'
 import { coreFormatVersion } from '@nomie/client-core/core-format.ts'
-import { NotAllowedError, NotJsonError } from '@nomie/client-core/errors.ts'
+import {
+  NotAllowedError,
+  NotJsonError,
+  ResultUnknownError,
+  TerminalClosedError,
+} from '@nomie/client-core/errors.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
@@ -50,6 +55,12 @@ const probePluginDef = definePlugin()
       failWithString: (): null => {
         // Error でない値を投げる
         throw 'boom' as unknown
+      },
+      failWithResultUnknown: (): null => {
+        throw new ResultUnknownError({ cause: new Error('ended') })
+      },
+      failWithTerminalClosed: (): null => {
+        throw new TerminalClosedError()
       },
     }
   })
@@ -190,6 +201,22 @@ describe('例外の種類', () => {
       expect(error).not.toBeInstanceOf(NotAllowedError)
       expect((error as Error).message).toBe('boom')
     }
+  })
+})
+
+describe('画面と本体の両方が使うエラー', () => {
+  test('ResultUnknownError と TerminalClosedError は、境を越えると同じクラスに作り直される', async () => {
+    const { terminal } = await setup()
+    const { plugins } = await terminal.open(unreachableSettings(), {
+      probe: probePluginDef,
+    })
+
+    await expect(
+      plugins.probe.core.failWithResultUnknown()
+    ).rejects.toBeInstanceOf(ResultUnknownError)
+    await expect(
+      plugins.probe.core.failWithTerminalClosed()
+    ).rejects.toBeInstanceOf(TerminalClosedError)
   })
 })
 

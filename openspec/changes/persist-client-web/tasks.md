@@ -9,14 +9,16 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
 試作 (`/home/user/scratch` の `host.worker.ts`・`terminal.ts`・`App.vue`・`proto.ts`。コミットしない) を、作業ツリーの外に複製した client-web に置いて確かめる。
 どれかが崩れたら、design の前提が崩れているので、回避せずに止めて報告する (`../CLAUDE.md` の「実装の途中で止める」)。
 
-- [ ] 1.1 開く経路の形式の照合を、OPFS の上の sqlite-wasm で確かめる: ワークスペースを開いて operator を呼び、再読み込みして同じ識別子の開いた項目になり core で読めること、
+- [x] 1.1 開く経路の形式の照合を、OPFS の上の sqlite-wasm で確かめる: ワークスペースを開いて operator を呼び、再読み込みして同じ識別子の開いた項目になり core で読めること、
       タブを閉じてから、確認用のページ (Decision 10 の形) で、そのワークスペース DB の `table_formats` のプラグインの記録を書き換え、開き直すと「形式の変化」(そのプラグイン) の項目になること、
       端末 DB の登録の表の記録を書き換えて開き直すと、本体の用意が `FormatChangedError` (端末 DB の登録の表) で reject することを確かめる。
       確認: 3 つの結果を完了の報告に書く (かかった時間も)
-- [ ] 1.2 ビルドした画面が動くことを確かめる: `pnpm --filter @nomie/client-web run build` の後に `vite preview` で開き、ワークスペースを開いて operator を呼べること (入れ子の Worker が動くこと)、
+      結果 (2026-12-14、Chromium headless shell 141): 初回は約 1.2 秒で開いて core で読めた。再読み込みで同じ識別子の開いた項目 (約 0.5 秒)。plugin 'tag' の記録の書き換えで formatChanged (plugin tag) の項目 (約 0.5 秒)。端末 DB の登録の表の記録の書き換えで用意が FormatChangedError (terminal registrations) (約 0.3 秒)
+- [x] 1.2 ビルドした画面が動くことを確かめる: `pnpm --filter @nomie/client-web run build` の後に `vite preview` で開き、ワークスペースを開いて operator を呼べること (入れ子の Worker が動くこと)、
       vite の `worker.format` などの設定が要るかを確かめる。あわせて、ページで `navigator.storage.persist()` が呼べ、本体の Worker では呼べない (`persist` が無い) ことを確かめる。
       確認: 要った設定と、`persist()` の結果を完了の報告に書く
-- [ ] 1.3 引き継ぎと Worker の前提を確かめる (試作の `proto.ts` を広げる):
+      結果: 設定の追加は要らなかった (`worker.format` も)。入れ子の Worker も動いた。`persist()` はページで false (headless)、本体の Worker では `persist` が無い
+- [x] 1.3 引き継ぎと Worker の前提を確かめる (試作の `proto.ts` を広げる):
       (a) タブ B と C を待たずに続けて開くと、本体のロックを持つ本体が 1 つだけ残り、どちらの画面も止まらないこと (10 回)、
       (b) 試作の本体が、引き継がれた後に端末の層の `close` の結果を待ってから知らせを送り、すぐに `self.close()` すると、ページにその知らせが届き、B が開けること。
       `close` の中でワークスペース DB を閉じずに reject するように一時的に変えても、`self.close()` の後に B が開けること、
@@ -24,41 +26,44 @@ design の「ユーザーが判断する点」の 1〜5 で勧める案と違う
       (d) CDP の `Page.crash` でタブ A のレンダラを落とした後に B を開くと、ふつうに開くこと、
       (e) OPFS の空の origin で、タブ B と C を待たずに続けて開くことを 10 回繰り返し、試作の「開いて、無ければ作る」で `SqliteWasmAlreadyExistsError` による用意の失敗が起きるかを記録する (design の「破れる不変条件」の 2 つ目)。
       確認: (a)〜(d) が崩れたら止めて報告する。(e) は起きた回数を完了の報告に書く (起きなくても、Decision 1 の開き方は変えない。直した後は 4.7 の「空の origin で 2 つのタブをほぼ同時に開く」で確かめる)
+      結果: (a) 10 回とも持ち主は 1 つで、止まった画面 0。(b) 届き、B が開けた (close を失敗させても開けた)。(c) 読み込めない入口は message の無い `Event`、一番外のコードが投げると `ErrorEvent`。どちらも「起動した」の前に届いた。(d) ふつうに開いた。(e) 0 回
 
 ## 2. tsutil の消す API (tsutil の別の change)
 
-- [ ] 2.1 `../tsutil` で、Decision 2 の振る舞いの change を起票する (tsutil の CLAUDE.md の作業の流れ: `openspec-propose`、`design-critic`、ユーザーの確認)。
+- [x] 2.1 `../tsutil` で、Decision 2 の振る舞いの change を起票する (tsutil の CLAUDE.md の作業の流れ: `openspec-propose`、`design-critic`、ユーザーの確認)。
       nomie の名前や置き場所を持ち込まない (汎用の「開いていない OPFS の DB を消す」として書く)。
       確認: tsutil の change のファイルを grep して `nomie` が無いこと
-- [ ] 2.2 承認の後に実装し、tsutil のブラウザの検査 (消した後の `mode: 'open'` が `SqliteWasmNotFoundError`、開いている DB を既定の扱いで消すと `SqliteWasmAlreadyOpenError` で中身が残る、待つ扱いでは閉じられた後に消える、待ちを中止すると何も消えない、入れ子の DB が残る、閉じた直後に消せる、無いディレクトリは何もしない) を足す。
+      結果: proposal・design・spec と実装には無い。tasks の 3.1 (兄弟ディレクトリの利用側の名前) と review (design-critic の指摘) には `nomie` がある
+- [x] 2.2 承認の後に実装し、tsutil のブラウザの検査 (消した後の `mode: 'open'` が `SqliteWasmNotFoundError`、開いている DB を既定の扱いで消すと `SqliteWasmAlreadyOpenError` で中身が残る、待つ扱いでは閉じられた後に消える、待ちを中止すると何も消えない、入れ子の DB が残る、閉じた直後に消せる、無いディレクトリは何もしない) を足す。
       確認: tsutil の `pnpm run check:all` が通り、nomie の `pnpm run check` が通る。消す処理のロックの取得を一時的に外すと、「開いている DB を消すと失敗する」の検査が落ちることを確かめてから戻す
-- [ ] 2.3 tsutil の change を archive し、tsutil の backlog の「DB の削除を足すときは」の項を消す (`navigator.storage.persist` の項は利用側が決めることなので、そのまま残す)。
+- [x] 2.3 tsutil の change を archive し、tsutil の backlog の「DB の削除を足すときは」の項を消す (`navigator.storage.persist` の項は利用側が決めることなので、そのまま残す)。
       確認: tsutil の `document/backlog.md` に利用側の名前が入っていないことを grep で確かめる
+      結果: 足した項には無い。前からある「利用側 (pinipi, nomie) は…`link:` で参照している」の 1 行だけがある (tsutil 88bf137)
 
 ## 3. client-core: 失敗の種類、閉じたことの知らせ、用意の失敗
 
-- [ ] 3.1 `client-core/src/errors.ts` に `ResultUnknownError` と `TerminalClosedError` を足して種類の表 (`resultUnknown`・`terminalClosed`。項目なし) に載せ、`TerminalSetupFailedError` (原因を持つ。表に載せない) を足す (Decision 5・7・8)。
+- [x] 3.1 `client-core/src/errors.ts` に `ResultUnknownError` と `TerminalClosedError` を足して種類の表 (`resultUnknown`・`terminalClosed`。項目なし) に載せ、`TerminalSetupFailedError` (原因を持つ。表に載せない) を足す (Decision 5・7・8)。
       `terminal.ts` の閉じた後の `open`・`remove` が `TerminalClosedError` を投げるようにする。
       確認: `pnpm run type-check` が通る。境を通したテストで、`ResultUnknownError` と `TerminalClosedError` が `instanceof` で作り直されることを確かめる (表から一時的に外すと落ちることを確かめてから戻す)
-- [ ] 3.2 本体の端末の層の閉じたの event、境の本体の側の知らせ `terminalClosed` (閉じた後につないだ通り道にも)、画面の側の閉じた状態と閉じたの event と、閉じた後の要求を送らずに失敗させることを作る (Decision 7)。
+- [x] 3.2 本体の端末の層の閉じたの event、境の本体の側の知らせ `terminalClosed` (閉じた後につないだ通り道にも)、画面の側の閉じた状態と閉じたの event と、閉じた後の要求を送らずに失敗させることを作る (Decision 7)。
       specs/terminal の「閉じると通り道の向こうの端末の層も閉じる」「閉じた後につないだ通り道」「閉じた後に開く」「閉じた後に本体の側で開く」のテストを `test/src/client-core/terminal.spec.ts` に置く。
       確認: `pnpm run test` と `pnpm run test:yield` が通る。画面の側が閉じた後の要求を本体に送るように一時的に変えると「閉じた後に開く」が、
       閉じたの event を項目を除く前に出すように一時的に変えると「閉じると通り道の向こうの端末の層も閉じる」が落ちることを確かめてから戻す
-- [ ] 3.3 `serveTerminal` が用意の promise を受け取り、用意の前から通り道をつなぎ、reject の理由に応じて閉じたか用意の失敗 (原因は開けなかった項目の理由と同じ関数で分ける) を送るようにする。
+- [x] 3.3 `serveTerminal` が用意の promise を受け取り、用意の前から通り道をつなぎ、reject の理由に応じて閉じたか用意の失敗 (原因は開けなかった項目の理由と同じ関数で分ける) を送るようにする。
       `connectTerminal` が、状態の前の用意の失敗で `TerminalSetupFailedError`、閉じたで `TerminalClosedError` で reject し、その後の知らせを捨てるようにする (Decision 5)。
       `test/src/helper/terminal.ts` の `setupTerminal`・`setupFileTerminal` に、用意が reject した本体に通り道の向こうからつなぐ口を足す (端末 DB の記録の書き換えは `test/src/helper/db-format.ts` を使う)。
       specs/terminal の「用意の結果を通り道の向こうに知らせる」のシナリオのテストを置く。
       確認: `pnpm run test` と `pnpm run test:yield` が通る。用意の失敗を送らないように一時的に変えると「端末 DB の形式の変化」が (vitest の上限で) 落ち、
       理由で分けずに用意の失敗を送るように一時的に変えると「用意が閉じたことで終わる」が落ちることを確かめてから戻す
-- [ ] 3.4 境の本体の側に `end` と最後の知らせ `terminalEnded` を足し、画面の側が最後の知らせで、待っているすべての要求 (ハンドルの要求も) を `TerminalClosedError` で reject するようにする (Decision 7)。
+- [x] 3.4 境の本体の側に `end` と最後の知らせ `terminalEnded` を足し、画面の側が最後の知らせで、待っているすべての要求 (ハンドルの要求も) を `TerminalClosedError` で reject するようにする (Decision 7)。
       `test/src/helper/terminal.ts` に、境の本体の側の `end` を呼ぶ口を足す。specs/terminal の「境の本体の側を終える」のシナリオのテストを `test/src/client-core/terminal.spec.ts` に置く。
       確認: `pnpm run test` と `pnpm run test:yield` が通る。画面の側が最後の知らせで reject しないように一時的に変えると「終えた後に着いた要求」が (vitest の上限で) 落ち、
       `end` が受けた要求の応答を待たずに resolve するように一時的に変えると「終える途中の要求」が落ちることを確かめてから戻す
-- [ ] 3.5 境の本体の側 (`serve.ts`) で、要求の失敗が pinipi の `SessionEndedError` なら `ResultUnknownError` (cause に元の失敗) にしてから失敗の種類にする (Decision 8)。
+- [x] 3.5 境の本体の側 (`serve.ts`) で、要求の失敗が pinipi の `SessionEndedError` なら `ResultUnknownError` (cause に元の失敗) にしてから失敗の種類にする (Decision 8)。
       `test/src/client-core/workspace.spec.ts` の「サーバのログインに応答する前にサーバが接続を切る」の作る関数のテストを、失敗が `ResultUnknownError` であることを確かめるように直す (期待値を spec の変更に合わせる)。
       確認: `pnpm run test` が通る。写しを一時的に外すと、そのテストが落ちることを確かめてから戻す。「サーバのパスワードが違う」のテストの失敗が `ResultUnknownError` でないことを読んで確かめる
       (`ResultUnknownError` なら、サーバが応答の前に接続を切っているので、止めて報告する)
-- [ ] 3.6 client-core の `tsconfig.json` の `lib` を `ESNext` と `WebWorker` (DOM なし) にする (Decision 3)。
+- [x] 3.6 client-core の `tsconfig.json` の `lib` を `ESNext` と `WebWorker` (DOM なし) にする (Decision 3)。
       確認: `pnpm run type-check` が通る。通らず、直すのに DOM だけの型が要るなら、design の前提が崩れているので止めて報告する
 
 ## 4. client-web: 本体の Worker、OPFS の保存先、引き継ぎ
