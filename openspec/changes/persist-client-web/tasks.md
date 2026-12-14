@@ -1,0 +1,115 @@
+# Tasks
+
+着手するときのコミットを控えておく (6.3 の変異テストの `--since` に使う)。
+Chromium を起動する確認 (1.x、4.6、4.7、6.2) と tsutil の `check:all` は、Claude Code のサンドボックスの中では走らないので、サンドボックスの外で走らせる。
+design の「ユーザーが判断する点」の 1〜5 で勧める案と違う案が選ばれたら、着手の前に、design の各項の「変わるところ」と、ここの該当する項を直す。
+
+## 1. 確かめていない前提の確認 (実装の前)
+
+試作 (`/home/user/scratch` の `host.worker.ts`・`terminal.ts`・`App.vue`・`proto.ts`。コミットしない) を、作業ツリーの外に複製した client-web に置いて確かめる。
+どれかが崩れたら、design の前提が崩れているので、回避せずに止めて報告する (`../CLAUDE.md` の「実装の途中で止める」)。
+
+- [ ] 1.1 開く経路の形式の照合を、OPFS の上の sqlite-wasm で確かめる: ワークスペースを開いて operator を呼び、再読み込みして同じ識別子の開いた項目になり core で読めること、
+      タブを閉じてから、確認用のページ (Decision 10 の形) で、そのワークスペース DB の `table_formats` のプラグインの記録を書き換え、開き直すと「形式の変化」(そのプラグイン) の項目になること、
+      端末 DB の登録の表の記録を書き換えて開き直すと、本体の用意が `FormatChangedError` (端末 DB の登録の表) で reject することを確かめる。
+      確認: 3 つの結果を完了の報告に書く (かかった時間も)
+- [ ] 1.2 ビルドした画面が動くことを確かめる: `pnpm --filter @nomie/client-web run build` の後に `vite preview` で開き、ワークスペースを開いて operator を呼べること (入れ子の Worker が動くこと)、
+      vite の `worker.format` などの設定が要るかを確かめる。あわせて、ページで `navigator.storage.persist()` が呼べ、本体の Worker では呼べない (`persist` が無い) ことを確かめる。
+      確認: 要った設定と、`persist()` の結果を完了の報告に書く
+- [ ] 1.3 引き継ぎと Worker の前提を確かめる (試作の `proto.ts` を広げる):
+      (a) タブ B と C を待たずに続けて開くと、本体のロックを持つ本体が 1 つだけ残り、どちらの画面も止まらないこと (10 回)、
+      (b) 試作の本体が、引き継がれた後に端末の層の `close` の結果を待ってから知らせを送り、すぐに `self.close()` すると、ページにその知らせが届き、B が開けること。
+      `close` の中でワークスペース DB を閉じずに reject するように一時的に変えても、`self.close()` の後に B が開けること、
+      (c) 本体の Worker の入口が読み込めない (存在しない module を import する) とき、ページの Worker に `error` が届くこと、
+      (d) CDP の `Page.crash` でタブ A のレンダラを落とした後に B を開くと、ふつうに開くこと、
+      (e) OPFS の空の origin で、タブ B と C を待たずに続けて開くことを 10 回繰り返し、試作の「開いて、無ければ作る」で `SqliteWasmAlreadyExistsError` による用意の失敗が起きるかを記録する (design の「破れる不変条件」の 2 つ目)。
+      確認: (a)〜(d) が崩れたら止めて報告する。(e) は起きた回数を完了の報告に書く (起きなくても、Decision 1 の開き方は変えない。直した後は 4.7 の「空の origin で 2 つのタブをほぼ同時に開く」で確かめる)
+
+## 2. tsutil の消す API (tsutil の別の change)
+
+- [ ] 2.1 `../tsutil` で、Decision 2 の振る舞いの change を起票する (tsutil の CLAUDE.md の作業の流れ: `openspec-propose`、`design-critic`、ユーザーの確認)。
+      nomie の名前や置き場所を持ち込まない (汎用の「開いていない OPFS の DB を消す」として書く)。
+      確認: tsutil の change のファイルを grep して `nomie` が無いこと
+- [ ] 2.2 承認の後に実装し、tsutil のブラウザの検査 (消した後の `mode: 'open'` が `SqliteWasmNotFoundError`、開いている DB を消すと `SqliteWasmAlreadyOpenError` で中身が残る、入れ子の DB が残る、閉じた直後に消せる、無いディレクトリは何もしない) を足す。
+      確認: tsutil の `pnpm run check:all` が通り、nomie の `pnpm run check` が通る。消す処理のロックの取得を一時的に外すと、「開いている DB を消すと失敗する」の検査が落ちることを確かめてから戻す
+- [ ] 2.3 tsutil の change を archive し、tsutil の backlog の「DB の削除を足すときは」の項を消す (`navigator.storage.persist` の項は利用側が決めることなので、そのまま残す)。
+      確認: tsutil の `document/backlog.md` に利用側の名前が入っていないことを grep で確かめる
+
+## 3. client-core: 失敗の種類、閉じたことの知らせ、用意の失敗
+
+- [ ] 3.1 `client-core/src/errors.ts` に `ResultUnknownError` と `TerminalClosedError` を足して種類の表 (`resultUnknown`・`terminalClosed`。項目なし) に載せ、`TerminalSetupFailedError` (原因を持つ。表に載せない) を足す (Decision 5・7・8)。
+      `terminal.ts` の閉じた後の `open`・`remove` が `TerminalClosedError` を投げるようにする。
+      確認: `pnpm run type-check` が通る。境を通したテストで、`ResultUnknownError` と `TerminalClosedError` が `instanceof` で作り直されることを確かめる (表から一時的に外すと落ちることを確かめてから戻す)
+- [ ] 3.2 本体の端末の層の閉じたの event、境の本体の側の知らせ `terminalClosed` (閉じた後につないだ通り道にも)、画面の側の閉じた状態と閉じたの event と、閉じた後の要求を送らずに失敗させることを作る (Decision 7)。
+      specs/terminal の「閉じると通り道の向こうの端末の層も閉じる」「閉じた後につないだ通り道」「閉じた後に開く」「閉じた後に本体の側で開く」のテストを `test/src/client-core/terminal.spec.ts` に置く。
+      確認: `pnpm run test` と `pnpm run test:yield` が通る。画面の側が閉じた後の要求を本体に送るように一時的に変えると「閉じた後に開く」が、
+      閉じたの event を項目を除く前に出すように一時的に変えると「閉じると通り道の向こうの端末の層も閉じる」が落ちることを確かめてから戻す
+- [ ] 3.3 `serveTerminal` が用意の promise を受け取り、用意の前から通り道をつなぎ、reject の理由に応じて閉じたか用意の失敗 (原因は開けなかった項目の理由と同じ関数で分ける) を送るようにする。
+      `connectTerminal` が、状態の前の用意の失敗で `TerminalSetupFailedError`、閉じたで `TerminalClosedError` で reject し、その後の知らせを捨てるようにする (Decision 5)。
+      `test/src/helper/terminal.ts` の `setupTerminal`・`setupFileTerminal` に、用意が reject した本体に通り道の向こうからつなぐ口を足す (端末 DB の記録の書き換えは `test/src/helper/db-format.ts` を使う)。
+      specs/terminal の「用意の結果を通り道の向こうに知らせる」のシナリオのテストを置く。
+      確認: `pnpm run test` と `pnpm run test:yield` が通る。用意の失敗を送らないように一時的に変えると「端末 DB の形式の変化」が (vitest の上限で) 落ち、
+      理由で分けずに用意の失敗を送るように一時的に変えると「用意が閉じたことで終わる」が落ちることを確かめてから戻す
+- [ ] 3.4 境の本体の側 (`serve.ts`) で、要求の失敗が pinipi の `SessionEndedError` なら `ResultUnknownError` (cause に元の失敗) にしてから失敗の種類にする (Decision 8)。
+      `test/src/client-core/workspace.spec.ts` の「サーバのログインに応答する前にサーバが接続を切る」の作る関数のテストを、失敗が `ResultUnknownError` であることを確かめるように直す (期待値を spec の変更に合わせる)。
+      確認: `pnpm run test` が通る。写しを一時的に外すと、そのテストが落ちることを確かめてから戻す。「サーバのパスワードが違う」のテストの失敗が `ResultUnknownError` でないことを読んで確かめる
+      (`ResultUnknownError` なら、サーバが応答の前に接続を切っているので、止めて報告する)
+- [ ] 3.5 client-core の `tsconfig.json` の `lib` を `ESNext` と `WebWorker` (DOM なし) にする (Decision 3)。
+      確認: `pnpm run type-check` が通る。通らず、直すのに DOM だけの型が要るなら、design の前提が崩れているので止めて報告する
+
+## 4. client-web: 本体の Worker、OPFS の保存先、引き継ぎ
+
+- [ ] 4.1 `client-web/src/host.ts` を本体の Worker の入口にする: OPFS の保存先の口 (Decision 1。置き場所の名前はこのファイルの 1 か所。端末 DB は「開く → 無ければ作る → 既にあれば開く」、どの開く処理にも中止の signal。消すは 2 の tsutil の API)、
+      本体のロックを `steal` で取ってから端末の層を用意し、用意の promise を `serveTerminal` に渡す、引き継がれたら signal を `TerminalClosedError` で中止し、用意が resolve していれば端末の層を閉じ、
+      閉じる処理が決着したら受けた要求に応答してから `self.close()` する (Decision 4)、ページから受け取った通り道をつなぐ。失敗の知らせをコンソールに出すリスナは今のまま。
+      確認: `pnpm run type-check` が通る
+- [ ] 4.2 `client-web/tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`、`include` は `host.ts`) を足して `tsconfig.json` の references に入れ、`tsconfig.app.json` から `host.ts` を外す (Decision 3)。
+      `eslint.config.ts` の client-web の規則を Decision 3 のとおりにする (`host.ts` は相対の import をせず、どこからも import されない、本体の側を import できるのは `host.ts` だけ)。
+      確認: `pnpm run type-check` と `pnpm run lint` が通る。`host.ts` で `navigator.storage.persist()` を一時的に呼ぶと型エラーに、`host.ts` から `./terminal.ts` を、`terminal.ts` から `./host.ts` を一時的に import すると lint が落ちることを確かめてから戻す。
+      DOM だけの型に当たって通らなければ止めて報告する
+- [ ] 4.3 `client-web/src/terminal.ts` (ページ) が Worker を作り、`navigator.storage.persist()` を呼んで結果をコンソールに出し (Decision 9)、通り道を Worker に渡して `connectTerminal` する。
+      つなぐ処理が決着する前に Worker の `error` が来たら、`TerminalSetupFailedError` で reject して Worker を `terminate()` し、決着した後の `error` はコンソールに出す (Decision 5)。
+      確認: `pnpm run type-check` と `pnpm run lint` が通る
+- [ ] 4.4 `App.vue` を Decision 11 のとおりにする (同じワークスペースの開いた項目があれば使い、開けなかった項目なら理由を `console.warn` に、つなぐ処理の失敗をコンソールに出す)。
+      確認: `pnpm run lint` が通る
+- [ ] 4.5 `client-web/vite.config.ts` に `server.port: 5173` と `strictPort: true` を足し (Decision 12)、1.2 で設定が要ると分かったらそれも足す。
+      確認: `pnpm --filter @nomie/client-web run build` が通る。5173 を別のプロセスで使った状態で `pnpm --filter @nomie/client-web run dev` が起動しないことを確かめる
+- [ ] 4.6 `node client-web/scripts/browser-console.ts --wait-for tagSample` を走らせる (サンドボックスの外)。
+      確認: ページのエラーと `console.error` が出ず、持続化の要求の結果がコンソールに出る
+- [ ] 4.7 ブラウザでの確認のスクリプトを `client-web/scripts/` に置き (Decision 10。`browser-console.ts` と共通の部分 (dev サーバ、ブラウザの起動、コンソールの書き出し) は 1 か所にまとめる)、
+      specs/web-host のシナリオをすべて確かめる。2 つのタブの競合は、空の origin とそうでない origin でそれぞれ 10 回繰り返す。
+      形式の記録の書き換えは確認用のページ (`client-web/scripts/` の下の HTML) で行い、その module に sql-store を import してよい eslint の例外を置く。
+      ビルドした画面のシナリオは `vite preview` で開く。
+      確認: サンドボックスの外で全シナリオが通る。`host.ts` の引き継がれたときの `close` を一時的に外すと「後から開いたタブが引き継ぐ」が、
+      端末 DB の「既にあれば開く」を一時的に外すと「空の origin で 2 つのタブをほぼ同時に開く」が (10 回のうちどれかで) 落ちることを確かめてから戻す
+      (落ちなければ、競合を起こせていないので、その旨と回数を完了の報告に書く)。`pnpm run lint` が通る
+
+## 5. ドキュメント
+
+- [ ] 5.1 `document/architecture.md` を更新する: 「画面と本体を分ける」(web 版の本体は専用の Worker、1 つのタブだけが使い後から開いたタブが引き継ぐ、引き継がれた本体は閉じてから Worker を終える、
+      用意の失敗をつなぐ処理の失敗にする、閉じたことの知らせ、状態の後の本体の喪失は扱わないこと、状態)、
+      「端末固有の情報をワークスペース DB に持たない」と「ワークスペースを開く関数とハンドル」の状態 (client-web は OPFS。置き場所の名前と origin、口の形が OPFS に合うことを確かめたこと)、
+      「サーバは中継のみ」か `createWorkspaceOnServer` の記述に `SessionEndedError` の写し。足す判断には、前提・考え直す条件・守る仕組み (無ければ無いと) を書く。
+      確認: 書いた内容が design の Decision 1・3〜9・12 と食い違わないことを読み比べる
+- [ ] 5.2 `CLAUDE.md` の構成 (client-web の `host.ts` が本体の Worker の入口であること、`terminal.ts`、`tsconfig.host.json`、ブラウザでの確認のスクリプトと確認用のページ、`errors.ts` の種類、test の helper の用意の失敗の口) と
+      規約 (client-web の import の境界、本体の Worker の型の境界、client-core の `lib`) と、開発環境と検証 (ブラウザでの確認のスクリプトの走らせ方。サンドボックスの外。web 版の登録は dev サーバの `localhost:5173` に置くこと) を直す。
+      確認: eslint の規則と tsconfig と CLAUDE.md の記述を読み比べる
+- [ ] 5.3 `document/backlog.md` を更新する: 「次に作る順」の 1 の B の済んだ項目を消し、画面と一緒に作る change に送った項目 (入れ直す口とプラグインを足す口、端末 DB を失ったことの検出、起動時の broken の知らせ、保存の失敗の知らせ、
+      端末 DB の形式が変わったときにやり直す口) と、パスワードの暗号化は別の PoC であることを残す。[4] の永続化と常駐の端末の項 (`navigator.storage.persist()` は起動時に求めると決めた) を直す。
+      状態の後の本体の喪失の検出 (考え直す条件: 画面が生きていて本体の Worker だけが失われる場面が実際に見つかったとき)、前のタブを待つことの扱い、
+      DB の Worker だけが失われたときの検出 (Non-Goals)、テストの実行環境と本番の SQLite の差 (今の項を残し、operationLog の直列化はブラウザでの確認で並べた operator を通したことを足す) を書く。
+      確認: 書いた内容を design の「ユーザーが判断する点」と Non-Goals と Risks と読み比べる
+
+## 6. 仕上げ
+
+- [ ] 6.1 `pnpm run check` と `pnpm run test:yield` を走らせる。変更したファイルに `pnpm exec prettier --check` を走らせる。
+      確認: すべて通る
+- [ ] 6.2 サンドボックスの外で、`node client-web/scripts/browser-console.ts --wait-for tagSample` と 4.7 のブラウザでの確認のスクリプト (dev サーバとビルドしたもの) を走らせる。
+      確認: すべて通り、結果を完了の報告に書く
+- [ ] 6.3 `node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせる。
+      確認: 生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し、そうでなければ理由 (届かない防御、結果の変わらない変異) を完了の報告に書く
+
+## Workflow follow-up
+
+- ユーザーに見せる前に `design-critic` に読ませる (`../CLAUDE.md` の「設計の点検」)
+- 承認の後、`openspec-archive-change` で specs に反映してコミットする
