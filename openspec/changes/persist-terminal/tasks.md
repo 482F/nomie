@@ -103,7 +103,7 @@
       メモリ上の sqlite-wasm でページのエラー無しに通ることを確かめる
 - [ ] 4.2 `node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせ、生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し、
       そうでなければ理由を完了の報告に書く
-- [ ] 4.3 `document/backlog.md` の「次に作る順」の 1 と [4] を更新する (A で済んだもの・B に残るもの (Worker・OPFS・タブの引き継ぎ・本体の喪失・`SessionEndedError` の写し・tsutil の消す API・
+- [x] 4.3 `document/backlog.md` の「次に作る順」の 1 と [4] を更新する (A で済んだもの・B に残るもの (Worker・OPFS・タブの引き継ぎ・本体の喪失・`SessionEndedError` の写し・tsutil の消す API・
       用意が登録を待つことの考え直し・保存の失敗の知らせ・端末 DB を失ったことの検出・保存した接続の設定を入れ直す口・登録のプラグインを足す口・起動時の再試行の broken を画面が知る手段・パスワードを「保存しない」選択肢かマスターパスフレーズを入れるかの判断)・client-tauri の sqlcipher の項に、端末 DB も暗号化すること (保存したパスワードを守るため)・作り直しの change で形式の判定を絞ること・
       内部の表の分かっている変更と、その順 (design の「ユーザーが判断する点」の決定のとおり)・永続化を使い始めてから作り直しの change までの形式の変化の扱い (同じく決定のとおり))。
       `../tsutil/document/backlog.md` の `serializeTableDef` の直しの項に、`init()` の DDL と直列化の出力を組で固定するテストを足すことを書く (Decision 3 の前提)。
