@@ -53,12 +53,12 @@
 
 ## 3. 形式の記録
 
-- [ ] 3.1 `client-core/src/plugin-format.ts` の JSON の値の比較を export し、`isSamePluginFormat` がそれを使うようにする (Decision 3)。`pnpm run test` が通ることを確かめる
-- [ ] 3.2 `client-core/src/db-format.ts` に、持ち主の型、照合の関数 (すべて照合してから作る。作る経路か開く経路かを受け取り、開く経路で表が 1 つも無ければ何も作らずに DB が無いことを表す例外を投げ、
+- [x] 3.1 `client-core/src/plugin-format.ts` の JSON の値の比較を export し、`isSamePluginFormat` がそれを使うようにする (Decision 3)。`pnpm run test` が通ることを確かめる
+- [x] 3.2 `client-core/src/db-format.ts` に、持ち主の型、照合の関数 (すべて照合してから作る。作る経路か開く経路かを受け取り、開く経路で表が 1 つも無ければ何も作らずに DB が無いことを表す例外を投げ、
       記録の表が無くほかの表があるか、記録の表があって内部の持ち主の記録が無ければ、何も作らずに `FormatChangedError` を投げる。端末 DB は表が 1 つも無ければ作る経路として扱う)、`FormatChangedError` を置く (Decision 3)。
       内部の表の一覧 (`internal-tables.ts`) に、形式の記録の表 `table_formats` の定義と、DB の種類ごとの内部の持ち主 (持ち主・表と索引の名前・形式・作り方。形式は表と索引の名前を含む) を置く (Decision 15)。
       ログの形式は、`operations` の表と索引の DDL の組とコアの形式の版 (`core-format.ts` の `coreFormatVersion` を import する)
-- [ ] 3.3 `operation-log.ts` の `adapt` が、内部の表の一覧のワークスペース DB の持ち主をすべて照合の関数に通すようにする (`initOperationLog` の `mode` を照合に渡す)。
+- [x] 3.3 `operation-log.ts` の `adapt` が、内部の表の一覧のワークスペース DB の持ち主をすべて照合の関数に通すようにする (`initOperationLog` の `mode` を照合に渡す)。
       ログに、照合のトランザクションの store とプラグインの名前を受け取って operation があるかを返す関数を置く。`pluginManagerI` を `operationLogI` に依存させ、
       init の順を operationLog → pluginManager に替える (`workspace.ts`・`test/src/helper/client-core.ts`・`test/src/helper/c2c.ts`)。
       `test/src/client-core/plugin-manager.spec.ts` の、sqlStore と pluginManager だけでスコープを組むテストは operationLog も init する (組み立ての変更。期待値は変えない)。
@@ -70,9 +70,9 @@
       テーブル名 → 持ち主の表は db-format の持ち主の型を使い、内部の表の一覧のワークスペース DB の表と索引の名前を初めから載せる。
       specs/plugin の「形式の記録の表と重なる」「ログの索引と重なる」「読み込みの途中に読み込む」のテストを既存のテーブル名の重なりのテストの隣に足し、既存のテストの期待値を変えずに `pnpm run test` と `pnpm run test:yield` が通ることを確かめる
       (変えなければ通らないなら、design の前提が崩れているので止めて報告する)
-- [ ] 3.4 端末の層の登録の表の作成を照合の関数に通し、開けなかった理由を決める関数が、例外とその `cause` の連鎖から `FormatChangedError` を探して「形式の変化」(違った持ち主) に、
+- [x] 3.4 端末の層の登録の表の作成を照合の関数に通し、開けなかった理由を決める関数が、例外とその `cause` の連鎖から `FormatChangedError` を探して「形式の変化」(違った持ち主) に、
       DB が無いことを表す例外を「ワークスペース DB が無い」にする (Decision 1・3・7)
-- [ ] 3.5 specs/db-format のシナリオのテストを `test/src/client-core/db-format.spec.ts` に置く (2 つ目のテーブルの作成が SQL の誤りで失敗するテスト用のプラグイン、新しい依存先を持つように変えた定義、
+- [x] 3.5 specs/db-format のシナリオのテストを `test/src/client-core/db-format.spec.ts` に置く (2 つ目のテーブルの作成が SQL の誤りで失敗するテスト用のプラグイン、新しい依存先を持つように変えた定義、
       依存先を外した定義、新しい索引の提供者を宣言するように変えた定義、版が 2 の item、repository の read と write のキーが重なるテスト用のプラグインを依存先に足した定義、
       記録の書き換えと消去、ログへの行の書き足しを使う)。
       あわせて specs/terminal の「開く口が空の DB を返す」のテストを置く
@@ -84,7 +84,7 @@
       「開いた DB の表と索引」(Decision 15) は、`operation-log.ts` に照合の外で `CREATE INDEX IF NOT EXISTS` の索引を足すと落ちることと、端末の層に照合の外で `table(def).init()` の表を足すと落ちることを確かめてから戻す。
       「端末 DB の記録の表が無く、ほかの表がある」は、端末 DB をいつも作る経路に入れるように一時的に変えると落ちることを確かめてから戻す。
       `pnpm run test` と `pnpm run test:yield` が通ることを確かめる
-- [ ] 3.6 内部の表の形式の固定 (Decision 14、specs/format-lock の「内部の表の形式の固定」) を、既存の形式の固定の helper (`test/src/helper/format-lock.ts`) の仕組みで置く
+- [x] 3.6 内部の表の形式の固定 (Decision 14、specs/format-lock の「内部の表の形式の固定」) を、既存の形式の固定の helper (`test/src/helper/format-lock.ts`) の仕組みで置く
       (持ち主と形式は内部の表の一覧 (`internal-tables.ts`) から DB の種類ごとに読む。違いと持ち主の追加は更新用の実行でも書き換えず、`byHand` の側の失敗にする)。
       見本のプラグインと見本の提供者を固定のテストの隣に置き、その記録 (組み立てた後の値) も同じ固定ファイルに同じ規則で持つ (specs/format-lock の「記録の組み立ての見本の固定」)。
       組み立てで足すキーの名前を一時的に変えると、`UPDATE_FORMAT=1 pnpm run test` でも落ちて固定ファイルが変わらないことを確かめてから戻す。

@@ -38,6 +38,9 @@ export type FormatViolation =
   | { kind: 'changedCoreFormat'; version: number }
   | { kind: 'unlockedCoreFormat'; version: number }
   | { kind: 'loweredCoreFormatVersion'; version: number; lockedVersion: number }
+  | { kind: 'changedInternalOwners'; db: string }
+  | { kind: 'changedRecordSample'; sample: string }
+  | { kind: 'missingInternalTablesLock' }
 
 /** コアの形式の、メッセージごとのスキーマの直列化 (メソッド → 要求か応答か → スキーマ) */
 export type CoreFormat = {
@@ -46,6 +49,23 @@ export type CoreFormat = {
 
 /** コアの形式の固定ファイル (`core-format.json`) の中身。コアの形式の版ごとの、メッセージのスキーマの直列化 */
 export type CoreFormatLock = { [version in string]: CoreFormat }
+
+/** 内部の持ち主 1 つの、固定する形 (持ち主の種類と名前と、記録に書く形式) */
+export type LockedInternalOwner = { kind: string; name: string; format: Json }
+
+/**
+ * 内部の表の固定ファイル (`internal-tables.json`) の中身。
+ * DB の種類ごとの内部の持ち主 (一覧の順) と、記録の組み立ての見本 (見本の名前 -> 記録に書く形式)
+ */
+export type InternalTablesLock = {
+  owners: { [db in string]: LockedInternalOwner[] }
+  samples: { [sample in string]: Json }
+}
+
+/** 内部の表の固定ファイル */
+export const internalTablesLockPath = fileURLToPath(
+  new URL('../../../client-core/src/internal-tables.json', import.meta.url)
+)
 
 /** コアの形式の固定ファイル */
 export const coreFormatLockPath = fileURLToPath(
@@ -210,6 +230,66 @@ export function updatePluginLock(
   return { bodies, tables: current.tables }
 }
 
+/**
+ * 内部の表の今の形式と固定ファイルを比べ、違反を列挙する。
+ * - DB の種類ごとの内部の持ち主の並び (持ち主の追加・削除・順の変化を含む) か形式が、固定ファイルと違う
+ * - 記録の組み立ての見本の形式が、固定ファイルと違う (見本の追加・削除を含む)
+ * - 固定ファイルが無い
+ */
+export function checkInternalTablesFormat(
+  current: InternalTablesLock,
+  lock: InternalTablesLock | undefined
+): FormatViolation[] {
+  if (lock === undefined) {
+    return [{ kind: 'missingInternalTablesLock' }]
+  }
+  const violations: FormatViolation[] = []
+  for (const db of unionKeys(current.owners, lock.owners)) {
+    if (!isDeepStrictEqual(current.owners[db], lock.owners[db])) {
+      violations.push({ kind: 'changedInternalOwners', db })
+    }
+  }
+  for (const sample of unionKeys(current.samples, lock.samples)) {
+    if (!isDeepStrictEqual(current.samples[sample], lock.samples[sample])) {
+      violations.push({ kind: 'changedRecordSample', sample })
+    }
+  }
+  return violations
+}
+
+/** 2 つのオブジェクトのキーの和 (名前の順) */
+function unionKeys(a: {}, b: {}): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()
+}
+
+/**
+ * 更新用の実行で書く、内部の表の固定ファイルの中身を返す。
+ * 固定ファイルが無ければ今の形式で作り、あれば何も書き換えない (違いは、作り直しでも直らないので手で直させる)
+ */
+export function updateInternalTablesLock(
+  current: InternalTablesLock,
+  lock: InternalTablesLock | undefined
+): InternalTablesLock {
+  return structuredClone(lock ?? current)
+}
+
+/** 内部の表の固定ファイルを読む。無ければ undefined */
+export async function readInternalTablesLock(
+  path: string
+): Promise<InternalTablesLock | undefined> {
+  const text = await readFile(path, 'utf8')
+    .then((text): string | undefined => text)
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        return undefined
+      }
+      throw error
+    })
+  return text === undefined
+    ? undefined
+    : (JSON.parse(text) as InternalTablesLock)
+}
+
 /** 違反を、プラグイン・type・版と直し方を含むメッセージにする */
 export function describeViolation(violation: FormatViolation): string {
   const howToUpdate = '更新用の実行 (`UPDATE_FORMAT=1 pnpm run test`) をする'
@@ -235,6 +315,12 @@ export function describeViolation(violation: FormatViolation): string {
       return `コアの形式の版 ${violation.version} が固定されていない。${howToUpdate}`
     case 'loweredCoreFormatVersion':
       return `コアの形式の版 ${violation.version} が、固定済みの最大の版 ${violation.lockedVersion} より低い。版を戻すか、${byHand}`
+    case 'changedInternalOwners':
+      return `${violation.db} DB の内部の持ち主か、その形式が固定と違う (持ち主の追加を含む)。更新用の実行では書き換えない。変更を戻すか、既存の DB をどうするか (移行を書くか捨てるか) を決めてから、固定ファイル (client-core/src/internal-tables.json) を手で直す`
+    case 'changedRecordSample':
+      return `記録の組み立ての見本 ${violation.sample} の形式が固定と違う (プラグインの記録の組み立て・describePluginFormat・tsutil の直列化の形が変わった)。更新用の実行では書き換えない。変更を戻すか、既存の DB の記録をどうするかを決めてから、固定ファイル (client-core/src/internal-tables.json) を手で直す`
+    case 'missingInternalTablesLock':
+      return `内部の表の固定ファイル (client-core/src/internal-tables.json) が無い。${howToUpdate}`
   }
 }
 

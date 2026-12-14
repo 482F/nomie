@@ -8,12 +8,15 @@ import {
 } from '@nomie/client-core/plugin-format.ts'
 import {
   checkCoreFormat,
+  checkInternalTablesFormat,
   checkLockedPlugins,
   checkPluginFormat,
   describeCoreFormat,
   describeViolation,
   updateCoreFormatLock,
+  updateInternalTablesLock,
   updatePluginLock,
+  type InternalTablesLock,
 } from './format-lock.ts'
 
 const { string, integer, array, object } = schemaTypes
@@ -376,5 +379,102 @@ describe('コアの形式の固定ファイルの更新', () => {
     const before = structuredClone(lock)
     updateCoreFormatLock(2, core2, lock)
     expect(lock).toStrictEqual(before)
+  })
+})
+
+describe('内部の表の形式の検査', () => {
+  const internal: InternalTablesLock = {
+    owners: {
+      workspace: [
+        { kind: 'formats', name: 'table_formats', format: { names: ['f'] } },
+        { kind: 'log', name: 'operations', format: { ddl: ['CREATE a'] } },
+      ],
+      terminal: [
+        { kind: 'formats', name: 'table_formats', format: { names: ['f'] } },
+      ],
+    },
+    samples: { plugin: { indexes: ['i'] }, index: { tables: {} } },
+  }
+
+  test('固定した直後は違反が無い', () => {
+    const lock = updateInternalTablesLock(internal, undefined)
+    expect(lock).toStrictEqual(internal)
+    expect(checkInternalTablesFormat(internal, lock)).toStrictEqual([])
+  })
+
+  test('固定ファイルが無い', () => {
+    expect(checkInternalTablesFormat(internal, undefined)).toStrictEqual([
+      { kind: 'missingInternalTablesLock' },
+    ])
+  })
+
+  test('持ち主の形式の違い・持ち主の追加・DB の種類の追加を、DB の種類ごとに報告する', () => {
+    const changed = structuredClone(internal)
+    changed.owners['workspace']![1]!.format = { ddl: ['CREATE b'] }
+    changed.owners['terminal']!.push({
+      kind: 'terminal',
+      name: 'registrations',
+      format: {},
+    })
+    changed.owners['other'] = []
+    expect(checkInternalTablesFormat(changed, internal)).toStrictEqual([
+      { kind: 'changedInternalOwners', db: 'other' },
+      { kind: 'changedInternalOwners', db: 'terminal' },
+      { kind: 'changedInternalOwners', db: 'workspace' },
+    ])
+  })
+
+  test('持ち主の順の違い', () => {
+    const changed = structuredClone(internal)
+    changed.owners['workspace']!.reverse()
+    expect(checkInternalTablesFormat(changed, internal)).toStrictEqual([
+      { kind: 'changedInternalOwners', db: 'workspace' },
+    ])
+  })
+
+  test('見本の形式の違いと見本の消失', () => {
+    const changed = structuredClone(internal)
+    changed.samples['plugin'] = { indexNames: ['i'] }
+    delete changed.samples['index']
+    expect(checkInternalTablesFormat(changed, internal)).toStrictEqual([
+      { kind: 'changedRecordSample', sample: 'index' },
+      { kind: 'changedRecordSample', sample: 'plugin' },
+    ])
+  })
+
+  test('更新は、違いも持ち主の追加も書き換えず、失敗のままにする', () => {
+    const changed = structuredClone(internal)
+    changed.owners['workspace']!.push({
+      kind: 'log',
+      name: 'extra',
+      format: {},
+    })
+    changed.samples['plugin'] = { indexNames: ['i'] }
+
+    const updated = updateInternalTablesLock(changed, internal)
+    expect(updated).toStrictEqual(internal)
+    expect(checkInternalTablesFormat(changed, updated)).toStrictEqual([
+      { kind: 'changedInternalOwners', db: 'workspace' },
+      { kind: 'changedRecordSample', sample: 'plugin' },
+    ])
+  })
+
+  test('違反のメッセージは、DB の種類か見本の名前と、手で直すことを含む', () => {
+    const owners = describeViolation({
+      kind: 'changedInternalOwners',
+      db: 'workspace',
+    })
+    expect(owners).toContain('workspace DB')
+    expect(owners).toContain('手で直す')
+    expect(owners).not.toContain('UPDATE_FORMAT=1')
+    const sample = describeViolation({
+      kind: 'changedRecordSample',
+      sample: 'plugin',
+    })
+    expect(sample).toContain('見本 plugin')
+    expect(sample).toContain('手で直す')
+    expect(describeViolation({ kind: 'missingInternalTablesLock' })).toContain(
+      'UPDATE_FORMAT=1'
+    )
   })
 })

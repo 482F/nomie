@@ -1,0 +1,241 @@
+{
+  "owners": {
+    "workspace": [
+      {
+        "kind": "formats",
+        "name": "table_formats",
+        "format": {
+          "names": ["table_formats"],
+          "table": {
+            "columns": {
+              "format": {
+                "type": "json",
+                "declaration": "TEXT",
+                "check": "\"format\" IS NULL OR CASE WHEN json_valid(\"format\") THEN json_type(\"format\") <> 'null' ELSE 0 END",
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "kind": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": true,
+                "references": null
+              },
+              "name": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": true,
+                "references": null
+              }
+            },
+            "uniques": [["kind", "name"]]
+          }
+        }
+      },
+      {
+        "kind": "log",
+        "name": "operations",
+        "format": {
+          "names": ["operations", "operations_unapplied"],
+          "ddl": [
+            "\nCREATE TABLE IF NOT EXISTS operations (\n  id TEXT PRIMARY KEY NOT NULL,\n  plugin TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  seq INTEGER NOT NULL,\n  lamport INTEGER NOT NULL,\n  type TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  user TEXT,\n  body TEXT NOT NULL,\n  status TEXT NOT NULL\n    CHECK (status IN ('applied', 'ignored', 'waiting', 'broken')),\n  UNIQUE (plugin, actor, seq)\n)",
+            "\nCREATE INDEX IF NOT EXISTS operations_unapplied\nON operations (lamport, id) WHERE status IN ('waiting', 'broken')"
+          ],
+          "coreFormatVersion": 1
+        }
+      }
+    ],
+    "terminal": [
+      {
+        "kind": "formats",
+        "name": "table_formats",
+        "format": {
+          "names": ["table_formats"],
+          "table": {
+            "columns": {
+              "format": {
+                "type": "json",
+                "declaration": "TEXT",
+                "check": "\"format\" IS NULL OR CASE WHEN json_valid(\"format\") THEN json_type(\"format\") <> 'null' ELSE 0 END",
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "kind": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": true,
+                "references": null
+              },
+              "name": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": true,
+                "references": null
+              }
+            },
+            "uniques": [["kind", "name"]]
+          }
+        }
+      },
+      {
+        "kind": "terminal",
+        "name": "registrations",
+        "format": {
+          "names": ["registrations"],
+          "table": {
+            "columns": {
+              "actor_id": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "id": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": true,
+                "references": null
+              },
+              "plugins": {
+                "type": "json",
+                "declaration": "TEXT",
+                "check": "\"plugins\" IS NULL OR CASE WHEN json_valid(\"plugins\") THEN json_type(\"plugins\") <> 'null' ELSE 0 END",
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "position": {
+                "type": "integer",
+                "declaration": "INTEGER",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "server_pass": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "server_url": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "user": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": false,
+                "primary": false,
+                "references": null
+              },
+              "workspace_name": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              },
+              "workspace_pass": {
+                "type": "string",
+                "declaration": "TEXT",
+                "check": null,
+                "notNull": true,
+                "primary": false,
+                "references": null
+              }
+            },
+            "uniques": [["actor_id"], ["id"]]
+          }
+        }
+      }
+    ]
+  },
+  "samples": {
+    "plugin": {
+      "bodies": {
+        "a": { "version": 1, "body": { "kind": "object", "entries": {} } }
+      },
+      "tables": {
+        "sample_notes": {
+          "columns": {
+            "count": {
+              "type": "integer",
+              "declaration": "INTEGER",
+              "check": null,
+              "notNull": true,
+              "primary": false,
+              "references": null
+            },
+            "id": {
+              "type": "string",
+              "declaration": "TEXT",
+              "check": null,
+              "notNull": true,
+              "primary": true,
+              "references": null
+            }
+          },
+          "uniques": [["id"]]
+        }
+      },
+      "indexes": ["sampleIndex"]
+    },
+    "index": {
+      "bodies": {},
+      "tables": {
+        "sample_index_records": {
+          "columns": {
+            "id": {
+              "type": "string",
+              "declaration": "TEXT",
+              "check": null,
+              "notNull": true,
+              "primary": true,
+              "references": null
+            },
+            "label": {
+              "type": "string",
+              "declaration": "TEXT",
+              "check": null,
+              "notNull": false,
+              "primary": false,
+              "references": null
+            },
+            "source": {
+              "type": "string",
+              "declaration": "TEXT",
+              "check": null,
+              "notNull": true,
+              "primary": true,
+              "references": null
+            }
+          },
+          "uniques": [["id", "source"]]
+        }
+      }
+    }
+  }
+}
