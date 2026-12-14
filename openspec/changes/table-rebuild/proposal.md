@@ -18,16 +18,17 @@ architecture.md の「テーブルは作り直す」(ログから replay する)
 
 - **テーブルの作り直し** (新しい capability `table-rebuild`): プラグインのテーブルを捨てて作り直し、そのプラグインの operation をすべてログの順 (`lamport`, `id`) で consume し直し、状態を一から求め直す。
   作り直しの間は `applied` を出さず、終わったら作り直したプラグインの名前で `changed` を 1 回出す。
-  作り直しを始めるときに形式の記録を消し、終わったら書くので、途中で止まっても次に開くときに作り直す
-- **開くときの作り直し**: 形式の照合で、プラグインの記録が今の形式と違うとき、記録の無いプラグインの operation がログにあるとき、索引の提供者の記録が違うとき
-  (その提供者を宣言したプラグインをすべて) は、止めずに作り直す。
-- **BREAKING (開けない条件が変わる)**: 次の場合はこれまでどおり開かない: 内部の持ち主の違い、持ち主が減った、版が上がったか無くなった type の古い operation がログにある
-  (upcaster が無いので、作り直すと broken になるため。backlog [1])
+  作り直しを始めるときに形式の記録を「作り直しの途中」の印に書き換え、終わったら今の形式を書くので、途中で止まっても次に開くときに作り直す
+- **開くときの作り直し**: 形式の照合で、プラグインの記録が今の形式と違うとき (途中の印を含む) と、索引の提供者の記録が違うとき
+  (その提供者を宣言したプラグインをすべて) は、止めずに作り直す。作り直しはワークスペースを開く処理の中で行い、その時間は端末の層の用意を待たせる
+- 次の場合はこれまでどおり開かない: 内部の持ち主の違い、持ち主が減った、記録の無いプラグインの operation がログにある、
+  記録が違うプラグインで、版の上がった type の古い版の operation か、記録にあって今は無い type の operation がログにある (upcaster が無いので、作り直すと broken になるため。backlog [1])
 - **実行時の作り直し**: consumer が新しい例外 `RebuildRequiredError` を投げると、その operation の consume を取り消し、同じ排他の中でそのプラグインを作り直す
 - **allow の規則** (spec `operation-permission`): allow が読んでよいのは、operation 自身と、一度書いたら変わらない事実だけ。その事実を、ログの順で前にある operation が後から届いて書き換えるなら、consumer は `RebuildRequiredError` を投げる
 - **message**: 同じ messageId の `post` は、ログの順で前のものを残す。後のものは何も書かない。前のものが後から届いたら `RebuildRequiredError` を投げる。message の表に `post` の operation の id と `lamport` の列を足す
 - **tag**: 同じ tagId の `saveTag` は、ログの順で前のものを残す (allow が tags を読まないので、作り直さずに置き換える)。tags の表に同じ列を足す
 - 列を足すので message と tag の形式が変わる。既存のワークスペース DB は、この change の作り直しで開ける (捨てなくてよい)
+- **BREAKING (戻せない)**: この change の後で作り直しの無いコードに戻すと、message と tag の記録が違うので、すべてのワークスペースが開けない
 - message と tag の収束のテストの fixture に、同じ ID の operation を偽造する手順を足す
 
 ## Capabilities
@@ -43,6 +44,8 @@ architecture.md の「テーブルは作り直す」(ログから replay する)
 - `builtin-message`: 同じ messageId の `post` の扱い、fixture
 - `builtin-tag`: 同じ tagId の `saveTag` の扱い
 - `web-host`: 形式の記録が違うワークスペース DB を開き直すシナリオを、ログの記録 (止まる) とプラグインの記録 (作り直して開く) に分ける
+- `change-notification`: 作り直しを含む呼び出しの `changed` と、作り直しで `applied` を出さないこと
+- `operation-log`: `RebuildRequiredError` による作り直し、ignored を作り直しでは consume し直すこと、作り直しで `applied` を出さないこと
 
 ## Impact
 
@@ -50,4 +53,5 @@ architecture.md の「テーブルは作り直す」(ログから replay する)
   `operation-log.ts` (プラグインの operation をログの順に読む)・`plugin/definer/index.ts` (`RebuildRequiredError`)・message と tag のプラグイン・`client-web/scripts/browser-check.ts`
 - API: `RebuildRequiredError` を export する (プラグインを書く人が使う)
 - 保存するデータ: message と tag の表に列が増える。既存のワークスペース DB は開くときに 1 回作り直す
+- テスト用の item プラグイン (`test/src/helper/plugin.ts`) の `addItem` を allow の規則に合わせる
 - テスト: `db-format.spec.ts` と `plugin-manager.spec.ts` の、プラグインの形式の違いで開かないことを確かめるテストを、作り直しを確かめる形に直す

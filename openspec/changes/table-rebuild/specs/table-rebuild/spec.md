@@ -4,12 +4,12 @@
 
 プラグインの作り直しは、次の順で行 SHALL う。
 
-1. そのプラグインの表を捨てて今の定義で作り、宣言した索引の提供者 (記録にある宣言と今の宣言の両方) の表から `source` がそのプラグインの行を消し、そのプラグインの形式の記録を消す。これを 1 つのトランザクションで行う
+1. 始め: そのプラグインの表を捨てて今の定義で作り、宣言した索引の提供者 (記録にある宣言と今の宣言の両方) の表から `source` がそのプラグインの行を消し、
+   そのプラグインの形式の記録を作り直しの途中の印 (「途中で止まった作り直し」) に書き換える。これを 1 つのトランザクションで行う
 2. ログにあるそのプラグインの operation をすべて (どの状態のものも)、ログの順 (`lamport`, `id`) に、受信した operation の適用 (operation-log の「受信した operation の適用」) と同じ規則で consume し、状態を書き直す
 3. waiting の operation が残れば、applied になるものが無くなるまで、そのプラグインの waiting の operation を同じ順に再び consume する
-4. そのプラグインの今の形式を記録する
+4. 終わり: そのプラグインの今の形式を記録する
 
-捨てる表は、消す記録の `tables` にある表と、今の定義の表である。他のプラグインの表と operation の状態は変えない。
 
 #### Scenario: 状態を求め直す
 
@@ -21,6 +21,10 @@
 - **WHEN** 版が 1 の item の端末で、版 2 の `addItem` を受信して broken にしたあと、版 2 の item の定義で同じ保存先から開き直す
 - **THEN** item は作り直され、その operation は applied になる
 
+### Requirement: 作り直しで捨てるもの
+
+作り直しの始めで捨てる表は、書き換える前の記録 (印なら印) の `tables` にある表と、今の定義の表で SHALL ある。他のプラグインの表と、他のプラグインの operation の状態は変えない。
+
 #### Scenario: 他のプラグインは変わらない
 
 - **WHEN** tag と message を読み込んだワークスペースで、message を作り直す
@@ -28,17 +32,20 @@
 
 ### Requirement: 途中で止まった作り直し
 
-作り直しが手順 1 の後、手順 4 の前で止まったワークスペース DB は、次に開くときに、そのプラグインを作り直 SHALL す (記録が無く、ログにそのプラグインの operation があるため。db-format を参照)。
+作り直しの始めで書く印は、JSON のオブジェクト `{ rebuilding: { bodies, tables, indexes } }` で SHALL ある。
+`bodies` は書き換える前の記録の `bodies` (前の記録も印なら、その `bodies`)、`tables` は捨てた表と作った表の SQL の名前の一覧、`indexes` は書き換える前の記録と今の宣言の索引の提供者の名前の一覧とする。
+印は今の形式と等しくないので、作り直しの終わりの前で止まったワークスペース DB は、次に開くときに、そのプラグインを作り直す (db-format を参照)。
+そのとき、印の `tables` の表を捨て、印の `indexes` の提供者から行を消す。
 
-#### Scenario: 記録を消したところで閉じる
+#### Scenario: 始めのあとで閉じる
 
-- **WHEN** message の operation のあるワークスペースを閉じ、ワークスペース DB から message の形式の記録を消して、同じ保存先から開き直す
-- **THEN** そのワークスペースは開いた状態で、message は作り直され、message の記録がある
+- **WHEN** message の operation のあるワークスペースを閉じ、ワークスペース DB の message の記録を、作り直しの始めが書く印に書き換え、印の `tables` に無い名前の表を 1 つ足して印の `tables` に加え、同じ保存先から開き直す
+- **THEN** そのワークスペースは開いた状態で、message は作り直され、足した表は無く、message の記録は今の形式である
 
 ### Requirement: 作り直しは公開面の処理より先に行う
 
 開くときの照合で作り直すと決めたプラグイン (db-format を参照) の手順 2〜4 は、plugin-runtime が、operation の記録・適用・判定と同じ列 (排他) で行う処理
-(手元の operator・`can`・公開面の core の読み取り・受信した operation の適用・未適用の operation の再試行) のうち最初のものの始めに、その処理より先に行 SHALL う。
+(手元の operator・`can`・公開面の core の読み取り・`watch` の読む関数の core の読み取り・受信した operation の適用・未適用の operation の再試行) のうち最初のものの始めに、その処理より先に行 SHALL う。
 
 #### Scenario: 開いた直後の読み取り
 
@@ -61,6 +68,7 @@
 consumer が `RebuildRequiredError` を投げると、plugin-runtime は、受信した operation の適用 (再試行を含む) では、その operation の consume による変更をロールバックし、同じ排他の中でそのプラグインを作り直 SHALL す。
 同じ呼び出しで適用する残りの operation のうち、そのプラグインのものは、作り直しで状態が決まったので consume しない。
 作り直しの手順 2〜3 の中で投げたら、その operation は broken とする (作り直しを繰り返さない)。手元の operator では、ほかの例外と同じく全体をロールバックして reject する。
+allow が `RebuildRequiredError` を投げたら、ふつうの例外として扱う (受信では broken、`can` では reject)。
 `RebuildRequiredError` は `WaitingError` と同じくクラスとして export する。
 
 #### Scenario: 前の operation が後から届く
