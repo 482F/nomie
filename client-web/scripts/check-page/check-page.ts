@@ -1,0 +1,204 @@
+/**
+ * ブラウザでの確認用のページ (scripts/browser-check.ts が開き、`window.nomieCheck` の関数を呼ぶ)。
+ * 画面の側の端末の層を操作する関数と、本体を通さずに DB と OPFS を直接見る・書き換える関数を持つ。
+ * 本体の Worker は、`connect` を呼ぶか `?connect` で開いたときにだけ作る (DB を直接書き換えるときに、本体に DB を開かせない)。
+ * 画面ではないので、eslint の例外で sql-store と本体の側の一部 (DB を store にする関数と形式の記録の表) を import する
+ */
+import { openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
+import { tableFormatsTableDef } from '@nomie/client-core/internal-tables.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import type {
+  ConnectedTerminal,
+  WorkspaceHandle,
+} from '@nomie/client-core/terminal-channel/connect.ts'
+import { openSqlStore } from '@nomie/client-core/workspace.ts'
+
+const sample = {
+  server: { url: 'ws://localhost:25891', pass: 'asdf' },
+  workspace: { name: 'browser-check', pass: 'browser-check' },
+}
+const sampleDefs = { tag: tagPluginDef }
+
+/** つなぐ処理の結果 (JSON の値にして返す) */
+type ConnectOutcome =
+  | { ok: true }
+  | { ok: false; name: string; message: string; reason?: unknown }
+
+let connecting: Promise<ConnectOutcome> | undefined
+let terminal: ConnectedTerminal | undefined
+/** 開いたハンドル (端末の層が閉じて一覧から除いた後も、閉じたかを見るために覚えておく) */
+const openedHandles = new Map<string, WorkspaceHandle>()
+
+/** 画面の側の端末の層につなぐ (本体の Worker を作る)。2 回目からは 1 回目の結果を返す */
+function connect(): Promise<ConnectOutcome> {
+  connecting ??= import('../../src/terminal.ts')
+    .then((module) => module.terminal)
+    .then(
+      (connected): ConnectOutcome => {
+        terminal = connected
+        return { ok: true }
+      },
+      (e: unknown): ConnectOutcome => {
+        const error = e instanceof Error ? e : new Error(String(e))
+        return {
+          ok: false,
+          name: error.name,
+          message: error.message,
+          ...('reason' in error ? { reason: error.reason } : {}),
+        }
+      }
+    )
+  return connecting
+}
+
+function connected() {
+  if (!terminal) {
+    throw new Error('not connected')
+  }
+  return terminal
+}
+
+/** 画面の側の端末の層の状態 */
+function state() {
+  return {
+    closed: connected().isClosed(),
+    list: connected()
+      .list()
+      .map((entry) =>
+        entry.status === 'opened'
+          ? { id: entry.id, status: entry.status }
+          : { id: entry.id, status: entry.status, reason: entry.reason }
+      ),
+  }
+}
+
+/** 見本のワークスペースの公開面 (開いた項目のハンドルから引く) */
+function sampleTag(id: string) {
+  const selected = connected().get(id)?.select(sampleDefs)
+  if (!selected) {
+    throw new Error(`the workspace ${id} is not opened`)
+  }
+  return selected.plugins.tag
+}
+
+/** 失敗の名前を返す (成功なら null) */
+async function errorName(run: () => Promise<unknown>) {
+  try {
+    await run()
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.name : String(e)
+  }
+}
+
+/** OPFS のディレクトリの子の名前 (無ければ null) */
+async function listOpfs(path: readonly string[]) {
+  let directory = await navigator.storage.getDirectory()
+  for (const name of path) {
+    try {
+      directory = await directory.getDirectoryHandle(name)
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'NotFoundError') {
+        return null
+      }
+      throw e
+    }
+  }
+  const names: string[] = []
+  for await (const name of directory.keys()) {
+    names.push(name)
+  }
+  return names.sort()
+}
+
+/** 形式の記録に、今の形式に無い項目を足す (違う値にする) */
+function markChanged<Format extends {}>(format: Format) {
+  return { ...format, changedByBrowserCheck: true }
+}
+
+const nomieCheck = {
+  connect,
+  state,
+  /** 見本のワークスペースを開き、識別子を返す */
+  async openSample() {
+    const { handle } = await connected().open(sample, sampleDefs)
+    openedHandles.set(handle.id, handle)
+    return handle.id
+  },
+  /** 見本のワークスペースを開き、失敗の名前を返す (開ければ null) */
+  tryOpenSample: () => errorName(() => connected().open(sample, sampleDefs)),
+  /** タグを、それぞれの結果を待たずに続けて保存してから、すべてを待つ */
+  async saveTags(id: string, names: string[]) {
+    const tag = sampleTag(id)
+    await Promise.all(names.map((name) => tag.operator.saveTag(name, 'gray')))
+  },
+  /** core で読めたタグの名前 */
+  async readTags(id: string, names: string[]) {
+    const tag = sampleTag(id)
+    const found = await Promise.all(
+      names.map((name) => tag.core.getTagByName(name))
+    )
+    return found.flatMap((row) => (row ? [row.name] : []))
+  },
+  /** このページの `openSample` が開いたハンドルが閉じたか */
+  handleClosed(id: string) {
+    const handle = openedHandles.get(id)
+    if (!handle) {
+      throw new Error(`the workspace ${id} was not opened on this page`)
+    }
+    return handle.getConnection().status === 'closed'
+  },
+  remove: (id: string) => connected().remove(id),
+  /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */
+  workspaceDirectories: () => listOpfs(['nomie', 'workspaces']),
+  /**
+   * 本体を通さずに DB を開き (閉じられるまで待つ)、持ち主の形式の記録を今の形式と違う値に書き換える。
+   * ワークスペース DB は、OPFS にただ 1 つあるものを使う
+   */
+  async rewriteFormat(
+    db: 'terminal' | 'workspace',
+    kind: string,
+    name: string
+  ) {
+    let directory = '/nomie/terminal'
+    if (db === 'workspace') {
+      const ids = (await listOpfs(['nomie', 'workspaces'])) ?? []
+      if (ids.length !== 1) {
+        throw new Error(`expected one workspace DB, found ${ids.length}`)
+      }
+      directory = `/nomie/workspaces/${ids[0]}`
+    }
+    const store = await openSqlStore(
+      await openSqliteWasm(
+        { type: 'opfs', directory, mode: 'open' },
+        { ifOpen: 'wait' }
+      )
+    )
+    try {
+      const table = store.table(tableFormatsTableDef)
+      const [record] =
+        await table.select`WHERE kind = ${kind} AND name = ${name}`
+      if (!record) {
+        throw new Error(`no format record of ${kind} '${name}'`)
+      }
+      await table.saveAll([
+        {
+          ...record,
+          format: markChanged(record.format),
+        },
+      ])
+    } finally {
+      await store.close()
+    }
+  },
+}
+
+declare global {
+  interface Window {
+    nomieCheck: typeof nomieCheck
+  }
+}
+window.nomieCheck = nomieCheck
+if (new URLSearchParams(location.search).has('connect')) {
+  void connect()
+}

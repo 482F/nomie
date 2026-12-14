@@ -16,7 +16,13 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.vue",
+    // ブラウザでの確認用のページ (ブラウザで動く)
+    "scripts/check-page/**/*.ts"
+  ],
   // 本体の Worker の入口は tsconfig.host.json で検査する (DOM を入れない)
   "exclude": ["src/host.ts"]
 }

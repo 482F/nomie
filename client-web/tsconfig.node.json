@@ -23,5 +23,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "scripts/**/*.ts"]
+  "include": ["vite.config.ts", "scripts/**/*.ts"],
+  // ブラウザでの確認用のページはブラウザで動くので、tsconfig.app.json で検査する
+  "exclude": ["scripts/check-page"]
 }

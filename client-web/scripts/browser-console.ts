@@ -10,9 +10,7 @@
  * - ページのエラー (捕まえられなかった例外) か、console.error が出たら失敗 (終了コード 1)
  */
 import { parseArgs } from 'node:util'
-import { fileURLToPath } from 'node:url'
-import { chromium, type ConsoleMessage } from 'playwright'
-import { createServer } from 'vite'
+import { formatMessage, launchBrowser, startDevServer } from './browser.ts'
 
 const { values } = parseArgs({
   options: {
@@ -24,39 +22,9 @@ const { values } = parseArgs({
 const waitFor = values['wait-for']
 const timeoutMs = Number(values.timeout)
 
-/** コンソールの出力の引数を、オブジェクトは JSON にして 1 行にする */
-async function formatMessage(message: ConsoleMessage) {
-  const args = await Promise.all(
-    message.args().map(async (arg) => {
-      try {
-        const value: unknown = await arg.jsonValue()
-        return typeof value === 'string' ? value : JSON.stringify(value)
-      } catch {
-        return arg.toString()
-      }
-    })
-  )
-  return `[console.${message.type()}] ${args.length ? args.join(' ') : message.text()}`
-}
-
-const server = await createServer({
-  root: fileURLToPath(new URL('..', import.meta.url)),
-  // 使用中の dev サーバと重ならないように、空いているポートを使う
-  server: { port: 0, strictPort: false },
-  logLevel: 'warn',
-})
-await server.listen()
-const url = new URL(values.path, server.resolvedUrls?.local[0]).toString()
-// ホストの LD_LIBRARY_PATH (別の nixpkgs のライブラリ) がブラウザに混ざると glibc の版が合わずに落ちるので外す。
-// ブラウザが要るライブラリは nixpkgs の playwright-driver.browsers が自分で持つ
-const browser = await chromium.launch({
-  env: Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] =>
-        entry[0] !== 'LD_LIBRARY_PATH' && entry[1] !== undefined
-    )
-  ),
-})
+const server = await startDevServer()
+const url = new URL(values.path, server.url).toString()
+const browser = await launchBrowser()
 
 let failed = false
 try {

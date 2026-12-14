@@ -79,6 +79,12 @@ const webPatterns: ImportPattern[] = [
 const uiCoreModules =
   '(terminal-channel/(connect|type)|errors|workspace-key|plugin/type)\\.ts$|plugin/(definer|builtin)/'
 
+/** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
+const pinipiClientPattern: ImportPattern = {
+  regex: '^@pinipi/client(/|$)',
+  message: '接続は本体が持つ。host.ts の外で pinipi のクライアントを使わない。',
+}
+
 /** client-web の画面: 本体 (DB と接続) を持たず、境の向こうの端末の層を使う */
 const webUiPatterns: ImportPattern[] = [
   {
@@ -86,15 +92,24 @@ const webUiPatterns: ImportPattern[] = [
     message:
       '画面は境の向こうの端末の層 (terminal-channel/connect.ts) と、エラー・定義・型だけを使う。本体の側は host.ts だけが組み立てる。',
   },
-  {
-    regex: '^@pinipi/client(/|$)',
-    message:
-      '接続は本体が持つ。host.ts の外で pinipi のクライアントを使わない。',
-  },
+  pinipiClientPattern,
   {
     regex: '^@my/util/sql-store(/|$)',
     message: 'DB は本体が持つ。host.ts の外で sql-store を使わない。',
   },
+]
+
+/**
+ * ブラウザでの確認用のページ (client-web/scripts/check-page): 画面の規則のうち、本体を通さずに DB を直接書き換えるのに要るものだけを外す
+ * (sql-store、DB を store にする関数 (workspace.ts)、形式の記録の表 (internal-tables.ts))。接続 (pinipi) は使わない
+ */
+const checkPagePatterns: ImportPattern[] = [
+  {
+    regex: `^@nomie/client-core/(?!${uiCoreModules}|(workspace|internal-tables)\\.ts$)|(^|/)client-core/src/(?!${uiCoreModules}|(workspace|internal-tables)\\.ts$)`,
+    message:
+      '確認用のページは、画面の module と、DB を直接書き換えるのに要る workspace.ts と internal-tables.ts だけを使う。',
+  },
+  pinipiClientPattern,
 ]
 
 /** client-web の host.ts (本体の Worker の入口) を import する */
@@ -173,10 +188,22 @@ export default defineConfig([
   },
   {
     files: ['client-web/**/*.{ts,vue}'],
-    ignores: ['client-web/src/host.ts'],
+    ignores: ['client-web/src/host.ts', 'client-web/scripts/check-page/**'],
     rules: restrictImports([
       ...webPatterns,
       ...webUiPatterns,
+      {
+        regex: hostModule,
+        message:
+          'host.ts は本体の Worker の入口で、どこからも import しない (ページは terminal.ts で Worker として作る)。',
+      },
+    ]),
+  },
+  {
+    files: ['client-web/scripts/check-page/**/*.ts'],
+    rules: restrictImports([
+      ...webPatterns,
+      ...checkPagePatterns,
       {
         regex: hostModule,
         message:
