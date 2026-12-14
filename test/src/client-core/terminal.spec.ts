@@ -578,6 +578,34 @@ describe('開けなかった登録', () => {
     expect(await setup.storage.exists(actorId)).toBe(false)
   })
 
+  test('開く口が空の DB を返すと、その項目は DB が無いで開けず、その空の DB にテーブルも形式の記録も作らない', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const actorId = firstCreatedActorId(setup.storage)
+    await setup.host().close()
+    // その actorId の場所に、空の DB を置く
+    await setup.storage.deleteWorkspaceDb(actorId)
+    await (await setup.storage.openDbFile({ actorId })).close()
+    expect(await setup.storage.exists(actorId)).toBe(true)
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'failed', reason: { kind: 'missing' } },
+    ])
+    await setup.host().close()
+    const store = await setup.storage.openDbFile({ actorId })
+    try {
+      expect(
+        await store.sql`SELECT name FROM sqlite_schema`.fetch()
+      ).toStrictEqual([])
+    } finally {
+      await store.close()
+    }
+  })
+
   test('開けるプラグインから無くなった名前を含む登録は、その他の失敗で開けない', async () => {
     const setup = await setupWithFile({
       plugins: Object.values(builtinPluginDefs),

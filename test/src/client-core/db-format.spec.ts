@@ -1,0 +1,632 @@
+import { afterEach, describe, expect, test } from 'vitest'
+import {
+  createTableDef,
+  sqlTableName,
+  type SqlStore,
+} from '@my/util/sql-store/interface.ts'
+import { coreFormatVersion } from '@nomie/client-core/core-format.ts'
+import { internalOwners } from '@nomie/client-core/internal-tables.ts'
+import { collectDefinitions } from '@nomie/client-core/plugin-manager.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
+import {
+  createIndexTableDef,
+  defineIndex,
+  definePlugin,
+} from '@nomie/client-core/plugin/definer/index.ts'
+import type { TableDefs } from '@nomie/client-core/plugin/store.ts'
+import type {
+  IndexDefinition,
+  PluginDefinition,
+} from '@nomie/client-core/plugin/type.ts'
+import { setupPlugins } from '../helper/client-core.ts'
+import {
+  appendLogRow,
+  deleteFormatRecord,
+  dropTable,
+  fetchFormatRecord,
+  fetchRecordedOwners,
+  fetchSchemaNames,
+  rewriteFormatRecord,
+} from '../helper/db-format.ts'
+import { itemPluginDef, itemV2PluginDef } from '../helper/plugin.ts'
+import {
+  firstCreatedActorId,
+  setupFileTerminal,
+  unreachableSettings,
+  type DbFileTarget,
+} from '../helper/terminal.ts'
+
+let disposes: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const dispose of disposes.reverse()) {
+    await dispose()
+  }
+  disposes = []
+})
+
+type FileSetup = Awaited<ReturnType<typeof setupFileTerminal>>
+
+/** ファイルの保存先で本体の端末の層を用意する (テストの後に、本体を閉じてからディレクトリを消す) */
+async function setupWithFile(
+  options: Parameters<typeof setupFileTerminal>[0] = {}
+) {
+  const setup = await setupFileTerminal(options)
+  disposes.push(setup.dispose)
+  return setup
+}
+
+/** DB のファイルを直接開いて `fn` に渡し、閉じる (本体の端末の層を閉じてから使う) */
+async function withDbFile<T>(
+  setup: FileSetup,
+  target: DbFileTarget,
+  fn: (store: SqlStore) => Promise<T>
+): Promise<T> {
+  const store = await setup.storage.openDbFile(target)
+  try {
+    return await fn(store)
+  } finally {
+    await store.close()
+  }
+}
+
+/**
+ * `plugins` を開けるプラグインにして用意し、`defs` で 1 つワークスペースを開いて、本体の端末の層を閉じる。
+ * ワークスペースの識別子と actorId を返す
+ */
+async function openAndClose(
+  plugins: readonly PluginDefinition<any>[],
+  defs: { [key in string]: PluginDefinition<any> }
+) {
+  const setup = await setupWithFile({ plugins })
+  const { handle } = await setup.terminal.open(unreachableSettings(), defs)
+  const actorId = firstCreatedActorId(setup.storage)
+  await setup.host().close()
+  return { setup, id: handle.id, actorId }
+}
+
+/** テーブル 1 つの、テスト用のプラグイン。依存先・テーブル・宣言する索引の提供者を渡せる */
+function defineTestPlugin<
+  const Name extends string,
+  const Dependencies extends { [key in string]: PluginDefinition<any> } = {},
+  const Indexes extends { [key in string]: IndexDefinition<any> } = {},
+  const Table extends TableDefs = {},
+>(
+  name: Name,
+  {
+    dependencies,
+    indexes,
+    table,
+  }: { dependencies?: Dependencies; indexes?: Indexes; table?: Table } = {}
+) {
+  return definePlugin()
+    .name(name)
+    .dependencies(dependencies ?? ({} as Dependencies))
+    .indexes(indexes ?? ({} as Indexes))
+    .table(table ?? ({} as Table))
+    .schema(() => ({ a: { version: 1, body: {} } }))
+    .consumer(() => ({ async a() {} }))
+    .operation(() => ({ a: () => [{}] }))
+    .define()
+}
+
+/** id の列だけのテーブル */
+function idTable(name: string) {
+  return createTableDef(name, ({ string }) => ({
+    id: { type: string(), notNull: true },
+  }))
+}
+
+const hostTable = { notes: idTable('hostNotes') }
+const extraTable = { notes: idTable('extraNotes') }
+
+/** 開き直す前のプラグイン (依存先も宣言する提供者も無い) */
+const hostPluginDef = defineTestPlugin('host', { table: hostTable })
+/** 開き直したときに新しく依存先になるプラグイン */
+const extraPluginDef = defineTestPlugin('extra', { table: extraTable })
+/** extra を新しい依存先に持つように変えた host */
+const hostWithExtraPluginDef = defineTestPlugin('host', {
+  dependencies: { extra: extraPluginDef },
+  table: hostTable,
+})
+
+const hostIndexTable = createIndexTableDef(
+  'hostIndexRecords',
+  ({ string }) => ({
+    id: { type: string(), notNull: true },
+  })
+)
+const hostIndexDef = defineIndex()
+  .name('hostIndex')
+  .table({ records: hostIndexTable })
+  .writer(() => ({}))
+  .define()
+/** 新しい索引の提供者を宣言するように変えた host */
+const hostWithIndexPluginDef = defineTestPlugin('host', {
+  indexes: { hostIndex: hostIndexDef },
+  table: hostTable,
+})
+
+/** repository の read と write のキーが重なるテスト用のプラグイン (読み込むと、DB に触る前に失敗する) */
+const overlappedPluginDef = definePlugin()
+  .name('overlapped')
+  .table({ notes: idTable('overlappedNotes') })
+  .repository({
+    read: () => ({ same: () => 1 }),
+    write: () => ({ same: () => 2 }),
+  })
+  .schema(() => ({ a: { version: 1, body: {} } }))
+  .consumer(() => ({ async a() {} }))
+  .operation(() => ({ a: () => [{}] }))
+  .define()
+/** overlapped を新しい依存先に持つように変えた host */
+const hostWithOverlappedPluginDef = defineTestPlugin('host', {
+  dependencies: { overlapped: overlappedPluginDef },
+  table: hostTable,
+})
+
+/** 一覧の項目の状態と開けなかった理由 */
+function statusesOf(setup: { list(): { id: string; status: string }[] }) {
+  return setup.list().map((entry) => ({
+    id: entry.id,
+    status: entry.status,
+    ...('reason' in entry ? { reason: entry.reason } : {}),
+  }))
+}
+
+describe('持ち主ごとの形式の記録', () => {
+  test('tag と message の定義で開いて operator を呼び、閉じて同じ保存先と同じ定義で用意し直すと、開いた状態で operator の結果を読める', async () => {
+    const setup = await setupWithFile({
+      plugins: Object.values(builtinPluginDefs),
+    })
+    const { handle, plugins } = await setup.terminal.open(
+      unreachableSettings(),
+      { tag: tagPluginDef, message: messagePluginDef }
+    )
+    await plugins.tag.operator.saveTag('todo', 'red')
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([{ id: handle.id, status: 'opened' }])
+    const tag = await restarted
+      .get(handle.id)!
+      .select({ tag: tagPluginDef })!
+      .plugins.tag.core.getTagByName('todo')
+    expect(tag).toMatchObject({ color: 'red' })
+  })
+
+  test('テーブルと宣言する索引の提供者の、宣言の順だけを変えた定義で用意し直すと、開いた状態である', async () => {
+    const firstIndexDef = defineIndex()
+      .name('firstIndex')
+      .table({ records: createIndexTableDef('firstIndexRecords', idColumns) })
+      .writer(() => ({}))
+      .define()
+    const secondIndexDef = defineIndex()
+      .name('secondIndex')
+      .table({ records: createIndexTableDef('secondIndexRecords', idColumns) })
+      .writer(() => ({}))
+      .define()
+    const aTable = idTable('orderedA')
+    const bTable = idTable('orderedB')
+    const ordered = defineTestPlugin('ordered', {
+      indexes: { first: firstIndexDef, second: secondIndexDef },
+      table: { a: aTable, b: bTable },
+    })
+    const reordered = defineTestPlugin('ordered', {
+      indexes: { second: secondIndexDef, first: firstIndexDef },
+      table: { b: bTable, a: aTable },
+    })
+    const { setup, id } = await openAndClose([ordered], { ordered })
+
+    const restarted = await setup.restart({ plugins: [reordered] })
+
+    expect(statusesOf(restarted)).toEqual([{ id, status: 'opened' }])
+  })
+})
+
+/** id の列だけの、索引の提供者のテーブルの列 */
+function idColumns({ string }: { string: () => any }) {
+  return { id: { type: string(), notNull: true } }
+}
+
+describe('内部の持ち主の形式', () => {
+  test('ログの記録のコアの形式の版だけを書き換えて用意し直すと、そのワークスペースは形式の変化 (ログ) で開けない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { actorId }, (store) =>
+      rewriteFormatRecord(
+        store,
+        { kind: 'log', name: 'operations' },
+        (format) => ({ ...format, coreFormatVersion: coreFormatVersion + 1 })
+      )
+    )
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'log', name: 'operations' },
+        },
+      },
+    ])
+  })
+})
+
+describe('記録の無い持ち主のテーブルを作る', () => {
+  test('2 つ目のテーブルの作成が SQL の誤りで失敗するプラグインを読み込むと失敗し、1 つ目のテーブルも、同じ読み込みで加わる持ち主の記録も無い', async () => {
+    const broken = defineTestPlugin('broken', {
+      table: {
+        first: idTable('brokenFirst'),
+        // 列の名前を引用しないので、予約語の列の名前は SQL の誤りになる
+        second: createTableDef('brokenSecond', ({ string }) => ({
+          group: { type: string(), notNull: true },
+        })),
+      },
+    })
+    const { pluginManager, sqlStore } = await setupPlugins({})
+    const ownersBefore = await fetchRecordedOwners(sqlStore)
+
+    await expect(
+      pluginManager.getPlugins({ tag: tagPluginDef, broken })
+    ).rejects.toThrowError(/syntax error/)
+
+    expect(await fetchSchemaNames(sqlStore)).not.toContain('broken_first')
+    expect(await fetchRecordedOwners(sqlStore)).toEqual(ownersBefore)
+    expect(pluginManager.getPluginByName('tag')).toBeUndefined()
+  })
+
+  test('新しい依存先を持つように変えた定義で用意し直すと開いた状態で、依存先のテーブルが作られ、その記録がある', async () => {
+    const { setup, id, actorId } = await openAndClose([hostPluginDef], {
+      host: hostPluginDef,
+    })
+
+    const restarted = await setup.restart({
+      plugins: [hostWithExtraPluginDef],
+    })
+
+    expect(statusesOf(restarted)).toEqual([{ id, status: 'opened' }])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).toContain('extra_notes')
+      expect(
+        await fetchFormatRecord(store, { kind: 'plugin', name: 'extra' })
+      ).toBeDefined()
+    })
+  })
+})
+
+describe('記録の無いプラグインの operation がログにあれば作らない', () => {
+  test('まだ読み込んでいないプラグインの operation をログに書き足し、それを新しい依存先に持つ定義で用意し直すと、形式の変化 (そのプラグイン) で開けず、テーブルも記録も無い', async () => {
+    const { setup, id, actorId } = await openAndClose([hostPluginDef], {
+      host: hostPluginDef,
+    })
+    await withDbFile(setup, { actorId }, (store) =>
+      appendLogRow(store, { plugin: 'extra', type: 'a' })
+    )
+
+    const restarted = await setup.restart({
+      plugins: [hostWithExtraPluginDef],
+    })
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'extra' },
+        },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('extra_notes')
+      expect(
+        await fetchFormatRecord(store, { kind: 'plugin', name: 'extra' })
+      ).toBeUndefined()
+    })
+  })
+})
+
+describe('DB に触らずに分かる読み込みの失敗は照合の前に検出する', () => {
+  test('repository のキーが重なるプラグインを新しい依存先に持つ定義で用意し直すとその他の失敗で開けず、依存先のテーブルも記録も無く、元の定義で用意し直すと開く', async () => {
+    const { setup, id, actorId } = await openAndClose([hostPluginDef], {
+      host: hostPluginDef,
+    })
+
+    const failed = await setup.restart({
+      plugins: [hostWithOverlappedPluginDef],
+    })
+
+    expect(statusesOf(failed)).toMatchObject([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'error',
+          error: {
+            message: expect.stringContaining(
+              "read and write of overlapped plugin's repository have the same keys"
+            ),
+          },
+        },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('overlapped_notes')
+      expect(
+        await fetchFormatRecord(store, { kind: 'plugin', name: 'overlapped' })
+      ).toBeUndefined()
+    })
+
+    const reopened = await setup.restart({ plugins: [hostPluginDef] })
+
+    expect(statusesOf(reopened)).toEqual([{ id, status: 'opened' }])
+  })
+})
+
+describe('形式の違う DB を開かない', () => {
+  test('addItem の版が 2 の item の定義を開けるプラグインに入れて用意し直すと、形式の変化 (item) で開けず、ハンドルは無い', async () => {
+    const { setup, id } = await openAndClose([itemPluginDef], {
+      item: itemPluginDef,
+    })
+
+    const restarted = await setup.restart({ plugins: [itemV2PluginDef] })
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'item' },
+        },
+      },
+    ])
+    expect(restarted.get(id)).toBeNull()
+  })
+
+  test('新しい索引の提供者を宣言するように変えた定義で用意し直すと、形式の変化 (そのプラグイン) で開けず、提供者のテーブルも記録も無い', async () => {
+    const { setup, id, actorId } = await openAndClose([hostPluginDef], {
+      host: hostPluginDef,
+    })
+
+    const restarted = await setup.restart({
+      plugins: [hostWithIndexPluginDef],
+    })
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'host' },
+        },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain(
+        sqlTableName(hostIndexTable)
+      )
+      expect(
+        await fetchFormatRecord(store, { kind: 'index', name: 'hostIndex' })
+      ).toBeUndefined()
+    })
+  })
+
+  test('依存先を外した定義で用意し直すと、形式の変化 (外れたプラグイン) で開けない', async () => {
+    const { setup, id } = await openAndClose([hostWithExtraPluginDef], {
+      host: hostWithExtraPluginDef,
+    })
+
+    const restarted = await setup.restart({ plugins: [hostPluginDef] })
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'extra' },
+        },
+      },
+    ])
+  })
+
+  test('ログの記録を今の形式と違う値に書き換えて用意し直すと、形式の変化 (ログ) で開けない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { actorId }, (store) =>
+      rewriteFormatRecord(
+        store,
+        { kind: 'log', name: 'operations' },
+        (format) => ({ ...format, names: ['operations'] })
+      )
+    )
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'log', name: 'operations' },
+        },
+      },
+    ])
+  })
+
+  test('ログの記録を消して用意し直すと、形式の変化 (ログ) で開けず、ログの記録は無いまま', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    const log = { kind: 'log', name: 'operations' } as const
+    await withDbFile(setup, { actorId }, (store) =>
+      deleteFormatRecord(store, log)
+    )
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: { kind: 'formatChanged', owner: log },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchFormatRecord(store, log)).toBeUndefined()
+    })
+  })
+
+  test('記録の表を消して用意し直すと、形式の変化 (記録の表) で開けず、記録の表は作られていない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { actorId }, (store) =>
+      dropTable(store, 'table_formats')
+    )
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'formats', name: 'table_formats' },
+        },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('table_formats')
+    })
+  })
+
+  test('記録の表自身の記録を今の形式と違う値に書き換えて用意し直すと、形式の変化 (記録の表) で開けない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    const formats = { kind: 'formats', name: 'table_formats' } as const
+    await withDbFile(setup, { actorId }, (store) =>
+      rewriteFormatRecord(store, formats, (format) => ({
+        ...format,
+        names: [],
+      }))
+    )
+
+    const restarted = await setup.restart()
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id,
+        status: 'failed',
+        reason: { kind: 'formatChanged', owner: formats },
+      },
+    ])
+  })
+
+  test('端末 DB の記録の表を消して用意し直すと、用意が失敗し、端末 DB に記録の表は作られていない', async () => {
+    const { setup } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, 'terminal', (store) =>
+      dropTable(store, 'table_formats')
+    )
+
+    await expect(setup.restart()).rejects.toThrowError(
+      "the format of formats 'table_formats' in the DB has changed"
+    )
+    await withDbFile(setup, 'terminal', async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('table_formats')
+    })
+  })
+
+  test('端末 DB の登録の表の記録を今の形式と違う値に書き換えて用意し直すと、用意が失敗する', async () => {
+    const setup = await setupWithFile()
+    await setup.host().close()
+    await withDbFile(setup, 'terminal', (store) =>
+      rewriteFormatRecord(
+        store,
+        { kind: 'terminal', name: 'registrations' },
+        (format) => ({ ...format, names: [] })
+      )
+    )
+
+    await expect(setup.restart()).rejects.toThrowError(
+      "the format of terminal 'registrations' in the DB has changed"
+    )
+  })
+})
+
+describe('DB の表と索引は記録のある持ち主のもの', () => {
+  /** DB の記録にある持ち主が作る表と索引の名前 (名前の順)。記録にあって定義の無い持ち主があれば例外を投げる */
+  async function namesOfRecordedOwners(
+    store: SqlStore,
+    db: 'workspace' | 'terminal',
+    plugins: readonly PluginDefinition<any>[]
+  ) {
+    const definitions = collectDefinitions([...plugins, userPluginDef])
+    const names = (await fetchRecordedOwners(store)).flatMap((owner) => {
+      if (owner.kind === 'plugin' || owner.kind === 'index') {
+        const entry = definitions.get(owner.name)
+        if (entry?.kind !== owner.kind) {
+          throw new Error(`no definition of ${owner.kind} '${owner.name}'`)
+        }
+        return Object.values(entry.def.table as TableDefs).map(sqlTableName)
+      }
+      const internal = internalOwners[db].find(
+        ({ owner: { kind, name } }) =>
+          kind === owner.kind && name === owner.name
+      )
+      if (internal === undefined) {
+        throw new Error(`no internal owner ${owner.kind} '${owner.name}'`)
+      }
+      return internal.names
+    })
+    return [...new Set(names)].sort()
+  }
+
+  test('ビルトインとテスト用のプラグインで開いて operator を呼んでログインし、用意し直して閉じると、どちらの DB の表と索引も、記録にある持ち主が作るものに等しい', async () => {
+    const plugins = [...Object.values(builtinPluginDefs), itemPluginDef]
+    const setup = await setupWithFile({ plugins })
+    const { handle, plugins: opened } = await setup.terminal.open(
+      unreachableSettings(),
+      { ...builtinPluginDefs, item: itemPluginDef }
+    )
+    const actorId = firstCreatedActorId(setup.storage)
+    await opened.tag.operator.saveTag('todo', 'red')
+    await opened.item.operator.addItem('first', false)
+    await handle.login('alice', 'Alice')
+    await setup.restart()
+    await setup.host().close()
+
+    for (const target of [{ actorId }, 'terminal'] as const) {
+      await withDbFile(setup, target, async (store) => {
+        expect(await fetchSchemaNames(store)).toEqual(
+          await namesOfRecordedOwners(
+            store,
+            target === 'terminal' ? 'terminal' : 'workspace',
+            plugins
+          )
+        )
+      })
+    }
+  })
+})
