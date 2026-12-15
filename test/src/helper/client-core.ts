@@ -8,6 +8,7 @@ import {
   initCurrentUser,
   type CurrentUser,
 } from '@nomie/client-core/current-user.ts'
+import type { DbOpenMode } from '@nomie/client-core/db-format.ts'
 import {
   initOperationLog,
   operationLogI,
@@ -56,6 +57,10 @@ export async function setupPlugins<
     diffLimit?: number
     /** ログイン中のユーザの初期値。省略すると null */
     user?: string | null
+    /** sqlite のファイル名。省略するとメモリ上の新しい DB */
+    fileName?: string
+    /** ワークスペース DB を新しく作るか、既存の DB を開くか。省略すると新しく作る */
+    mode?: DbOpenMode
   } = {}
 ) {
   const actorId = options.actorId ?? crypto.randomUUID()
@@ -79,12 +84,11 @@ export async function setupPlugins<
           init(scope) {
             // 依存されるものから順に init する
             scope
-              .init(initSqlStore, ':memory:')
+              .init(initSqlStore, options.fileName ?? ':memory:')
               .init(initCurrentUser, { initial: options.user })
               .init(initOperationLog, {
                 actorId,
-                // メモリ上の新しい DB
-                mode: 'create',
+                mode: options.mode ?? 'create',
                 diffLimit: options.diffLimit,
               })
               // テストでは常に読む範囲を検査する
