@@ -8,7 +8,8 @@
 1. **スクロールの振る舞いは chromium (PC) でしか確かめない** (Decision 5)。下端に合わせる・上端で読み足して位置を保つ・下端にいれば新着に追従する、はブラウザの配置に依る。
    happy-dom は配置を計算しないので、DOM のテストは要素の寸法を差し替えて判定の筋道だけを試し、実際の配置は `browser-check.ts` (headless の chromium) で確かめる。
    Firefox・Safari・スマートフォンは確かめない (backlog の鍵導出と同じく、使い始める前に実機で確かめる項目に足す)。
-   振る舞いは配置について前提を置く: スクロールするのは 1 つの要素、件は上から古い順の通常の並び (`flex-direction: column-reverse` にしない)、その要素は `overflow-anchor: none` (ブラウザ自身の位置合わせが、composable の位置の保持を肩代わりして隠さないように)。
+   振る舞いは配置について前提を置く: スクロールするのは 1 つの要素、件は上から古い順の通常の並び (`flex-direction: column-reverse` にしない)、その要素は `overflow-anchor: none`。位置は composable が保つ (追従していない間は、描き直しのたびに、見えている最上の件を同じ位置に置く)。
+   ブラウザ自身の位置合わせ (scroll anchoring) に任せないのは、Safari が持たないことがあり、また上端に読み足したときに働かないことがあって、ブラウザごとに振る舞いが分かれるため (どちらも未確認で、browser-check で chromium だけ確かめる)。
    見た目を作り直すときの制約として、architecture.md と部品の先頭に書く。browser-check は `pnpm run check` に入らない (サンドボックスでは chromium が起動しない) ので、崩れを落とす仕組みは、見た目を変えたときに手で走らせる browser-check だけである。
    - 勧める案: このまま進める。代わりに、配置の前提を書き、browser-check に timeline の場面を足す
 2. **投稿欄は Enter で送り、Shift+Enter で改行する** (Decision 6)。日本語の変換を確定する Enter では送らない (`isComposing`。Safari の古い形の `keyCode === 229` も見る)。
@@ -19,7 +20,7 @@
    - 型付きの `link()` と、使えないワークスペースでリンクを出さないこと: 画面から別の画面へのリンクがまだ無い。型付きの行き先 (`target`) だけを作り、既定の画面に使う
    - timeline の各件の編集・削除の操作: 1 件の画面 ([3] の 5。競合のマージと一緒) で作る。timeline は編集済み・競合の印だけを出す
 4. **表示中の範囲を変化のたびに丸ごと読み直し、表示は 500 件までにする** (Decision 4・5)。backlog の「`changed` では表示中の範囲を読み直す」のとおり。
-   範囲に上限を置かないと、読み直しが重くなるだけでなく、1 つの文に渡せる値の数 (tsutil の 32766) を超えて timeline 全体が失敗する。そこで表示は 500 件までにし、超えて上に読み足すと新しい側を捨てる (捨てた件は新着として数える)。
+   範囲に上限を置かないと、読み直しが重くなるだけでなく、1 つの文に渡せる値の数 (tsutil の 32766) を超えて timeline 全体が失敗する。そこで表示は 500 件までにし、超えたら新しい側を描かない (描かない件は新着として数える)。上に読み足したときも、範囲の途中に件が届いて 500 件を超えたときも、同じく新しい側を落とす (読んでいる件と、それより古い件が消えないように)。
    下端で追従している間は最新の 50 件だけを読む。何件で遅くなるかは測っていない。
    - 勧める案: このまま進め、browser-check (chromium・sqlite-wasm・OPFS。本番と同じ形) で、1,000 件のワークスペースで最新の 50 件と 500 件の範囲を読み直す時間を測って記録する。
      遅ければ、件数を減らすか、record 単位の購読 (backlog の client-web) を考える
@@ -73,18 +74,19 @@ export const messageUi = defineUi()
 
 - 宣言は名前 → プラグインの組 → 画面の順の builder (補完が、書いている位置の文脈の型から出る)。画面の `params` は URL の query の名前で、値は文字列 (URL に無ければ空文字列)。
 - 宣言の composable (画面の部品の setup で呼ぶ):
-  - `usePlugins()`: 宣言した組の公開面 (`operator`・`can`・`core`)
+  - `usePlugins()`: 宣言した組の公開面 (`operator`・`can`・`core`) の computed
   - `useWatch(fn)` / `useWatch(source, fn)`: Decision 3
   - `useParams(screen)`: 今の URL の引数 (`{ q: string }`。computed)
   - `useCurrentUser()`: 今のワークスペースのログイン中のユーザ (`useHandleStatus` の `user`)
   - `usePlugins`・`useWatch`・`useCurrentUser` は、宣言した組で `useWorkspace(definition.plugins)` を呼び、inject した識別子から引く (ハンドルと公開面を provide しない。architecture.md「DI と Vue」のとおり)。
-    setup の時点で状態が `ready` でなければ例外 (識別子が無い・開けなかった・読み込んでいない)。画面の部品は置き場所が `ready` のときだけ描くので、画面の中では起きない
+    どれも今の状態に追従する: `usePlugins()` は公開面の computed (読んだ時点で `ready` でなければ例外)、`useWatch` はハンドルが替わると購読し直し、`ready` でなくなれば `error`、`useCurrentUser` は今のハンドルのユーザ。
+    setup の時点の値で固めない (画面の中で識別子を上書きした部品の値が後から変わっても、前のワークスペースに書かないように)。識別子が無ければ setup で例外
   - `useParams(screen)` は、今の route の UI プラグインと画面が宣言と合わなければ例外 (別の画面の引数を読む間違いを防ぐ)
 - `target(screen, params)`: 画面の行き先 (`ScreenTarget`。UI プラグインと画面の名前と query)。画面の名前と引数の名前を型で縛る。外枠の `url.ts` が route にする。
   既定の画面は `messageUi.target('timeline', { q: '@type:messages' })` と書く (今は url.ts に文字列で書いてある。宣言と文字列で結びつかないようにする)。
 - `implement({ timeline: TimelineScreen })`: 宣言した画面ごとの部品を結びつけ (足りない・余る画面は型エラー)、外枠に登録する値にする。
   宣言のファイルは部品を import せず、部品は宣言を import する (import が循環しない。2026-11-14 に決めた理由)。
-- 戻せる。前提: 補完が出ることを、この環境の試作で確かめた (`.plugins({...}).` で `screens`、`usePlugins().` で `message`、`useWatch((p) => p.message.core.` で core の関数だけ、`useParams('timeline').value.` で `q`、`target('` で `timeline`)。
+- 戻せる。前提: 補完が出ることを、この環境の試作で確かめた (`.plugins({...}).` で `screens`、`usePlugins().value.` で `message` (試作の時点は computed でなく、`usePlugins().` で確かめた)、`useWatch((p) => p.message.core.` で core の関数だけ、`useParams('timeline').value.` で `q`、`target('` で `timeline`)。
   補完は test の型検査と同じく、client-web の宣言ファイル (`dist-types`) を通る (ルートの `type-check` の後で動く。今の `check` の順のまま)。
 - 守る仕組み: 補完のテスト (`test/src/client-web/ui/define-ui.completion.spec.ts`)、型のテスト (`target` の誤った画面・引数、`implement` の足りない画面が型エラー)、実行時の例外 (`ready` でない・別の画面の引数)。
 - 採らなかった案: `link()` を今作る。使う画面が無く、形 (今のワークスペースの区間を route から取るか、項目から取るか) は、横断検索の結果の 1 件からのリンクと一緒に決める方がよい。
@@ -92,15 +94,15 @@ export const messageUi = defineUi()
 ### Decision 2: 登録と画面の置き場所。ワークスペースが替わったら画面を付け直す
 
 - `client-web/src/shell/ui-plugins.ts`: `registerUiPlugins([messageUiPlugin])` で登録の一覧を作る。名前が空・予約語 (`r`)・重なりなら例外 (module を読んだ時点で落ちる。テストで確かめる)。
-  既定の画面 (`defaultScreen`) もここに置く (url.ts から移す。router が使う)。
+  既定の画面 (`defaultScreen`) もここに置く (url.ts から移す。router と、項目の link を作る部品が使う)。url.ts の `screenLocation`・`workspaceLocation` は既定の引数を持たず、呼ぶ側が行き先を渡す (url.ts が UI プラグインを import しないように。import が循環しない)。
 - `client-web/src/shell/ScreenHost.vue` (WorkspacePage の中、外枠のヘッダの下):
   - URL の `ui` と `screen` で登録から部品を選ぶ。無ければ「この画面はありません」(今の NotFoundPage)
   - `useWorkspace(plugin.definition.plugins)` の状態で出し分ける: `ready` なら画面の部品を描く、`unavailable` なら「この画面は、このワークスペースでは使えません」、`failed` は外枠のヘッダが理由を出すので何も描かない
   - UI プラグインが替わると `useWorkspace` の組が替わるので、置き場所そのものを UI プラグインの名前で付け直す (WorkspacePage の `key`)
-- 画面の部品は、ハンドル (識別子が同じでもハンドルが替われば) ごとに付け直す (`key`)。画面の composable は setup の時点の公開面とハンドルを使う。
+- 画面の部品は、ハンドル (識別子が同じでもハンドルが替われば) ごとに付け直す (`key`)。composable も今の状態に追従する (Decision 1) ので、付け直すのは画面の状態を持ち越さないためである。
   - 理由: backlog は「`useWatch` は部品が外れたら止め、ワークスペースが変わったら購読し直す」とした。画面の状態 (表示中の範囲・スクロール・投稿欄の本文) もワークスペースごとのものなので、
     購読だけを付け替えるより、画面ごと付け直す方が、別のワークスペースの状態を持ち越す間違いが起きない
-  - 撤回で変わる範囲: 置き場所の `key` と、composable が setup の時点の値を使うこと (define-ui.ts の 1 か所)
+  - 撤回で変わる範囲: 置き場所の `key` の 1 か所
 - 戻せる。守る仕組み: DOM のテスト (別のワークスペースの URL に移ると、画面の状態が持ち越されず、前のワークスペースの購読が止まる)。
 
 ### Decision 3: `useWatch`
@@ -108,15 +110,16 @@ export const messageUi = defineUi()
 - `useWatch(fn)`: setup で `watch` を始め、状態 (`loading` → `ready` (値) か `error`) を浅い ref で返す。部品が外れたら止める。
 - `useWatch(source, fn)`: `source` (Vue の getter) の値が変わるたびに、前の `watch` を止めて、新しい値で始め直す。始め直しの間は前の結果を残す (読み込み中に戻さない。timeline が読み足しのたびに空にならないように)。
   timeline の表示中の範囲を `source` にする。
-- ワークスペースが閉じていて `watch` が例外を投げたら、`error` にする。
+- ワークスペースが閉じていて `watch` が例外を投げたら、`error` にする。ハンドルが替われば購読し直し、状態が `ready` でなくなれば止めて `error` にする。
 - 戻せる。守る仕組み: DOM のテスト (Worker の本体の側につないだ部品で呼ぶ)。
 
 ### Decision 4: 表示中の範囲を、カーソルの区間で読み直す (`getTimelineRange`)
 
-- message の core に `getTimelineRange({ from, to, limit })` を足す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、新しい側の `limit` 件を古い順に返す。
+- message の core に `getTimelineRange({ from, to, limit })` を足す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、古い側の `limit` 件を古い順に返す (表示の上限で落とすのは新しい側。読んでいる件を消さない)。
 - timeline の読む関数は 2 つの形を持つ:
-  - 追従している間 (下端にいる): `getTimeline({ limit: n + 1 })` で最新の n 件と、それより古い件があるか。n は 50 から始め、要素が埋まらずに読み足すと増える。下端に戻ると 50 に戻す
-  - 追従していない間: 表示中の範囲 `{ from, to }` を `getTimelineRange({ from, to, limit: 500 })` で読み、古い件があるか (`getTimeline({ before: from, limit: 1 })`) と新着の数 (`getTimeline({ after: to, limit: 100 })`) を読む
+  - 追従している間 (下端にいる): `getTimeline({ limit: n + 1 })` で最新の n 件と、それより古い件があるか。n は 50 から始め、要素が埋まらないときだけ 50 ずつ増やす (Decision 5)。追従している形に入り直すと 50 に戻す
+  - 追従していない間: 表示中の範囲 `{ from, to }` を `getTimelineRange({ from, to, limit: 501 })` で読み、501 件あれば最後の 1 件を描かずに `to` を 500 件目にする (落とした件は新着に数える)。
+    古い件があるか (`getTimeline({ before: from, limit: 1 })`) と新着の数 (`getTimeline({ after: to, limit: 100 })`) も読む
 - どちらの形も、1 回に読むのは多くて 500 件と少し (1 つの文に渡せる値の数を超えない)。
 - 理由: backlog は「`changed` では表示中の範囲を読み直す (編集と削除も反映する)」「後から同期されたオフラインの投稿は途中に入り、新着に数えない」とした。
   `getTimeline` は件数で区切るので、途中に投稿が入ると、同じ件数で読み直した範囲の端がずれる (表示していた件が押し出されるか、表示していなかった件が入る)。カーソルの区間なら端が動かない。
@@ -130,12 +133,15 @@ export const messageUi = defineUi()
   - 開いたら追従している形 (最新の 50 件)
   - 古い件があるかは、読み直すたびに確かめ直す (一度「先頭に届いた」と決めて戻さない形にしない。同期で古い件が後から増えるので)
   - `setFollowing(false)` (下端を離れた): 表示中の最初と最後の件で範囲を止める。`setFollowing(true)` (下端に来た) と `showLatest()`: 追従している形 (最新の 50 件) に戻る
-  - `loadOlder()`: 追従していない形にし、`getTimeline({ before: from, limit: 50 })` を 1 回読んで (追跡しない) `from` をその最古の件にする。範囲が 500 件を超えたら、`to` を新しい側から 500 件目の件にする。読み足しの間は重ねて読まない
+  - `loadOlder()`: 追従していない間だけ使う (上端は、スクロールできる要素でしか起きない)。`getTimeline({ before: from, limit: 50 })` を 1 回読んで (追跡しない) `from` をその最古の件にする。範囲が 500 件を超えたら、`to` を古い側から 500 件目の件にする。
+    読み足しの間は重ねて読まない。読む間に形が変わったら (`showLatest`・`setFollowing(true)`・ハンドルの替わり)、届いた結果を捨てる (世代の番号で見分ける)
+  - `growLatest()`: 追従している間に、要素が埋まらないとき n を 50 増やす (古い件がある間だけ)
   - 新着の数: 追従していない間、`to` より後の件数 (100 件で打ち切り、「新着 100 件以上」)。途中に入った件は `to` より前なので数えない
 - `client-web/src/ui/message/use-timeline-scroll.ts` (`useTimelineScroll(container, timeline)`): スクロールする要素の寸法から判定する。
-  - 下端から 24px 以内なら下端にいる (`setFollowing`)。上端から 24px 以内で、古い件があれば `loadOlder`
-  - 件の描き直しの後: 追従しているなら下端へ。読み足しで前に件が加わったなら、下端からの距離 (`scrollHeight - scrollTop`) を保つ
-  - 初めて描いたときは下端へ。描いた件が要素を埋めず、スクロールできなければ、上端にいるとして読み足す (古い件が無くなるか埋まるまで)
+  - 判定はスクロールの知らせのときだけ行う: 下端から 24px 以内なら `setFollowing(true)`、離れたら `setFollowing(false)` (どちらも形が変わるときだけ)。上端から 24px 以内で、古い件があれば `loadOlder`
+  - 件の描き直しの後: 追従しているなら下端へ。追従していなければ、描き直しの前に見えていた最上の件 (消えていれば、その次に新しい件) を、要素の上端からの同じ位置に置く。
+    読み足し、範囲の途中に入った件、編集で高さの変わった件、削除で消えた件、上限で新しい側を落としたこと、のどれでも、読んでいる件が動かないように
+  - 初めて描いたときは下端へ。追従している間に、描いた件が要素を埋めずスクロールできなければ、`growLatest()` (古い件が無くなるか埋まるまで。追従したままなので新着は描かれる)
   - 配置の前提: スクロールするのは渡した 1 つの要素、件は通常の並び、その要素は `overflow-anchor: none` (「ユーザーが判断する点」の 1)。部品の先頭と architecture.md に書く
 - 部品 (`TimelineScreen.vue`・`TimelineItem.vue`・`PostForm.vue`) は、composable の状態を描き、操作を呼ぶだけにする。見た目を作り直すときは部品だけを書き換える。
 - 戻せる。前提 (未確認): スクロールの配置はブラウザに依る (「ユーザーが判断する点」の 1)。
@@ -147,7 +153,7 @@ export const messageUi = defineUi()
 - 本文だけ。空白だけの本文は送らない。送る間はボタンを押せない。`operator.post(text, [])`。
 - 送れたら本文を空にし、`showLatest()` で下端へ移る (上に読み進めていても、自分の投稿を見せる)。失敗したら理由 (外枠の `errorLabel`) を出し、本文を残す。
 - Enter で送り、Shift+Enter で改行。変換中 (`isComposing`、または `keyCode === 229`) の Enter では送らない (「ユーザーが判断する点」の 2)。
-- 送る手順 (空白の検査・送る間・成功と失敗) は `use-post-form.ts` (`usePostForm(send)`) に置く。失敗は、画面の上では起こしにくい (ワークスペースが閉じると画面ごと外れる) ので、失敗する `send` を渡したテストで確かめる。
+- 送る手順 (空白の検査・送る間・成功と失敗) は `use-post-form.ts` (`usePostForm(send)`) に置く。失敗は、画面の上では起こせない (message の `post` に allow は無く、ワークスペースが閉じると画面ごと外れる) ので、失敗する `send` を渡したテストで確かめる。
 - 戻せる。守る仕組み: `usePostForm` のテスト (送る・失敗)、DOM のテスト (ログインの前後、送る、変換中の Enter)。
 
 ### Decision 7: 各件の描き方

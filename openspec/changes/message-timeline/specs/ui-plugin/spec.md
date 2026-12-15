@@ -19,30 +19,40 @@ client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグ
 ### Requirement: 宣言の composable
 
 宣言は、その UI プラグインの画面の部品の setup で呼ぶ composable を持 SHALL つ:
-`usePlugins()` (今のワークスペースの、宣言した組の公開面)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
+`usePlugins()` (今のワークスペースの、宣言した組の公開面の computed)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
 `useCurrentUser()` (今のワークスペースのログイン中のユーザ。ログインしていなければ null)、`useWatch` (次の要件)。
-公開面とハンドルは、inject した今のワークスペースの識別子から、宣言した組で引 SHALL く (画面がハンドルや公開面を provide しない)。setup の時点でその状態が読み込み済みでなければ、例外を投げ SHALL る。
 `useParams` は、今の route の UI プラグインと画面が宣言と合わなければ、例外を投げ SHALL る。
-
-#### Scenario: 識別子で引く
-
-- **WHEN** timeline の画面の中の部品が `provideWorkspaceId` で別のワークスペースの識別子を渡し、その子の部品が `usePlugins` で投稿する
-- **THEN** 投稿は、子に渡した識別子のワークスペースに入る
-
-#### Scenario: ワークスペースの外で呼ぶ
-
-- **WHEN** ワークスペースの識別子を渡していない部品が `usePlugins` を呼ぶ
-- **THEN** setup が例外を投げる
 
 #### Scenario: URL の引数
 
 - **WHEN** `#/w/<server>/<ws>/message/timeline` (q が無い) を開いた画面で `useParams('timeline')` を読む
 - **THEN** 値は `{ q: '' }` である
 
+### Requirement: 今のワークスペースから引く
+
+composable は、公開面とハンドルを、inject した今のワークスペースの識別子から、宣言した組で引 SHALL き (画面がハンドルや公開面を provide しない)、識別子やハンドルが後から替わったら、それに追従 SHALL する。
+`usePlugins()` は公開面の computed で、読んだ時点で読み込み済みでなければ例外を投げ SHALL る。識別子が渡されていなければ、setup で例外を投げ SHALL る。
+
+#### Scenario: 識別子で引く
+
+- **WHEN** timeline の画面の中の部品が `provideWorkspaceId` で別のワークスペースの識別子を渡し、その子の部品が `usePlugins` で投稿する
+- **THEN** 投稿は、子に渡した識別子のワークスペースに入る
+
+#### Scenario: 上書きした識別子が替わる
+
+- **WHEN** 画面の中の部品が `provideWorkspaceId` で渡す識別子を、ワークスペース B から C に変え、その子の部品が `usePlugins` で投稿する
+- **THEN** 投稿は C に入り、子の `useWatch` は C を読み直す
+
+#### Scenario: ワークスペースの外で呼ぶ
+
+- **WHEN** ワークスペースの識別子を渡していない部品が `usePlugins` を呼ぶ
+- **THEN** setup が例外を投げる
+
 ### Requirement: 変化を追う読み取り
 
 `useWatch(fn)` と `useWatch(source, fn)` は、読む関数をハンドルの `watch` で実行し、状態 (`loading`、`ready` と値、`error` と例外 の SHALL どれか) を浅い ref で返 SHALL す。部品が外れたら `watch` を止め SHALL る。
-`source` (Vue の getter) の値が変わるたびに、前の `watch` を止めて新しい値で始め直 SHALL し、その間は前の結果を残 SHALL す。ワークスペースが閉じていて始められなければ `error` に SHALL する。
+`source` (Vue の getter) の値か、今のワークスペースのハンドルが変わるたびに、前の `watch` を止めて始め直 SHALL し、その間は前の結果を残 SHALL す。
+ワークスペースが閉じていて始められないか、今のワークスペースが読み込み済みでなくなったら `error` に SHALL する。
 
 #### Scenario: 変化で読み直す
 
