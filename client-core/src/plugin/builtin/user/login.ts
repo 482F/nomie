@@ -1,4 +1,5 @@
-import { isValidHandle, type CurrentUser } from '../../../current-user.ts'
+import { isValidHandle } from '../../../handle.ts'
+import type { CurrentUser } from '../../../current-user.ts'
 import type { UserView } from './index.ts'
 
 /** ログインに要るもの */

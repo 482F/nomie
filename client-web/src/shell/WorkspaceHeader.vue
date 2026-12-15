@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { computed, shallowRef } from 'vue'
+import { useHandleStatus, useWorkspace } from '../workspace/use-workspace.ts'
+import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
+import LoginDialog from './LoginDialog.vue'
+
+/*
+ * ワークスペースの外枠: 名前・サーバの URL・接続の状態・ログイン中のユーザと、ログイン・ログアウト。
+ * 定義の組に依らずハンドルを得るので、空の組で useWorkspace を呼ぶ
+ */
+
+const state = useWorkspace({})
+const handle = computed(() =>
+  state.value.status === 'ready' || state.value.status === 'unavailable'
+    ? state.value.handle
+    : null
+)
+const status = useHandleStatus(handle)
+const dialogOpen = shallowRef(false)
+const error = shallowRef<string | null>(null)
+
+async function logout() {
+  error.value = null
+  try {
+    await handle.value?.logout()
+  } catch (e) {
+    error.value = errorLabel(e)
+  }
+}
+</script>
+
+<template>
+  <header class="workspace-header">
+    <template v-if="handle">
+      <h1 class="workspace-name">{{ handle.workspaceName }}</h1>
+      <span class="workspace-server">{{ handle.serverUrl }}</span>
+      <span
+        v-if="status.connection"
+        class="connection"
+        :data-connection="status.connection.status"
+      >
+        {{ connectionLabel(status.connection) }}
+      </span>
+      <span v-if="status.user !== null" class="user">{{ status.user }}</span>
+      <span v-else class="user">ログインしていません</span>
+      <button
+        v-if="status.user === null"
+        type="button"
+        class="login"
+        @click="dialogOpen = true"
+      >
+        ログイン
+      </button>
+      <button v-else type="button" class="logout" @click="logout">
+        ログアウト
+      </button>
+      <p v-if="error" class="header-error">{{ error }}</p>
+      <LoginDialog
+        v-if="dialogOpen"
+        :handle="handle"
+        @close="dialogOpen = false"
+      />
+    </template>
+    <p v-else-if="state.status === 'failed'" class="workspace-failed">
+      {{ openFailureLabel(state.reason) }}
+    </p>
+  </header>
+</template>

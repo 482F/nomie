@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "format": "prettier -w . > /dev/null",
-    "type-check": "tsc --build --force",
+    "type-check": "vue-tsc --build --force",
     "test": "pnpm --filter @nomie/test run test",
     "test:yield": "SQL_YIELD=1 pnpm --filter @nomie/test run test",
     "lint": "eslint",
@@ -21,6 +21,7 @@
     "jiti": "^2.6.1",
     "prettier": "^3.8.1",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.53.1"
+    "typescript-eslint": "^8.53.1",
+    "vue-tsc": "^3.2.4"
   }
 }

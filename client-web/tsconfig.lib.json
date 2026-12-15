@@ -1,0 +1,23 @@
+{
+  // 画面の部品が端末の層と今のワークスペースを使う口 (src/workspace) と、外枠 (src/shell)。
+  // test が import するので、宣言ファイル (.vue は X.vue.d.ts) を dist-types に出す (package.json の exports が指す)。
+  // vite だけの型 (vite/client・asset の import) は使わない
+  "extends": ["../tsconfig.base.json", "@vue/tsconfig/tsconfig.dom.json"],
+  "references": [{ "path": "../client-core" }],
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "types": [],
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": [
+    "src/workspace/**/*.ts",
+    "src/shell/**/*.ts",
+    "src/shell/**/*.vue"
+  ]
+}

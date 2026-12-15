@@ -1,5 +1,5 @@
 import { uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
-import { isValidHandle } from '../../../current-user.ts'
+import { isValidHandle } from '../../../handle.ts'
 import { compareOperations } from '../../../operation-order.ts'
 import { definePlugin, WaitingError } from '../../definer/index.ts'
 import * as table from './table.ts'

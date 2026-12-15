@@ -55,7 +55,9 @@ import {
   listHandles,
   setupFileTerminal,
   setupTerminal,
+  createWorkspaceOnServerDirect,
   startDroppingServer,
+  startSilentServer,
   unreachableSettings,
 } from '../helper/terminal.ts'
 
@@ -1235,5 +1237,42 @@ describe('サーバにワークスペースを作る', () => {
 
     await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
     await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)
+  })
+
+  test('握手の後に応答しないサーバでは、上限時間の後に ResultUnknownError で reject し、接続を終える', async () => {
+    const silent = await startSilentServer()
+    disposes.push(silent.close)
+
+    // 鍵の導出 (この環境で 0.2 秒ほど) より十分長い上限にして、上限の時点でログインの要求を送り終えているようにする
+    const started = performance.now()
+    const result = createWorkspaceOnServerDirect(silent.settings(), {
+      timeoutMs: 3000,
+    })
+
+    await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(2900)
+    expect(silent.received()).toBeGreaterThanOrEqual(1)
+    await vi.waitFor(() => expect(silent.openConnections()).toBe(0))
+  })
+
+  test('上限の後で接続が確立したら、その接続をすぐ終え、ログインの要求を送らない', async () => {
+    const silent = await startSilentServer()
+    disposes.push(silent.close)
+
+    // 鍵の導出より短い上限にする (上限の時点では接続がまだ無い)
+    const result = createWorkspaceOnServerDirect(silent.settings(), {
+      timeoutMs: 1,
+    })
+
+    await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
+    expect(silent.accepted()).toBe(0)
+    // 後で確立した接続が終わるまで待つ
+    await vi.waitFor(() => expect(silent.accepted()).toBe(1), {
+      timeout: 5000,
+    })
+    await vi.waitFor(() => expect(silent.openConnections()).toBe(0), {
+      timeout: 5000,
+    })
+    expect(silent.received()).toBe(0)
   })
 })

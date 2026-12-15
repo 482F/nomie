@@ -2,7 +2,7 @@
   "extends": ["../tsconfig.base.json", "@vue/tsconfig/tsconfig.dom.json"],
   "references": [
     { "path": "../client-core" },
-    { "path": "./tsconfig.workspace.json" }
+    { "path": "./tsconfig.lib.json" }
   ],
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
@@ -27,6 +27,6 @@
     "scripts/check-page/**/*.ts"
   ],
   // 本体の Worker の入口は tsconfig.host.json で検査する (DOM を入れない)。
-  // 部品が使う口 (src/workspace) は tsconfig.workspace.json で検査し、宣言ファイルを出す (test が import する)
-  "exclude": ["src/host.ts", "src/workspace"]
+  // 部品が使う口 (src/workspace) と外枠 (src/shell) は tsconfig.lib.json で検査し、宣言ファイルを出す (test が import する)
+  "exclude": ["src/host.ts", "src/workspace", "src/shell"]
 }

@@ -1,7 +1,7 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { raw, sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
-import { assertValidUser } from './current-user.ts'
+import { assertValidUser } from './handle.ts'
 import { reconcileFormats, type DbOpenMode } from './db-format.ts'
 import { internalOwners, operationsTableName } from './internal-tables.ts'
 import { WorkspaceClosedError } from './errors.ts'

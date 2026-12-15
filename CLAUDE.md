@@ -65,19 +65,29 @@
   - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行い、アプリが `allowSync()` で許すまで同期しない (ワークスペースの識別子を保存してから許す)
   - `operation-order.ts`: operation の順序の比較 (lamport → id)
   - `communicator/interface.ts`: 端末間でやりとりする c2c RPC の定義
-- `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は動作確認用のみ)。
+- `client-web/` (`@nomie/client-web`): Vue 3 + Vite の画面 (現状は外枠まで。ワークスペースの中の画面はまだ無い)。
   - `src/host.ts`: 本体の Worker の入口。本体 (端末の層・境の本体の側・OPFS の保存先の口。置き場所の名前はここの 1 か所) を組み立てる。
     本体のロック `nomie:host` を `steal` で取ってから用意し、引き継がれたら待ちを取り下げて端末の層を閉じ、境を終えてから Worker を終える。一番外のコードの最後の文で `'started'` を送る。
     型は `tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`。DOM なし) で検査する
   - `src/terminal.ts`: ページの側。本体の Worker を作って MessagePort を渡し、画面の側の端末の層を export する。`navigator.storage.persist()` を呼んで結果をコンソールに出し、
     `'started'` の前の Worker の `error` を `TerminalSetupFailedError` (名前 `WorkerLoadError`) にする。`src` で import するのは `main.ts` だけ (eslint)
-  - `src/main.ts`: 端末の層をつないでから Vue のアプリを作り、`installTerminal` で渡す
-  - `src/workspace/use-workspace.ts`: 部品が端末の層と今のワークスペースを使う口 (`installTerminal`・`useTerminal`・`provideWorkspaceId`・`useWorkspace`)。
-    test が import するので、`tsconfig.workspace.json` で検査して宣言ファイルを出す (package.json の exports が指す)
-  - `src/App.vue`・`src/TagSample.vue`・`src/sample.ts`: 動作確認用のページ (見本のワークスペースを開き、tag の operator を呼んで core で読む。`ui-shell` で置き換える)
-  - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`) と、`browser-check.ts` が開く確認用のページ
+  - `src/main.ts`: Vue のアプリをすぐに作って描き、端末の層をつなぐ Promise を外枠の root (`ShellRoot.vue`) に渡す。router は `shell/router.ts` (hash history)
+  - `src/workspace/use-workspace.ts`: 部品が端末の層と今のワークスペースを使う口 (`provideTerminal`・`useTerminal`・`useEntries`・`useHandleStatus`・`provideWorkspaceId`・`useWorkspace`)
+  - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
+    `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
+    `HomePage.vue` (`#/`: 一覧 `EntryItem.vue`・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
+    `LoginDialog.vue`、`NotFoundPage.vue`。
+    `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
+    `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない
+  - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
+  - `test/vitest.config.ts` に project が 2 つある: `node` (`*.dom.spec.ts` を除くすべて。node の環境。setup の `helper/node-environment.ts` が、DOM の環境で動いたら例外を投げる) と
+    `dom` (`*.dom.spec.ts`。happy-dom の環境)。どちらも `@vitejs/plugin-vue` で `.vue` を読む
+  - DOM の描画と入力のテスト (`*.dom.spec.ts`) は、`test/src/helper/dom.ts` の `startHost` で本体の側を `node:worker_threads` の Worker (`helper/host-worker.ts`。型は `helper/host-worker-type.ts`) に起こし、
+    MessagePort の向こうの画面の側の端末の層を受け取る (Worker の中で中継サーバ・作る要求で接続を切るサーバを立て、最初の登録 (DB の無いものも) を作れる。`close`・`end` で本体の側を閉じる・終える)。
+    `mountShell(terminal, path)` で外枠を hash history の router ごと mount する。Worker はテストごとに `afterEach` で終える。
+    `*.dom.spec.ts` と `helper/dom.ts` の import は許す一覧で縛る (本体の側を同じプロセスで動かさない。eslint)。使い方の例は `test/src/client-web/shell/HomePage.dom.spec.ts`
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
     `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、
@@ -87,7 +97,7 @@
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
     使い方の例は `test/src/client-core/workspace.spec.ts`。
     client-web の部品のテストは `test/src/client-web/` に置き、`test/src/helper/vue.ts` の `mountComponent` (Vue の `createRenderer` に DOM の代わりの最小の木を渡す。node の環境のまま) で mount する
-    (setup で投げた例外は `errors` に集まる)。端末の層は `setupTerminal` のものを `installTerminal` で渡す。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない (eslint)。
+    (setup で投げた例外は `errors` に集まる)。端末の層は `setupTerminal` のものを `mountComponent` の `terminal` で渡す (包む部品で `provideTerminal` を呼ぶ)。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない (eslint)。
     使い方の例は `test/src/client-web/workspace/use-workspace.spec.ts`。
     同じファイルの `startDroppingServer` で、接続 (WebSocket の握手) だけを受け付け、最初の要求 (サーバのログイン) で応答せずに接続を切るサーバを立てられる
   - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に currentUser・operationLog・pluginRuntime と
@@ -160,10 +170,10 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - ブラウザは `nix develop` の `PLAYWRIGHT_BROWSERS_PATH` (nixpkgs の `playwright-driver.browsers`) を使う。
     client-web の devDependencies の `playwright` は、その版 (`nix eval --inputs-from . --raw nixpkgs#playwright-driver.version`) に固定する
   - ホストの `LD_LIBRARY_PATH` (別の nixpkgs の alsa-lib) が混ざると glibc の版が合わずに落ちるので、スクリプトはブラウザの起動時に外している
-- web 版の本体の確認 (openspec の web-host のシナリオ: 再読み込み・並べた operator・外す・形式の変化・引き継ぎ・2 つのタブの競合・ビルドしたもの) は
+- web 版の本体と外枠の確認 (openspec の web-host のシナリオ: 開くフォームから開く・URL の往復・再読み込み・並べた operator・外す・形式の変化・引き継ぎ・2 つのタブの競合・ビルドしたもの) は
   `node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <競合の回数。既定 10>] [--verbose]` で行う。
   `pnpm run check` に入らないので、client-web の本体・保存先・境を変えたら走らせる (サンドボックスの外。サンドボックスの中では chromium が起動しない)。
-  シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使い、vite の dev サーバと、ビルドしたものの preview を空いている番号で立てる
+  シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使い、vite の dev サーバと、ビルドしたものの preview と、pinipi の中継サーバ (別のプロセス。データはメモリだけ) を空いている番号で立てる
 - web 版の登録とワークスペース DB は、dev サーバの origin (`localhost:35942`) の OPFS に置く。dev サーバは 35942 でだけ起動し、使われていれば起動しない。
   preview (`vite preview`) や別の番号は別の保存場所になる。端末 DB の形式が変わったら、web 版はつなぐ処理の失敗で止まる (戻すにはサイトのデータを消す)
 

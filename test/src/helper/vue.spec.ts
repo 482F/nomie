@@ -1,3 +1,4 @@
+import { useTerminal } from '@nomie/client-web/src/workspace/use-workspace.ts'
 import { describe, expect, test } from 'vitest'
 import {
   computed,
@@ -12,6 +13,7 @@ import {
   type InjectionKey,
   type MaybeRefOrGetter,
 } from 'vue'
+import { setupTerminal } from './terminal.ts'
 import { mountComponent } from './vue.ts'
 
 const key: InjectionKey<MaybeRefOrGetter<string>> = Symbol('value')
@@ -62,17 +64,20 @@ describe('mountComponent', () => {
     expect('document' in globalThis).toBe(false)
   })
 
-  test('install でアプリに provide したものを部品が inject できる', () => {
-    let seen: MaybeRefOrGetter<string> | undefined
+  test('terminal を渡すと、部品が useTerminal でその端末の層を受け取れる', async () => {
+    const { terminal, dispose } = await setupTerminal()
+    let seen: unknown
     const Root = defineComponent({
       setup() {
-        seen = inject(key)
+        seen = useTerminal()
         return () => null
       },
     })
-    const { unmount } = mountComponent(Root, (app) => app.provide(key, 'x'))
-    expect(seen).toBe('x')
+    const { errors, unmount } = mountComponent(Root, { terminal })
+    expect(errors).toEqual([])
+    expect(seen).toBe(terminal)
     unmount()
+    await dispose()
   })
 })
 

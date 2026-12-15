@@ -75,9 +75,9 @@ const webPatterns: ImportPattern[] = [
   },
 ]
 
-/** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・定義と型) */
+/** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・定義と型) */
 const uiCoreModules =
-  '(terminal-channel/(connect|type)|errors|workspace-key|plugin/type)\\.ts$|plugin/(definer|builtin)/'
+  '(terminal-channel/(connect|type)|errors|workspace-key|handle|plugin/type)\\.ts$|plugin/(definer|builtin)/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {
@@ -151,6 +151,82 @@ const testHostPatterns: ImportPattern[] = [
   },
 ]
 
+/** 画面の URL を文字列で組み立てる書き方 (`/w/` か `#/w/` で始まる文字列と template literal の断片)。esquery の正規表現の `/` は `/` で書く */
+const urlStringMessage =
+  'URL を文字列で組み立てない。shell/url.ts の関数 (route の名前と params) を使う。'
+const urlStringSelectors = [
+  {
+    selector: 'Literal[value=/^#?\\u002Fw\\u002F/]',
+    message: urlStringMessage,
+  },
+  {
+    selector: 'TemplateElement[value.raw=/^#?\\u002Fw\\u002F/]',
+    message: urlStringMessage,
+  },
+]
+
+/** restrictImports の規則に、URL を文字列で組み立てる書き方の禁止を足す (no-restricted-syntax は同じ規則を後の設定が置き換えるので、1 つの設定に並べる) */
+function withUrlRules(rules: ReturnType<typeof restrictImports>) {
+  return {
+    ...rules,
+    'no-restricted-syntax': [
+      ...rules['no-restricted-syntax'],
+      ...urlStringSelectors,
+    ],
+    // .vue のテンプレートは no-restricted-syntax が見ないので、テンプレートの式の中の文字列と、RouterLink の静的な to を禁じる
+    'vue/no-restricted-syntax': ['error', ...urlStringSelectors],
+    'vue/no-restricted-static-attribute': [
+      'error',
+      { key: 'to', element: 'RouterLink', message: urlStringMessage },
+      { key: 'to', element: 'router-link', message: urlStringMessage },
+    ],
+  } satisfies Linter.RulesRecord
+}
+
+/** client-web の画面 (src) の import の規則: 上の pattern と、ページの端末の層 */
+const webSrcPatterns: ImportPattern[] = [
+  ...webPatterns,
+  ...webUiPatterns,
+  {
+    regex: hostModule,
+    message:
+      'host.ts は本体の Worker の入口で、どこからも import しない (ページは terminal.ts で Worker として作る)。',
+  },
+  pageTerminalPattern,
+]
+
+/** test: DOM のテストの道具は、DOM のテストと helper/dom.ts だけが使う */
+const testDomToolPatterns: ImportPattern[] = [
+  {
+    regex: '^(@vue/test-utils|happy-dom)(/|$)',
+    message:
+      '@vue/test-utils と happy-dom は、*.dom.spec.ts と test/src/helper/dom.ts だけが使う (それ以外の spec は node の環境で動く)。',
+  },
+]
+
+/**
+ * DOM のテスト (`*.dom.spec.ts`) が import できるもの (許す一覧)。本体の側は helper/dom.ts が Worker で動かすので、
+ * DOM のテストは本体の側の module も、本体の側を同じプロセスで動かす helper も使わない
+ */
+const domSpecAllowed = `(vitest|vue|vue-router|@vue/test-utils)$|@nomie/client-web/src/(workspace|shell)/|@nomie/client-core/(${uiCoreModules})|(\\.\\./)+helper/dom\\.ts$|\\./dom\\.ts$|\\./[^/]+\\.dom\\.spec\\.ts$`
+
+const domSpecPatterns: ImportPattern[] = [
+  {
+    regex: `^(?!${domSpecAllowed})`,
+    message:
+      'DOM のテストが import できるのは vitest・vue・vue-router・@vue/test-utils・client-web の src/workspace と src/shell・client-core の画面の module・helper/dom.ts だけ (本体の側は helper/dom.ts が Worker で動かす)。',
+  },
+]
+
+/** helper/dom.ts が import できるもの: DOM のテストの一覧に、Worker を起こすのに要るもの (Node の Worker と URL、Worker とやりとりする型) を足す */
+const domHelperPatterns: ImportPattern[] = [
+  {
+    regex: `^(?!${domSpecAllowed}|node:(worker_threads|url)$|\\./host-worker-type\\.ts$)`,
+    message:
+      'helper/dom.ts が import できるのは、DOM のテストの一覧と、node:worker_threads・node:url・host-worker-type.ts だけ (本体の側は Worker の中で動かす)。',
+  },
+]
+
 export default defineConfig([
   tseslint.configs.recommended,
   eslintConfigPrettier,
@@ -216,20 +292,21 @@ export default defineConfig([
       },
     ]),
   },
-  // 同じ規則を置き換えるので、上の pattern をすべて並べ、terminal.ts を足す (確認用のページは今の設定のまま terminal.ts を使う)
+  // 同じ規則を置き換えるので、上の pattern をすべて並べ、terminal.ts を足す (確認用のページは今の設定のまま terminal.ts を使う)。
+  // URL を文字列で組み立てる書き方も禁じる (URL を組み立てる shell/url.ts と router.ts は、import の規則だけの設定に分ける)
   {
     files: ['client-web/src/**/*.{ts,vue}'],
-    ignores: ['client-web/src/host.ts', 'client-web/src/main.ts'],
-    rules: restrictImports([
-      ...webPatterns,
-      ...webUiPatterns,
-      {
-        regex: hostModule,
-        message:
-          'host.ts は本体の Worker の入口で、どこからも import しない (ページは terminal.ts で Worker として作る)。',
-      },
-      pageTerminalPattern,
-    ]),
+    ignores: [
+      'client-web/src/host.ts',
+      'client-web/src/main.ts',
+      'client-web/src/shell/url.ts',
+      'client-web/src/shell/router.ts',
+    ],
+    rules: withUrlRules(restrictImports(webSrcPatterns)),
+  },
+  {
+    files: ['client-web/src/shell/url.ts', 'client-web/src/shell/router.ts'],
+    rules: restrictImports(webSrcPatterns),
   },
   {
     files: ['client-web/scripts/check-page/**/*.ts'],
@@ -261,15 +338,43 @@ export default defineConfig([
       ...testSqlitePatterns,
       ...testHostPatterns,
       ...testWebPatterns,
+      ...testDomToolPatterns,
     ]),
   },
   {
     files: ['test/src/helper/sql-store.ts'],
-    rules: restrictImports([...testHostPatterns, ...testWebPatterns]),
+    rules: restrictImports([
+      ...testHostPatterns,
+      ...testWebPatterns,
+      ...testDomToolPatterns,
+    ]),
   },
   {
     files: ['test/src/helper/terminal.ts'],
-    rules: restrictImports([...testSqlitePatterns, ...testWebPatterns]),
+    rules: restrictImports([
+      ...testSqlitePatterns,
+      ...testWebPatterns,
+      ...testDomToolPatterns,
+    ]),
+  },
+  // DOM のテストと helper/dom.ts: 同じ規則を置き換えるので、今の test の pattern も並べ直し、許す一覧に合わない import を禁じる
+  {
+    files: ['test/**/*.dom.spec.ts'],
+    rules: restrictImports([
+      ...testSqlitePatterns,
+      ...testHostPatterns,
+      ...testWebPatterns,
+      ...domSpecPatterns,
+    ]),
+  },
+  {
+    files: ['test/src/helper/dom.ts'],
+    rules: restrictImports([
+      ...testSqlitePatterns,
+      ...testHostPatterns,
+      ...testWebPatterns,
+      ...domHelperPatterns,
+    ]),
   },
   globalIgnores(['**/*.d.ts', 'client-web/dist/']),
 ])

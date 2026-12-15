@@ -1,0 +1,60 @@
+import type {
+  ConnectionState,
+  ErrorSummary,
+  OpenFailure,
+} from '@nomie/client-core/terminal-channel/type.ts'
+
+/* 外枠が出す文言のうち、状態から決まるもの */
+
+/** 接続の状態の文言 (失敗は段階ごと) */
+export function connectionLabel(state: ConnectionState): string {
+  switch (state.status) {
+    case 'connecting':
+      return '接続しています'
+    case 'connected':
+      return '接続しました'
+    case 'disconnected':
+      return '接続が切れました'
+    case 'closed':
+      return '閉じました'
+    case 'failed':
+      switch (state.stage) {
+        case 'connect':
+          return 'サーバに接続できません'
+        case 'serverLogin':
+          return 'サーバのログインに失敗しました'
+        case 'workspaceLogin':
+          return 'ワークスペースのログインに失敗しました'
+        case 'workspaceId':
+          return 'サーバのワークスペースが、この端末で開いたものと違います'
+      }
+  }
+}
+
+/** 失敗の名前と message */
+export function errorLabel(error: ErrorSummary | unknown): string {
+  if (error instanceof Error) {
+    return `${error.name}: ${error.message}`
+  }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    'message' in error
+  ) {
+    return `${String(error.name)}: ${String(error.message)}`
+  }
+  return String(error)
+}
+
+/** 開けなかった理由の文言 */
+export function openFailureLabel(reason: OpenFailure): string {
+  switch (reason.kind) {
+    case 'formatChanged':
+      return `データの形式が変わったので開けません (${reason.owner.kind} ${reason.owner.name})`
+    case 'missing':
+      return 'ワークスペースのデータが見つからないので開けません'
+    case 'error':
+      return `開けません (${errorLabel(reason.error)})`
+  }
+}

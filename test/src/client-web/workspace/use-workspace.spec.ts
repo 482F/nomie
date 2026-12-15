@@ -3,7 +3,6 @@ import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/inde
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import {
-  installTerminal,
   provideWorkspaceId,
   useTerminal,
   useWorkspace,
@@ -63,11 +62,7 @@ function mountWorkspace<const Defs extends Parameters<typeof useWorkspace>[0]>(
       return () => h(Child)
     },
   })
-  const mounted = mountComponent(Parent, (app) => {
-    if (terminal) {
-      installTerminal(app, terminal)
-    }
-  })
+  const mounted = mountComponent(Parent, terminal ? { terminal } : {})
   disposes.push(mounted.unmount)
   return {
     ...mounted,
@@ -77,15 +72,15 @@ function mountWorkspace<const Defs extends Parameters<typeof useWorkspace>[0]>(
   }
 }
 
-describe('端末の層を Vue のアプリに渡す', () => {
-  test('端末の層を渡していないアプリで、識別子を provide した部品の子が useWorkspace を呼ぶと、例外を投げる', () => {
+describe('端末の層を部品の木に渡す', () => {
+  test('端末の層を渡していない木で、識別子を provide した部品の子が useWorkspace を呼ぶと、例外を投げる', () => {
     const { errors } = mountWorkspace(null, 'a', tagDefs)
     expect(errors).toMatchObject([
-      { message: 'the terminal is not installed in the app' },
+      { message: 'no terminal is provided to this component' },
     ])
   })
 
-  test('useTerminal は、アプリに渡した端末の層を返し、渡していなければ例外を投げる', async () => {
+  test('useTerminal は、上の木に渡した端末の層を返し、渡していなければ例外を投げる', async () => {
     const { terminal } = await setup()
     let used: ConnectedTerminal | undefined
     const Root = defineComponent({
@@ -94,16 +89,14 @@ describe('端末の層を Vue のアプリに渡す', () => {
         return () => null
       },
     })
-    const installed = mountComponent(Root, (app) =>
-      installTerminal(app, terminal)
-    )
+    const installed = mountComponent(Root, { terminal })
     disposes.push(installed.unmount)
     expect(used).toBe(terminal)
 
     const missing = mountComponent(Root)
     disposes.push(missing.unmount)
     expect(missing.errors).toMatchObject([
-      { message: 'the terminal is not installed in the app' },
+      { message: 'no terminal is provided to this component' },
     ])
   })
 })
@@ -133,9 +126,7 @@ describe('今のワークスペースの識別子を部品の木に渡す', () =
         return () => [h(Leaf, { name: 'outer' }), h(Middle)]
       },
     })
-    const mounted = mountComponent(Root, (app) =>
-      installTerminal(app, terminal)
-    )
+    const mounted = mountComponent(Root, { terminal })
     disposes.push(mounted.unmount)
 
     expect(mounted.errors).toEqual([])
@@ -157,9 +148,7 @@ describe('今のワークスペースの識別子を部品の木に渡す', () =
         return () => null
       },
     })
-    const mounted = mountComponent(Root, (app) =>
-      installTerminal(app, terminal)
-    )
+    const mounted = mountComponent(Root, { terminal })
     disposes.push(mounted.unmount)
     expect(mounted.errors).toMatchObject([
       { message: 'no workspace id is provided to this component' },
@@ -194,9 +183,7 @@ describe('今のワークスペースの識別子を部品の木に渡す', () =
           return () => h(Child)
         },
       })
-      const mounted = mountComponent(Root, (app) =>
-        installTerminal(app, terminal)
-      )
+      const mounted = mountComponent(Root, { terminal })
       disposes.push(mounted.unmount)
 
       expect(mounted.errors).toHaveLength(1)

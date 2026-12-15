@@ -10,7 +10,11 @@ import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
 import { c2cCommunicatorI } from './communicator/interface.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
-import { WorkspaceClosedError, WorkspaceExistsError } from './errors.ts'
+import {
+  ResultUnknownError,
+  WorkspaceClosedError,
+  WorkspaceExistsError,
+} from './errors.ts'
 import { readWorkspaceId, saveWorkspaceId } from './internal-tables.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'
 import { initOperationSync, operationSyncI } from './operation-sync.ts'
@@ -546,29 +550,64 @@ export async function openWorkspace({
   }
 }
 
+/** サーバにワークスペースを作る要求の、既定の上限時間 (ミリ秒) */
+export const createWorkspaceTimeoutMs = 30_000
+
 /**
  * サーバにワークスペースを作る (本体の側)。別の DI のスコープの c2c communicator で、接続してサーバにログインし、
  * 同じ名前のワークスペースが無ければ作る。あれば作らずに `WorkspaceExistsError` で reject する。
- * 接続かログインに失敗したら reject する。成否によらず、その接続を終える。ワークスペースは開かない
+ * 接続かログインに失敗したら reject する。成否によらず、その接続を終える。ワークスペースは開かない。
+ *
+ * 始めてから `timeoutMs` が過ぎても終わらなければ、「結果が分からない」(`ResultUnknownError`) で reject し、確立した接続を終える。
+ * pinipi の `connect` は握手の前に鍵を導出するので、上限の時点で接続がまだ無いことがある。そのときは、後で確立した接続をすぐ終え、
+ * ログインと作る要求を送らない (上限の後で確立した接続が、応答しないサーバを待ち続けないように)。
+ * WebSocket の握手の途中で止まった接続は、pinipi に中断する口が無いので終えられない (backlog)
  */
 export async function createWorkspaceOnServer(
-  settings: ConnectionSettings
+  settings: ConnectionSettings,
+  options: { timeoutMs?: number } = {}
 ): Promise<void> {
   const c2c = await createCommunicator()
-  try {
-    await c2c.connect(settings)
-    if (!c2c.connected) {
-      throw new Error('failed to connect to the server')
-    }
-    if (!(await c2c.loginServer())) {
-      throw new Error('failed to log in to the server')
-    }
-    if (!(await c2c.createWorkspace())) {
-      throw new WorkspaceExistsError()
-    }
-  } finally {
+  let timedOut = false
+  const abortIfConnected = () => {
     if (c2c.connected) {
       c2c.hac.abort()
     }
+  }
+
+  const running = (async () => {
+    try {
+      await c2c.connect(settings)
+      if (timedOut) {
+        return
+      }
+      if (!c2c.connected) {
+        throw new Error('failed to connect to the server')
+      }
+      if (!(await c2c.loginServer())) {
+        throw new Error('failed to log in to the server')
+      }
+      if (!(await c2c.createWorkspace())) {
+        throw new WorkspaceExistsError()
+      }
+    } finally {
+      abortIfConnected()
+    }
+  })()
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      abortIfConnected()
+      reject(new ResultUnknownError())
+    }, options.timeoutMs ?? createWorkspaceTimeoutMs)
+  })
+  try {
+    await Promise.race([running, timeout])
+  } finally {
+    clearTimeout(timer)
+    // 上限で打ち切った後の、続きの失敗 (終えた接続での失敗) を、受け手の無い reject にしない
+    running.catch(() => {})
   }
 }

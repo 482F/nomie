@@ -883,22 +883,47 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 横断検索の URL は対象のワークスペースの一覧を持つ。開いた人に見えるのは、自分も登録している分だけ。
   - 見る人で意味が変わる条件 (「自分」) は、入力の時点で絶対の値 (ユーザ ID) に置き換えて URL に入れる
     (「自分」で検索するボタンは、ユーザ ID の query を出す)。
-- 状態: 未実装 ([3]。route の細かい形も [3] で決める)。
+- route (`client-web/src/shell/router.ts`):
+  - `#/` (一覧・開く・作る・外す)
+  - `#/w/<server>/<ws>` (既定の画面 `message/timeline?q=@type:messages` に `replace` で置き換える)
+  - `#/w/<server>/<ws>/<ui>/<screen>` (ワークスペースの外枠と画面)
+  - それ以外 (「この画面はありません」)
+- `<server>` はサーバの URL から scheme を落としたもの。URL からサーバの URL に戻すときは `wss://` を付ける (開いていない画面のフォームに入れる値)。
+  params の符号化は vue-router に任せる (`/` は `%2F` になり、`:` と `@` はそのまま。hash history と chromium で往復することを確かめた)。
+- URL の組み立てと、URL から登録を探すこと (`findWorkspace`) は `client-web/src/shell/url.ts` の 1 か所に置き、部品は文字列で URL を書かない。
+  - 探し方: サーバの区間と名前が合う項目 → 名前だけが合う項目、の順。1 つなら見つかった、2 つ以上なら候補を並べて選ばせ、0 なら開くフォームを出す。
+    名前は pinipi の正規化 (NFKC) を通して比べる (`client-core/src/workspace-key.ts` の `isSameWorkspaceName`)。
+  - 名前だけで見つかったとき、開いていない画面のフォームで開いたときは URL を書き換えない (共有した URL の画面と query を残す)。
+- 理由: `<server>` の符号化を自前にすると、vue-router の符号化と 2 重になる。共有した URL に残るので戻せない (考え直す条件: 往復しない文字が見つかったとき)。
+- 守る仕組み: テスト (`test/src/client-web/shell/url.spec.ts`・`router.dom.spec.ts`、`client-web/scripts/browser-check.ts` の「画面から開く」)、
+  eslint (`client-web/src` のうち `shell/url.ts`・`shell/router.ts` の外で、`/w/` で始まる文字列と、`RouterLink`・`router-link` の静的な `to` を禁じる)。
+- 状態: 外枠の route と、URL から登録を探すことは実装済み (change `ui-shell`)。`r/<recordId>`・横断検索・チャンネルの URL は未実装 ([3] の各画面で決める)。
 
 ### DI と Vue
 
 - tsutil の DI は client-core の内側だけで使う (DI のスコープは本体の開く関数の中に閉じる)。画面は境の向こうの端末の層 (`client-web/src/terminal.ts`) を使う。
-- Vue の provide/inject では、ワークスペースごとに変わるもの (ハンドル・公開面) を provide しない。渡すのは、アプリに 1 つの端末の層 (つないだ後のもの。`main.ts` が `installTerminal` で 1 回だけ渡す) と、
+- Vue の provide/inject では、ワークスペースごとに変わるもの (ハンドル・公開面) を provide しない。渡すのは、アプリに 1 つの端末の層 (つないだ後のもの。外枠がつないだ後に `provideTerminal` で 1 回だけ渡す) と、
   今のワークスペースの識別子 (`provideWorkspaceId`。root は route から、横断検索の結果は 1 件ごとに上書き。最も近い provide が勝つ) だけ。
   部品は `useWorkspace(defs)` で、inject した識別子から画面の側のハンドルを引いて `select` し、状態 (`terminalClosed`・`none`・`notFound`・`failed`・`unavailable`・`ready`) を 1 つの浅い ref で受け取る
   (一覧の変化・端末の層が閉じたこと・識別子の変化で求め直し、部品が外れたらリスナを外す)。端末の層そのものは `useTerminal()`
   - 理由: 横断検索の結果の 1 件ごとに上書きするのは識別子だけで済み、ハンドルの寿命 (外す・閉じる) を部品の木に持ち込まない。理由 (開けなかった・読み込んでいない) を画面が出し分けられる
   - 同じ部品で `provideWorkspaceId` と `useWorkspace` を呼ぶと、呼んだ順によらず例外 (Vue の inject は親の provide を読むので、その部品は外側のワークスペースに operation を書いてしまう)
-- 部品のテストは、Vue の `createRenderer` に DOM の代わりの最小の木を渡して node の環境で mount する (`test/src/helper/vue.ts`)。
-  理由: DOM の環境 (happy-dom など) は大域を差し替え、同じプロセスで動く本体の側を本番と違う形で動かす。DOM の描画と入力を試すときは、本体の側を分ける形と一緒に決める (`ui-shell`)
+- つなぐ間とつなげないとき: `main.ts` はアプリをすぐに作って描き、端末の層をつなぐ Promise を外枠の root (`client-web/src/shell/ShellRoot.vue`) に渡す。
+  root は「本体を用意しています」、用意の失敗 (形式の変化なら、変わった持ち主と戻し方)、閉じた (`TerminalClosedError`・つないだ後の `closed`。別のタブが使い始めたことと再読み込みのボタン) のどれかで全体を差し替え、
+  つないだら子の部品 (`ConnectedShell.vue`) が `provideTerminal` してから `RouterView` を出す。閉じた後の要求はどれも失敗するので、部品ごとに閉じたことを出し分けない。
+- 一覧とハンドルの状態は composable で Vue の状態にする: `useEntries()` (端末の層の `list()`。`changed`・`closed` で求め直す)、`useHandleStatus(handle)` (ログイン中のユーザと接続の状態。ハンドルが替わったら付け替える)。
+  どちらも部品が外れたらリスナを外す。
+- 部品のテストは 2 通り:
+  - 描画を見ないもの: Vue の `createRenderer` に DOM の代わりの最小の木を渡して node の環境で mount する (`test/src/helper/vue.ts`)。
+  - DOM の描画と入力: `*.dom.spec.ts` を happy-dom の環境 (vitest の project `dom`) で動かし、本体の側は `node:worker_threads` の Worker (`test/src/helper/host-worker.ts`) に分けて、
+    MessagePort の境でつなぐ (`test/src/helper/dom.ts` の `startHost`・`mountShell`)。
+  - 理由: DOM の環境は大域 (`URL` など) を差し替え、同じプロセスで動く本体の側を本番と違う形で動かす。本番も本体は Worker で動く。
+  - 守る仕組み: eslint (`*.dom.spec.ts` と `helper/dom.ts` は許す import の一覧で縛る。`@vue/test-utils`・`happy-dom` はその外で使えない)、
+    project `node` の setup ファイル (DOM の環境なら例外を投げる)。
+- `.vue` の型は `vue-tsc --build` で `check` に入れる (client-web の `tsconfig.lib.json` が `src/workspace`・`src/shell` を検査して宣言ファイルを出す)。
 - 守る仕組み: 例外 (端末の層・識別子を渡していない、同じ部品で provide と use)、eslint (`client-web/src` でページの `terminal.ts` を import するのは `main.ts` だけ。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない)、
-  テスト (`test/src/client-web/workspace/use-workspace.spec.ts`)
-- 状態: 実装済み (change `workspace-handle` と `ui-workspace`。`client-web/src/workspace/use-workspace.ts`)
+  テスト (`test/src/client-web/workspace/*.spec.ts`・`test/src/client-web/shell/*.spec.ts`)
+- 状態: 実装済み (change `workspace-handle`・`ui-workspace`・`ui-shell`。`client-web/src/workspace/use-workspace.ts`・`client-web/src/shell/`)
 
 ### UI 側のプラグインと描画用プラグイン
 

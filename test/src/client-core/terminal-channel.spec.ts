@@ -183,6 +183,18 @@ describe('開いた定義の公開面', () => {
       type: 'register',
     })
   })
+  test('空の定義の組で select すると、開いた項目では空の公開面と watch を返す (外枠が組に依らずハンドルを得るため)', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const selected = handle.select({})
+
+    expect(selected).not.toBeNull()
+    expect(selected?.plugins).toEqual({})
+    expect(typeof selected?.watch).toBe('function')
+  })
 })
 
 describe('例外の種類', () => {

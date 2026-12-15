@@ -1,0 +1,108 @@
+import { isSameWorkspaceName } from '@nomie/client-core/workspace-key.ts'
+import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
+
+/*
+ * 画面の URL (architecture.md の「ルーティングと URL」)。部品は URL を文字列で組み立てず、ここの関数が返す route の名前と params を使う
+ * (文字列の符号化は vue-router に任せる。eslint が、このファイルと router.ts の外で `/w/` で始まる文字列を禁じる)。
+ * `#/w/<server>/<ws>/<UI プラグイン>/<画面>`: `<server>` はサーバの URL から scheme を落とした文字列、`<ws>` はワークスペースの名前
+ */
+
+/** route の名前 */
+export const routeNames = {
+  home: 'home',
+  screen: 'screen',
+  notFound: 'notFound',
+} as const
+
+/** ワークスペースの中の画面 (UI プラグインと画面の名前と query) */
+export type ScreenTarget = {
+  ui: string
+  screen: string
+  query?: LocationQueryRaw
+}
+
+/** 既定の画面 (`#/w/<server>/<ws>` はここに置き換える) */
+export const defaultScreen: ScreenTarget = {
+  ui: 'message',
+  screen: 'timeline',
+  query: { q: '@type:messages' },
+}
+
+/** 一覧の項目のうち、URL に使うもの */
+type EntryAddress = { serverUrl: string; workspaceName: string }
+
+/** サーバの URL から scheme (`^[a-z][a-z0-9+.-]*://`) を落とした区間。scheme が無ければそのまま */
+export function serverSegment(serverUrl: string): string {
+  return serverUrl.replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+}
+
+/** 区間からサーバの URL を作る (開いていない画面の開くフォームの初期値) */
+export function serverUrlOfSegment(segment: string): string {
+  return `wss://${segment}`
+}
+
+/** 一覧 */
+export function homeLocation(): RouteLocationRaw {
+  return { name: routeNames.home }
+}
+
+/** サーバの区間とワークスペースの名前の、画面の route */
+export function screenLocation(
+  server: string,
+  ws: string,
+  target: ScreenTarget = defaultScreen
+): RouteLocationRaw {
+  return {
+    name: routeNames.screen,
+    params: { server, ws, ui: target.ui, screen: target.screen },
+    query: target.query ?? {},
+  }
+}
+
+/** 項目の画面の route (画面を省くと既定の画面) */
+export function workspaceLocation(
+  entry: EntryAddress,
+  target: ScreenTarget = defaultScreen
+): RouteLocationRaw {
+  return screenLocation(
+    serverSegment(entry.serverUrl),
+    entry.workspaceName,
+    target
+  )
+}
+
+/** 項目に画面への link を置けるか (サーバの区間と名前がともに空でない。空の区間は URL にできない) */
+export function canLink(entry: EntryAddress): boolean {
+  return serverSegment(entry.serverUrl) !== '' && entry.workspaceName !== ''
+}
+
+/** URL から登録を探した結果 */
+export type FindResult<Entry> =
+  | { kind: 'found'; entry: Entry }
+  | { kind: 'choose'; entries: Entry[] }
+  | { kind: 'none' }
+
+/**
+ * URL の区間と名前から登録を探す。サーバの区間と名前がともに合う項目、無ければ名前だけが合う項目を求め、
+ * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる
+ */
+export function findWorkspace<Entry extends EntryAddress>(
+  entries: readonly Entry[],
+  address: { server: string; ws: string }
+): FindResult<Entry> {
+  const named = entries.filter((entry) =>
+    isSameWorkspaceName(entry.workspaceName, address.ws)
+  )
+  const exact = named.filter(
+    (entry) => serverSegment(entry.serverUrl) === address.server
+  )
+  const candidates = exact.length > 0 ? exact : named
+  const [first] = candidates
+  if (first === undefined) {
+    return { kind: 'none' }
+  }
+  if (candidates.length === 1) {
+    return { kind: 'found', entry: first }
+  }
+  return { kind: 'choose', entries: candidates }
+}

@@ -1,6 +1,6 @@
 /**
  * ブラウザでの確認 (openspec の web-host のシナリオ)。複数のタブを開くか読み込み直す必要があり、vitest の browser mode では書きにくいので、
- * dev サーバと、ビルドしたものの preview を立て、headless の chromium で確認用のページ (scripts/check-page) と画面を開いて確かめる。
+ * 中継サーバ (pinipi/server を別のプロセスで)、dev サーバと、ビルドしたものの preview を立て、headless の chromium で確認用のページ (scripts/check-page) と画面を開いて確かめる。
  * `pnpm run check` には入らない。サンドボックスの外で走らせる (サンドボックスの中では chromium が起動しない)。
  *
  * 使い方 (nomie のルートで):
@@ -17,6 +17,8 @@ import {
   launchBrowser,
   startDevServer,
   startPreview,
+  startRelay,
+  type RunningRelay,
   type RunningServer,
 } from './browser.ts'
 
@@ -252,20 +254,113 @@ async function race(context: BrowserContext, server: RunningServer) {
 type Scenario = {
   name: string
   server: 'dev' | 'preview'
-  run(context: BrowserContext, server: RunningServer): Promise<void>
+  run(
+    context: BrowserContext,
+    server: RunningServer,
+    relay: RunningRelay
+  ): Promise<void>
+}
+
+/** 中継サーバに作るワークスペースの名前 (1 回の実行の中で重ならない) */
+let workspaceCount = 0
+function newWorkspaceName() {
+  workspaceCount++
+  return `check${workspaceCount}`
+}
+
+/** ワークスペースのパスワード (確認ではどのワークスペースも同じにする) */
+const workspacePass = 'workspace-pass'
+
+/** 外枠の開くフォームか作るフォームに入れて送る */
+async function submitForm(
+  tab: Tab,
+  mode: 'open' | 'create',
+  values: { serverUrl: string; serverPass: string; name: string }
+) {
+  const form = tab.page.locator(`form[data-form="${mode}"]`)
+  await form.locator('input[name="serverUrl"]').fill(values.serverUrl)
+  await form.locator('input[name="serverPass"]').fill(values.serverPass)
+  await form.locator('input[name="name"]').fill(values.name)
+  await form.locator('input[name="workspacePass"]').fill(workspacePass)
+  await form.locator('button[type="submit"]').click()
+}
+
+/** 外枠のワークスペースの見出しが、その名前で、接続の状態が接続済みになるのを待つ */
+async function waitConnected(tab: Tab, name: string) {
+  await tab.page
+    .locator('.workspace-header .connection[data-connection="connected"]')
+    .waitFor({ timeout: timeoutMs })
+  expectEqual(
+    await tab.page.locator('.workspace-header .workspace-name').textContent(),
+    name,
+    `${tab.label}: workspace name`
+  )
+}
+
+/** 外枠の見出しの名前とサーバの URL */
+async function header(tab: Tab) {
+  const header = tab.page.locator('.workspace-header')
+  return {
+    name: await header.locator('.workspace-name').textContent(),
+    server: await header.locator('.workspace-server').textContent(),
+  }
+}
+
+/** 今の URL の `#` から後 (符号化されたまま) */
+function currentHash(tab: Tab) {
+  return new URL(tab.page.url()).hash
+}
+
+/**
+ * 別のコンテキスト (別の保存場所) の画面で、作るフォームから中継サーバにワークスペースを作る。
+ * 作った画面のタブも、シナリオの終わりにエラーが出ていないことを確かめる
+ */
+async function createOnRelay(
+  context: BrowserContext,
+  server: RunningServer,
+  serverUrl: string,
+  serverPass: string
+) {
+  const browser = context.browser()
+  if (!browser) {
+    throw new Error('the context has no browser')
+  }
+  const creatorContext = await browser.newContext()
+  try {
+    const tab = await openTab(creatorContext, server.url, 'creator')
+    const name = newWorkspaceName()
+    await submitForm(tab, 'create', { serverUrl, serverPass, name })
+    await waitConnected(tab, name)
+    return name
+  } finally {
+    await creatorContext.close()
+  }
+}
+
+/** 中継サーバにワークスペースを作り、新しいタブの `#/` の開くフォームから開いて、接続済みになるのを待つ */
+async function openFromForm(
+  context: BrowserContext,
+  server: RunningServer,
+  relay: RunningRelay,
+  serverUrl = relay.url
+) {
+  const name = await createOnRelay(context, server, serverUrl, relay.pass)
+  const tab = await openTab(
+    context,
+    new URL('/#/', server.url).toString(),
+    'app'
+  )
+  await submitForm(tab, 'open', { serverUrl, serverPass: relay.pass, name })
+  await waitConnected(tab, name)
+  return { tab, name }
 }
 
 const scenarios: Scenario[] = [
   {
     name: '画面の側から使う (起動時に持続化を求める)',
     server: 'dev',
-    async run(context, server) {
-      const tab = await openTab(context, server.url, 'app')
-      await poll(
-        'tagSample is logged',
-        async () => tab.lines,
-        (lines) => lines.some((line) => line.includes('tagSample'))
-      )
+    async run(context, server, relay) {
+      const { tab } = await openFromForm(context, server, relay)
       if (!tab.lines.some((line) => line.includes('persistent storage'))) {
         throw new Error('the result of persist() is not logged')
       }
@@ -273,6 +368,34 @@ const scenarios: Scenario[] = [
       if (!workers.some((url) => url.includes('/src/host.ts'))) {
         throw new Error(`no host worker: ${JSON.stringify(workers)}`)
       }
+    },
+  },
+  {
+    name: '画面から開く (再読み込みと、%2F を含むサーバの URL)',
+    server: 'dev',
+    async run(context, server, relay) {
+      // パスを含むサーバの URL は、URL の <server> の中で / が %2F になる (中継サーバはパスによらず受ける)
+      const serverUrl = `${relay.url}/relay/path`
+      const { tab, name } = await openFromForm(
+        context,
+        server,
+        relay,
+        serverUrl
+      )
+      const hash = currentHash(tab)
+      const segment = serverUrl.replace(/^ws:\/\//, '').replaceAll('/', '%2F')
+      const prefix = `#/w/${segment}/${name}/message/timeline?q=`
+      if (!hash.startsWith(prefix)) {
+        throw new Error(
+          `the URL after open: expected ${prefix}..., got ${hash}`
+        )
+      }
+      const before = await header(tab)
+      expectEqual(before, { name, server: serverUrl }, 'header after open')
+      await tab.page.reload()
+      await waitConnected(tab, name)
+      expectEqual(currentHash(tab), hash, 'URL after reload')
+      expectEqual(await header(tab), before, 'header after reload')
     },
   },
   {
@@ -546,13 +669,8 @@ const scenarios: Scenario[] = [
   {
     name: 'ビルドした画面',
     server: 'preview',
-    async run(context, server) {
-      const tab = await openTab(context, server.url, 'app')
-      await poll(
-        'tagSample is logged',
-        async () => tab.lines,
-        (lines) => lines.some((line) => line.includes('tagSample'))
-      )
+    async run(context, server, relay) {
+      await openFromForm(context, server, relay)
     },
   },
 ]
@@ -566,13 +684,14 @@ const repeated = new Set([
 async function runScenario(
   browser: Browser,
   server: RunningServer,
+  relay: RunningRelay,
   scenario: Scenario,
   label: string
 ) {
   const context = await browser.newContext()
   openedTabs = []
   try {
-    await scenario.run(context, server)
+    await scenario.run(context, server, relay)
     const errors = openedTabs.flatMap((tab) =>
       tab.errors.map((error) => `[${tab.label}] ${error}`)
     )
@@ -593,6 +712,7 @@ const selected = scenarios.filter(
   (scenario) => !values.only || scenario.name.includes(values.only)
 )
 const browser = await launchBrowser()
+const relay = await startRelay()
 let failures = 0
 try {
   for (const kind of ['dev', 'preview'] as const) {
@@ -607,7 +727,7 @@ try {
         for (let i = 1; i <= times; i++) {
           const label =
             times > 1 ? `${scenario.name} (${i}/${times})` : scenario.name
-          if (!(await runScenario(browser, server, scenario, label))) {
+          if (!(await runScenario(browser, server, relay, scenario, label))) {
             failures++
           }
         }
@@ -617,6 +737,7 @@ try {
     }
   }
 } finally {
+  await relay.close()
   await browser.close()
 }
 console.log(failures ? `${failures} failed` : 'all passed')

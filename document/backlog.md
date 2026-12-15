@@ -25,10 +25,13 @@
    web 版は、端末 DB を OPFS の `/nomie/terminal`、ワークスペース DB を `/nomie/workspaces/<actorId>` に置き、本体を専用の Worker (`client-web/src/host.ts`) で動かす。
    1 つのタブだけが使い、後から開いたタブが引き継ぐ。登録は dev サーバの origin (`localhost:35942`) に残る。
 
-   残りのうち、次の 5 つは画面と一緒に作る change に送った (2026-12-14 にユーザーが決めた。`persist-client-web` の Non-Goals):
+   残りのうち、次の 5 つは画面と一緒に作る change に送った (2026-12-14 にユーザーが決めた。`persist-client-web` の Non-Goals)。
+   change `ui-shell` (2026-12-15) では、5 つ目の「端末 DB の形式が変わった」ことを外枠に出すことだけを作った。ほかの 4 つと、消してやり直す口は、本体の側の口が要るので残す:
    - 保存した接続の設定 (URL・名前・パスワード) を入れ直す口と、登録のプラグインの名前を足す口 (どちらも本体の側。画面は [4] の「保存したパスワードを入れ直す画面」)。
      今は `remove` して開き直すしかなく、その端末にしか無い (同期していない) operation を失う。
-     足す側は、形式の記録の「記録の無い持ち主を作る」と同期の取り寄せでそのまま扱える見込み (推測。作るときに確かめる)
+     足す側は、形式の記録の「記録の無い持ち主を作る」と同期の取り寄せでそのまま扱える見込み (推測。作るときに確かめる)。
+     画面の開くフォームと作るフォームは、ビルトインのプラグインのすべて (`client-web/src/shell/plugins.ts` の `appPluginDefs`) を登録に保存するので、
+     後でビルトインのプラグインを足しても、それまでに開いた登録はそれを読み込まない (`ui-shell` の design の「ユーザーが判断する点」の 6)
    - 端末 DB を失ったことの検出: 今は初めての起動と区別せずに空の一覧で始まり、ワークスペース DB は誰にも指されないまま残る。
      残っているワークスペース DB の一覧 (web 版は `/nomie/workspaces` の下にまとめたので、そのディレクトリの一覧と端末 DB の登録を比べられる) で検出するか、
      「作ったことがある」の記録 (端末 DB の外) で検出するかを決める
@@ -36,8 +39,9 @@
      前の起動で waiting だった operation が再試行で broken になっても知らせが出ず、前から broken の operation があることも画面は知れない (web 版も OPFS に置いたので、前の起動から持ち越す operation がある)。
      未適用の operation を状態として読める口 (通り道をつないだときの状態に含める) にするか、知らせを溜めておくかを、画面の要件で決める
    - 保存の失敗の知らせ: ログイン中のユーザの保存の失敗は `console.error` だけで、画面に知らせない。容量の不足など、知らせが要る場面を画面の要件で決める
-   - 端末 DB の形式が変わったときにやり直す口: 今は本体の用意の失敗になり、画面の側のつなぐ処理が `TerminalSetupFailedError` (原因は形式の変化) で reject して、コンソールに出るだけ。
-     戻すには開発者ツールでサイトのデータを消し、すべての登録とワークスペース DB を失う (`persist-client-web` の Migration Plan)。消してやり直す口の形は画面の要件で決める
+   - 端末 DB の形式が変わったときにやり直す口: 今は本体の用意の失敗になり、画面の側のつなぐ処理が `TerminalSetupFailedError` (原因は形式の変化) で reject する。
+     外枠は、形式の変わった持ち主と戻し方 (ブラウザの設定でサイトのデータを消す。すべての登録とワークスペースのデータを失う) を出す (2026-12-15。change `ui-shell`)。
+     戻すには開発者ツールなどでサイトのデータを消し、すべての登録とワークスペース DB を失う (`persist-client-web` の Migration Plan)。消してやり直す口の形は画面の要件で決める
      (端末 DB を自動で消して作り直す案は採らない。何を失うかを使う人が決めるまで何も消さない。`persist-client-web` の design の「ユーザーが判断する点」の 1)
 
    ほかに残すこと:
@@ -227,7 +231,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    読む範囲の検査 (`EXPLAIN` で文の読むテーブルを求め、core・query・operation は自分と推移的な依存先、consume と allow は自分だけ、提供者の query は提供者だけ。
    `initPluginManager` の `checkReadScope` で、test の helper は常に、client-web は開発時だけ有効)、テーブル名の重なり (ログの `operations` を含む) の読み込み時のエラー。
    テーブル名に持ち主の接頭辞は付けない)
-4. 画面の土台。4 つの change に分けて、この順に作る (2026-11-14 の explore で決めた。決めたことは下の「決めた未決事項 (2026-11-14)」)。
+4. 画面の土台。4 つの change に分けて、この順に作る (2026-11-14 の explore で決めた。決めたことは下の「決めた未決事項 (2026-11-14)」)。2 つ目まで済み。
    着手は「次に作る順」の 1〜3 の後 (2026-11-16。番号は、鍵導出の修正を消したあとのもの)。
    画面の土台が乗る「ワークスペースを開く関数とハンドル」と「DI と Vue」を [4] から前に出した
    (後から入れると、route の解決・`defineUi` に渡す公開面の出どころ・`watch` を包む composable の 3 か所を作り直すため)。
@@ -235,12 +239,12 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    1. 済み (change `ui-workspace`、2026-12-15): Vue の provide/inject (端末の層と今のワークスペースの識別子を渡す) と、識別子から画面の側のハンドルを引いて `select` する composable
       (architecture.md の「DI と Vue」)。client-core の開く関数・ハンドル・端末の層は、change `workspace-handle` で先に作った (2026-12-07)。
       部品のテストは DOM を使わずに node の環境で mount する仕組み (`test/src/helper/vue.ts`) を置いた。境の知らせを本体の処理ごとにまとめた (閉じる途中の状態を画面に見せない)
-   2. `ui-shell`: vue-router (hash history)、URL の解析と組み立て (純粋な関数にして node で試す)、`#/` (開いているワークスペースの一覧、開く、新しく作る)、
-      開いていないワークスペースの画面、ログインのダイアログ (外枠に置き、route にしない)、
-      `.vue` の型検査 (今の `pnpm run check` の type-check は `tsc --build` で、`.vue` を読まない。vue-tsc は client-web の `build` にしか無い) と、
-      DOM の描画と入力を試すテストの仕組み (@vue/test-utils と happy-dom など。happy-dom は大域を差し替えるので、同じプロセスの本体の側を分ける形と一緒に決める。
-      DOM を使わない部品のテストは 1 で置いた。2 端末の同期は `browser-console.ts` で確かめる)。
-      つなぐ途中の画面を出すときに、端末の層をアプリに渡す口 (今は `main.ts` がつないだ後に渡す) の置き場所を見直す
+   2. 済み (change `ui-shell`、2026-12-15): vue-router (hash history) と URL の組み立て・登録の探し方 (`client-web/src/shell/url.ts`。architecture.md の「ルーティングと URL」)、
+      `#/` (一覧・開く・作る・外す。外すには確認が要る)、開いていないワークスペースの画面 (URL のサーバと名前を入れた開くフォーム)、名前だけで複数合うときに選ばせる画面、
+      ワークスペースの外枠 (名前・サーバ・接続の状態・ログイン中のユーザ) とログインのダイアログ、つなぐ間・用意の失敗・閉じたときの全体の差し替え (architecture.md の「DI と Vue」)。
+      `.vue` の型検査 (ルートの `type-check` を `vue-tsc --build` に)、DOM のテストの仕組み (`*.dom.spec.ts` を happy-dom で動かし、本体の側は `worker_threads` の Worker に分ける)。
+      handle の規則を `client-core/src/handle.ts` に移した (画面のダイアログも使う)。見本のワークスペースを開く動作確認のページを外し、ブラウザでの確認は中継サーバを立てて開くフォームから開く形にした。
+      ワークスペースの中の画面は、`message-timeline` を作るまで「この画面はありません」
    3. `message-timeline`: `defineUi`、`useWatch` (ハンドルの `watch` を包む)、補完のテスト (`.plugins({` の後、`usePlugins().` の後)、
       message の UI プラグインの timeline の画面 (`@type:messages`、古い方の読み足し、新着) と投稿欄 (ログインするまで出さない。本文だけ)
    4. `message-tags`: 投稿欄でのタグの付け方、タグの名前の重なりの扱い、timeline でのタグの表示とまとめて引く口 (1 の change から残したもの)
@@ -319,17 +323,17 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   端末 DB に表を足すときの扱いは「次に作る順」の 1
 - 保存したパスワードを入れ直す画面 (「メンバーを外すときはパスワードを変える」。pinipi 側の、パスワードを変える change が先に要る)。
   本体の側の入れ直す口は、画面と一緒に作る (「次に作る順」の 1)
-- 登録を外す画面: 端末の層の `remove` はワークスペース DB ごと消すので、その端末にしか無い (同期していない) operation を失う。
-  画面で確かめてから呼ぶ (`persist-terminal` の design の Risks。その change は名前を `close` から `remove` にして取り違えを減らすところまで)
+- ~~登録を外す画面~~ (済み。2026-12-15、change `ui-shell`: `#/` の一覧の項目ごとの「外す」は、失われるもの (ほかの端末が受け取っていない変更) を書いた確認を出してから `remove` を呼ぶ)
 - 中継サーバの配置
 - 自動の再接続: 接続と再接続はアプリが行う (operationSync は接続に反応するだけ)。切断を検知して再び接続する仕組みが要る
   - 先に決めること: pinipi の接続中だけのメンバ (`loginServer`・`getSender` など) は communicator のプロパティで、接続が終わると消える。
     `await` の後に communicator から引くと、型検査を通ったまま、終わった接続で `TypeError` になる (今の 4 か所は、応答の後・続きの前の未確認の隙間でしか起きない)。
     タスクの境をまたいで接続のメンバを呼ぶコードを書く前に、案 C (pinipi の `connect` が接続のメンバを返し、communicator には持たない。`../pinipi/document/backlog.md`) か、
     案 X (nomie で、接続を確かめた時点でメンバを取り出す関数に通し、lint で直接の参照を禁じる) を決める (change `rely-on-session-end` の design の Decision 2)
-- 接続を保ったまま応答しないサーバ: 開く側の接続の段階 (サーバのログイン・ワークスペースのログイン) にはタイムアウトが無く、接続中のまま残る。
-  `createWorkspaceOnServer` にも上限の時間が無く、終わらない (本体・境のどちらにも上限が無い)。
-  開く側は自動の再接続と一緒に決める。作る関数は再接続しないので別に決め、画面で作る操作を作るとき ([3] の 4) までに決める。
+- 接続を保ったまま応答しないサーバ: 開く側の接続の段階 (サーバのログイン・ワークスペースのログイン) にはタイムアウトが無く、接続中のまま残る。開く側は自動の再接続と一緒に決める。
+  `createWorkspaceOnServer` は、始めてから 30 秒で終わらなければ、確立した接続を終えて `ResultUnknownError` で失敗する (2026-12-15。change `ui-shell` の Decision 10。上限は関数の引数で変えられる)。
+  ただし pinipi の `connect` が握手の途中で止まったサーバの接続は、nomie から終えられない (`connect` の決着を待ち、確立したらすぐ終えるだけ)。
+  終えるには、握手の途中の接続を終える口 (`connect` に AbortSignal を渡すなど) が pinipi に要る
   web 版で引き継がれた本体は、受けた `createWorkspaceOnServer` の応答を待ってから Worker を終えるので、中継サーバが応答しないと終えるのが遅れる
   (ふつうは閉じる処理で DB を手放しているので新しいタブは待たない。`persist-client-web` の design の Risks)
 - 登録済みのワークスペースを起動時にすべて開くことは済んだ (2026-12-14。change `persist-terminal`。用意が登録をすべて開くまで待つことは、change `persist-client-web` で考え直して待つままにした。考え直す条件は「次に作る順」の 1)。
@@ -477,12 +481,11 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
 
 ## client-web
 
-- 現状は動作確認用の画面のみ (`usable.ts` でワークスペースごとの DI スコープを作ってプラグインを読み込む、
-  `WorkspaceSession.vue` でサーバに接続する)
+- 外枠 (`src/shell/`: 一覧・開く・作る・外す、ワークスペースの外枠、ログインのダイアログ) まで作った (2026-12-15。change `ui-shell`)。ワークスペースの中の画面はまだ無い ([3] の 4 の 3)
 - 直らない consume の失敗 (`pluginRuntime` の `broken`) と同期の失敗 (`operationSync` の `failed`) の画面での扱い。
   現状はコンソールに出すだけ
-- 本体の用意の失敗 (`TerminalSetupFailedError`) と、後から開いたタブに引き継がれたこと (端末の層が閉じた。`TerminalClosedError`) の画面での扱い。
-  現状はコンソールに出すだけで、引き継がれたタブは再読み込みするまで使えない (文言は画面の change)
+- ~~本体の用意の失敗と、後から開いたタブに引き継がれたことの画面での扱い~~ (済み。2026-12-15、change `ui-shell`: 外枠が全体を差し替えて、用意の失敗 (形式の変化なら変わった持ち主と戻し方) か、
+  別のタブが使い始めたことと再読み込みのボタンを出す)
 - スタイル: 色の変数の定義と利用。i18n
 - 描画用プラグインの動的な読み込み: plugin-dir / plugin-endpoint を設定して取得・適用する。
   Vue と client-core を本体と共有させる仕組み (import map など) が要る。まずはビルド時に import する

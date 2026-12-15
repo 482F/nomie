@@ -16,7 +16,11 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "checkJs": true,
-    "composite": true
+    "composite": true,
+    // DOM のテストの Worker は、本体の側の .ts を Node の型の除去でそのまま読む。型の除去で読めない書き方
+    // (型だけの名前を type を付けずに import する・enum・名前空間・パラメータのプロパティ) を型検査で落とす
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true
   },
   "exclude": ["node_modules"]
 }

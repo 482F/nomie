@@ -2,6 +2,8 @@
  * ブラウザでの確認のスクリプト (browser-console.ts、browser-check.ts) が共有する部分: dev サーバ・preview を立てる、headless の chromium を起動する、コンソールの出力を 1 行にする。
  * ブラウザは nix develop の PLAYWRIGHT_BROWSERS_PATH のものを使う
  */
+import { spawn } from 'node:child_process'
+import { createConnection, createServer as createNetServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { chromium, type ConsoleMessage } from 'playwright'
 import { build, createServer, preview } from 'vite'
@@ -43,6 +45,104 @@ export async function startPreview(): Promise<RunningServer> {
     throw new Error('the preview server has no local URL')
   }
   return { url, close: () => server.close() }
+}
+
+/** 立てた中継サーバ。`url` は ws:// の URL、`pass` はサーバのパスワード */
+export type RunningRelay = { url: string; pass: string; close(): Promise<void> }
+
+/** 中継サーバ (pinipi/server) の入口。nomie と同じディレクトリに pinipi がある */
+const relayMain = fileURLToPath(
+  new URL('../../../pinipi/server/src/main.ts', import.meta.url)
+)
+
+/**
+ * 確認用の中継サーバのパスワード。hash は pass を salt / stretchingNum / SHA-512 でハッシュ化した値
+ * (test/src/helper/c2c.ts の serverPass と同じ値)
+ */
+const relayPass = {
+  pass: 'pass',
+  hash: 'bfb2331151d805c5e7e7d737670239d74815fa655ccfb60a9bd1d8e66bdd39ea80045e3801f7ef494e1b990ee7426f52e32e5b354c7c1da649ccd81de15114df',
+  salt: 'salt',
+  stretchingNum: '2',
+}
+
+/** localhost の空いている番号を 1 つ得る */
+function freePort() {
+  return new Promise<number>((resolve, reject) => {
+    const server = createNetServer()
+    server.once('error', reject)
+    server.listen(0, 'localhost', () => {
+      const address = server.address()
+      server.close(() =>
+        typeof address === 'object' && address
+          ? resolve(address.port)
+          : reject(new Error('no port'))
+      )
+    })
+  })
+}
+
+/** localhost:port に TCP でつながるか */
+function canConnect(port: number) {
+  return new Promise<boolean>((resolve) => {
+    const socket = createConnection({ host: 'localhost', port })
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
+
+/**
+ * pinipi の中継サーバを、別のプロセスで localhost の空いている番号に立てる。サーバのデータはメモリ上にだけ持つ。
+ * 待ち受けを始めた (TCP でつながる) ところで返す
+ */
+export async function startRelay(): Promise<RunningRelay> {
+  const port = await freePort()
+  const child = spawn(process.execPath, [relayMain], {
+    env: {
+      ...process.env,
+      SERVER_HOST: 'localhost',
+      SERVER_PORT: String(port),
+      // 中継サーバは使わない値 (Boolean で読むので空にする)
+      SERVER_HTTPS_ENABLED: '',
+      SQLITE_PATH: ':memory:',
+      SERVER_PASS_HASH_VALUE: relayPass.hash,
+      SERVER_PASS_SALT: relayPass.salt,
+      SERVER_PASS_STRETCHING_NUM: relayPass.stretchingNum,
+      SERVER_PASS_HASH_ALGORITHM: 'SHA-512',
+    },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  })
+  const exited = new Promise<void>((resolve) =>
+    child.once('exit', () => resolve())
+  )
+  let alive = true
+  void exited.then(() => {
+    alive = false
+  })
+  const end = Date.now() + 30_000
+  while (!(await canConnect(port))) {
+    if (!alive) {
+      throw new Error('the relay server exited before listening')
+    }
+    if (Date.now() > end) {
+      child.kill()
+      throw new Error('the relay server did not start listening')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return {
+    url: `ws://localhost:${port}`,
+    pass: relayPass.pass,
+    async close() {
+      if (alive) {
+        child.kill()
+        await exited
+      }
+    },
+  }
 }
 
 /** headless の chromium を起動する */

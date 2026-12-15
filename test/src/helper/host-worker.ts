@@ -1,0 +1,93 @@
+import { parentPort, workerData } from 'node:worker_threads'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
+import { startRelayServer } from './c2c.ts'
+import type {
+  HostWorkerCommand,
+  HostWorkerData,
+  HostWorkerDisposed,
+  HostWorkerReady,
+  InitialEntry,
+} from './host-worker-type.ts'
+import {
+  createFileStorage,
+  createMemoryStorage,
+  serveSetup,
+  setupTerminal,
+  startDroppingServer,
+  type TestStorage,
+} from './terminal.ts'
+
+/*
+ * DOM のテスト (helper/dom.ts) の本体の側を動かす Worker の入口。Node の型の除去で読む (vitest の変換を通らない)。
+ * 画面の側と別のスレッドで、本体の端末の層・境の本体の側・中継サーバを動かし、workerData の port を境につなぐ。
+ * 保存先はメモリ。最初に作っておく登録があればファイル (用意し直しても登録が残るように。`dispose` の指示で消す)。
+ * 本体の側の module は helper/terminal.ts を通して使う (eslint の規則のまま)
+ */
+
+const data = workerData as HostWorkerData
+const plugins = Object.values(builtinPluginDefs)
+
+/** 最初の登録を作る (開いてから閉じ、`missing` の項目のワークスペース DB を消す) */
+async function register(storage: TestStorage, entries: InitialEntry[]) {
+  const setup = await setupTerminal({ plugins, storage })
+  const missing: number[] = []
+  for (const [index, entry] of entries.entries()) {
+    await setup.terminal.open(
+      { server: entry.server, workspace: entry.workspace },
+      builtinPluginDefs
+    )
+    if (entry.missing) {
+      missing.push(index)
+    }
+  }
+  await setup.dispose()
+  const actorIds = storage.createdActorIds()
+  for (const index of missing) {
+    const actorId = actorIds[index]
+    if (actorId === undefined) {
+      throw new Error(`no workspace DB is created for the entry ${index}`)
+    }
+    await storage.deleteWorkspaceDb(actorId)
+  }
+}
+
+const relay =
+  data.relayPort === undefined ? null : await startRelayServer(data.relayPort)
+const dropping = data.droppingServer ? await startDroppingServer() : null
+const fileStorage = data.entries?.length ? await createFileStorage() : null
+const storage = fileStorage ?? createMemoryStorage()
+if (data.entries?.length) {
+  await register(storage, data.entries)
+}
+const served = serveSetup({ plugins, storage })
+// Node の MessagePort は onmessage への代入で受け取りを始める (TerminalPort の約束どおり。型は DOM の MessagePort と違う)
+served.connectPort(data.port as unknown as TerminalPort)
+
+parentPort?.on('message', (command: HostWorkerCommand) => {
+  switch (command.type) {
+    case 'close':
+      void served.setup.then((terminal) => terminal.close())
+      return
+    case 'end':
+      void served.end()
+      return
+    case 'dispose':
+      void (async () => {
+        await served.dispose()
+        relay?.close()
+        await dropping?.close()
+        await fileStorage?.dispose()
+        const disposed: HostWorkerDisposed = { type: 'disposed' }
+        parentPort?.postMessage(disposed)
+      })()
+      return
+  }
+})
+
+const ready: HostWorkerReady = {
+  type: 'ready',
+  relay: relay && { url: relay.url, pass: relay.pass },
+  droppingUrl: dropping?.url ?? null,
+}
+parentPort?.postMessage(ready)

@@ -3,11 +3,10 @@ import * as di from '@my/util/di/injectable.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import {
   currentUserI,
-  handlePattern,
   initCurrentUser,
-  isValidHandle,
   type CurrentUser,
 } from '@nomie/client-core/current-user.ts'
+import { handlePattern, isValidHandle } from '@nomie/client-core/handle.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { setupPlugins } from '../helper/client-core.ts'
 

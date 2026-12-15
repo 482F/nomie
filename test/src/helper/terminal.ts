@@ -14,6 +14,8 @@ import {
   type WorkspaceHandle,
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
+import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
+import { createWorkspaceOnServer } from '@nomie/client-core/workspace.ts'
 import {
   createTerminal,
   type TerminalStorage,
@@ -45,11 +47,27 @@ export function unreachableSettings(name: string = crypto.randomUUID()) {
  * pinipi の client は接続しても何も送らないので、最初のデータはサーバのログインの要求になる。
  * ポートは OS が選ぶ (spec ファイルごとにポートを分けなくてよい)
  */
-export async function startDroppingServer() {
+export function startDroppingServer() {
+  return startHandshakeServer({ onData: 'drop' })
+}
+
+/**
+ * WebSocket の接続 (握手) だけを受け付け、その後に受けたデータには何も応答しない (接続は切らない) サーバを立てる。
+ * 受けたデータの数と、開いている接続の数を返す口を持つ
+ */
+export function startSilentServer() {
+  return startHandshakeServer({ onData: 'ignore' })
+}
+
+/** 握手だけを受け付けるサーバ。最初のデータで接続を切るか (drop)、何もしないか (ignore) */
+async function startHandshakeServer(options: { onData: 'drop' | 'ignore' }) {
   const sockets = new Set<Duplex>()
+  let received = 0
+  let accepted = 0
   const server = createServer()
   server.on('upgrade', (request, socket) => {
     sockets.add(socket)
+    accepted++
     socket.once('close', () => sockets.delete(socket))
     // 相手が先に切ったときの ECONNRESET などで、受け手の無い 'error' がプロセスを落とさないように受ける
     socket.on('error', () => {})
@@ -71,7 +89,17 @@ export async function startDroppingServer() {
         '',
       ].join('\r\n')
     )
-    socket.once('data', () => socket.destroy())
+    socket.on('data', (data: Buffer) => {
+      // 閉じる frame (opcode 8) を受けたら、閉じる握手に答える代わりに接続を切る (応答しないサーバでも、相手が閉じた接続は残さない)
+      if (((data[0] ?? 0) & 0x0f) === 8) {
+        socket.destroy()
+        return
+      }
+      received++
+      if (options.onData === 'drop') {
+        socket.destroy()
+      }
+    })
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -95,6 +123,12 @@ export async function startDroppingServer() {
         workspace: { name, pass: 'pass' },
       }
     },
+    /** 受け付けた接続の数 (握手の前のものも数える) */
+    accepted: () => accepted,
+    /** 握手の後に受けたデータの数 (閉じる frame は数えない) */
+    received: () => received,
+    /** 開いている接続の数 */
+    openConnections: () => sockets.size,
     /** 受け付けた接続を切ってから、サーバを止める */
     async close() {
       for (const socket of sockets) {
@@ -105,6 +139,15 @@ export async function startDroppingServer() {
       })
     },
   }
+}
+
+/**
+ * 本体の `createWorkspaceOnServer` を、境を通さずに直接呼ぶ (上限時間を短くして試すため。境は上限を渡す口を持たない)
+ */
+export function createWorkspaceOnServerDirect(
+  ...args: Parameters<typeof createWorkspaceOnServer>
+) {
+  return createWorkspaceOnServer(...args)
 }
 
 /** 保存先の口の呼び出しの名前 */
@@ -440,6 +483,10 @@ export function serveSetup(
       ports.push(port1, port2)
       served.connect(port1)
       return connectTerminal(port2)
+    },
+    /** 渡した通り道 (Worker の向こうの画面の側の port など) を、境の本体の側につなぐ */
+    connectPort(port: TerminalPort) {
+      served.connect(port)
     },
     /** 境の本体の側を終える (端末の層は閉じない) */
     end: () => served.end(),

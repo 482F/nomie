@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import {
+  AlreadyOpenError,
+  ResultUnknownError,
+  WorkspaceExistsError,
+} from '@nomie/client-core/errors.ts'
+import type { WorkspaceHandle } from '@nomie/client-core/terminal-channel/connect.ts'
+import type { ConnectionSettings } from '@nomie/client-core/terminal-channel/type.ts'
+import { workspaceKey } from '@nomie/client-core/workspace-key.ts'
+import { computed, reactive, shallowRef } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import { useEntries, useTerminal } from '../workspace/use-workspace.ts'
+import { errorLabel } from './labels.ts'
+import { appPluginDefs } from './plugins.ts'
+import { canLink, serverSegment, workspaceLocation } from './url.ts'
+
+/*
+ * ワークスペースを開くフォームと、サーバに作ってから開くフォーム。
+ * `navigate` なら、開けたらその項目の既定の画面に移る (開いていない画面のフォームは移らない)
+ */
+
+const props = withDefaults(
+  defineProps<{
+    mode: 'open' | 'create'
+    navigate: boolean
+    initialServerUrl?: string
+    initialName?: string
+  }>(),
+  { initialServerUrl: '', initialName: '' }
+)
+
+const terminal = useTerminal()
+const entries = useEntries()
+const router = useRouter()
+
+const values = reactive({
+  serverUrl: props.initialServerUrl,
+  serverPass: '',
+  name: props.initialName,
+  workspacePass: '',
+})
+const busy = shallowRef(false)
+/** フォームの下に出す 1 行 (と、AlreadyOpenError のときの既にある項目のキー) */
+const message = shallowRef<{ text: string; existingKey?: string } | null>(null)
+
+/** AlreadyOpenError のときの、入れた設定と同じキーの項目 (本体の判定と同じく workspaceKey で比べる) */
+const existing = computed(() => {
+  const key = message.value?.existingKey
+  if (key === undefined) {
+    return undefined
+  }
+  return entries.value.find(
+    (entry) =>
+      workspaceKey(entry.serverUrl, entry.workspaceName) === key &&
+      canLink(entry)
+  )
+})
+
+const label = computed(() => (props.mode === 'open' ? '開く' : '作って開く'))
+
+/** 送らずに出す理由。無ければ null */
+function invalidReason(): string | null {
+  if (values.name === '') {
+    return 'ワークスペースの名前を入れてください'
+  }
+  if (serverSegment(values.serverUrl) === '') {
+    return 'サーバの URL を入れてください'
+  }
+  return null
+}
+
+function describe(error: unknown, settings: ConnectionSettings) {
+  if (error instanceof AlreadyOpenError) {
+    return {
+      text: 'このワークスペースは一覧に既にあります',
+      existingKey: workspaceKey(settings.server.url, settings.workspace.name),
+    }
+  }
+  if (error instanceof WorkspaceExistsError) {
+    return { text: 'サーバに同じ名前のワークスペースがあります' }
+  }
+  if (error instanceof ResultUnknownError) {
+    return {
+      text: '作れたかどうか分かりません。もう一度作ると、作れていれば「既にある」と出ます',
+    }
+  }
+  return { text: errorLabel(error) }
+}
+
+async function submit() {
+  const reason = invalidReason()
+  if (reason !== null) {
+    message.value = { text: reason }
+    return
+  }
+  const settings: ConnectionSettings = {
+    server: { url: values.serverUrl, pass: values.serverPass },
+    workspace: { name: values.name, pass: values.workspacePass },
+  }
+  busy.value = true
+  message.value = null
+  try {
+    if (props.mode === 'create') {
+      try {
+        await terminal.createWorkspaceOnServer(settings)
+      } catch (error) {
+        message.value = describe(error, settings)
+        return
+      }
+    }
+    let handle: WorkspaceHandle
+    try {
+      handle = (await terminal.open(settings, appPluginDefs)).handle
+    } catch (error) {
+      const described = describe(error, settings)
+      message.value =
+        props.mode === 'create'
+          ? {
+              ...described,
+              text: `サーバに作りましたが、開けませんでした: ${described.text}`,
+            }
+          : described
+      return
+    }
+    // パスワードは開いた後に残さない (保存は本体が端末 DB に持つ)
+    values.serverPass = ''
+    values.workspacePass = ''
+    if (props.navigate && canLink(handle)) {
+      await router.push(workspaceLocation(handle))
+    }
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <form class="workspace-form" :data-form="mode" @submit.prevent="submit">
+    <label>
+      サーバの URL
+      <input v-model="values.serverUrl" name="serverUrl" type="text" />
+    </label>
+    <label>
+      サーバのパスワード
+      <input v-model="values.serverPass" name="serverPass" type="password" />
+    </label>
+    <label>
+      ワークスペースの名前
+      <input v-model="values.name" name="name" type="text" />
+    </label>
+    <label>
+      ワークスペースのパスワード
+      <input
+        v-model="values.workspacePass"
+        name="workspacePass"
+        type="password"
+      />
+    </label>
+    <button type="submit" :disabled="busy">{{ label }}</button>
+    <p v-if="message" class="form-message">
+      {{ message.text }}
+      <RouterLink
+        v-if="existing"
+        class="existing-link"
+        :to="workspaceLocation(existing)"
+      >
+        {{ existing.workspaceName }} を見る
+      </RouterLink>
+    </p>
+  </form>
+</template>

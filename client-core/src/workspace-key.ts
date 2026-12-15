@@ -8,3 +8,8 @@ import { normalizeWorkspaceName } from '@pinipi/client/workspace-secret.ts'
 export function workspaceKey(serverUrl: string, workspaceName: string): string {
   return JSON.stringify([serverUrl, normalizeWorkspaceName(workspaceName)])
 }
+
+/** 2 つのワークスペースの名前が、pinipi の正規化 (NFKC) を通して同じか。URL から登録を探す画面が使う (正規化を 1 か所に閉じる) */
+export function isSameWorkspaceName(a: string, b: string): boolean {
+  return normalizeWorkspaceName(a) === normalizeWorkspaceName(b)
+}
