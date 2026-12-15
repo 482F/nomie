@@ -6,6 +6,7 @@
  */
 import { openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
 import { tableFormatsTableDef } from '@nomie/client-core/internal-tables.ts'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import type {
   ConnectedTerminal,
@@ -17,7 +18,7 @@ const sample = {
   server: { url: 'ws://localhost:25891', pass: 'asdf' },
   workspace: { name: 'browser-check', pass: 'browser-check' },
 }
-const sampleDefs = { tag: tagPluginDef }
+const sampleDefs = { tag: tagPluginDef, message: messagePluginDef }
 
 /** つなぐ処理の結果 (JSON の値にして返す) */
 type ConnectOutcome =
@@ -73,12 +74,16 @@ function state() {
 }
 
 /** 見本のワークスペースの公開面 (開いた項目のハンドルから引く) */
-function sampleTag(id: string) {
+function samplePlugins(id: string) {
   const selected = connected().get(id)?.select(sampleDefs)
   if (!selected) {
     throw new Error(`the workspace ${id} is not opened`)
   }
-  return selected.plugins.tag
+  return selected.plugins
+}
+
+function sampleTag(id: string) {
+  return samplePlugins(id).tag
 }
 
 /** 失敗の名前を返す (成功なら null) */
@@ -131,6 +136,20 @@ const nomieCheck = {
   async saveTags(id: string, names: string[]) {
     const tag = sampleTag(id)
     await Promise.all(names.map((name) => tag.operator.saveTag(name, 'gray')))
+  },
+  /** message を `from` 番から `count` 件、1 件ずつ結果を待って投稿する */
+  async postMessages(id: string, from: number, count: number) {
+    const { message } = samplePlugins(id)
+    for (let i = from; i < from + count; i++) {
+      await message.operator.post(`message ${i}`, [])
+    }
+  },
+  /** 公開面の core で message の一覧を `limit` 件まで読み、件数と、呼んでから返るまでの時間 (ミリ秒) を返す */
+  async timeTimeline(id: string, limit: number) {
+    const { message } = samplePlugins(id)
+    const start = performance.now()
+    const timeline = await message.core.getTimeline({ limit })
+    return { count: timeline.length, ms: Math.round(performance.now() - start) }
   },
   /** core で読めたタグの名前 */
   async readTags(id: string, names: string[]) {

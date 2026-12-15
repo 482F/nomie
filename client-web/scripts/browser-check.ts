@@ -81,11 +81,15 @@ async function openCheckPage(
   return tab
 }
 
-function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  what: string,
+  ms = timeoutMs
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error(`${what} did not settle in ${timeoutMs} ms`)),
-      timeoutMs
+      () => reject(new Error(`${what} did not settle in ${ms} ms`)),
+      ms
     )
     promise.then(
       (value) => {
@@ -102,11 +106,22 @@ function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
 
 /** 確認用のページの `window.nomieCheck` の関数を呼ぶ (結果は JSON の値) */
 function call(tab: Tab, name: string, ...args: unknown[]): Promise<unknown> {
+  return callWithin(timeoutMs, tab, name, ...args)
+}
+
+/** `call` の待ちの上限を `ms` にしたもの (時間のかかる処理を測る) */
+function callWithin(
+  ms: number,
+  tab: Tab,
+  name: string,
+  ...args: unknown[]
+): Promise<unknown> {
   return withTimeout(
     tab.page.evaluate(
       `window.nomieCheck[${JSON.stringify(name)}](...${JSON.stringify(args)})`
     ),
-    `${tab.label}: ${name}`
+    `${tab.label}: ${name}`,
+    ms
   )
 }
 
@@ -329,7 +344,7 @@ const scenarios: Scenario[] = [
       const id = await openSampleWithTags(tab, ['beforeRewrite'])
       await closeTab(tab)
       const rewriter = await openCheckPage(context, server, 'rewriter')
-      await call(rewriter, 'rewriteFormat', 'workspace', 'plugin', 'tag')
+      await call(rewriter, 'rewriteFormat', 'workspace', 'log', 'operations')
       await closeTab(rewriter)
       const reopened = await openCheckPage(context, server, 'B')
       expectEqual(await connect(reopened), connected, 'connect after rewrite')
@@ -341,11 +356,86 @@ const scenarios: Scenario[] = [
             status: 'failed',
             reason: {
               kind: 'formatChanged',
-              owner: { kind: 'plugin', name: 'tag' },
+              owner: { kind: 'log', name: 'operations' },
             },
           },
         ],
         'list after rewrite'
+      )
+    },
+  },
+  {
+    name: 'プラグインの形式の記録が違うワークスペース DB を開き直す',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['beforeRewrite'])
+      await closeTab(tab)
+      const rewriter = await openCheckPage(context, server, 'rewriter')
+      await call(rewriter, 'rewriteFormat', 'workspace', 'plugin', 'tag')
+      await closeTab(rewriter)
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect after rewrite')
+      expectEqual(
+        (await state(reopened)).list,
+        [{ id, status: 'opened' }],
+        'list after rewrite'
+      )
+      expectEqual(
+        await call(reopened, 'readTags', id, ['beforeRewrite']),
+        ['beforeRewrite'],
+        'tags after rebuild'
+      )
+    },
+  },
+  {
+    name: '1000 件の message を持つワークスペースの作り直しの時間',
+    server: 'dev',
+    async run(context, server) {
+      const count = 1000
+      const measureMs = 600_000
+      /** つなぐ処理 (ワークスペースを開いて未適用のものを再試行し、作り直しもここで行う) の時間を測る */
+      const timeConnect = async (tab: Tab) => {
+        const start = Date.now()
+        expectEqual(
+          JSON.stringify(await callWithin(measureMs, tab, 'connect')),
+          connected,
+          `${tab.label}: connect`
+        )
+        return Date.now() - start
+      }
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, [])
+      const postStart = Date.now()
+      // 1 回の呼び出しの待ちの上限に収まるように、100 件ずつ投稿する
+      for (let from = 0; from < count; from += 100) {
+        await call(tab, 'postMessages', id, from, 100)
+      }
+      const postMs = Date.now() - postStart
+      await closeTab(tab)
+
+      const plain = await openCheckPage(context, server, 'B')
+      const plainMs = await timeConnect(plain)
+      await closeTab(plain)
+
+      const rewriter = await openCheckPage(context, server, 'rewriter')
+      await call(rewriter, 'rewriteFormat', 'workspace', 'plugin', 'message')
+      await closeTab(rewriter)
+      const rebuilt = await openCheckPage(context, server, 'C')
+      const rebuiltMs = await timeConnect(rebuilt)
+      expectEqual(
+        (await state(rebuilt)).list,
+        [{ id, status: 'opened' }],
+        'list after rewrite'
+      )
+      const read = (await call(rebuilt, 'timeTimeline', id, count)) as {
+        count: number
+        ms: number
+      }
+      expectEqual(read.count, count, 'messages after rebuild')
+      console.log(
+        `    message ${count} 件: 投稿 ${postMs} ms、作り直しの無いつなぐ処理 ${plainMs} ms、` +
+          `作り直しを含むつなぐ処理 ${rebuiltMs} ms、その後の一覧の読み取り ${read.ms} ms`
       )
     },
   },

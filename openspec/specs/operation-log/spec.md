@@ -128,12 +128,13 @@ operation の順序は、`lamport` の小さい方を先とし、`lamport` が�
 
 ### Requirement: 受信した operation の適用
 
-受信した operation は、ログに記録したうえで、1 件ずつ consume SHALL する。
+受信した operation は、ログに記録したうえで、1 件ずつ consume SHALL する (プラグインの作り直しでの consume し直しは、table-rebuild を参照)。
 1 件の consume とその operation の状態の更新は 1 つのトランザクションで行い、consume の結果で状態を次のように決める。
 
 - consume が成功した: applied
 - allow で拒否した (operation-permission を参照): ignored。consumer は呼ばない
 - consumer か allow が `WaitingError` を投げた: その operation による変更をロールバックし、waiting
+- consumer が `RebuildRequiredError` を投げた: その operation による変更をロールバックし、そのプラグインを作り直す (table-rebuild の「実行時の作り直し」)
 - それ以外の例外 (新しすぎる operation を含む): その operation による変更をロールバックし、broken。operation とエラーを `broken` で通知する
 
 失敗しても、続く operation の適用は止めない。waiting では通知しない。
@@ -156,7 +157,7 @@ operation の順序は、`lamport` の小さい方を先とし、`lamport` が�
 #### Scenario: 拒否された operation
 
 - **WHEN** 受信した operation が allow で拒否される
-- **THEN** その operation は ignored になり、未適用の一覧に現れず、再試行されない
+- **THEN** その operation は ignored になり、未適用の一覧に現れず、再試行されない (そのプラグインを作り直すときだけ consume し直す)
 
 ### Requirement: 未適用の operation の再試行
 
@@ -309,7 +310,7 @@ applied と ignored は適用済み、waiting と broken は未適用である�
 plugin-runtime は、operation を適用 (applied) してコミットしたあとで、適用した operation の一覧と出どころ (`origin`) を `applied` で通知 SHALL する。
 手元の operator は 1 回の呼び出しで生成したすべての operation を `origin: 'local'` で 1 回通知し、
 受信した operation (再試行で後から適用したものを含む) は 1 件のコミットごとに `origin: 'received'` で通知する。
-ignored になったものと、失敗したものは通知しない。同期の仕組みは `origin: 'local'` の通知を受けて配布する (operation-sync を参照)。
+ignored になったものと、失敗したものは通知しない。プラグインの作り直しで applied になったものも通知しない (table-rebuild を参照)。同期の仕組みは `origin: 'local'` の通知を受けて配布する (operation-sync を参照)。
 
 #### Scenario: 手元の operator の通知
 

@@ -77,13 +77,13 @@
        (端末 DB では用意そのものが失敗し、捨てるとその端末のすべての登録を失う)。下書きと blob は、足すときに、移行を書くか、「記録が無ければ空で作ってよい」内部の持ち主を一覧で許すかを決める。
        summary の索引用の表はログから計算し直す派生の情報なので、足すときにログから作る移行を書く
      - 内部の表の変化は、固定のテスト (`client-core/src/internal-tables.json`) が手で直すことを求めるので、気づかずに入ることは無い
-   - 使い始めてから 3 の作り直しの change までの間に、ビルトインのプラグインの形式を変えると (type の追加を含む)、すべての端末のすべてのワークスペースが「形式の変化」で開けなくなる。
-     形式の変化はコードの更新から来るので、ほかの端末からも取り寄せ直せず、選べるのは 3 まで古いコードのまま使うか、そのワークスペースを捨てるか。
-     受け入れる (試用の間はワークスペースを捨てる前提。architecture.md の「使い始めと形式の変更」)。捨てたくないデータを持ち始めるなら、その前に 3 を入れる (順を 3 → 2 にする)
+   - ビルトインのプラグインの形式の変化で開けなくなることは、3 の作り直しで、テーブル定義の変更と type の追加では起きなくなった。
+     今も止まるのは、type の版を上げたとき (古い版の operation がログにあれば。upcaster は [1]) と、type を消したとき (その type の operation がログにあれば) と、内部の表を変えたとき
 
 2. ワークスペースの ID (→ [4])。済んだ (2026-12-14。change `workspace-id`)。常駐の端末は用意しないと決めた (2026-12-14 にユーザーが決めた。[4] の「常駐の端末」)
-3. allow の規則と、テーブルの作り直しでの ignored の扱い (→ 「許可 (allow) の規則と収束のテスト」、[4] の「テーブルの作り直し」)。
-   形式の判定を、作り直しが要る違いに絞ることも、ここで決める (同じ節)
+3. allow の規則と、テーブルの作り直しでの ignored の扱い。済んだ (2026-12-15。change `table-rebuild`。
+   作り直しは状態を一から求め直し、message の `post` と tag の `saveTag` はログの順で前のものを残し、前のものが後から届いたら作り直す。
+   形式の判定は、プラグインと提供者の記録の違いで止めずに作り直すように絞った。architecture.md の「テーブルは作り直す」「許可と表示の判定を分ける」)
 4. その後に画面の change ([3] の 4)。検索の実行器は、画面を作り込む前に合成データで試す (→ [5])
 
 pinipi のセッションの後始末は、永続化より前に、pinipi の change `session-end-cleanup` で直した (2026-12-09 に決め、同じ日に直した)。
@@ -137,10 +137,8 @@ architecture.md の判断と CLAUDE.md の規約について、守る仕組み (
      (利用側の名前を書かずに `../*/package.json` と各ワークスペースの package.json から探す。pinipi に nomie の名前を持ち込まない規約を守るため)
    - ユーザーの判断が要る: pinipi の check が nomie の作業中の状態で落ちることを許すか (落ちるのが正しいが、pinipi だけを進めたいときに邪魔になる)
    - 確かめ方: pinipi の公開している型を 1 つ壊して pinipi の `pnpm run check` を走らせると、nomie の型エラーで落ちる
-3. **同じ ID を作る operation が 2 つ届いても、結果が届く順によらない** (下の「許可 (allow) の規則と収束のテスト」に既出)。`forge` で再現できる:
-   message の fixture に `await forge('mallory', [{ plugin: 'message', type: 'post', body: { messageId: bob.id, text: 'dup' } } as never])` を足すと、
-   収束のテストが落ちる (ログの順の replay では投稿者が mallory になり、mallory の `delete` が applied になる。逆順では bob のまま)。
-   直す change は、この手順を fixture に足して落ちることを確かめるところから始める。tag の `saveTag`、user の `register` (先勝ちで対処済み) も同じ形で確かめる
+3. ~~同じ ID を作る operation が 2 つ届いても、結果が届く順によらない~~ (済み。2026-12-15。change `table-rebuild`。
+   message と tag の fixture に偽造した重なりを足し、ログの順で前のものを残す形にした。user の `register` は元から先勝ち)
 4. **収束のテストの入力を広げる** (下の「許可 (allow) の規則と収束のテスト」の最後の項目)。今の fixture は手書きの 1 本で、fixture に無い入力は確かめられない。
    - 形の案: プラグインごとに「今の状態を読んで、ランダムな操作を 1 つ行う」関数の一覧 (commands) を書く
      (message なら、投稿・既存の message を今の heads で編集・削除・他人の message の編集を `forge`。tag なら、作成・ランダムな組の付け外し)。
@@ -307,15 +305,12 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 - 永続化した DB: 端末 DB とワークスペース DB の保存先の口と、DB ごとの形式の記録 (change `persist-terminal`)、client-web で両方の DB を OPFS に置くこと (change `persist-client-web`) は済んだ (どちらも 2026-12-14)。
   残り (画面と一緒に作る change に送った口と検出、別の PoC の暗号化) は「次に作る順」の 1
-- テーブルの作り直し (「テーブルは作り直す」)。[2] の後に、DB の永続化と同時かその後で作る。
-  replay では plugin-runtime の `applied` の event を出さない (「通知は consume の外で決める」)。
-  作り直した後は、作り直したプラグインの名前で、ふつうと同じ形の `changed` を 1 回出す (`reason` は足さない)
-  - 形式の判定を、作り直しが要る違いに絞る (`persist-terminal` の design の Decision 4)。今は `describePluginFormat` の全体を等しさで比べるので、type の追加でも開かない。
-    記録は形式の全体を持つので、ここで絞れる。type の追加で止まらなくてよいのは、古いコードで受けて broken にした新しい type の operation を、更新した後に届いた順で適用しても、
-    ログの順の replay と同じテーブルになるときだけで、下の未決 (ignored / waiting / broken の扱い) と一緒に決める。
-    作り直しで済むのはプラグインと索引の提供者の記録の違いだけで、ログ・記録の表・端末 DB の表の記録の違いは、作り直しでも直らず、移行を書くか捨てる
-  - 未決 (2026-11-15 の設計レビュー): 作り直しの replay での ignored / waiting / broken の扱い。ログの `status` を引き継ぐか、一から求め直すか。
-    一から求め直すなら、allow の結果が届く順によらないこと (「許可 (allow) の規則と収束のテスト」) が前提になる
+- ~~テーブルの作り直し~~ (済み。2026-12-15。change `table-rebuild`。architecture.md の「テーブルは作り直す」。
+  状態は一から求め直す、作り直しの replay では `applied` を出さず `changed` に作り直したプラグインを載せる、プラグインと提供者の記録の違いは止めずに作り直す)
+  - 作り直しの速さ: message の operation 1000 件の作り直しで、つなぐ処理が 46〜58 秒かかった (2 回測った) (2026-12-15。開発用のコンテナの headless の chromium、OPFS)。
+    作り直しはワークスペースを開く処理の中で終わるので、その間はワークスペースが使えない。1 件ずつコミットしているのが主な理由とみている (未確認)。
+    案: 1 つのトランザクションの中で operation ごとに SAVEPOINT を使う。作り直しを開く処理の外に出して、待っている間の読み出しを待たせる。
+    使い始めて operation が数千件を超える前に、実際の端末で測って決める
 - 端末固有の保存先 (architecture.md の「端末固有の情報をワークスペース DB に持たない」): 登録 (actorId・接続の設定とパスワード・開くプラグインの名前・ログイン中のユーザ) は、
   端末 DB の登録の表に置いた (2026-12-14。change `persist-terminal`。共通の JSON ファイルでなく sqlite にした)。残りは note の保存前の下書きと blob (note の画面の頃)。
   端末 DB に表を足すときの扱いは「次に作る順」の 1
@@ -396,18 +391,15 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 ## 許可 (allow) の規則と収束のテスト
 
-2026-11-15 の設計レビューで挙がった。チャンネルと user の退会より前に決める (どちらも、後から変わる状態を allow で読みたくなる)。
+2026-11-15 の設計レビューで挙がった。
 
-- allow が読んでよい状態の規則を spec に書く。ignored は再評価しない (spec `operation-log`) ので、allow の結果は届く順によらない必要がある。
-  今は message の注意書き (architecture.md の「許可と表示の判定を分ける」) にあるだけで、spec の `operation-permission` と `plugin` に無い。
-  規則の候補: allow が読むのは、operation 自身と、作られた後で変わらない事実 (message の投稿者など) だけ。
-  後から変わる状態 (チャンネルの参加者、退会) で拒否したいときの形 (allow でなく consumer で決める、など) もあわせて決める
-- 収束のテストの fixture に、ignored になる手順を入れる。今のビルトインの `convergence.json` の `status` はすべて applied で、
-  拒否された operation を含む収束を確かめていない
-- 同じ ID を作る operation が 2 つ届いたときの決め方。message の `post` は `saveMessage` (upsert) で `author` と `createdAt` を上書きするので、
-  同じ messageId の `post` が 2 つあると、届く順で投稿者が変わり、`edit` / `delete` の allow の結果も端末ごとに変わる。
-  messageId は operation の関数が UUIDv7 で作るので、ふつうの操作では起きない (不正な ally か不具合のとき)。
-  (`lamport`, `id`) の小さい方を残すなど、届く順によらない形にする
+- ~~allow が読んでよい状態の規則を spec に書く~~ (済み。2026-12-15。change `table-rebuild`。spec `operation-permission` と architecture.md の「許可と表示の判定を分ける」。
+  allow が読むのは、operation 自身と、一度書いたら変わらない事実だけ。重なりはログの順で前のものを残し、前のものが後から届いたら作り直す)
+  - 残り: 後から変わる状態 (チャンネルの参加者、退会) で拒否したいときの形 (allow でなく consumer で決める、など)。チャンネルと user の退会の change で決める
+- ~~収束のテストの fixture に、ignored になる手順を入れる~~ (済み。message の fixture は他のユーザの編集と削除 (ignored) を持つ。
+  2026-12-15 に、message と tag に同じ ID を作る operation の偽造も足した)
+- ~~同じ ID を作る operation が 2 つ届いたときの決め方~~ (済み。2026-12-15。change `table-rebuild`。message の `post` と tag の `saveTag` は (`lamport`, `id`) の小さい方を残す。
+  限界: 小さい `lamport` を付けた `post` を作れる不正な ally は、既存の message の投稿者になれる。どの端末でも同じ結果になる)
 - 収束のテストを広げる: 3 つ以上の端末と、操作の列の自動生成 (fixture に無い入力は確かめられない、という限界を狭める)
 
 ## チャンネル
