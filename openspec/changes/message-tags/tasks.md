@@ -11,19 +11,19 @@
         (`İstanbul` は `i̇stanbul` (i と結合の点) になる)
       - 追記 (2026-12-15、review 2 回目の後): 変換の順を直した。node 24.18.0 で、割り当て済みのすべてのコードポイントの前後に文字を足した 702 万件で冪等を確かめた。
         chromium での網羅は 3.1 の browser-check で、`tag-name.spec.ts` と同じ網羅をページの中で実行して node の結果と比べる
-      - 追記 (2026-12-15、ナンさんの答えの後): 空白を名前に入れられるようにし (間の空白は 1 つ)、制御文字も除く形にした。node で 1,316 万件の入力について、冪等で結果がどれも空か規則に合うことを確かめた。
-        表示名の変換 (`normalizeTagDisplayName`) も node で 1,755 万件について同じことを確かめた
-- [ ] 0.2 1 回の operator で `saveTag`・`rename`・`attach` を並べたとき、`rename` と `attach` の consume が `saveTag` の結果を読めることを確かめる (Decision 3 の前提)。
+      - 追記 (2026-12-15、ナンさんの答えと点検の 3 回目の後): 名前は制御文字も除き、空白を `_` にする形にした。表示名の変換 (`normalizeTagDisplayName`) も足した。
+        node で 2,457 万件の入力について、どちらも冪等で結果がどれも空か規則に合うことを確かめた
+- [ ] 0.2 1 回の operator で `saveTag`・`initDisplayName`・`attach` を並べたとき、`initDisplayName` と `attach` の consume が `saveTag` の結果を読めることを確かめる (Decision 3 の前提)。
       確かめ: 1.2 のテスト「手元に無いタグを付けた投稿」が通ること
-- [ ] 0.3 `tags.name` の一意の制約でテーブル定義が変わったワークスペースを開くと、tag が作り直され、ランダムな ID の `saveTag` が ignored になることを確かめる (Decision 1 の前提)。
+- [ ] 0.3 tag の形式 (type と `tags` の列) が変わったワークスペースを開くと、tag が作り直され、ランダムな ID の `saveTag` が ignored になることを確かめる (Decision 1 の前提)。
       確かめ: spec builtin-tag の「前の形のタグのあるワークスペースを開く」のテスト (ファイルの保存先の端末で、前の形の記録と operation を書いてから開く。`test/src/helper/db-format.ts` の記録を書き換える helper を使う)
 
 ## 1. core
 
 - [ ] 1.1 `client-core/src/plugin/builtin/tag/name.ts` に `normalizeTagName`・`isWellFormedTagName`・`isValidTagName`・`tagIdOf` と、表示名の `normalizeTagDisplayName`・`isWellFormedTagDisplayName`・`isValidTagDisplayName` を置く。
-      tag の `saveTag` の operation の関数が `tagIdOf` を通すようにし、`saveTag` の allow を足し、`tags.name` に一意の制約を足す。
-      type `rename` (operation・allow・後勝ちの consumer・未着なら waiting) と `tags` の `renamedName`・`renameLamport`・`renameOperationId` を足し、`Tag` に `displayName` を足す (Decision 6)。`UPDATE_FORMAT=1` で `format.json` を書き換える。
-      `getTagByName` と `hasTag` は ID で引き、`fetchTagByName` を消す。core の `getTagsByRecordIds` を足す。`tag/attach-by-name.ts` に `attachTagByName` を置く (Decision 1〜4・6)。
+      tag の `saveTag` の operation の関数が `tagIdOf` を通すようにし、`saveTag` の allow を足す。
+      type `initDisplayName` (先勝ち) と `rename` (後勝ちで先勝ちの段に勝つ) の operation・allow・consumer (未着なら waiting) と、`tags` の表示名の 6 列を足し、`Tag` に `displayName` を足す (Decision 6)。`UPDATE_FORMAT=1` で `format.json` を書き換える。
+      `getTagByName` と `hasTag` は規則の検査をせずに ID で引き、`fetchTagByName` を消す。core の `getTagsByRecordIds` を足す。`tag/attach-by-name.ts` に `attachTagByName` を置く (Decision 1〜4・6)。
       tag を汎用の見本に使うテストの入力を規則の形に直す (大文字の名前 → 小文字、ランダムな `tagId` で作った受信の `saveTag` → `tag:` + 名前):
       `operation-sync.spec.ts`・`workspace.spec.ts`・`plugin-runtime.spec.ts`・`helper/plugin.ts` の label・`browser-check.ts` ほか、`grep -rn "saveTag\|saveLabel\|tagId" test/src client-web/scripts` で出るもの。
       直すのは入力だけで、期待値は変えない (期待値を変えたくなったら止めて報告する)。
@@ -31,11 +31,12 @@
       `saveTag` の consumer に、同じ名前で別の ID の行があれば throw する検査を足す (tsutil の upsert は一意の組の衝突で黙って行を置き換えるため)。
       `test/src/client-core/table-rebuild.spec.ts` の重なったタグの作成 (542 行付近。同じランダムな `tagId` で名前の違う 2 つの `saveTag` から「名前が前の方」を確かめる) は、
       新しい allow では成り立たないので、spec builtin-tag の変更後の「重なったタグの作成」(同じ名前で色の違う 2 つ、前の色が残る) に書き換える (期待値を変える唯一の例外。spec の変更に従う)。
-      allow を外すと「ID と名前の合わない saveTag の受信」が落ち、`rename` の allow を外すと「規則に合わない表示名の受信」が落ち、consumer の検査を外すと「同じ名前で別の ID の行の保存」が落ち、一意の制約を外すと形式の固定と 0.3 のテストが落ちることを確かめて戻す
+      allow を外すと「ID と名前の合わない saveTag の受信」が落ち、表示名の allow を外すと「規則に合わない表示名の受信」が落ち、consumer の検査を外すと「同じ名前で別の ID の行の保存」が落ち、`rename` が `initDisplayName` に勝つ判定を外すと「変えた表示名は後勝ちで、最初の表示名に勝つ」が落ちることを確かめて戻す
 - [ ] 1.2 message の `operation.post(text, tags)` を `attachTagByName` を続ける形にする (Decision 3)。
       確かめ: `test/src/client-core/plugin/builtin/message.spec.ts` で spec builtin-message の「投稿の operation」のシナリオ。既存の `post(text, tagIds)` の呼び出し (test・scripts) を `{ name, displayName }` に直す
-- [ ] 1.3 収束の fixture (`test/src/client-core/plugin/builtin/fixture/tag.ts`) を直す: 2 つの端末で同じ名前のタグを違う色で作る手順と、並行な `rename` を足し、偽造は「ID と名前の合わない saveTag」と「規則に合わない表示名の rename」(ignored になる) にする。
+- [ ] 1.3 収束の fixture (`test/src/client-core/plugin/builtin/fixture/tag.ts`) を直す: 2 つの端末で同じ名前のタグを違う表示名と色で作る手順と、並行な `rename` を足し、偽造は「ID と名前の合わない saveTag」と「規則に合わない表示名の rename」(ignored になる) にする。
       message の fixture は、投稿でタグを作る手順を足す。`UPDATE_FORMAT=1 pnpm run test` で `convergence.json` を更新する。
+      spec convergence-test の「許可されない operation の受信」の列挙に tag を足す (archive で反映)。
       `convergence.spec.ts` の「tag の operation がすべて applied」の確かめは、偽造が ignored になるので、偽造を除いた operation について確かめる形に直す (fixture の仕組みの規則「allow を持つプラグインの fixture には ignored になる手順を入れる」に合わせる)
 - [ ] 1.4 変異テスト: `node test/src/script/mutate.ts --since <着手したときのコミット>`。生き残りは spec のシナリオに当たればテストを足し、そうでなければ理由を書く
 
@@ -44,13 +45,13 @@
 - [ ] 2.1 宣言 `client-web/src/ui/message/ui.ts` に `tag` を足し、`useTimeline` の読む関数で `getTagsByRecordIds` を呼んで `TimelinePage` に `tags` を持たせ、`TimelineItem.vue` で `#表示名` を出す (Decision 4・5)。
       確かめ: `test/src/client-web/ui/message/use-timeline.spec.ts` に、別の端末の `attach`・`detach`・`rename` で表示中の件のタグが変わるテストを足す。補完のテスト (`define-ui.completion.spec.ts`) の `usePlugins().value.` の候補に `tag` が出ること
 - [ ] 2.2 `usePostForm` にタグの並び (`tags`)・入力 (`tagDraft`)・`commitTag`・`removeTag` を足し、`PostForm.vue` にタグの並び (× のボタン付き) と入力欄を足す (Decision 5)。
-      確かめ: `use-post-form.spec.ts` で、確定・`#` の除去・変換・表示名を保つ・重なり・空は足さない・外す・送るときに打ちかけを確定・送れた後に空になる・失敗で残る。
-      `timeline.dom.spec.ts` で spec message-timeline の「タグを付けて投稿する」「タグを外す」「空になるタグ」「Enter だけでは送らない」「変換中は送らない」(タグの欄の 229 を含む)「タグの付け外しの反映」「表示名の変更の反映」
+      確かめ: `use-post-form.spec.ts` で、確定・`#` の除去・変換・表示名を保つ・手元のタグの表示名で出す・重なり・空は足さない・外す・送るときに打ちかけを確定・送れた後に空になる・失敗で残る。
+      `timeline.dom.spec.ts` で spec message-timeline の「タグを付けて投稿する」「手元にあるタグを確定する」「タグを外す」「空になるタグ」「Enter だけでは送らない」「変換中は送らない」(タグの欄の 229 を含む)「タグの付け外しの反映」「表示名の変更の反映」
 
 ## 3. ブラウザと仕上げ
 
 - [ ] 3.1 `client-web/scripts/check-page/check-page.ts` の `saveTags` と、`browser-check.ts` の timeline の場面で、タグを付けて投稿し timeline に出ることを確かめる。1,000 件の読み直しの時間を測り直して記録する。
       chromium のページの中で `normalizeTagName` と `normalizeTagDisplayName` の網羅 (0.1) を実行し、node の結果と同じことを確かめる (結果を tasks に書く)。
       確かめ: `node client-web/scripts/browser-check.ts --only timeline` と全シナリオが通ること
-- [ ] 3.2 `document/architecture.md` (タグの ID は名前・名前の規則・「チャンネルは query と投稿時のタグ」の状態・レコードの ID の生成の記述) と `document/backlog.md` ([3]-4-4 済み、表示名を変える画面・色の変更・補完・タグで絞り込むこと・空白を含む名前の検索の書き方・表示名で引く口の行き先) を直す
+- [ ] 3.2 `document/architecture.md` (タグの ID は名前・名前の規則・「チャンネルは query と投稿時のタグ」の状態・レコードの ID の生成の記述) と `document/backlog.md` ([3]-4-4 済み、表示名を変える画面・色の変更・補完・タグで絞り込むこと・表示名で引く口・allow だけを変えると端末の結果が分かれることの行き先) を直す。architecture.md に「allow を変えるときは版かテーブル定義も変えて作り直しを起こす (検出する仕組みは無い)」を書く
 - [ ] 3.3 `pnpm run check` と client-web の `build` を通し、archive して `openspec validate --all` を通す

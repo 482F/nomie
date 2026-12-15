@@ -7,8 +7,8 @@
 consume すると、`tags` テーブルにタグが、それを作った `saveTag` の operation の id と `lamport` とともに保存され、searchable の書き口でタグを検索対象 (type `tags`、作成時刻は operation の作成時刻) に登録する。
 同じタグ ID のタグが既にあれば、それを作った `saveTag` とログの順 (`lamport`, `id`) で比べ、consume する `saveTag` が前ならタグと検索対象を置き換え、後なら何も書かない
 (tag の許可の判定と付け外しの consumer はタグの有無だけを読むので、作り直さない)。
-`saveTag` は、body の `tagId` が `tag:` + `name` と等しく、`name` が規則のうち Unicode の版によらない部分 (空でない・U+0000〜U+001F と U+007F〜U+009F を含まない・`#` と U+0020 で始まらない・U+0020 で終わらない・U+0020 が 2 つ続かない。`isWellFormedTagName`) に合うときだけ許可 SHALL する (合わない受信は ignored)。
-`tags` の `name` は一意 SHALL とする。`saveTag` の consumer は、同じ名前で別の ID の行があれば throw SHALL する (broken)。`tags` の `name` には一意の制約を置き SHALL、テーブル定義の変更で既にあるワークスペースの tag を作り直させる。
+`saveTag` は、body の `tagId` が `tag:` + `name` と等しく、`name` が規則のうち Unicode の版によらない部分 (空でない・U+0000〜U+0020 と U+007F〜U+009F を含まない・`#` で始まらない。`isWellFormedTagName`) に合うときだけ許可 SHALL する (合わない受信は ignored)。
+`tags` の `name` は一意 SHALL とする。`saveTag` の consumer は、同じ名前で別の ID の行があれば throw SHALL する (broken)。
 
 #### Scenario: 生成される operation
 
@@ -45,10 +45,10 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 - **WHEN** `tagId` が `tag:todo` で `name` が `forged` の `saveTag`、`tagId` がランダムな UUID の `saveTag`、`name` が空文字列の `saveTag` を受信する
 - **THEN** どれも ignored で、`tags` に何も書かれない
 
-#### Scenario: 名前の長さと空白
+#### Scenario: 長い名前
 
-- **WHEN** 1,000 文字の名前と、`shopping list` (間に空白が 1 つ) の名前で `saveTag` を呼ぶ
-- **THEN** どちらのタグもでき、ID は `tag:` + 名前である
+- **WHEN** 1,000 文字の名前で `saveTag` を呼ぶ
+- **THEN** タグができ、ID は `tag:` + 名前である
 
 #### Scenario: 同じ名前で別の ID の行の保存
 
@@ -66,6 +66,11 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 条件は `tagRecords` の `recordId` を対象とし、`tagId` が集めたタグのどれかで、かつ付いている (外していない) 行に限る。
 該当するタグが無い場合は空の配列を返す。
 
+#### Scenario: 規則の検査をせずに引く
+
+- **WHEN** `tag:` + 名前の ID のタグがあり、その名前で `core.getTagByName` と `hasTag` を呼ぶ
+- **THEN** 名前が手元の `isValidTagName` に合うかによらず、そのタグが返り、条件が返る
+
 #### Scenario: 存在しないタグ
 
 - **WHEN** 存在しない名前で `hasTag` を呼ぶ
@@ -80,19 +85,19 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 
 ### Requirement: タグの名前の規則
 
-タグの名前は、`isWellFormedTagName` に合い、制御文字 (`\p{Cc}`)・書式の文字 (`\p{Cf}`)・U+0020 以外の空白を含まず、`normalizeTagName` の結果と等し SHALL い (`isValidTagName`)。長さの上限は置かない。
-`normalizeTagName(input)` は、NFKC で正規化し、書式の文字を除き、空白を U+0020 にし、制御文字を除き、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除き、
-`toUpperCase()` してから `toLowerCase()` することを変わらなくなるまで繰り返し、もう一度 NFKC で正規化した文字列を返 SHALL す。
+タグの名前は、`isWellFormedTagName` に合い、制御文字 (`\p{Cc}`)・書式の文字 (`\p{Cf}`)・空白を含まず、`normalizeTagName` の結果と等し SHALL い (`isValidTagName`)。長さの上限は置かない。
+`normalizeTagName(input)` は、書式の文字と空白でない制御文字を除き、NFKC で正規化し、`toUpperCase()` してから `toLowerCase()` することを変わらなくなるまで繰り返し、もう一度 NFKC で正規化し、
+空白を U+0020 にし、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除き、U+0020 を `_` にした文字列を返 SHALL す。
 規則の検査と変換と ID の組み立て (`tagIdOf`) は `client-core/src/plugin/builtin/tag/name.ts` の 1 か所に置き、画面もそれを使う。
 
 #### Scenario: 変換
 
 - **WHEN** `normalizeTagName` に ` #ToDo `、全角の `ｔｏｄｏ`、全角の `＃仕事`、`to` + ゼロ幅空白 + `do`、`Shopping` + 全角の空白 + タブ + `List ` を渡す
-- **THEN** それぞれ `todo`、`todo`、`仕事`、`todo`、`shopping list` が返り、どれも `isValidTagName` に合う
+- **THEN** それぞれ `todo`、`todo`、`仕事`、`todo`、`shopping_list` が返り、どれも `isValidTagName` に合う
 
 #### Scenario: 冪等
 
-- **WHEN** 割り当て済みのすべてのコードポイントの前後に `#`・`＃`・空白・全角の空白・ゼロ幅空白・ソフトハイフン・英字を足した入力を `normalizeTagName` で 2 回変える
+- **WHEN** 割り当て済みのすべてのコードポイントの前後に `#`・`＃`・空白・全角の空白・タブ・NUL・ゼロ幅空白・ソフトハイフン・U+202E・結合アキュート・英字を足した入力を `normalizeTagName` で 2 回変える
 - **THEN** 1 回目と 2 回目の結果が等しく、結果は空文字列か `isValidTagName` に合う
 
 #### Scenario: 書式の文字の後ろの `#`
@@ -102,13 +107,13 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 
 #### Scenario: 規則に合わない名前
 
-- **WHEN** 空文字列、空白が 2 つ続く名前、タブを含む名前、先頭か後ろに空白のある名前、ゼロ幅空白を含む名前、`#todo`、`Todo` を `isValidTagName` に渡す
-- **THEN** どれも false が返り、1,000 文字の `a` と `shopping list` は true が返る
+- **WHEN** 空文字列、空白を含む名前、タブを含む名前、ゼロ幅空白を含む名前、`#todo`、`Todo` を `isValidTagName` に渡す
+- **THEN** どれも false が返り、1,000 文字の `a` と `shopping_list` は true が返る
 
 ### Requirement: 名前でタグを付ける
 
 関数 `attachTagByName(tag, { name, displayName }, recordId)` (`tag` は tag の依存先面) は、名前か表示名が規則に合わなければ throw SHALL する。
-合えば、その名前のタグが手元に無ければ、`saveTag(name, '')` の operation、表示名が名前と違えば `rename(tag: + name, displayName)` の operation、`attach(tag: + name, recordId)` の operation をこの順に返 SHALL す。
+合えば、その名前のタグが手元に無ければ、`saveTag(name, '')` の operation、表示名が名前と違えば `initDisplayName(tag: + name, displayName)` の operation、`attach(tag: + name, recordId)` の operation をこの順に返 SHALL す。
 手元にあれば `attach` の operation だけを返 SHALL す (手元のタグの表示名は変えない)。
 
 #### Scenario: 手元に無いタグ
@@ -119,7 +124,7 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 #### Scenario: 表示名が名前と違う
 
 - **WHEN** タグの無い端末の依存先面で `attachTagByName(tag, { name: 'iphone', displayName: 'iPhone' }, 'record-1')` を呼ぶ
-- **THEN** `saveTag`、表示名が `iPhone` の `rename`、`attach` の operation がこの順に返る
+- **THEN** `saveTag`、表示名が `iPhone` の `initDisplayName`、`attach` の operation がこの順に返る
 
 #### Scenario: 手元にあるタグ
 
@@ -143,9 +148,9 @@ core の `getTagsByRecordIds(recordIds)` は、渡した record に付いてい�
 
 ### Requirement: タグの表示名
 
-タグは名前と別に表示名を持 SHALL つ。表示名は、`rename` が無ければ名前、あれば (`lamport`, `id`) が最も後の `rename` の表示名とする (後勝ち)。
-依存先面の `operation.rename(tagId, displayName)` は、表示名が表示名の規則に合わなければ throw し、合えば tag の `rename` の operation (body は `tagId` と `displayName`) を 1 つ生成 SHALL する。
-`rename` の consumer は、タグが未着なら `WaitingError` を投げ SHALL る。`saveTag` の consume は表示名を変えな SHALL い。
+タグは名前と別に表示名を持 SHALL つ。表示名は、`rename` があれば (`lamport`, `id`) が最も後の `rename` の表示名 (後勝ち)、無ければ `initDisplayName` のうち最も前のものの表示名 (先勝ち)、どちらも無ければ名前とする。
+`rename` は `initDisplayName` の (`lamport`, `id`) によらず勝 SHALL つ。
+どちらの consumer も、タグが未着なら `WaitingError` を投げ SHALL る。`saveTag` の consume は表示名を変えな SHALL い。
 `getTagByName`・`getTagsByRecordId`・`getTagsByRecordIds` の返すタグは `displayName` を持つ。
 
 #### Scenario: 表示名を変える
@@ -153,53 +158,67 @@ core の `getTagsByRecordIds(recordIds)` は、渡した record に付いてい�
 - **WHEN** `todo` のタグを作り、`operator.rename('tag:todo', 'ToDo')` を呼び、`core.getTagByName('todo')` を呼ぶ
 - **THEN** 名前が `todo`、表示名が `ToDo` のタグが返る
 
-#### Scenario: 後勝ち
+#### Scenario: 最初の表示名は先勝ち
 
-- **WHEN** 同じタグへの 2 つの `rename` を、ログの順と逆の順に受信する
-- **THEN** 表示名はログの順で後の `rename` のものである
+- **WHEN** 同じタグへの 2 つの `initDisplayName` を、ログの順と逆の順に受信する
+- **THEN** 表示名はログの順で前の `initDisplayName` のものである
 
-#### Scenario: 未着のタグへの rename
+#### Scenario: 変えた表示名は後勝ちで、最初の表示名に勝つ
 
-- **WHEN** `saveTag` より先に、そのタグへの `rename` を受信し、そのあと `saveTag` を受信する
-- **THEN** `rename` は waiting になり、`saveTag` の後で applied になって、表示名は `rename` のものである
+- **WHEN** 同じタグへの 2 つの `rename` と、そのどちらよりもログの順で後の `initDisplayName` を、いろいろな順に受信する
+- **THEN** 表示名はどの順でもログの順で後の `rename` のものである
+
+#### Scenario: 未着のタグへの表示名
+
+- **WHEN** `saveTag` より先に、そのタグへの `initDisplayName` と `rename` を受信し、そのあと `saveTag` を受信する
+- **THEN** 2 つは waiting になり、`saveTag` の後で applied になって、表示名は `rename` のものである
 
 #### Scenario: saveTag の重なりで表示名が残る
 
 - **WHEN** `rename` を consume した後で、同じ名前でログの順で前の `saveTag` を受信する
 - **THEN** 色は前の `saveTag` のものになり、表示名は `rename` のまま変わらない
 
-### Requirement: 表示名の変更の受信の許可
+### Requirement: 表示名の operation
 
-`rename` は、`displayName` が表示名の規則のうち Unicode の版によらない部分 (`isWellFormedTagDisplayName`) に合うときだけ許可 SHALL する (合わない受信は ignored)。
+依存先面の `operation.initDisplayName(tagId, displayName)` と `operation.rename(tagId, displayName)` は、表示名が表示名の規則に合わなければ throw し、合えばその type の operation (body は `tagId` と `displayName`) を 1 つ生成 SHALL する。
+
+#### Scenario: 規則に合わない表示名
+
+- **WHEN** `operator.rename('tag:todo', '#todo')` を呼ぶ
+- **THEN** reject し、ログに何も残らない
+
+### Requirement: 表示名の受信の許可
+
+`initDisplayName` と `rename` は、`displayName` が表示名の規則のうち Unicode の版によらない部分 (`isWellFormedTagDisplayName`: 空でない・U+0000〜U+001F と U+007F〜U+009F を含まない・U+061C・U+200E・U+200F・U+202A〜U+202E・U+2066〜U+2069 を含まない・`#` と U+0020 で始まらない・U+0020 で終わらない・U+0020 が 2 つ続かない) に合うときだけ許可 SHALL する (合わない受信は ignored)。
 
 #### Scenario: 規則に合わない表示名の受信
 
-- **WHEN** `displayName` が空文字列、制御文字を含むもの、U+202E を含むもの、`#` で始まるものの `rename` を受信する
+- **WHEN** `displayName` が空文字列、制御文字を含むもの、U+202E を含むもの、`#` で始まるものの `initDisplayName` と `rename` を受信する
 - **THEN** どれも ignored で、表示名は変わらない
 
 ### Requirement: タグの表示名の規則
 
-タグの表示名は、`isWellFormedTagDisplayName` (空でない・U+0000〜U+001F と U+007F〜U+009F を含まない・U+061C・U+200E・U+200F・U+202A〜U+202E・U+2066〜U+2069 を含まない・`#` と U+0020 で始まらない・U+0020 で終わらない・U+0020 が 2 つ続かない) に合い、
+タグの表示名は、`isWellFormedTagDisplayName` (「表示名の受信の許可」) に合い、
 `normalizeTagDisplayName` の結果と等し SHALL い (`isValidTagDisplayName`)。長さの上限は置かない。
-`normalizeTagDisplayName(input)` は、U+200C・U+200D・U+E0020〜U+E007F を除く書式の文字を除き、空白を U+0020 にし、制御文字を除き、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除き、NFC で正規化した文字列を返 SHALL す。
-大文字と小文字、全角と半角は変えない。規則と変換は `name.ts` に置く。
+`normalizeTagDisplayName(input)` は、U+200C・U+200D・U+E0020〜U+E007F を除く書式の文字と、空白でない制御文字を除き、U+FF01〜U+FF5E を半角にし、NFC で正規化し、空白を U+0020 にし、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除いた文字列を返 SHALL す。
+大文字と小文字は変えない。規則と変換は `name.ts` に置く。
 
 #### Scenario: 表示名の変換
 
-- **WHEN** `normalizeTagDisplayName` に ` #iPhone `、`a` + U+202E + `b`、家族の絵文字 (ZWJ でつないだもの)、イングランドの旗の絵文字を渡す
-- **THEN** それぞれ `iPhone`、`ab`、同じ家族の絵文字、同じ旗の絵文字が返る
+- **WHEN** `normalizeTagDisplayName` に ` #iPhone `、`a` + U+202E + `b`、家族の絵文字 (ZWJ でつないだもの)、イングランドの旗の絵文字、全角の `ＴｏＤｏ`、`Shopping` + 全角の空白 + `List` を渡す
+- **THEN** それぞれ `iPhone`、`ab`、同じ家族の絵文字、同じ旗の絵文字、`ToDo`、`Shopping List` が返る
 
 #### Scenario: 表示名の冪等
 
-- **WHEN** 割り当て済みのすべてのコードポイントの前後に `#`・空白・ゼロ幅空白・U+202E・結合アキュートを足した入力を `normalizeTagDisplayName` で 2 回変える
+- **WHEN** 割り当て済みのすべてのコードポイントの前後に `#`・`＃`・空白・全角の空白・タブ・NUL・ゼロ幅空白・U+202E・結合アキュート・英字を足した入力を `normalizeTagDisplayName` で 2 回変える
 - **THEN** 1 回目と 2 回目の結果が等しく、結果は空文字列か `isValidTagDisplayName` に合う
 
 ### Requirement: tag の形式と収束の固定
 
-tag の形式の固定ファイル (`tag/format.json`) は、`saveTag`・`attach`・`detach` の版 1 の body と、`rename` の版 1 の body (`tagId`・`displayName`) と、tag のテーブル定義 (`tags` の `name` の一意の制約と表示名の列を含む) を持 SHALL つ。
-tag の収束のテストの fixture は、2 つの端末で同じ名前のタグを違う色で作る手順、`rename` の重なり、ID と名前の合わない `saveTag` と規則に合わない表示名の `rename` の偽造 (ignored になる) を含 SHALL む。
+tag の形式の固定ファイル (`tag/format.json`) は、`saveTag`・`attach`・`detach` の版 1 の body と、`initDisplayName`・`rename` の版 1 の body (`tagId`・`displayName`) と、tag のテーブル定義 (表示名の列を含む) を持 SHALL つ。
+tag の収束のテストの fixture は、2 つの端末で同じ名前のタグを違う表示名と色で作る手順、`rename` の重なり、ID と名前の合わない `saveTag` と規則に合わない表示名の `rename` の偽造 (ignored になる) を含 SHALL む。
 
 #### Scenario: tag の収束のテスト
 
 - **WHEN** tag の fixture を収束のテストで検査する
-- **THEN** 違反が無く、表示名はどの順で届いてもログの順で最も後の `rename` のものになる
+- **THEN** 違反が無く、表示名はどの順で届いてもログの順で最も後の `rename` のものになり、`rename` が無ければ最も前の `initDisplayName` のものになる

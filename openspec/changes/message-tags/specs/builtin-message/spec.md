@@ -3,7 +3,7 @@
 ### Requirement: 投稿の operation
 
 依存先面の `operation.post(text, tags)` (`tags` は `{ name, displayName }` の配列) は、新しい message の ID (UUIDv7) で message の `post` operation を 1 つ生成し、その後に、名前の重なりを除いた (前のものを残す) tags の順で `attachTagByName(plugins.tag, tag, messageId)` の operation を続けて返 SHALL す
-(手元に無いタグは `saveTag` と、表示名が名前と違えば `rename` を含む。builtin-tag の「名前でタグを付ける」)。名前か表示名のどれかが規則に合わなければ throw SHALL する。
+(手元に無いタグは `saveTag` と、表示名が名前と違えば `initDisplayName` を含む。builtin-tag の「名前でタグを付ける」)。名前か表示名のどれかが規則に合わなければ throw SHALL する。
 `post` の body は `messageId` と `text` だけを持つ。公開面の `operator.post(text, tags)` は、それらを 1 回の記録と consume (1 つのトランザクション) で行う。
 
 #### Scenario: 生成される operation
