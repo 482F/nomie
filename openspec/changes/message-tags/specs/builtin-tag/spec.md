@@ -8,7 +8,7 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 同じタグ ID のタグが既にあれば、それを作った `saveTag` とログの順 (`lamport`, `id`) で比べ、consume する `saveTag` が前ならタグと検索対象を置き換え、後なら何も書かない
 (tag の許可の判定と付け外しの consumer はタグの有無だけを読むので、作り直さない)。
 `saveTag` は、body の `tagId` が `tag:` + `name` と等しく、`name` が規則のうち Unicode の版によらない部分 (空でない・64 文字以下・U+0000〜U+0020 と U+007F〜U+009F を含まない・`#` で始まらない) に合うときだけ許可 SHALL する (合わない受信は ignored)。
-`tags` の `name` は一意 SHALL とする (テーブルの一意の制約)。
+`tags` の `name` は一意 SHALL とする。`saveTag` の consumer は、同じ名前で別の ID の行があれば throw SHALL する (broken)。`tags` の `name` には一意の制約を置き SHALL、テーブル定義の変更で既にあるワークスペースの tag を作り直させる。
 
 #### Scenario: 生成される operation
 
@@ -45,6 +45,11 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 - **WHEN** `tagId` が `tag:todo` で `name` が `forged` の `saveTag`、`tagId` がランダムな UUID の `saveTag`、`name` が空文字列の `saveTag` を受信する
 - **THEN** どれも ignored で、`tags` に何も書かれない
 
+#### Scenario: 同じ名前で別の ID の行の保存
+
+- **WHEN** allow を通さずに consumer へ、`tags` にある名前と同じ名前で別の ID の `saveTag` を渡す
+- **THEN** consumer が throw し (broken)、既にある行は変わらない
+
 #### Scenario: 前の形のタグのあるワークスペースを開く
 
 - **WHEN** ランダムな ID のタグを作って付けたワークスペースを、この形の tag で開く
@@ -71,7 +76,7 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 ### Requirement: タグの名前の規則
 
 タグの名前は、空でなく、64 文字 (コードポイント) 以下で、空白 (`\s`)・制御文字 (`\p{Cc}`)・書式の文字 (`\p{Cf}`) を含まず、`#` で始まらず、`normalizeTagName` の結果と等し SHALL い (`isValidTagName`)。
-`normalizeTagName(input)` は、NFKC で正規化し、前後の空白と先頭に続く `#` を除き、書式の文字を除き、`toUpperCase()` してから `toLowerCase()` することを変わらなくなるまで繰り返し、もう一度 NFKC で正規化した文字列を返 SHALL す。
+`normalizeTagName(input)` は、NFKC で正規化し、書式の文字を除き、先頭に続く空白と `#` を除き、後ろの空白を除き、`toUpperCase()` してから `toLowerCase()` することを変わらなくなるまで繰り返し、もう一度 NFKC で正規化した文字列を返 SHALL す。
 規則の検査と変換と ID の組み立て (`tagIdOf`) は `client-core/src/plugin/builtin/tag/name.ts` の 1 か所に置き、画面もそれを使う。
 
 #### Scenario: 変換
@@ -81,8 +86,13 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 
 #### Scenario: 冪等
 
-- **WHEN** 大文字・全角・`İ`・`ẞ`・`σασ`・ソフトハイフンを含む入力を `normalizeTagName` で 2 回変える
-- **THEN** 1 回目と 2 回目の結果が等しい
+- **WHEN** 割り当て済みのすべてのコードポイントの前後に `#`・`＃`・空白・ゼロ幅空白・ソフトハイフン・英字を足した入力を `normalizeTagName` で 2 回変える
+- **THEN** 1 回目と 2 回目の結果が等しく、結果は空文字列か、`isValidTagName` に合うか、間に空白か制御文字を含む
+
+#### Scenario: 書式の文字の後ろの `#`
+
+- **WHEN** `normalizeTagName` に ゼロ幅空白 + `#todo`、`# #todo` を渡す
+- **THEN** どちらも `todo` が返る
 
 #### Scenario: 規則に合わない名前
 
