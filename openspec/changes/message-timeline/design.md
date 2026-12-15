@@ -86,7 +86,7 @@ export const messageUi = defineUi()
   既定の画面は `messageUi.target('timeline', { q: '@type:messages' })` と書く (今は url.ts に文字列で書いてある。宣言と文字列で結びつかないようにする)。
 - `implement({ timeline: TimelineScreen })`: 宣言した画面ごとの部品を結びつけ (足りない・余る画面は型エラー)、外枠に登録する値にする。
   宣言のファイルは部品を import せず、部品は宣言を import する (import が循環しない。2026-11-14 に決めた理由)。
-- 戻せる。前提: 補完が出ることを、この環境の試作で確かめた (`.plugins({...}).` で `screens`、`usePlugins().value.` で `message` (試作の時点は computed でなく、`usePlugins().` で確かめた)、`useWatch((p) => p.message.core.` で core の関数だけ、`useParams('timeline').value.` で `q`、`target('` で `timeline`)。
+- 戻せる。前提: 補完が出ることを、この環境の試作で確かめた (`.plugins({...}).` で `screens`、`usePlugins().value.` で `message` (試作の時点は `.value` を持たず、`usePlugins().` で確かめた。補完のテストは `.value.` の位置で確かめる)、`useWatch((p) => p.message.core.` で core の関数だけ、`useParams('timeline').value.` で `q`、`target('` で `timeline`)。
   補完は test の型検査と同じく、client-web の宣言ファイル (`dist-types`) を通る (ルートの `type-check` の後で動く。今の `check` の順のまま)。
 - 守る仕組み: 補完のテスト (`test/src/client-web/ui/define-ui.completion.spec.ts`)、型のテスト (`target` の誤った画面・引数、`implement` の足りない画面が型エラー)、実行時の例外 (`ready` でない・別の画面の引数)。
 - 採らなかった案: `link()` を今作る。使う画面が無く、形 (今のワークスペースの区間を route から取るか、項目から取るか) は、横断検索の結果の 1 件からのリンクと一緒に決める方がよい。
@@ -118,8 +118,8 @@ export const messageUi = defineUi()
 - message の core に `getTimelineRange({ from, to, limit })` を足す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、古い側の `limit` 件を古い順に返す (表示の上限で落とすのは新しい側。読んでいる件を消さない)。
 - timeline の読む関数は 2 つの形を持つ:
   - 追従している間 (下端にいる): `getTimeline({ limit: n + 1 })` で最新の n 件と、それより古い件があるか。n は 50 から始め、要素が埋まらないときだけ 50 ずつ増やす (Decision 5)。追従している形に入り直すと 50 に戻す
-  - 追従していない間: 表示中の範囲 `{ from, to }` を `getTimelineRange({ from, to, limit: 501 })` で読み、501 件あれば最後の 1 件を描かずに `to` を 500 件目にする (落とした件は新着に数える)。
-    古い件があるか (`getTimeline({ before: from, limit: 1 })`) と新着の数 (`getTimeline({ after: to, limit: 100 })`) も読む
+  - 追従していない間: 表示中の範囲 `{ from, to }` を `getTimelineRange({ from, to, limit: 501 })` で読み、501 件あれば最後の 1 件を描かず、新着は描いた最後の件 (500 件目) より後を数える (落とした件は新着に数える。`to` は動かさない)。
+    古い件があるか (`getTimeline({ before: from, limit: 1 })`) と新着の数 (`getTimeline({ after: <描いた最後の件>, limit: 100 })`) も読む
 - どちらの形も、1 回に読むのは多くて 500 件と少し (1 つの文に渡せる値の数を超えない)。
 - 理由: backlog は「`changed` では表示中の範囲を読み直す (編集と削除も反映する)」「後から同期されたオフラインの投稿は途中に入り、新着に数えない」とした。
   `getTimeline` は件数で区切るので、途中に投稿が入ると、同じ件数で読み直した範囲の端がずれる (表示していた件が押し出されるか、表示していなかった件が入る)。カーソルの区間なら端が動かない。
@@ -133,7 +133,7 @@ export const messageUi = defineUi()
   - 開いたら追従している形 (最新の 50 件)
   - 古い件があるかは、読み直すたびに確かめ直す (一度「先頭に届いた」と決めて戻さない形にしない。同期で古い件が後から増えるので)
   - `setFollowing(false)` (下端を離れた): 表示中の最初と最後の件で範囲を止める。`setFollowing(true)` (下端に来た) と `showLatest()`: 追従している形 (最新の 50 件) に戻る
-  - `loadOlder()`: 追従していない間だけ使う (上端は、スクロールできる要素でしか起きない)。`getTimeline({ before: from, limit: 50 })` を 1 回読んで (追跡しない) `from` をその最古の件にする。範囲が 500 件を超えたら、`to` を古い側から 500 件目の件にする。
+  - `loadOlder()`: 追従していない間だけ使う (上端は、スクロールできる要素でしか起きない)。`getTimeline({ before: from, limit: 50 })` を 1 回読んで (追跡しない) `from` をその最古の件にする (`to` は動かさない)。範囲が 500 件を超えたときに新しい側を落とすのは読み直し (501 件読んで最後を描かない) の 1 か所で決め、範囲の途中に件が届いたときと同じにする。
     読み足しの間は重ねて読まない。読む間に形が変わったら (`showLatest`・`setFollowing(true)`・ハンドルの替わり)、届いた結果を捨てる (世代の番号で見分ける)
   - `growLatest()`: 追従している間に、要素が埋まらないとき n を 50 増やす (古い件がある間だけ)
   - 新着の数: 追従していない間、`to` より後の件数 (100 件で打ち切り、「新着 100 件以上」)。途中に入った件は `to` より前なので数えない

@@ -99,11 +99,11 @@ core のプラグインと同じ名前は許 SHALL す。既定の画面 (`#/w/<
 ### Requirement: 補完
 
 `defineUi` と宣言の composable は、書きかけの位置で文脈の型から補完の候補が出 SHALL る。補完のテストは次の位置で、期待する候補が含まれることを確かめ SHALL る:
-`.plugins({ ... })` の後の `.` (`screens`)、`.screens({ <画面>: { ` の後 (`params`)、`usePlugins().` の後 (宣言したキー)、
-`usePlugins().<キー>.operator.` の後 (operation の名前)、`useWatch` の読む関数の `p.<キー>.core.` の後 (core の関数。`operator` と `can` は追跡用の面に無い)、
+`.plugins({ ... })` の後の `.` (`screens`)、`.screens({ <画面>: { ` の後 (`params`)、`usePlugins().value.` の後 (宣言したキー)、
+`usePlugins().value.<キー>.operator.` の後 (operation の名前)、`useWatch` の読む関数の `p.<キー>.core.` の後 (core の関数。`operator` と `can` は追跡用の面に無い)、
 `useParams(<画面>).value.` の後 (引数の名前)、`target('` の後 (画面の名前)。
 
 #### Scenario: 公開面の補完
 
-- **WHEN** message の UI プラグインの宣言で `usePlugins().` の位置の補完を求める
+- **WHEN** message の UI プラグインの宣言で `usePlugins().value.` の位置の補完を求める
 - **THEN** 候補に `message` が含まれる

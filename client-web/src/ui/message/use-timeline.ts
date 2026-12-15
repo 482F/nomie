@@ -126,18 +126,16 @@ export function useTimeline() {
     }
   }
 
-  /** 止めている間に、描いている最古の件より前の `pageSize` 件を読み足す。読み足しの間は重ねて読まない */
+  /** 止めている間に、描いている最古の件より前の `pageSize` 件を範囲に足す。読み足しの間は重ねて読まない */
   async function loadOlder() {
     const current = mode.value
     const shown = latest.value
     const first = shown?.items[0]
-    const last = shown?.items.at(-1)
     if (
       current.kind !== 'frozen' ||
       loadingOlder.value ||
       !shown?.hasOlder ||
-      !first ||
-      !last
+      !first
     ) {
       return
     }
@@ -152,14 +150,8 @@ export function useTimeline() {
       if (started !== generation || !oldest) {
         return
       }
-      const combined = [...older, ...shown.items]
-      const cut = combined[maxItems - 1]
-      mode.value = {
-        kind: 'frozen',
-        from: cursorOf(oldest),
-        // 上限を超えたら、新しい側を落とす (落とした件は新着に数える)
-        to: maxItems < combined.length && cut ? cursorOf(cut) : current.to,
-      }
+      // `to` はそのまま。範囲が上限を超えれば、読み直しが新しい側を描かずに新着に数える (範囲の途中に件が届いたときと同じ 1 か所で決める)
+      mode.value = { kind: 'frozen', from: cursorOf(oldest), to: current.to }
     } finally {
       if (started === generation) {
         loadingOlder.value = false

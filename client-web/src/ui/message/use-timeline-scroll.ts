@@ -14,7 +14,7 @@ import type { Timeline } from './use-timeline.ts'
 export const edgeSize = 24
 
 /** 描き直しの前に見えていた最上の件と、それより新しい件の ID (古い順)、最上の件の要素の上端からの位置 */
-type Anchor = { ids: string[]; offset: number }
+export type Anchor = { ids: string[]; offset: number }
 
 function itemElements(container: HTMLElement): HTMLElement[] {
   return Array.from(
@@ -22,7 +22,8 @@ function itemElements(container: HTMLElement): HTMLElement[] {
   )
 }
 
-function findAnchor(container: HTMLElement): Anchor | null {
+/** 要素の上端に一部でも見えている最上の件を覚える (件が無ければ null) */
+export function findAnchor(container: HTMLElement): Anchor | null {
   const top = container.getBoundingClientRect().top
   const items = itemElements(container)
   const index = items.findIndex(
@@ -38,7 +39,8 @@ function findAnchor(container: HTMLElement): Anchor | null {
   }
 }
 
-function restoreAnchor(container: HTMLElement, anchor: Anchor) {
+/** 覚えた件 (消えていれば、その次に新しい件) を、覚えた位置に置くようにスクロールする */
+export function restoreAnchor(container: HTMLElement, anchor: Anchor) {
   const byId = new Map(
     itemElements(container).map((item) => [item.dataset.messageId, item])
   )

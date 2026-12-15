@@ -2,10 +2,12 @@ import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
 import { describe, expect, test } from 'vitest'
 import { mountShell, startHost, waitUntil } from '../../helper/dom.ts'
 
-/** 接続しないサーバの項目を開き、その画面の URL の前半を返す */
-async function openOffline(
-  terminal: Awaited<ReturnType<typeof startHost>>['terminal'],
-  defs: Parameters<Awaited<typeof terminal>['open']>[1],
+type Terminal = Awaited<Awaited<ReturnType<typeof startHost>>['terminal']>
+
+/** 接続しないサーバの項目を開き、その画面の URL の前半と、開いた結果を返す */
+async function openOffline<const Defs extends Parameters<Terminal['open']>[1]>(
+  terminal: Promise<Terminal>,
+  defs: Defs,
   name = 'ws1'
 ) {
   const settings = {

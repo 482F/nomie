@@ -1,4 +1,8 @@
 import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
+import {
+  findAnchor,
+  restoreAnchor,
+} from '@nomie/client-web/src/ui/message/use-timeline-scroll.ts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import { mountShell, startHost, waitUntil } from '../../../helper/dom.ts'
@@ -277,5 +281,35 @@ describe('timeline の画面', () => {
     await plugins.message.operator.delete(top.id)
     await waitUntil(() => itemTexts(wrapper).length === 48)
     expect(visibleTop()).toBe(views[10 + 21]!.text)
+  })
+})
+
+describe('見えていた最上の件の位置 (findAnchor・restoreAnchor)', () => {
+  function item(id: string) {
+    const element = document.createElement('article')
+    element.dataset.messageId = id
+    return element
+  }
+
+  test('同じ描き直しで最上の件が消え、上に件が足されても、その次に新しい件を同じ位置に置く', () => {
+    stubLayout()
+    const container = document.createElement('div')
+    container.className = 'timeline-list'
+    for (const id of 'abcdefghij') {
+      container.append(item(id))
+    }
+    document.body.append(container)
+    // d を上端から 10px 上 (一部だけ見える) に置く
+    container.scrollTop = 3 * itemHeight + 10
+    const anchor = findAnchor(container)
+    expect(anchor).toEqual({ ids: [...'defghij'], offset: -10 })
+
+    container.querySelector('[data-message-id="d"]')!.remove()
+    container.prepend(item('x'), item('y'), item('z'))
+    restoreAnchor(container, anchor!)
+
+    // e は x・y・z・a・b・c の後の 7 番目。上端から 10px 上に置く
+    expect(container.scrollTop).toBe(6 * itemHeight + 10)
+    container.remove()
   })
 })
