@@ -86,6 +86,17 @@ function sampleTag(id: string) {
   return samplePlugins(id).tag
 }
 
+/** 本文が `text` の削除されていない message (無ければ失敗) */
+async function findMessage(id: string, text: string) {
+  const { message } = samplePlugins(id)
+  const all = await message.core.getTimeline({ limit: 100_000 })
+  const view = all.find((row) => row.text === text)
+  if (!view) {
+    throw new Error(`no message '${text}' in ${id}`)
+  }
+  return view
+}
+
 /** 失敗の名前を返す (成功なら null) */
 async function errorName(run: () => Promise<unknown>) {
   try {
@@ -142,6 +153,68 @@ const nomieCheck = {
     const { message } = samplePlugins(id)
     for (let i = from; i < from + count; i++) {
       await message.operator.post(`message ${i}`, [])
+    }
+  },
+  /** 中継サーバのワークスペースを、見本と同じプラグインで開き、識別子を返す (画面とは別の端末から投稿するのに使う) */
+  async openOnRelay(
+    serverUrl: string,
+    serverPass: string,
+    name: string,
+    workspacePass: string
+  ) {
+    const { handle } = await connected().open(
+      {
+        server: { url: serverUrl, pass: serverPass },
+        workspace: { name, pass: workspacePass },
+      },
+      sampleDefs
+    )
+    openedHandles.set(handle.id, handle)
+    return handle.id
+  },
+  /** 本文が `text` の message を、表示している版を元にして `newText` に編集する */
+  async editMessage(id: string, text: string, newText: string) {
+    const { message } = samplePlugins(id)
+    const view = await findMessage(id, text)
+    await message.operator.edit(view.id, view.heads, newText)
+  },
+  /** 本文が `text` の message を削除する */
+  async deleteMessage(id: string, text: string) {
+    const { message } = samplePlugins(id)
+    const view = await findMessage(id, text)
+    await message.operator.delete(view.id)
+  },
+  /**
+   * timeline の画面が読み直すのと同じ読み方の時間 (ミリ秒) を `rounds` 回ずつ測る: 最新の 51 件 (追従の 50 件と、より古い件があるかの 1 件) と、
+   * 読み足しで広げた 500 件の範囲 (上限を超えたかを見るための 1 件を足して 501 件まで)
+   */
+  async timeTimelineReads(id: string, rounds: number) {
+    const { message } = samplePlugins(id)
+    const all = await message.core.getTimeline({ limit: 100_000 })
+    const from = all[250]
+    const to = all[749]
+    if (!from || !to) {
+      throw new Error(`too few messages: ${all.length}`)
+    }
+    const measure = async (read: () => Promise<unknown[]>) => {
+      const ms: number[] = []
+      let count = 0
+      for (let i = 0; i < rounds; i++) {
+        const start = performance.now()
+        count = (await read()).length
+        ms.push(Math.round(performance.now() - start))
+      }
+      return { count, ms }
+    }
+    return {
+      latest: await measure(() => message.core.getTimeline({ limit: 51 })),
+      range: await measure(() =>
+        message.core.getTimelineRange({
+          from: { createdAt: from.createdAt, id: from.id },
+          to: { createdAt: to.createdAt, id: to.id },
+          limit: 501,
+        })
+      ),
     }
   },
   /** 公開面の core で message の一覧を `limit` 件まで読み、件数と、呼んでから返るまでの時間 (ミリ秒) を返す */

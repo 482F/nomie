@@ -14,6 +14,8 @@ import { useTimelineScroll } from './use-timeline-scroll.ts'
  * - スクロールするのは `.timeline-list` の 1 つの要素
  * - 件はその中で上から古い順の通常の並び (`flex-direction: column-reverse` にしない)。各件は `data-message-id` を持つ
  * - その要素は `overflow-anchor: none`
+ * - その要素の中には件だけを置く。読み足し中の表示のような、出たり消えたりするものを中に置くと、その高さの分だけ件が飛ぶ
+ *   (読み足し中の表示は、一覧の外に重ねて出す)
  */
 
 const timeline = useTimeline()
@@ -42,15 +44,17 @@ async function send(text: string) {
       {{ errorLabel(timeline.page.value.error) }}
     </p>
     <p v-else-if="!latest" class="timeline-loading">読み込んでいます</p>
-    <div ref="list" class="timeline-list" @scroll="onScroll">
+    <div class="timeline-body">
+      <div ref="list" class="timeline-list" @scroll="onScroll">
+        <TimelineItem
+          v-for="message in latest?.items ?? []"
+          :key="message.id"
+          :message="message"
+        />
+      </div>
       <p v-if="timeline.loadingOlder.value" class="loading-older">
         古い件を読んでいます
       </p>
-      <TimelineItem
-        v-for="message in latest?.items ?? []"
-        :key="message.id"
-        :message="message"
-      />
     </div>
     <button
       v-if="!timeline.following.value && (latest?.newCount ?? 0) > 0"
@@ -66,6 +70,16 @@ async function send(text: string) {
 </template>
 
 <style scoped>
+.timeline-body {
+  position: relative;
+}
+.loading-older {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  background: Canvas;
+}
 .timeline-list {
   height: 60vh;
   overflow-y: auto;

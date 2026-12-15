@@ -231,7 +231,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    読む範囲の検査 (`EXPLAIN` で文の読むテーブルを求め、core・query・operation は自分と推移的な依存先、consume と allow は自分だけ、提供者の query は提供者だけ。
    `initPluginManager` の `checkReadScope` で、test の helper は常に、client-web は開発時だけ有効)、テーブル名の重なり (ログの `operations` を含む) の読み込み時のエラー。
    テーブル名に持ち主の接頭辞は付けない)
-4. 画面の土台。4 つの change に分けて、この順に作る (2026-11-14 の explore で決めた。決めたことは下の「決めた未決事項 (2026-11-14)」)。2 つ目まで済み。
+4. 画面の土台。4 つの change に分けて、この順に作る (2026-11-14 の explore で決めた。決めたことは下の「決めた未決事項 (2026-11-14)」)。3 つ目まで済み。
    着手は「次に作る順」の 1〜3 の後 (2026-11-16。番号は、鍵導出の修正を消したあとのもの)。
    画面の土台が乗る「ワークスペースを開く関数とハンドル」と「DI と Vue」を [4] から前に出した
    (後から入れると、route の解決・`defineUi` に渡す公開面の出どころ・`watch` を包む composable の 3 か所を作り直すため)。
@@ -245,8 +245,13 @@ message の allow が使うのは operation の付帯情報の user (文字列�
       `.vue` の型検査 (ルートの `type-check` を `vue-tsc --build` に)、DOM のテストの仕組み (`*.dom.spec.ts` を happy-dom で動かし、本体の側は `worker_threads` の Worker に分ける)。
       handle の規則を `client-core/src/handle.ts` に移した (画面のダイアログも使う)。見本のワークスペースを開く動作確認のページを外し、ブラウザでの確認は中継サーバを立てて開くフォームから開く形にした。
       ワークスペースの中の画面は、`message-timeline` を作るまで「この画面はありません」
-   3. `message-timeline`: `defineUi`、`useWatch` (ハンドルの `watch` を包む)、補完のテスト (`.plugins({` の後、`usePlugins().` の後)、
-      message の UI プラグインの timeline の画面 (`@type:messages`、古い方の読み足し、新着) と投稿欄 (ログインするまで出さない。本文だけ)
+   3. 済み (change `message-timeline`、2026-12-15): `defineUi` (名前 → プラグインの組 → 画面と引数の宣言、型付きの行き先 `target`、画面の部品を結ぶ `implement`)、
+      宣言の composable (`usePlugins`・`useWatch`・`useParams`・`useCurrentUser`。どれも今の状態に追従する)、補完のテスト、UI プラグインの登録と画面の置き場所 (`ScreenHost.vue`)、
+      message の core の `getTimelineRange` (カーソルの区間で読み直す)、message の UI プラグインの timeline の画面 (`@type:messages`、下端への追従、上端での読み足し、
+      「新着 N 件」、読んでいる件の位置を保つこと、表示は 500 件まで) と投稿欄 (ログインするまで出さない。本文だけ。Ctrl/Cmd+Enter で送る)。
+      `browser-check.ts` に timeline の場面と、1,000 件での読み直しの時間の計測を足した。
+      backlog で決めた形から作らなかったもの: 各件を type で振り分けて描くこと ([5] に移した)、`link()` と使えないワークスペースでリンクを出さないこと (画面から別の画面へのリンクを作るときに)、
+      timeline の各件の編集・削除の操作 (5 の 1 件の画面で)
    4. `message-tags`: 投稿欄でのタグの付け方、タグの名前の重なりの扱い、timeline でのタグの表示とまとめて引く口 (1 の change から残したもの)
 5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)、
    1 件へのリンク `r/<type>/<id>` を既定の view の画面に置き換えること
@@ -286,6 +291,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     UI プラグインにすると、投稿欄から user の UI プラグインを呼ぶための「UI プラグインどうしの依存」か「外枠への差し込み口」が要るので、それらは要るまで作らない。
     ユーザの一覧や表示名の変更の画面は、後で user の UI プラグインに作る
   - timeline: 各件を type で振り分けて描く (今は messages だけ。他の type は「表示できない record」と出し、[5] で thumbnail を差し込む)。
+    (2026-12-15: change `message-timeline` では振り分けを置かなかった。`getTimeline` は message だけを返し、振り分けの先が 1 つしか無いため。[5] で type の混ざる一覧を作るときに置く)
     開いたら最新の 50 件を出して下端に合わせ、上に読み進めたら `before` で古い方を読み足す。下端にいれば新着に追従し、離れていれば「新着 N 件」(押すと下端へ)。
     `changed` では表示中の範囲を読み直す (編集と削除も反映する)。
     並びは作成時刻の順なので、後から同期されたオフラインの投稿は末尾でなく途中に入り、「新着 N 件」に数えない。途中に入ったものの印は未読と合わせて扱う
@@ -380,7 +386,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - record の type の宣言 (client-core)。searchable の `put` の引数をその宣言に限る (型と実行時。change `derived-index-writer` の design の Risks に残した、
     自分の別のテーブルを渡しても落ちない穴)。宣言の形は、searchable を type によらず読む口と一緒に決める
   - UI 側の thumbnail の登録 (`defineUi` で table の定義ごとに 1 つ) と、thumbnail の無い type の検出 (組み立ての型エラーと、開発時の起動時のエラー)
-  - message の timeline は各件を type で振り分けて描く作りにしてあるので ([3] の 4)、そこに thumbnail を差し込む
+  - message の timeline に、各件を type で振り分けて描く作りを入れ、そこに thumbnail を差し込む ([3] の 4 では振り分けを置かなかった。一覧が message だけのため)
 - 空の q (全 record) の一覧: searchable を type によらず (`createdAt`, `id`) の順に読む口
 - `@type:<テーブル定義の名前>` は searchable の prefix と決めた ([3] の 4)。[3] の 4 では `@type:messages` だけを message の `getTimeline` で動かしているので、実行器に置き換える
 - 検索の結果の「新しい結果 N 件」の見せ方 ([3] の 4 から移した。architecture.md の「変更の通知」)

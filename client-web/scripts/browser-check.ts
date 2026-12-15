@@ -4,7 +4,7 @@
  * `pnpm run check` には入らない。サンドボックスの外で走らせる (サンドボックスの中では chromium が起動しない)。
  *
  * 使い方 (nomie のルートで):
- *   node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <回数>] [--verbose]
+ *   node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <回数>] [--verbose] [--screenshot <png のパス>]
  *
  * - シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使う
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
@@ -27,6 +27,8 @@ const { values } = parseArgs({
     only: { type: 'string' },
     repeat: { type: 'string', default: '10' },
     verbose: { type: 'boolean', default: false },
+    /** timeline の画面の場面で、投稿した後の画面の写真を保存するパス */
+    screenshot: { type: 'string' },
   },
 })
 const repeat = Number(values.repeat)
@@ -355,6 +357,153 @@ async function openFromForm(
   return { tab, name }
 }
 
+/** timeline の一覧の配置。各件の `top` は一覧の要素の上端からの位置 (px) */
+type TimelineLayout = {
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
+  items: { text: string; top: number }[]
+}
+
+/** ページの中で timeline の一覧の配置を JSON の文字列にする式 (一覧が無ければ null) */
+const layoutExpression = `(() => {
+  const list = document.querySelector('.timeline-list')
+  if (!list) return null
+  const top = list.getBoundingClientRect().top
+  return JSON.stringify({
+    scrollTop: list.scrollTop,
+    scrollHeight: list.scrollHeight,
+    clientHeight: list.clientHeight,
+    items: [...list.querySelectorAll('[data-message-id]')].map((item) => ({
+      text: item.querySelector('.text')?.textContent ?? '',
+      top: item.getBoundingClientRect().top - top,
+    })),
+  })
+})()`
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+async function timelineLayout(tab: Tab): Promise<TimelineLayout> {
+  const json = await tab.page.evaluate(layoutExpression)
+  const value: unknown = typeof json === 'string' ? JSON.parse(json) : json
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('scrollTop' in value) ||
+    !isNumber(value.scrollTop) ||
+    !('scrollHeight' in value) ||
+    !isNumber(value.scrollHeight) ||
+    !('clientHeight' in value) ||
+    !isNumber(value.clientHeight) ||
+    !('items' in value) ||
+    !Array.isArray(value.items)
+  ) {
+    throw new Error(`${tab.label}: unexpected layout ${JSON.stringify(json)}`)
+  }
+  const items = value.items.map((item: unknown) => {
+    if (
+      typeof item !== 'object' ||
+      item === null ||
+      !('text' in item) ||
+      typeof item.text !== 'string' ||
+      !('top' in item) ||
+      !isNumber(item.top)
+    ) {
+      throw new Error(`${tab.label}: unexpected layout ${JSON.stringify(json)}`)
+    }
+    return { text: item.text, top: item.top }
+  })
+  return {
+    scrollTop: value.scrollTop,
+    scrollHeight: value.scrollHeight,
+    clientHeight: value.clientHeight,
+    items,
+  }
+}
+
+/** 一覧が下端に合っているか (1 px の誤差を許す) */
+function atBottom(layout: TimelineLayout) {
+  return layout.scrollHeight - layout.scrollTop - layout.clientHeight <= 1
+}
+
+/** 本文が `text` の件の位置 (無ければ失敗) */
+function topOf(layout: TimelineLayout, text: string) {
+  const item = layout.items.find((entry) => entry.text === text)
+  if (!item) {
+    throw new Error(`no item '${text}' in the timeline`)
+  }
+  return item.top
+}
+
+/** 読んでいる件の位置が `before` から動いていないことを確かめる (1 px の誤差を許す) */
+function expectSameTop(
+  layout: TimelineLayout,
+  text: string,
+  before: number,
+  what: string
+) {
+  const after = topOf(layout, text)
+  if (Math.abs(after - before) > 1) {
+    throw new Error(`${what}: '${text}' moved from ${before} to ${after}`)
+  }
+}
+
+/** 一覧のスクロールの位置を変える (scroll のイベントが出る) */
+async function scrollTimeline(tab: Tab, scrollTop: number) {
+  await tab.page.evaluate(
+    `document.querySelector('.timeline-list').scrollTop = ${scrollTop}`
+  )
+}
+
+/** 一覧の配置が `done` になるのを待つ */
+function pollLayout(
+  tab: Tab,
+  what: string,
+  done: (layout: TimelineLayout) => boolean
+) {
+  return poll(what, () => timelineLayout(tab), done)
+}
+
+/** 本文の並び */
+function texts(layout: TimelineLayout) {
+  return layout.items.map((item) => item.text)
+}
+
+/** `message ${from}` から `message ${to}` までの本文 (両端を含む) */
+function messageTexts(from: number, to: number) {
+  return Array.from({ length: to - from + 1 }, (_, i) => `message ${from + i}`)
+}
+
+/**
+ * 別のコンテキスト (別の保存場所、つまり別の端末) の確認用のページで、中継サーバのワークスペースを開く。
+ * 画面の外から投稿・編集・削除を届けるのに使う
+ */
+async function openOtherTerminal(
+  context: BrowserContext,
+  server: RunningServer,
+  relay: RunningRelay,
+  name: string
+) {
+  const browser = context.browser()
+  if (!browser) {
+    throw new Error('the context has no browser')
+  }
+  const otherContext = await browser.newContext()
+  const tab = await openCheckPage(otherContext, server, 'other')
+  expectEqual(await connect(tab), connected, 'other: connect')
+  const id = await callString(
+    tab,
+    'openOnRelay',
+    relay.url,
+    relay.pass,
+    name,
+    workspacePass
+  )
+  return { tab, id, close: () => otherContext.close() }
+}
+
 const scenarios: Scenario[] = [
   {
     name: '画面の側から使う (起動時に持続化を求める)',
@@ -664,6 +813,185 @@ const scenarios: Scenario[] = [
     async run(context, server) {
       const winner = await race(context, server)
       expectEqual((await state(winner)).list, [], `${winner.label}: list`)
+    },
+  },
+  {
+    name: 'timeline の画面 (スクロール・新着・投稿)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(context, server, relay.url, relay.pass)
+      const other = await openOtherTerminal(context, server, relay, name)
+      try {
+        await call(other.tab, 'postMessages', other.id, 0, 60)
+
+        // 60 件のワークスペースを開くと、最新の 50 件を描いて下端に合う
+        const tab = await openTab(
+          context,
+          new URL('/#/', server.url).toString(),
+          'app'
+        )
+        await submitForm(tab, 'open', {
+          serverUrl: relay.url,
+          serverPass: relay.pass,
+          name,
+        })
+        await waitConnected(tab, name)
+        const opened = await pollLayout(
+          tab,
+          'the latest 50 at the bottom',
+          (layout) =>
+            texts(layout).join() === messageTexts(10, 59).join() &&
+            atBottom(layout)
+        )
+        if (opened.scrollHeight <= opened.clientHeight) {
+          throw new Error('the list does not overflow; the scenes need it')
+        }
+
+        // 上端まで戻ると古い件を読み足し、上端にあった件は同じ位置に残る
+        await scrollTimeline(tab, 0)
+        const topBefore = topOf(await timelineLayout(tab), 'message 10')
+        const older = await pollLayout(
+          tab,
+          'older messages',
+          (layout) => layout.items.length === 60
+        )
+        expectEqual(texts(older), messageTexts(0, 59), 'texts after older')
+        await tab.page.locator('.loading-older').waitFor({ state: 'detached' })
+        const settled = await timelineLayout(tab)
+        expectSameTop(settled, 'message 10', topBefore, 'load older')
+
+        // 途中を読んでいる間の新着は末尾に足さずに数え、読んでいる件は動かない
+        await scrollTimeline(
+          tab,
+          topOf(settled, 'message 30') + settled.scrollTop
+        )
+        const reading = await timelineLayout(tab)
+        const readingTop = topOf(reading, 'message 30')
+        await call(other.tab, 'postMessages', other.id, 60, 3)
+        await tab.page
+          .locator('.new-messages', { hasText: '新着 3 件' })
+          .waitFor({ timeout: timeoutMs })
+        const afterNew = await timelineLayout(tab)
+        expectEqual(texts(afterNew), messageTexts(0, 59), 'texts after new')
+        expectSameTop(afterNew, 'message 30', readingTop, 'new messages')
+
+        // 読んでいる件より上の編集 (高さが変わる) と削除が届いても、読んでいる件は動かない
+        const longText = Array.from(
+          { length: 8 },
+          (_, i) => `edited line ${i}`
+        ).join('\n')
+        await call(other.tab, 'editMessage', other.id, 'message 25', longText)
+        await call(other.tab, 'deleteMessage', other.id, 'message 20')
+        const changed = await pollLayout(
+          tab,
+          'the edit and the delete',
+          (layout) =>
+            texts(layout).includes(longText) &&
+            !texts(layout).includes('message 20')
+        )
+        expectSameTop(changed, 'message 30', readingTop, 'edit and delete')
+
+        // 新着の表示を押すと最新に戻り、下端に合う
+        await tab.page.locator('.new-messages').click()
+        await pollLayout(
+          tab,
+          'back to the latest',
+          (layout) =>
+            texts(layout).at(-1) === 'message 62' &&
+            layout.items.length === 50 &&
+            atBottom(layout)
+        )
+        await tab.page.locator('.new-messages').waitFor({ state: 'detached' })
+
+        // ログインすると投稿欄が出る
+        await tab.page.locator('.workspace-header .login').click()
+        const dialog = tab.page.locator('.login-dialog')
+        await dialog.locator('input[name="userHandle"]').fill('alice')
+        await dialog.locator('input[name="displayName"]').fill('Alice')
+        await dialog.locator('button[type="submit"]').click()
+        const textarea = tab.page.locator('.post-form textarea')
+        await textarea.waitFor({ timeout: timeoutMs })
+
+        // 変換中の Ctrl+Enter (isComposing) では送らない。IME は headless で動かせないので、変換中のキーの出来事を作って送る
+        await textarea.fill('typed in the browser')
+        await textarea.dispatchEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          isComposing: true,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        expectEqual(
+          texts(await timelineLayout(tab)).at(-1),
+          'message 62',
+          'no post while composing'
+        )
+        expectEqual(
+          await textarea.inputValue(),
+          'typed in the browser',
+          'text while composing'
+        )
+
+        // Ctrl+Enter で送ると、投稿が末尾に出て下端に合い、投稿欄が空になる
+        await textarea.press('Control+Enter')
+        await pollLayout(
+          tab,
+          'the post at the bottom',
+          (layout) =>
+            texts(layout).at(-1) === 'typed in the browser' && atBottom(layout)
+        )
+        expectEqual(await textarea.inputValue(), '', 'text after post')
+        if (values.screenshot) {
+          await tab.page.screenshot({ path: values.screenshot })
+        }
+
+        // 50 件では一覧が埋まらない高さで開き直すと、50 件ずつ増やして (ここでは 100 件に増やして尽きる) 下端に合う
+        await tab.page.setViewportSize({ width: 1280, height: 8000 })
+        await tab.page.reload()
+        await waitConnected(tab, name)
+        const all = [
+          ...messageTexts(0, 19),
+          ...messageTexts(21, 24),
+          longText,
+          ...messageTexts(26, 62),
+          'typed in the browser',
+        ]
+        await pollLayout(
+          tab,
+          'grown to all messages at the bottom',
+          (layout) => texts(layout).join() === all.join() && atBottom(layout)
+        )
+      } finally {
+        await other.close()
+      }
+    },
+  },
+  {
+    name: '1000 件の message の timeline の読み直しの時間',
+    server: 'dev',
+    async run(context, server) {
+      const count = 1000
+      const rounds = 5
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, [])
+      for (let from = 0; from < count; from += 100) {
+        await call(tab, 'postMessages', id, from, 100)
+      }
+      const result = (await callWithin(
+        120_000,
+        tab,
+        'timeTimelineReads',
+        id,
+        rounds
+      )) as {
+        latest: { count: number; ms: number[] }
+        range: { count: number; ms: number[] }
+      }
+      expectEqual(result.latest.count, 51, 'latest count')
+      expectEqual(result.range.count, 500, 'range count')
+      console.log(
+        `    message ${count} 件: 最新の 51 件 ${result.latest.ms.join(', ')} ms、` +
+          `500 件の範囲 ${result.range.ms.join(', ')} ms (${rounds} 回)`
+      )
     },
   },
   {

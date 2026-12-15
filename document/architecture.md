@@ -704,9 +704,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     生 SQL の字面からテーブル名を拾う (サブクエリ・`WITH`・別名で漏れる)。書き込みは、書く側の store が既に定義の同一性で限っている
   - 仮想テーブル (FTS5 など) の読み取りは `VOpen` になり、テーブル名を引けないので見逃す。[5] で全文検索の提供者を作るときに扱う
 - 検索の結果の取り直しは [5] で決める (索引の提供者の query は追跡用の面に載せていない)。
-- timeline は表示中の record を取り直し、新着はカーソルより後ろを末尾に足す。検索の結果は並びを動かさず「新しい結果 N 件」を出す (見せ方は [3] の 4 で決める)。
+- timeline は表示中の範囲を読み直す。下端で追従している間は最新の件を読み、新着もそのまま描く。追従していない間は表示中の範囲をカーソルの区間 (`getTimelineRange`) で読み直し、
+  新着は末尾に足さずに「新着 N 件」と数える (押すと最新に戻る)。範囲の途中に後から届いた件 (オフラインの投稿) は区間の中に入って描かれ、新着に数えない (「UI 側のプラグインと描画用プラグイン」)。
+  検索の結果は並びを動かさず「新しい結果 N 件」を出す (見せ方は [5])。
 - record 単位の購読 (`useRecord(table, id)`) と、結果の差分 (どの行が変わったか) は、遅くなってから最適化として足す。
-- 状態: client-core の部分は実装済み (change `change-notification`)。Vue の composable と画面の見せ方は [3] の 4。
+- 状態: client-core の部分は実装済み (change `change-notification`)。Vue の composable (`useWatch`) と timeline の見せ方は実装済み (change `message-timeline`)。
 
 ### 通知は consume の外で決める
 
@@ -834,7 +836,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (検索の実行器ができてから)。
   - 投稿とタグ付けは 1 回の operator で行う (「複数のプラグインにまたがる操作は operation として合成する」)。
 - チャンネルの一覧は同期するデータ (channel プラグイン)。パブリックとプライベート (ユーザ固有) がある。
-- 状態: 未実装 (timeline と投稿は [3]、channel プラグインは [5] の後)。
+- 状態: 未実装 (timeline と、本文だけの投稿は実装済み (change `message-timeline`)。投稿時のタグは [3] の 4 の `message-tags`、channel プラグインは [5] の後)。
 
 ### 1 件の開き方 (view) と thumbnail
 
@@ -920,15 +922,43 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 理由: DOM の環境は大域 (`URL` など) を差し替え、同じプロセスで動く本体の側を本番と違う形で動かす。本番も本体は Worker で動く。
   - 守る仕組み: eslint (`*.dom.spec.ts` と `helper/dom.ts` は許す import の一覧で縛る。`@vue/test-utils`・`happy-dom` はその外で使えない)、
     project `node` の setup ファイル (DOM の環境なら例外を投げる)。
-- `.vue` の型は `vue-tsc --build` で `check` に入れる (client-web の `tsconfig.lib.json` が `src/workspace`・`src/shell` を検査して宣言ファイルを出す)。
+- UI プラグインの composable (`defineUi` の宣言の `usePlugins`・`useWatch`・`useParams`・`useCurrentUser`) も、setup の時点の値で固めず、今の状態に追従する
+  (`usePlugins` は `.value` を読むたびに今の公開面を求め、`ready` でなければ例外。`useWatch` はハンドルが替われば購読し直す)。
+  - 理由: 画面の中で識別子を上書きした部品の値が後から変わっても、前のワークスペースに書かないように。
+    `usePlugins` と `useParams` を Vue の computed にしないのは、computed は getter が投げた後の読み直しで例外を投げずに undefined を返すため
+- `.vue` の型は `vue-tsc --build` で `check` に入れる (client-web の `tsconfig.lib.json` が `src/workspace`・`src/shell`・`src/ui` を検査して宣言ファイルを出す)。
 - 守る仕組み: 例外 (端末の層・識別子を渡していない、同じ部品で provide と use)、eslint (`client-web/src` でページの `terminal.ts` を import するのは `main.ts` だけ。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない)、
   テスト (`test/src/client-web/workspace/*.spec.ts`・`test/src/client-web/shell/*.spec.ts`)
-- 状態: 実装済み (change `workspace-handle`・`ui-workspace`・`ui-shell`。`client-web/src/workspace/use-workspace.ts`・`client-web/src/shell/`)
+- 状態: 実装済み (change `workspace-handle`・`ui-workspace`・`ui-shell`・`message-timeline`。`client-web/src/workspace/use-workspace.ts`・`client-web/src/shell/`・`client-web/src/ui/define-ui.ts`)
 
 ### UI 側のプラグインと描画用プラグイン
 
 - `defineUi` で使う core のプラグインを宣言させ、その型付きの公開面だけを渡す。読み込んでいないワークスペースでは無効にする。
+  - 宣言 (`client-web/src/ui/define-ui.ts`) は名前 → プラグインの組 → 画面と URL の引数の順の builder (`defineUi().name('message').plugins({ message }).screens({ timeline: { params: ['q'] } }).define()`)。
+    宣言のファイルは部品を import せず、部品が宣言を import する (import が循環しない)。
+  - 宣言から: composable (「DI と Vue」)、型付きの行き先 `target(screen, params)` (画面と引数の名前を型で縛る。外枠の `url.ts` が route にする)、
+    画面ごとの部品を結ぶ `implement({ ... })` (足りない・余る画面は型エラー)。
+  - 外枠の `client-web/src/shell/ui-plugins.ts` に登録する (名前が空・予約語 `r`・重なりは読み込み時に例外)。既定の画面 (`defaultScreen`) もそこに置き、宣言の `target` で書く。
+  - 画面の置き場所 (`client-web/src/shell/ScreenHost.vue`) は、URL の UI プラグインと画面で登録から部品を選び、宣言した組で `useWorkspace` した状態で出し分ける
+    (無い画面は「この画面はありません」、`unavailable` は「このワークスペースでは使えません」)。画面の部品はハンドルごとに付け直す (`key`。画面の状態をワークスペースをまたいで持ち越さない)。
+  - 守る仕組み: 補完のテスト (`test/src/client-web/ui/define-ui.completion.spec.ts`)、型のテスト、実行時の例外 (`ready` でない、別の画面の引数を読む)、DOM のテスト (`screen-host.dom.spec.ts`)。
+- message の timeline (`client-web/src/ui/message/`): 振る舞いは composable (`use-timeline.ts`・`use-timeline-scroll.ts`・`use-post-form.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。
+  見た目を作り直すときは部品だけを書き換える。
+  - 読む形は 2 つ: 下端で追従している間は最新の 50 件 (要素が埋まらなければ 50 件ずつ増やす)、離れたら表示中の最初と最後の件で範囲を止め、その区間を読み直す。
+    上端で古い件を 50 件ずつ範囲に足す。表示は 500 件までで、超えたら新しい側を描かずに新着に数える (読んでいる件とそれより古い件を消さない。決めるのは読み直しの 1 か所)。
+    古い件があるかは読み直すたびに確かめ直す (同期で古い件が後から増えるので)
+  - 位置: 追従していない間は、描き直しのたびに、描き直しの前に見えていた最上の件 (消えていれば、その次に新しい件) を同じ位置に置く
+    (読み足し・途中に届いた件・編集で高さの変わった件・削除・上限で落とした件のどれでも、読んでいる件が動かない)。ブラウザの scroll anchoring には任せない
+  - 配置の前提 (見た目を作り直すときも守る。`TimelineView.vue` の先頭にも書いた): スクロールするのは 1 つの要素 (`.timeline-list`)、件はその中で上から古い順の通常の並び
+    (`flex-direction: column-reverse` にしない) で各件は `data-message-id` を持つ、その要素は `overflow-anchor: none`、その要素の中には件だけを置く
+    (読み足し中の表示のような出たり消えたりするものを中に置くと、その高さの分だけ件が飛ぶ。browser-check で見つけた)
+  - 投稿欄は Ctrl/Cmd+Enter で送り、Enter は改行。変換中 (`isComposing`・`keyCode === 229`) は送らない。送ったら最新に戻る
+  - 守る仕組み: composable のテスト (node)、DOM のテスト (要素の寸法を差し替える。happy-dom は配置を計算しない)、
+    `client-web/scripts/browser-check.ts` の timeline の場面 (chromium の実際の配置。`check` には入らないので、見た目を変えたら手で走らせる)。
+    Firefox・Safari・スマートフォンと実際の IME では確かめていない
+  - 読み直しの時間 (2026-12-15、headless chromium・sqlite-wasm・OPFS、1,000 件): 最新の 51 件が 7〜22 ms、500 件の範囲が 28〜53 ms (2 回走らせ、5 回ずつ読んだ値)
 - 描画用プラグインは、まずビルド時に import する。plugin-dir / endpoint からの動的な読み込みは後回し
   (Vue と client-core を本体と共有させる仕組み (import map など) が要る)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
-- 状態: 未実装 ([3])。
+- 状態: `defineUi`・登録と画面の置き場所・message の timeline と投稿欄は実装済み (change `message-timeline`)。
+  型付きの `link()` と使えないワークスペースでリンクを出さないこと、描画用プラグインの動的な読み込み、付け外しの composable は未実装。

@@ -51,3 +51,10 @@ async function submit() {
     </form>
   </dialog>
 </template>
+
+<style scoped>
+/* open 属性で開く (モーダルにしない) ダイアログは、後に並ぶ位置指定のある要素 (画面の中身) の下に隠れるので、手前に出す */
+.login-dialog {
+  z-index: 1;
+}
+</style>
