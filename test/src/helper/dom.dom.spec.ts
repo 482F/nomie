@@ -1,5 +1,8 @@
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { describe, expect, test } from 'vitest'
-import { startHost } from './dom.ts'
+import { startHost, waitUntil } from './dom.ts'
+
+const relayPort = 48708
 
 /** 到達できないサーバの接続の設定 (helper/terminal.ts の unreachableSettings と同じ。DOM のテストはそれを import できない) */
 function unreachable(name: string) {
@@ -56,4 +59,30 @@ describe('DOM のテストの本体の側を Worker で動かす', () => {
     expect(host.droppingUrl).toMatch(/^ws:\/\/localhost:\d+$/)
     expect(host.relay).toBeNull()
   })
+
+  test('同じ中継サーバにつないだ 2 つ目の本体の側が同じワークスペースに参加し、投稿が同期される', async () => {
+    const a = await startHost({ relayPort })
+    const b = await startHost()
+    const settings = {
+      server: { url: a.relay!.url, pass: a.relay!.pass },
+      workspace: { name: 'ws1', pass: 'pass' },
+    }
+    const terminalA = await a.terminal
+    await terminalA.createWorkspaceOnServer(settings)
+    const defs = { message: messagePluginDef }
+    const openedA = await terminalA.open(settings, defs)
+    const openedB = await (await b.terminal).open(settings, defs)
+
+    await openedA.plugins.message.operator.post('hello', [])
+    let texts: string[] = []
+    const stop = openedB.watch(
+      (p) => p.message.core.getTimeline({ limit: 10 }),
+      { next: (views) => (texts = views.map((v) => v.text)), error: () => {} }
+    )
+    await waitUntil(() => texts.includes('hello'), 10000)
+    stop()
+
+    expect(texts).toEqual(['hello'])
+  })
 })
+

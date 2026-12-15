@@ -45,6 +45,16 @@ export type TimelineOption = { limit: number } & (
   | { after: MessageCursor; before?: never }
 )
 
+/**
+ * timeline の範囲の読み方。(作成時刻, ID) が `from` 以上 `to` 以下の message から、古い側の `limit` 件を読む。
+ * `from` と `to` の位置の message は無くてもよい (削除されていても、範囲の端として使える)
+ */
+export type TimelineRange = {
+  from: MessageCursor
+  to: MessageCursor
+  limit: number
+}
+
 /** heads の 1 件 */
 type Head = Pick<table.MessageVersion, 'id' | 'messageId' | 'text'>
 
@@ -82,6 +92,15 @@ export const messagePluginDef = definePlugin()
               LIMIT ${limit}
             `
         return rows.reverse()
+      },
+      async fetchTimelineRange({ from, to, limit }: TimelineRange) {
+        return await store.table(table.messages).select`
+          WHERE deleted = 0
+            AND (created_at, id) >= (${from.createdAt}, ${from.id})
+            AND (created_at, id) <= (${to.createdAt}, ${to.id})
+          ORDER BY created_at, id
+          LIMIT ${limit}
+        `
       },
       /** 投稿者 (post の operation の user)。message が無ければ undefined */
       async fetchAuthor(messageId: MessageId) {
@@ -348,6 +367,13 @@ export const messagePluginDef = definePlugin()
        */
       async getTimeline(opt: TimelineOption) {
         return await toViews(await repo.fetchTimelinePage(opt))
+      },
+      /**
+       * 表示中の範囲を読み直す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、古い側の `limit` 件を古い順に返す。
+       * 件数でなく位置で区切るので、範囲の途中に後から届いた message が入っても、範囲の端は動かない
+       */
+      async getTimelineRange(range: TimelineRange) {
+        return await toViews(await repo.fetchTimelineRange(range))
       },
       /**
        * message のすべての版 ((lamport, id) の順)。各版は作った operation の user・作成時刻・lamport と bases を持つ。

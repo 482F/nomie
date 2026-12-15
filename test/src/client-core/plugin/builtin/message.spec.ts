@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import type { MessageView } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import type {
+  MessageCursor,
+  MessageView,
+} from '@nomie/client-core/plugin/builtin/message/index.ts'
 import * as messageTable from '@nomie/client-core/plugin/builtin/message/table.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
@@ -732,6 +735,95 @@ describe('message', () => {
           { limit: 10, before: cursor, after: cursor }
         )
       ).toBeTypeOf('function')
+    })
+  })
+
+  describe('timeline の範囲の読み取り', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    /** 作成時刻を `second` 秒にして投稿し、その (作成時刻, ID) を返す */
+    async function postAt(context: Terminal, text: string, second: number) {
+      vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, second))
+      const { messageId } = await post(context, text)
+      const { createdAt } = (await context.plugins.message.core.getMessage(
+        messageId
+      ))!
+      return { createdAt, id: messageId }
+    }
+
+    /** 作成時刻を 2 秒ずつずらして 4 件投稿し、古い順のカーソルを返す (間に 1 秒ずらした件を入れられるように) */
+    async function postFour(context: Terminal) {
+      const cursors = []
+      for (const [i, text] of ['1', '2', '3', '4'].entries()) {
+        cursors.push(await postAt(context, text, i * 2))
+      }
+      return cursors as [MessageCursor, MessageCursor, MessageCursor, MessageCursor]
+    }
+
+    test('両端のカーソルの message を含めて、古い順に返る', async () => {
+      const context = await setup()
+      const [, second, third] = await postFour(context)
+
+      const range = await context.plugins.message.core.getTimelineRange({
+        from: second,
+        to: third,
+        limit: 10,
+      })
+
+      assertIsNotAny(range).is<MessageView[]>()
+      expect(range.map(({ text }) => text)).toEqual(['2', '3'])
+    })
+
+    test('範囲が limit より多ければ、古い側の limit 件が返る', async () => {
+      const context = await setup()
+      const [first, , , fourth] = await postFour(context)
+
+      const range = await context.plugins.message.core.getTimelineRange({
+        from: first,
+        to: fourth,
+        limit: 2,
+      })
+
+      expect(range.map(({ text }) => text)).toEqual(['1', '2'])
+    })
+
+    test('作成時刻が範囲の途中の message を受信すると、同じ範囲の読み直しに含まれる', async () => {
+      const a = await setup()
+      const b = await setup()
+      const [first, , third] = await postFour(a)
+      const { getTimelineRange } = a.plugins.message.core
+      const range = { from: first, to: third, limit: 10 }
+      expect((await getTimelineRange(range)).map(({ text }) => text)).toEqual([
+        '1',
+        '2',
+        '3',
+      ])
+
+      await postAt(b, 'between', 3)
+      await sync(a, b)
+
+      expect((await getTimelineRange(range)).map(({ text }) => text)).toEqual([
+        '1',
+        '2',
+        'between',
+        '3',
+      ])
+    })
+
+    test('削除した message のカーソルも、範囲の端として使える', async () => {
+      const context = await setup()
+      const [, second, , fourth] = await postFour(context)
+      await context.exposed.message.operator.delete(second.id)
+
+      const range = await context.plugins.message.core.getTimelineRange({
+        from: second,
+        to: fourth,
+        limit: 10,
+      })
+
+      expect(range.map(({ text }) => text)).toEqual(['3', '4'])
     })
   })
 
