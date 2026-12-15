@@ -180,6 +180,127 @@ describe('timeline の画面', () => {
     expect(itemTexts(wrapper)[1]).toBe('third')
   })
 
+  test('タグの入力欄の Enter で 1 つずつ確定し (同じ名前・空になるもの・変換中は足さない)、送ると打ちかけも付けて、件に #表示名 を名前の順に出す', async () => {
+    const { host, handle, base } = await openWorkspace()
+    await handle.login('alice', 'Alice')
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/message/timeline?q=@type:messages`
+    )
+    await waitUntil(() => wrapper.find('.post-form').exists())
+    const textarea = wrapper.find('.post-form textarea')
+    const tagInput = wrapper.find('.post-form input[name="tag"]')
+    const chips = () =>
+      wrapper.findAll('.post-tag span').map((span) => span.text())
+    const commit = async (value: string) => {
+      await tagInput.setValue(value)
+      await tagInput.trigger('keydown', { key: 'Enter' })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+
+    await textarea.setValue('with tags')
+    await commit('#ToDo')
+    expect(chips()).toEqual(['#ToDo'])
+    await commit('買い物 リスト')
+    await commit('todo')
+    await commit('#\u200b')
+    expect(chips()).toEqual(['#ToDo', '#買い物 リスト'])
+    expect((tagInput.element as HTMLInputElement).value).toBe('')
+
+    // 変換中の Enter (isComposing と keyCode 229) は確定も送りもしない
+    await tagInput.setValue('仕事')
+    await tagInput.trigger('keydown', { key: 'Enter', isComposing: true })
+    await tagInput.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(chips()).toEqual(['#ToDo', '#買い物 リスト'])
+    expect((tagInput.element as HTMLInputElement).value).toBe('仕事')
+    expect(itemTexts(wrapper)).toEqual([])
+
+    // タグの入力欄の Ctrl+Enter で送る。打ちかけの「仕事」も付く
+    await tagInput.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await waitUntil(() => wrapper.findAll('.timeline-item .tag').length === 3)
+    expect(
+      wrapper.findAll('.timeline-item .tag').map((tag) => tag.text())
+    ).toEqual(['#ToDo', '#仕事', '#買い物 リスト'])
+    expect(chips()).toEqual([])
+    expect((tagInput.element as HTMLInputElement).value).toBe('')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  test('手元にあるタグは、その表示名で並べる。外すボタンで外したタグは付かない。空の入力欄の Enter では送らない', async () => {
+    const { host, handle, plugins, base } = await openWorkspace()
+    await handle.login('alice', 'Alice')
+    await plugins.message.operator.post('seed', [
+      { name: 'todo', displayName: 'Todo' },
+    ])
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/message/timeline?q=@type:messages`
+    )
+    await waitUntil(() => wrapper.find('.post-form').exists())
+    const textarea = wrapper.find('.post-form textarea')
+    const tagInput = wrapper.find('.post-form input[name="tag"]')
+    const chips = () =>
+      wrapper.findAll('.post-tag span').map((span) => span.text())
+
+    await textarea.setValue('second')
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    await tagInput.setValue('ToDo')
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => chips().length === 1)
+    expect(chips()).toEqual(['#Todo'])
+    await tagInput.setValue('work')
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => chips().length === 2)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(itemTexts(wrapper)).toEqual(['seed'])
+
+    const remove = wrapper.find('.post-tag button[aria-label="#Todo を外す"]')
+    await remove.trigger('click')
+    expect(chips()).toEqual(['#work'])
+    await textarea.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await waitUntil(() => itemTexts(wrapper).length === 2)
+    await waitUntil(
+      () => wrapper.findAll('.timeline-item')[1]!.findAll('.tag').length === 1
+    )
+    expect(
+      wrapper
+        .findAll('.timeline-item')[1]!
+        .findAll('.tag')
+        .map((tag) => tag.text())
+    ).toEqual(['#work'])
+  })
+
+  test('描いた後のタグの付け外しと表示名の変更を、件のタグに反映する', async () => {
+    const { host, plugins, base } = await openWorkspace()
+    await postMany(plugins.message, 1)
+    await plugins.message.operator.post('tagged', [
+      { name: 'todo', displayName: 'todo' },
+    ])
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/message/timeline?q=@type:messages`
+    )
+    await waitUntil(() => itemTexts(wrapper).length === 2)
+    const tagsOfItem = (index: number) =>
+      wrapper
+        .findAll('.timeline-item')
+        [index]!.findAll('.tag')
+        .map((tag) => tag.text())
+    expect(tagsOfItem(0)).toEqual([])
+    expect(tagsOfItem(1)).toEqual(['#todo'])
+
+    const [first] = await plugins.message.core.getTimeline({ limit: 2 })
+    const todo = (await plugins.tag.core.getTagByName('todo'))!
+    await plugins.tag.operator.attach(todo.id, first!.id)
+    await waitUntil(() => tagsOfItem(0).length === 1)
+    await plugins.tag.operator.rename(todo.id, 'ToDo')
+    await waitUntil(() => tagsOfItem(1)[0] === '#ToDo')
+    expect(tagsOfItem(0)).toEqual(['#ToDo'])
+    await plugins.tag.operator.detach(todo.id, first!.id)
+    await waitUntil(() => tagsOfItem(0).length === 0)
+  })
+
   test('開くと最新の 50 件を描いて下端に合わせ、描いた件でスクロールできない間は、埋まるまで件数を 50 ずつ増やす', async () => {
     // 見える高さ 1500px: 50 件 (1000px) では埋まらず、100 件 (2000px) で埋まる
     stubLayout(1500)

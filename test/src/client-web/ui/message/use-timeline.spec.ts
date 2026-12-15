@@ -348,3 +348,66 @@ describe('timeline の読む形 (useTimeline)', () => {
     expect(timeline.latest.value?.newCount).toBe(1)
   })
 })
+
+describe('timeline の各件のタグ (useTimeline)', () => {
+  /** 描いている件のタグの表示名 (本文 → 表示名の並び) */
+  function tagsOf(timeline: Timeline) {
+    const page = timeline.latest.value
+    return Object.fromEntries(
+      (page?.items ?? []).map(({ id, text }) => [
+        text,
+        (page?.tags[id] ?? []).map(({ displayName }) => displayName),
+      ])
+    )
+  }
+
+  test('描く件のタグを名前の順に読み、別の端末の付け外しと表示名の変更で読み直す', async () => {
+    const workspace = createWorkspace(server)
+    const other = await workspace.createClient(builtinPluginDefs)
+    disposes.push(() => other.disconnect())
+    await other.connect()
+
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(
+      workspace.settings,
+      builtinPluginDefs
+    )
+    await vi.waitFor(() =>
+      expect(handle.getConnection().status).toBe('connected')
+    )
+    await messageOf(handle).operator.post('tagged', [
+      { name: 'todo', displayName: 'todo' },
+      { name: 'a', displayName: 'A' },
+    ])
+    await postMany(handle, 1, 'plain')
+    const timeline = mountTimeline(terminal, handle.id)
+    await waitFor(timeline, () => texts(timeline).length === 2)
+    expect(tagsOf(timeline)).toEqual({ 'tagged': ['A', 'todo'], 'plain-0': [] })
+
+    // 別の端末が、タグの無い件に todo を付ける
+    await vi.waitFor(
+      async () =>
+        expect(
+          await other.exposed.message.core.getTimeline({ limit: 10 })
+        ).toHaveLength(2),
+      { timeout: 10000 }
+    )
+    const [, plain] = await other.exposed.message.core.getTimeline({
+      limit: 10,
+    })
+    const todoId = (await other.exposed.tag.core.getTagByName('todo'))!.id
+    await other.exposed.tag.operator.attach(todoId, plain!.id)
+    await waitFor(timeline, () => tagsOf(timeline)['plain-0']?.length === 1)
+    expect(tagsOf(timeline)).toEqual({
+      'tagged': ['A', 'todo'],
+      'plain-0': ['todo'],
+    })
+
+    // 別の端末が表示名を変え、外す
+    await other.exposed.tag.operator.rename(todoId, 'ToDo')
+    await waitFor(timeline, () => tagsOf(timeline)['tagged']?.[1] === 'ToDo')
+    await other.exposed.tag.operator.detach(todoId, plain!.id)
+    await waitFor(timeline, () => tagsOf(timeline)['plain-0']?.length === 0)
+    expect(tagsOf(timeline)).toEqual({ 'tagged': ['A', 'ToDo'], 'plain-0': [] })
+  })
+})

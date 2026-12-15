@@ -1,11 +1,6 @@
 import type { DependencyFace } from '../../type.ts'
 import type { tagPluginDef } from './index.ts'
-import {
-  assertValidTagDisplayName,
-  assertValidTagName,
-  tagIdOf,
-  type TagInput,
-} from './name.ts'
+import { assertValidTagDisplayName, tagIdOf, type TagInput } from './name.ts'
 
 type TagFace = DependencyFace<typeof tagPluginDef>
 type TagOperations = Awaited<ReturnType<TagFace['operation']['attach']>>
@@ -23,9 +18,9 @@ export async function attachTagByName(
   { name, displayName }: TagInput,
   recordId: string
 ): Promise<TagOperations> {
-  assertValidTagName(name)
-  assertValidTagDisplayName(displayName)
+  // 名前は tagIdOf が検査する
   const tagId = tagIdOf(name)
+  assertValidTagDisplayName(displayName)
   const attach = await tag.operation.attach(tagId, recordId)
   if (await tag.core.getTagByName(name)) {
     return attach

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import { computed, useTemplateRef } from 'vue'
 import { errorLabel } from '../../shell/labels.ts'
 import PostForm from './PostForm.vue'
@@ -32,9 +33,14 @@ const newLabel = computed(() => {
     : `新着 ${count} 件`
 })
 
-async function send(text: string) {
-  await plugins.value.message.operator.post(text, [])
+async function send(text: string, tags: TagInput[]) {
+  await plugins.value.message.operator.post(text, tags)
   timeline.showLatest()
+}
+
+/** 手元にある同じ名前のタグ (投稿欄のチップを、投稿した後に timeline に出る表示名で出すため) */
+function findTag(name: string) {
+  return plugins.value.tag.core.getTagByName(name)
 }
 </script>
 
@@ -50,6 +56,7 @@ async function send(text: string) {
           v-for="message in latest?.items ?? []"
           :key="message.id"
           :message="message"
+          :tags="latest?.tags[message.id] ?? []"
         />
       </div>
       <p v-if="timeline.loadingOlder.value" class="loading-older">
@@ -64,7 +71,7 @@ async function send(text: string) {
     >
       {{ newLabel }}
     </button>
-    <PostForm v-if="user" :send="send" />
+    <PostForm v-if="user" :send="send" :find-tag="findTag" />
     <p v-else class="login-to-post">ログインして投稿</p>
   </section>
 </template>

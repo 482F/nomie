@@ -582,6 +582,31 @@ describe('名前でタグを付ける', () => {
       ).rejects.toThrow()
     }
   })
+
+  test('手元に同じ名前のタグがあっても、名前か表示名が規則に合わなければ throw する', async () => {
+    const { plugins, pluginRuntime, operationLog } = await setupWithTag()
+    // 大文字・小文字の規則は Unicode の版に寄るので allow では見ない。別の版の端末が作った大文字の名前のタグは手元に入る
+    const upper = remoteTagOperation({
+      type: 'saveTag',
+      body: {
+        tagId: tagTable.tags.columns.id.as('tag:TODO'),
+        name: 'TODO',
+        color: '',
+      },
+      seq: 1,
+    })
+    await pluginRuntime.applyReceived([upper])
+    expect(await operationLog.getStatus(upper.id)).toBe('applied')
+
+    for (const input of [
+      { name: 'TODO', displayName: 'TODO' },
+      { name: 'todo', displayName: '' },
+    ]) {
+      await expect(
+        attachTagByName(plugins.tag, input, 'record-1')
+      ).rejects.toThrow()
+    }
+  })
 })
 
 describe('複数の record に付いたタグの取得', () => {
@@ -693,6 +718,19 @@ describe('タグの表示名', () => {
       ).rejects.toThrow()
     }
     expect(await fetchOperationIds()).toStrictEqual(before)
+  })
+
+  test('規則に合わない表示名では、initDisplayName と rename の operation の関数が throw する', async () => {
+    const { plugins } = await setupWithTag()
+
+    for (const displayName of ['#todo', '', ' todo', 'a‮b']) {
+      await expect(
+        plugins.tag.operation.initDisplayName(tagId, displayName)
+      ).rejects.toThrow()
+      await expect(
+        plugins.tag.operation.rename(tagId, displayName)
+      ).rejects.toThrow()
+    }
   })
 
   test('2 つの initDisplayName をログの順と逆に受信すると、ログの順で前のものが残る (先勝ち)', async () => {

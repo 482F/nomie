@@ -133,6 +133,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 状態: allow と `can` は実装済み (change `consume-result`。`client-core/src/plugin/definer/index.ts` の `createConsume`、`client-core/src/plugin-runtime.ts`)。
   message の allow も実装済み (change `builtin-message`。`client-core/src/plugin/builtin/message/index.ts`)。
   allow の規則と、message と tag の先勝ちは実装済み (change `table-rebuild`)。
+  tag の `saveTag` の allow (タグ ID が `tag:` + 名前) と表示名の allow も実装済み (change `message-tags`)。
+- allow を変えるときは、版かテーブル定義も変えて作り直しを起こす。
+  - 理由: allow で ignored にした operation は再試行されず、allow の変更は形式の記録に入らないので、allow だけを変えると、変える前に受けた端末と後から参加した端末で結果が分かれる。
+  - 限界: allow だけの変更を検出する仕組みは無い (点検で守る)。
+  - allow は Unicode の版のような、端末で結果の変わりうる判定をしない (tag の名前の規則のうち、NFKC と大文字・小文字の判定は operation の関数だけで行い、allow は版によらない部分だけを見る)。
 
 ### プライベートなデータは画面で絞り込む
 
@@ -163,7 +168,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 取り込んだ記録の元の作成時刻は record の属性なので、body に入れる。
 - 状態: 実装済み。重複の除外は `client-core/src/operation-log.ts`、時刻の導出はプラグインの consume (`client-core/src/plugin/definer/index.ts`。
   `@my/util/id/uuidv7.ts` の `uuidv7Timestamp`)。
-  レコードの ID (tag の ID など) は、まだ `crypto.randomUUID()` (v4)。
+  レコードの ID は、message が UUIDv7、tag が `tag:` + 名前 (同じ名前は同じタグ。change `message-tags`)。
 
 ### 順序: Lamport タイムスタンプと tie-break
 
@@ -220,7 +225,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   LWW にするなら、レコードに最後に書いた operation の (`lamport`, `id`) を持ち、`compareOperations` で新しい場合だけ上書きする。
 - 状態: 付帯情報と比較関数は実装済み。tag の付け外し (`attach` / `detach`) が、(タグ, record) の組ごとの LWW を使う
   (`tagRecords` の行に、付いているかと最後に適用した operation の (`lamport`, `operationId`) を持つ。外した組も行を残し、遅れて届いた前の `attach` で付かないようにする)。
-  tag の `saveTag` と searchable は作成のたびに新しい ID を使うので競合しない。
+  tag の `saveTag` は ID を名前から決めるので、2 つの端末が同じ名前のタグを作ると重なり、ログの順で前の `saveTag` を残す (先勝ち)。
+  タグの表示名は 2 段で、最初の表示名 (`initDisplayName`) は先勝ち、表示名の変更 (`rename`) は後勝ちで最初の表示名に必ず勝つ (user の register と rename と同じ形)。
+  searchable は作成のたびに新しい ID を使うので競合しない。
   message は、削除が「削除を常に優先」(削除済みの真偽値だけを持ち、LWW の比較が要らない)、本文の編集が「note の版」の版と heads を使う (change `builtin-message`)。
 
 ### サーバは中継のみ
@@ -594,7 +601,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 複数のプラグインにまたがる操作は、他のプラグインに依存するプラグインの operation として合成する。
   依存先面の operation を混ぜて返せば、1 回の operator の記録と consume が 1 つのトランザクションになる
   (operation の関数は記録の前に動くので、検査で失敗しても何も残らない)。
-  例: message の `post(text, tagIds)` が tag の operation を混ぜて返す。
+  例: message の `post(text, tags)` が、tag の `attachTagByName` で tag の operation (手元に無いタグの作成と付け外し) を混ぜて返す。
+  依存先面の operation の関数は schema の type と 1 対 1 なので、いくつかの type を組み合わせる関数は operation の関数にせず、依存元が呼ぶ普通の関数にする (`client-core/src/plugin/builtin/tag/attach-by-name.ts`)。
 - 複数の operator の呼び出しをまとめるトランザクションは作らない。公開面にトランザクションの口が無いので、作りで守られる。
   - 理由: 受け取る側は 1 件ずつ適用し、operation はプラグイン・actor ごとに別に届き、導入していないプラグインの operation は届かないので、
     どのみち不可分にできない。
@@ -633,7 +641,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   fixture の変更など他の差は、更新用の実行で書き直す。
 - 限界: fixture に無い入力での意味の変化は検出できない。consume の変更と同時に無関係な列を足すと、版を上げなくても通る (テーブル定義が変わるので作り直しは走る)。
   索引の提供者の書き口の処理だけを変えると、元のプラグインの違反になる (提供者は版を持たないので、提供者のテーブル定義を変える)。
-- fixture は、allow が ignored にする operation (他のユーザの編集と削除) と、既にある ID を作る operation の偽造 (message の `post`、tag の `saveTag`) を含む。
+- fixture は、allow が ignored にする operation (他のユーザの編集と削除、tag の ID と名前の合わない `saveTag` と規則に合わない表示名) と、既にある ID を作る operation の偽造 (message の `post`) を含む。
   逆順やランダムな順では、偽造したものが先に届き、ログの順で前のものが後から届いたところで作り直す (`RebuildRequiredError`)。
 - 状態: 実装済み (change `convergence-test`)。helper は `test/src/helper/convergence.ts` (`defineFixture` / `checkConvergence`)、
   ビルトインの fixture は `test/src/client-core/plugin/builtin/fixture/`、検査は `test/src/client-core/plugin/builtin/convergence.spec.ts`、
@@ -836,7 +844,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (検索の実行器ができてから)。
   - 投稿とタグ付けは 1 回の operator で行う (「複数のプラグインにまたがる操作は operation として合成する」)。
 - チャンネルの一覧は同期するデータ (channel プラグイン)。パブリックとプライベート (ユーザ固有) がある。
-- 状態: 未実装 (timeline と、本文だけの投稿は実装済み (change `message-timeline`)。投稿時のタグは [3] の 4 の `message-tags`、channel プラグインは [5] の後)。
+- タグの名前は、同じタグを見分ける形 (大文字と小文字を区別しない・NFKC・空白は `-`・`#` で始まらない・長さの上限なし。`client-core/src/plugin/builtin/tag/name.ts`) で、ID は `tag:` + 名前。
+  画面に出すのは表示名 (入力した形を保つ。空白を含められる)。投稿欄は入力を名前と表示名に変えて、タグを 1 つずつ確定する。
+  - 理由: 名前を空白の無い 1 語にすると、検索で `#a or #b` をそのまま書け、URL の ID にも空白が入らない。名前から ID を決めると、オフラインの 2 端末が同じ名前で作ったタグが 1 つになる。
+- 状態: timeline と、タグを付けた投稿は実装済み (change `message-timeline`、`message-tags`)。チャンネルの設定と channel プラグインは [5] の後。
 
 ### 1 件の開き方 (view) と thumbnail
 

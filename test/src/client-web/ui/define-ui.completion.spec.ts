@@ -47,7 +47,7 @@ describe('UI プラグインの宣言と composable の補完', () => {
   test('公開面の、宣言したキー', { timeout }, () => {
     expect(
       completionsAt(usingMessageUi(`messageUi.usePlugins().value./*|*/`))
-    ).toEqual(expect.arrayContaining(['message']))
+    ).toEqual(expect.arrayContaining(['message', 'tag']))
   })
 
   test('公開面の operation の名前', { timeout }, () => {
@@ -67,6 +67,11 @@ describe('UI プラグインの宣言と composable の補完', () => {
       expect(completionsAt(fixture('core./*|*/'))).toEqual(
         expect.arrayContaining(['getTimeline', 'getTimelineRange'])
       )
+      expect(
+        completionsAt(
+          usingMessageUi(`messageUi.useWatch((p) => p.tag.core./*|*/)`)
+        )
+      ).toEqual(expect.arrayContaining(['getTagsByRecordIds']))
       const faces = completionsAt(fixture('/*|*/'))
       expect(faces).toContain('core')
       expect(faces).not.toContain('operator')

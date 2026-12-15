@@ -35,20 +35,34 @@
       message の fixture は、投稿でタグを作る手順を足す。`UPDATE_FORMAT=1 pnpm run test` で `convergence.json` を更新する。
       spec convergence-test の「許可されない operation の受信」の列挙に tag を足す (archive で反映)。
       `convergence.spec.ts` の「tag の operation がすべて applied」の確かめは、偽造が ignored になるので、偽造を除いた operation について確かめる形に直す (fixture の仕組みの規則「allow を持つプラグインの fixture には ignored になる手順を入れる」に合わせる)
-- [ ] 1.4 変異テスト: `node test/src/script/mutate.ts --since <着手したときのコミット>`。生き残りは spec のシナリオに当たればテストを足し、そうでなければ理由を書く
+- [x] 1.4 変異テスト: `node test/src/script/mutate.ts --since <着手したときのコミット>`。生き残りは spec のシナリオに当たればテストを足し、そうでなければ理由を書く
+      結果: `--since 08d372d` で 110 件の変異のうち生き残りは 12 件 (2026-12-15)。
+      (1) `attachTagByName` の名前の検査: `tagIdOf` も同じ検査をするので重複。呼び出しを消した。
+      手元に大文字の名前のタグ (別の Unicode の版の端末が作りうる) があっても、規則に合わない名前は throw するテストを足した
+      (2) `attachTagByName` の表示名の検査: 手元に同じ名前のタグがあると `initDisplayName` を出さないので、この検査だけが残る。同じテストで落ちることを確かめた
+      (3)(4) `initDisplayName` と `rename` の operation の関数の表示名の検査: operator からは allow でも止まるので、operation の関数を直に呼ぶテストを足し、両方の変異で落ちることを確かめた
+      (5) `fetchOtherTagByName` の `return await` → `return`: 結果の変わらない変異
+      (6) `fetchTagsByRecordIds` の空の配列での早い return: 結果の変わらない変異 (空の `IN` でも 0 行が返る。文を 1 つ省くだけ)
+      (7)〜(9) `saveTag`・`initDisplayName`・`rename` の consumer の `await repo.saveTag(...)` の await を外す: テストでは区別できない変異。store は受けた順に文を流すので後の読み出しは書き込みの後になる。
+      await は書き込みの失敗を consume に伝えるのに要るので残す
+      (10)(11) `initDisplayName` の `0 <=` と `rename` の `<= 0` の等号を外す: 結果の変わらない変異。等しいのは同じ operation をもう一度 consume したときだけで、同じ値で書き直すだけ
+      (12) `db-format.ts:403`: この change では prettier が書式を直しただけの行 (中身は前と同じ)
+      変異テストは client-core だけを見る。画面は 2.1・2.2 のテストと 3.1 のブラウザでの確認で確かめる
 
 ## 2. 画面
 
-- [ ] 2.1 宣言 `client-web/src/ui/message/ui.ts` に `tag` を足し、`useTimeline` の読む関数で `getTagsByRecordIds` を呼んで `TimelinePage` に `tags` を持たせ、`TimelineItem.vue` で `#表示名` を出す (Decision 4・5)。
+- [x] 2.1 宣言 `client-web/src/ui/message/ui.ts` に `tag` を足し、`useTimeline` の読む関数で `getTagsByRecordIds` を呼んで `TimelinePage` に `tags` を持たせ、`TimelineItem.vue` で `#表示名` を出す (Decision 4・5)。
       確かめ: `test/src/client-web/ui/message/use-timeline.spec.ts` に、別の端末の `attach`・`detach`・`rename` で表示中の件のタグが変わるテストを足す。補完のテスト (`define-ui.completion.spec.ts`) の `usePlugins().value.` の候補に `tag` が出ること
-- [ ] 2.2 `usePostForm` にタグの並び (`tags`)・入力 (`tagDraft`)・`commitTag`・`removeTag` を足し、`PostForm.vue` にタグの並び (× のボタン付き) と入力欄を足す (Decision 5)。
+      結果: use-timeline.spec に別の端末の付け外しと表示名の変更のテストを足した。補完は `usePlugins().value.` に `tag`、`useWatch` の `p.tag.core.` に `getTagsByRecordIds` が出る (2026-12-15)
+- [x] 2.2 `usePostForm` にタグの並び (`tags`)・入力 (`tagDraft`)・`commitTag`・`removeTag` を足し、`PostForm.vue` にタグの並び (× のボタン付き) と入力欄を足す (Decision 5)。
       確かめ: `use-post-form.spec.ts` で、確定・`#` の除去・変換・表示名を保つ・手元のタグの表示名で出す・重なり・空は足さない・外す・送るときに打ちかけを確定・送れた後に空になる・失敗で残る。
       `timeline.dom.spec.ts` で spec message-timeline の「タグを付けて投稿する」「手元にあるタグを確定する」「タグを外す」「空になるタグ」「Enter だけでは送らない」「変換中は送らない」(タグの欄の 229 を含む)「タグの付け外しの反映」「表示名の変更の反映」
+      結果: use-post-form.spec 11 件と timeline.dom.spec 11 件が通った。全体 46 ファイル 800 件が通った (2026-12-15)
 
 ## 3. ブラウザと仕上げ
 
 - [ ] 3.1 `client-web/scripts/check-page/check-page.ts` の `saveTags` と、`browser-check.ts` の timeline の場面で、タグを付けて投稿し timeline に出ることを確かめる。1,000 件の読み直しの時間を測り直して記録する。
       chromium のページの中で `normalizeTagName` と `normalizeTagDisplayName` の網羅 (0.1) を実行し、node の結果と同じことを確かめる (結果を tasks に書く)。
       確かめ: `node client-web/scripts/browser-check.ts --only timeline` と全シナリオが通ること
-- [ ] 3.2 `document/architecture.md` (タグの ID は名前・名前の規則・「チャンネルは query と投稿時のタグ」の状態・レコードの ID の生成の記述) と `document/backlog.md` ([3]-4-4 済み、表示名を変える画面・色の変更・補完・タグで絞り込むこと・表示名で引く口・allow だけを変えると端末の結果が分かれることの行き先) を直す。architecture.md に「allow を変えるときは版かテーブル定義も変えて作り直しを起こす (検出する仕組みは無い)」を書く
+- [x] 3.2 `document/architecture.md` (タグの ID は名前・名前の規則・「チャンネルは query と投稿時のタグ」の状態・レコードの ID の生成の記述) と `document/backlog.md` ([3]-4-4 済み、表示名を変える画面・色の変更・補完・タグで絞り込むこと・表示名で引く口・allow だけを変えると端末の結果が分かれることの行き先) を直す。architecture.md に「allow を変えるときは版かテーブル定義も変えて作り直しを起こす (検出する仕組みは無い)」を書く
 - [ ] 3.3 `pnpm run check` と client-web の `build` を通し、archive して `openspec validate --all` を通す

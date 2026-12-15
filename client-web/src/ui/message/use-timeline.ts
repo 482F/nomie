@@ -2,11 +2,12 @@ import type {
   MessageCursor,
   MessageView,
 } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import type { Tag } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { computed, shallowRef } from 'vue'
 import { messageUi } from './ui.ts'
 
 /*
- * timeline の振る舞い (design の Decision 4・5)。表示中の範囲・追従・読み足し・新着を持ち、DOM を知らない。
+ * timeline の振る舞い (design の Decision 4・5)。表示中の範囲・追従・読み足し・新着と、描く件のタグを持ち、DOM を知らない。
  * 見た目 (部品) を作り直しても、この composable とそのテストは残る。
  *
  * 読む形は 2 つ:
@@ -36,6 +37,28 @@ export type TimelinePage = {
   hasOlder: boolean
   /** 描いている最後の件より後の件数 (`newCountCap` で打ち切る。追従している間は 0) */
   newCount: number
+  /** 描く件に付いているタグ (message の ID → 名前の順のタグ。タグの無い件は持たない) */
+  tags: { [messageId in string]?: Tag[] }
+}
+
+/** 描く件のタグを一度に読み、message の ID ごとに分ける */
+async function readTags(
+  tag: {
+    core: {
+      getTagsByRecordIds: (
+        ids: string[]
+      ) => Promise<(Tag & { recordId: string })[]>
+    }
+  },
+  items: MessageView[]
+): Promise<TimelinePage['tags']> {
+  const tags: TimelinePage['tags'] = {}
+  for (const { recordId, ...rest } of await tag.core.getTagsByRecordIds(
+    items.map(({ id }) => id)
+  )) {
+    ;(tags[recordId] ??= []).push(rest)
+  }
+  return tags
 }
 
 function cursorOf(view: MessageView): MessageCursor {
@@ -49,14 +72,16 @@ export function useTimeline() {
 
   const page = messageUi.useWatch(
     () => mode.value,
-    async ({ message }, current): Promise<TimelinePage> => {
+    async ({ message, tag }, current): Promise<TimelinePage> => {
       if (current.kind === 'following') {
         const rows = await message.core.getTimeline({ limit: current.size + 1 })
         const hasOlder = current.size < rows.length
+        const items = hasOlder ? rows.slice(1) : rows
         return {
-          items: hasOlder ? rows.slice(1) : rows,
+          items,
           hasOlder,
           newCount: 0,
+          tags: await readTags(tag, items),
         }
       }
       const rows = await message.core.getTimelineRange({
@@ -69,11 +94,17 @@ export function useTimeline() {
       // 上限で新しい側を落としたら、描いた最後の件より後を新着に数える
       const newAfter =
         maxItems < rows.length && last ? cursorOf(last) : current.to
-      const [older, newer] = await Promise.all([
+      const [older, newer, tags] = await Promise.all([
         message.core.getTimeline({ before: current.from, limit: 1 }),
         message.core.getTimeline({ after: newAfter, limit: newCountCap }),
+        readTags(tag, items),
       ])
-      return { items, hasOlder: 0 < older.length, newCount: newer.length }
+      return {
+        items,
+        hasOlder: 0 < older.length,
+        newCount: newer.length,
+        tags,
+      }
     }
   )
 
