@@ -19,6 +19,7 @@ import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/inde
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import {
   createWorkspace,
   type C2cHandlers,
@@ -325,6 +326,83 @@ describe('通り道の向こうから使う', () => {
       { user: 'alice', read: 'alice' },
       { user: 'bob', read: 'bob' },
     ])
+  })
+})
+
+describe('本体の 1 つの処理の知らせをまとめて届ける', () => {
+  test('本体の端末の層を閉じると、項目を除いた event のリスナの中で、画面の側はすでに閉じた状態', async () => {
+    const { terminal, host } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const seen: { id: string; type: string; closed: boolean }[] = []
+    terminal.addEventListener('changed', ({ detail }) => {
+      seen.push({ ...detail, closed: terminal.isClosed() })
+    })
+    const closed = new Promise<void>((resolve) => {
+      terminal.addEventListener('closed', () => resolve())
+    })
+
+    await host().close()
+    await closed
+
+    expect(seen).toEqual([{ id: handle.id, type: 'removed', closed: true }])
+  })
+
+  test('閉じた後につないだ通り道では、画面の側の端末の層を得た時点で閉じた状態で、一覧は空', async () => {
+    const { host, connectAnother } = await setup()
+    await host().close()
+
+    const another = await connectAnother()
+
+    expect(another.isClosed()).toBe(true)
+    expect(another.list()).toEqual([])
+  })
+
+  test('本体で開いた同じ同期的な処理の中でつないだ通り道には、加えたの知らせが重ねて届かず、引いたハンドルは後で外すと閉じる', async () => {
+    const { terminal, host, connectAnother } = await setup()
+    let connecting: Promise<ConnectedTerminal> | undefined
+    const { abort } = host().addEventListener('changed', ({ detail }) => {
+      if (detail.type === 'added') {
+        connecting = connectAnother()
+      }
+    })
+    const { handle } = await terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    abort()
+    const another = await connecting!
+    const changes: { id: string; type: string }[] = []
+    another.addEventListener('changed', ({ detail }) => {
+      changes.push(detail)
+    })
+    const other = another.get(handle.id)!
+    expect(other).not.toBeNull()
+
+    await terminal.remove(handle.id)
+    await vi.waitFor(() => expect(another.get(handle.id)).toBeNull())
+
+    expect(changes).toEqual([{ id: handle.id, type: 'removed' }])
+    expect(other.getConnection()).toEqual({ status: 'closed' })
+  })
+
+  test('境の本体の側を終える処理が resolve した時点で、最後の知らせを送り終えている', async () => {
+    const { end } = await setup()
+    const sent: string[] = []
+    const original = MessagePort.prototype.postMessage
+    const postMessage = vi
+      .spyOn(MessagePort.prototype, 'postMessage')
+      .mockImplementation(function (this: MessagePort, message, ...rest) {
+        sent.push(String(message))
+        return original.call(this, message, ...(rest as []))
+      })
+    try {
+      await end()
+
+      expect(sent.some((text) => text.includes('"terminalEnded"'))).toBe(true)
+    } finally {
+      postMessage.mockRestore()
+    }
   })
 })
 

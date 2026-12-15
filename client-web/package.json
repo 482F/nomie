@@ -3,6 +3,12 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
+  "exports": {
+    "./src/workspace/*.ts": {
+      "types": "./dist-types/src/workspace/*.d.ts",
+      "default": "./src/workspace/*.ts"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",

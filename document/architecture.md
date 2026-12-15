@@ -796,6 +796,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - pinipi の `SessionEndedError` (要求の途中で接続が終わった) は、境の本体の側の 1 か所で `ResultUnknownError` (結果が分からない。`cause` に元の失敗) に写す。
     今これが起きるのは `createWorkspaceOnServer` だけで、自動ではやり直さない (作られていれば、作り直すと `WorkspaceExistsError` で分かる)。理由: 接続を待つ要求を後から足しても写し忘れない
 - 本体は通り道ごとのリスナや購読を持たない (端末の層とハンドルに 1 回だけリスナを足し、つないだ通り道に知らせを配る)。画面の側は状態を写し、知らせで更新してから event を出す
+- 本体が同じ処理の中で続けて出した知らせ (同じマイクロタスクの区切りまでに出たもの) は、通り道ごとの列に溜めて 1 つのメッセージ (知らせの配列) で送り、画面の側はすべて写してから event を順に出す。
+  つないだときの状態と閉じたことも 1 つのメッセージで送る。応答の前には、その通り道に溜めた知らせを先に送る。`end` は溜めた知らせと最後の知らせを送り終えてから resolve する
+  - 理由: 画面に見える状態を、本体のある処理が終わった時点のものにする (本体の `close` の「除いた」と「閉じた」の間で、開いていたワークスペースが「一覧に無い」に見えない。描くときもリスナの中でも)
+  - 列を通り道ごとにするのは、溜めている間につないだ通り道に、つないだときの状態に反映済みの知らせを重ねて送らないため
+  - 本体の処理が `await` をまたいで出す知らせは、別のメッセージになる
 - 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認 (client-tauri が無い)。
   web 版は、PC の Chromium だけで確かめた (入れ子の Worker、ビルドしたもの、引き継ぎ、2 つのタブの競合、Worker の読み込みの失敗が `error` になること)。
   前の本体の `close` が決着すること (崩れると、引き継いだタブの一覧が出ない)。
@@ -803,11 +808,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 考え直す条件: client-tauri で、どの置き場所にも本体を置けないと分かったとき。通り道が構造化複製を運べると分かり、JSON の制約がプラグインを書く邪魔になっていると分かったとき。
   web 版で複数のタブを同時に使うと決めたとき。画面が生きていて本体の Worker だけが失われる場面が実際に見つかったとき
 - 守る仕組み: 型 (定義の builder が JSON の値でない引数と戻り値を関数ごとに型エラーにする。`any` は通る)、境の実行時の検査 (メッセージの全体を調べてからテキストにする)、
-  テスト (画面の側のテストはすべて通り道を通る。閉じた・終えた・用意の失敗の知らせと、`end` の途中に送った要求が決着すること)、
+  テスト (画面の側のテストはすべて通り道を通る。閉じた・終えた・用意の失敗の知らせと、`end` の途中に送った要求が決着すること、閉じる途中の状態がリスナに見えないこと)、
   eslint (本体の側を import できる場所を限る。web 版の本体の Worker の入口は client-web の module を import せず、どこからも import されない)、
   型 (本体の Worker の入口と client-core の `lib` に DOM を入れない)、Web Locks (本体のロックの持ち主は 1 つ。tsutil の DB ごとのロックが、同じ DB を 2 か所で開かないことを別に守る)、
   ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らない)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
-- 状態: 実装済み (change `workspace-handle` と `persist-client-web`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
+- 状態: 実装済み (change `workspace-handle` と `persist-client-web`。知らせをまとめることは change `ui-workspace`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
 
 ### ワークスペースを横断する検索
 
@@ -883,9 +888,17 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### DI と Vue
 
 - tsutil の DI は client-core の内側だけで使う (DI のスコープは本体の開く関数の中に閉じる)。画面は境の向こうの端末の層 (`client-web/src/terminal.ts`) を使う。
-  Vue の provide/inject では、今のワークスペースの識別子だけを渡す (root は route から、横断検索の結果は 1 件ごとに上書き)。
-  ハンドルは識別子と名前を持ち、inject した先で、識別子から画面の側のハンドルを引いて `select` する。
-- 状態: 画面が端末の層を使う形は実装済み (change `workspace-handle`)。provide/inject と、識別子からハンドルを引く composable は未実装 ([3] の 4)
+- Vue の provide/inject では、ワークスペースごとに変わるもの (ハンドル・公開面) を provide しない。渡すのは、アプリに 1 つの端末の層 (つないだ後のもの。`main.ts` が `installTerminal` で 1 回だけ渡す) と、
+  今のワークスペースの識別子 (`provideWorkspaceId`。root は route から、横断検索の結果は 1 件ごとに上書き。最も近い provide が勝つ) だけ。
+  部品は `useWorkspace(defs)` で、inject した識別子から画面の側のハンドルを引いて `select` し、状態 (`terminalClosed`・`none`・`notFound`・`failed`・`unavailable`・`ready`) を 1 つの浅い ref で受け取る
+  (一覧の変化・端末の層が閉じたこと・識別子の変化で求め直し、部品が外れたらリスナを外す)。端末の層そのものは `useTerminal()`
+  - 理由: 横断検索の結果の 1 件ごとに上書きするのは識別子だけで済み、ハンドルの寿命 (外す・閉じる) を部品の木に持ち込まない。理由 (開けなかった・読み込んでいない) を画面が出し分けられる
+  - 同じ部品で `provideWorkspaceId` と `useWorkspace` を呼ぶと、呼んだ順によらず例外 (Vue の inject は親の provide を読むので、その部品は外側のワークスペースに operation を書いてしまう)
+- 部品のテストは、Vue の `createRenderer` に DOM の代わりの最小の木を渡して node の環境で mount する (`test/src/helper/vue.ts`)。
+  理由: DOM の環境 (happy-dom など) は大域を差し替え、同じプロセスで動く本体の側を本番と違う形で動かす。DOM の描画と入力を試すときは、本体の側を分ける形と一緒に決める (`ui-shell`)
+- 守る仕組み: 例外 (端末の層・識別子を渡していない、同じ部品で provide と use)、eslint (`client-web/src` でページの `terminal.ts` を import するのは `main.ts` だけ。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない)、
+  テスト (`test/src/client-web/workspace/use-workspace.spec.ts`)
+- 状態: 実装済み (change `workspace-handle` と `ui-workspace`。`client-web/src/workspace/use-workspace.ts`)
 
 ### UI 側のプラグインと描画用プラグイン
 

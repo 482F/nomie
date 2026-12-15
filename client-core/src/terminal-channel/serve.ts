@@ -79,11 +79,20 @@ export function serveTerminal(setup: Promise<Terminal>) {
       : { status: 'failed', id, serverUrl, workspaceName, reason: entry.reason }
   }
 
-  /** 知らせを、つないだ通り道のすべてに送る。JSON の値でなければ送らずにコンソールに出す (リスナから投げない) */
+  /**
+   * 通り道ごとの、まだ送っていない知らせの列。知らせを出した時点でつないでいる通り道の列にだけ入れる
+   * (後からつないだ通り道は、それを反映した状態を受け取るので、同じ変化を重ねて受け取らない)
+   */
+  const queues = new Map<TerminalPort, Notification[]>()
+
+  /**
+   * 知らせを、つないだ通り道のすべての列に溜める。列はマイクロタスクで 1 つのメッセージにして送る
+   * (本体が同じ処理の中で続けて出した知らせを、画面の側が 1 回で写すため)。
+   * JSON の値でなければ、その知らせだけを溜めずにコンソールに出す (リスナから投げない。同じメッセージの他の知らせを捨てない)
+   */
   function broadcast(notification: Notification) {
-    let text: string
     try {
-      text = encodeMessage({ kind: 'notification', notification })
+      assertJsonValue(notification)
     } catch (error) {
       console.error(
         `failed to send the notification '${notification.type}'`,
@@ -92,8 +101,24 @@ export function serveTerminal(setup: Promise<Terminal>) {
       return
     }
     for (const port of ports) {
-      port.postMessage(text)
+      const queue = queues.get(port)
+      if (queue) {
+        queue.push(notification)
+        continue
+      }
+      queues.set(port, [notification])
+      queueMicrotask(() => flush(port))
     }
+  }
+
+  /** 通り道の列を、1 つのメッセージにして送る。列が空なら何もしない */
+  function flush(port: TerminalPort) {
+    const queue = queues.get(port)
+    if (!queue) {
+      return
+    }
+    queues.delete(port)
+    send(port, { kind: 'notifications', notifications: queue })
   }
 
   /**
@@ -169,21 +194,17 @@ export function serveTerminal(setup: Promise<Terminal>) {
     })
   }
 
-  /** 通り道に、用意できた端末の層の今の状態を送る。閉じた後なら、続けて閉じたことを送る */
+  /** 通り道に、用意できた端末の層の今の状態を送る。閉じた後なら、同じメッセージで閉じたことを送る */
   function sendState(port: TerminalPort, terminal: Terminal) {
-    send(port, {
-      kind: 'notification',
-      notification: {
-        type: 'state',
-        workspaces: terminal.list().map(entryStateOf),
-      },
-    })
-    if (closed) {
-      send(port, {
-        kind: 'notification',
-        notification: { type: 'terminalClosed' },
-      })
+    flush(port)
+    const state: Notification = {
+      type: 'state',
+      workspaces: terminal.list().map(entryStateOf),
     }
+    send(port, {
+      kind: 'notifications',
+      notifications: closed ? [state, { type: 'terminalClosed' }] : [state],
+    })
   }
 
   setup.then(
@@ -321,6 +342,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
       return
     }
     const result = await resultOf(message.request)
+    // 応答より前に起きた知らせを、応答より前に届ける
+    flush(port)
     try {
       send(port, { kind: 'response', id: message.id, result })
     } catch (error) {
@@ -346,17 +369,24 @@ export function serveTerminal(setup: Promise<Terminal>) {
       if (outcome?.status === 'ready') {
         sendState(port, outcome.terminal)
       } else if (outcome?.status === 'failed') {
-        send(port, { kind: 'notification', notification: outcome.notification })
+        send(port, {
+          kind: 'notifications',
+          notifications: [outcome.notification],
+        })
       }
     },
     /**
-     * 終える: 新しい要求を受けるのをやめ、受けた要求に応答し終えてから、つないだすべての通り道に最後の知らせを送って resolve する。
+     * 終える: 新しい要求を受けるのをやめ、受けた要求に応答し終えてから、つないだすべての通り道に、溜めた知らせと最後の知らせを送り終えて resolve する
+     * (本体の Worker が resolve の直後に閉じても、送り終えている)。
      * 端末の層は閉じない (閉じてから呼ぶ)。2 回目以降は 1 回目と同じ Promise を返す
      */
     end(): Promise<void> {
       ending ??= (async () => {
         await Promise.allSettled([...inflight])
         broadcast({ type: 'terminalEnded' })
+        for (const port of ports) {
+          flush(port)
+        }
       })()
       return ending
     },

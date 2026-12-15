@@ -93,12 +93,18 @@ importers:
       '@nomie/client-core':
         specifier: workspace:*
         version: link:../client-core
+      '@nomie/client-web':
+        specifier: workspace:*
+        version: link:../client-web
       '@pinipi/client':
         specifier: link:../../pinipi/client
         version: link:../../pinipi/client
       '@pinipi/server':
         specifier: link:../../pinipi/server
         version: link:../../pinipi/server
+      vue:
+        specifier: ^3.5.28
+        version: 3.5.28(typescript@5.9.3)
     devDependencies:
       '@types/node':
         specifier: ^24.10.1

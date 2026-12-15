@@ -115,12 +115,29 @@ const checkPagePatterns: ImportPattern[] = [
 /** client-web の host.ts (本体の Worker の入口) を import する */
 const hostModule = '^\\.{1,2}/(.*/)?host\\.ts$'
 
+/** client-web の画面: ページの端末の層 (terminal.ts。import すると本体の Worker を作る) は、アプリを組み立てる main.ts だけが使う */
+const pageTerminalPattern: ImportPattern = {
+  regex: '^\\.{1,2}/(.*/)?terminal\\.ts$',
+  message:
+    'ページの端末の層 (terminal.ts) は main.ts だけが import する。部品は useTerminal・useWorkspace (src/workspace) で受け取る。',
+}
+
 /** test: sqlite は helper の sql-store.ts を通す */
 const testSqlitePatterns: ImportPattern[] = [
   {
     regex: '^@my/util/sql-store/node-sqlite\\.ts$',
     message:
       'テストの sqlite は test/src/helper/sql-store.ts の initSqlStore を使う (SQL_YIELD=1 で、文の実行の前に 1 拍待つ条件でも走らせるため)。',
+  },
+]
+
+/** test: client-web のうち、本体の Worker を作る・本体の Worker の入口・アプリの組み立ては、import すると動き出すので使わない */
+const testWebPatterns: ImportPattern[] = [
+  {
+    regex:
+      '^@nomie/client-web/src/(terminal|host|main)\\.ts$|(^|/)client-web/src/(terminal|host|main)\\.ts$',
+    message:
+      'test は client-web の terminal.ts (本体の Worker を作る)・host.ts (本体の Worker の入口)・main.ts (アプリの組み立て) を import しない。端末の層は test/src/helper/terminal.ts で用意する。',
   },
 ]
 
@@ -199,6 +216,21 @@ export default defineConfig([
       },
     ]),
   },
+  // 同じ規則を置き換えるので、上の pattern をすべて並べ、terminal.ts を足す (確認用のページは今の設定のまま terminal.ts を使う)
+  {
+    files: ['client-web/src/**/*.{ts,vue}'],
+    ignores: ['client-web/src/host.ts', 'client-web/src/main.ts'],
+    rules: restrictImports([
+      ...webPatterns,
+      ...webUiPatterns,
+      {
+        regex: hostModule,
+        message:
+          'host.ts は本体の Worker の入口で、どこからも import しない (ページは terminal.ts で Worker として作る)。',
+      },
+      pageTerminalPattern,
+    ]),
+  },
   {
     files: ['client-web/scripts/check-page/**/*.ts'],
     rules: restrictImports([
@@ -225,15 +257,19 @@ export default defineConfig([
   {
     files: ['test/**/*.ts'],
     ignores: ['test/src/helper/sql-store.ts', 'test/src/helper/terminal.ts'],
-    rules: restrictImports([...testSqlitePatterns, ...testHostPatterns]),
+    rules: restrictImports([
+      ...testSqlitePatterns,
+      ...testHostPatterns,
+      ...testWebPatterns,
+    ]),
   },
   {
     files: ['test/src/helper/sql-store.ts'],
-    rules: restrictImports(testHostPatterns),
+    rules: restrictImports([...testHostPatterns, ...testWebPatterns]),
   },
   {
     files: ['test/src/helper/terminal.ts'],
-    rules: restrictImports(testSqlitePatterns),
+    rules: restrictImports([...testSqlitePatterns, ...testWebPatterns]),
   },
   globalIgnores(['**/*.d.ts', 'client-web/dist/']),
 ])

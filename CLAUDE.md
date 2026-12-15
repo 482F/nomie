@@ -70,7 +70,11 @@
     本体のロック `nomie:host` を `steal` で取ってから用意し、引き継がれたら待ちを取り下げて端末の層を閉じ、境を終えてから Worker を終える。一番外のコードの最後の文で `'started'` を送る。
     型は `tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`。DOM なし) で検査する
   - `src/terminal.ts`: ページの側。本体の Worker を作って MessagePort を渡し、画面の側の端末の層を export する。`navigator.storage.persist()` を呼んで結果をコンソールに出し、
-    `'started'` の前の Worker の `error` を `TerminalSetupFailedError` (名前 `WorkerLoadError`) にする
+    `'started'` の前の Worker の `error` を `TerminalSetupFailedError` (名前 `WorkerLoadError`) にする。`src` で import するのは `main.ts` だけ (eslint)
+  - `src/main.ts`: 端末の層をつないでから Vue のアプリを作り、`installTerminal` で渡す
+  - `src/workspace/use-workspace.ts`: 部品が端末の層と今のワークスペースを使う口 (`installTerminal`・`useTerminal`・`provideWorkspaceId`・`useWorkspace`)。
+    test が import するので、`tsconfig.workspace.json` で検査して宣言ファイルを出す (package.json の exports が指す)
+  - `src/App.vue`・`src/TagSample.vue`・`src/sample.ts`: 動作確認用のページ (見本のワークスペースを開き、tag の operator を呼んで core で読む。`ui-shell` で置き換える)
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
@@ -82,6 +86,9 @@
     用意の promise を境の本体の側に渡す形 (用意の失敗・用意の前につなぐ・境を終える) を試すときは、同じファイルの `serveSetup` (通り道を何本でもつなげる。`end` と `closePorts` を持つ)。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
     使い方の例は `test/src/client-core/workspace.spec.ts`。
+    client-web の部品のテストは `test/src/client-web/` に置き、`test/src/helper/vue.ts` の `mountComponent` (Vue の `createRenderer` に DOM の代わりの最小の木を渡す。node の環境のまま) で mount する
+    (setup で投げた例外は `errors` に集まる)。端末の層は `setupTerminal` のものを `installTerminal` で渡す。test は client-web の `terminal.ts`・`host.ts`・`main.ts` を import しない (eslint)。
+    使い方の例は `test/src/client-web/workspace/use-workspace.spec.ts`。
     同じファイルの `startDroppingServer` で、接続 (WebSocket の握手) だけを受け付け、最初の要求 (サーバのログイン) で応答せずに接続を切るサーバを立てられる
   - `test/src/helper/client-core.ts` の `setupPlugins` で、メモリ上の sqlite に currentUser・operationLog・pluginRuntime と
     プラグインを用意して試せる (通信しない)。この helper と c2c の端末は、pluginManager の読む範囲の検査 (`checkReadScope`) を常に有効にする。

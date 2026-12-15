@@ -103,7 +103,7 @@ export type Notification =
   | { type: 'setupFailed'; reason: OpenFailure }
   /**
    * 本体の端末の層が閉じた (一覧の項目をすべて除いた後)。用意が閉じたことで終わったときは、状態の代わりに送る。
-   * 閉じた後につないだ通り道には、状態の後にすぐ送る
+   * 閉じた後につないだ通り道には、状態と同じメッセージで、状態の後に送る
    */
   | { type: 'terminalClosed' }
   /** 境の本体の側を終えた (最後の知らせ。これより後に、この通り道に応答も知らせも届かない) */
@@ -153,8 +153,11 @@ export type RequestMessage = JsonOnly<{
   request: Request
 }>
 
-/** 本体から画面の側へのメッセージ */
+/**
+ * 本体から画面の側へのメッセージ。知らせは、本体が同じ処理の中で続けて出したもの (同じマイクロタスクの区切りまでに出たもの) を、
+ * 出た順の配列にして 1 つのメッセージで送る (画面の側は、すべて写してから event を出す)
+ */
 export type HostMessage = JsonOnly<
   | { kind: 'response'; id: number; result: Result }
-  | { kind: 'notification'; notification: Notification }
+  | { kind: 'notifications'; notifications: Notification[] }
 >

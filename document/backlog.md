@@ -232,12 +232,15 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    画面の土台が乗る「ワークスペースを開く関数とハンドル」と「DI と Vue」を [4] から前に出した
    (後から入れると、route の解決・`defineUi` に渡す公開面の出どころ・`watch` を包む composable の 3 か所を作り直すため)。
    thumbnail は [5] に移した (この段の一覧は message だけで、type の混ざる一覧が最初に現れるのは [5] のため)
-   1. Vue の provide/inject (今のワークスペースの識別子だけを渡す) と、識別子から画面の側のハンドルを引いて `select` する composable
-      (architecture.md の「DI と Vue」)。client-core の開く関数・ハンドル・端末の層は、change `workspace-handle` で先に作った (2026-12-07)
+   1. 済み (change `ui-workspace`、2026-12-15): Vue の provide/inject (端末の層と今のワークスペースの識別子を渡す) と、識別子から画面の側のハンドルを引いて `select` する composable
+      (architecture.md の「DI と Vue」)。client-core の開く関数・ハンドル・端末の層は、change `workspace-handle` で先に作った (2026-12-07)。
+      部品のテストは DOM を使わずに node の環境で mount する仕組み (`test/src/helper/vue.ts`) を置いた。境の知らせを本体の処理ごとにまとめた (閉じる途中の状態を画面に見せない)
    2. `ui-shell`: vue-router (hash history)、URL の解析と組み立て (純粋な関数にして node で試す)、`#/` (開いているワークスペースの一覧、開く、新しく作る)、
       開いていないワークスペースの画面、ログインのダイアログ (外枠に置き、route にしない)、
       `.vue` の型検査 (今の `pnpm run check` の type-check は `tsc --build` で、`.vue` を読まない。vue-tsc は client-web の `build` にしか無い) と、
-      画面の部品のテストの仕組み (@vue/test-utils と happy-dom など。2 端末の同期は `browser-console.ts` で確かめる)
+      DOM の描画と入力を試すテストの仕組み (@vue/test-utils と happy-dom など。happy-dom は大域を差し替えるので、同じプロセスの本体の側を分ける形と一緒に決める。
+      DOM を使わない部品のテストは 1 で置いた。2 端末の同期は `browser-console.ts` で確かめる)。
+      つなぐ途中の画面を出すときに、端末の層をアプリに渡す口 (今は `main.ts` がつないだ後に渡す) の置き場所を見直す
    3. `message-timeline`: `defineUi`、`useWatch` (ハンドルの `watch` を包む)、補完のテスト (`.plugins({` の後、`usePlugins().` の後)、
       message の UI プラグインの timeline の画面 (`@type:messages`、古い方の読み足し、新着) と投稿欄 (ログインするまで出さない。本文だけ)
    4. `message-tags`: 投稿欄でのタグの付け方、タグの名前の重なりの扱い、timeline でのタグの表示とまとめて引く口 (1 の change から残したもの)

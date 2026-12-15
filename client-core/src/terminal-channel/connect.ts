@@ -37,7 +37,7 @@ import type {
 } from './type.ts'
 
 /** プラグインの定義の組 (キー → 定義) */
-type PluginDefs = { readonly [key in string]: PluginDefinition<any> }
+export type PluginDefs = { readonly [key in string]: PluginDefinition<any> }
 
 /** 定義の組の公開面と、その組の追跡用の面で読む `watch` */
 export type Selected<Defs extends PluginDefs> = {
@@ -79,9 +79,13 @@ export type ConnectedTerminal = Awaited<ReturnType<typeof connectTerminal>>
 
 type Requester = (request: Request) => Promise<JsonValue | undefined>
 
+/** 写しを更新した後に呼ぶ、event を出す処理 */
+type Dispatch = () => void
+
 /**
  * 画面の側のハンドルと、本体からの知らせで写しを更新する口を作る。
- * 写し (読み込んだプラグイン・ログイン中のユーザ・接続の状態) を更新してから event を出す
+ * 更新する口は、写し (読み込んだプラグイン・ログイン中のユーザ・接続の状態) を更新し、event を出す処理を返す
+ * (呼ぶ側が、1 つのメッセージの知らせをすべて写してから出す)
  */
 function createHandle(state: HandleState, request: Requester) {
   const { id } = state
@@ -235,61 +239,61 @@ function createHandle(state: HandleState, request: Requester) {
 
   return {
     handle,
-    /** 本体からの、このハンドルの知らせで写しを更新し、event を出す */
-    notify(notification: Notification) {
+    /** 本体からの、このハンドルの知らせで写しを更新し、event を出す処理を返す */
+    notify(notification: Notification): Dispatch | undefined {
       switch (notification.type) {
         case 'changed':
-          changes.dispatchEvent('changed', {
-            detail: { plugins: notification.plugins },
-          })
-          return
+          return () =>
+            changes.dispatchEvent('changed', {
+              detail: { plugins: notification.plugins },
+            })
         case 'userChanged':
           user = notification.user
-          events.dispatchEvent('userChanged', {
-            detail: {
-              user: notification.user,
-              previous: notification.previous,
-            },
-          })
-          return
+          return () =>
+            events.dispatchEvent('userChanged', {
+              detail: {
+                user: notification.user,
+                previous: notification.previous,
+              },
+            })
         case 'connectionChanged':
           connection = notification.state
-          events.dispatchEvent('connectionChanged', {
-            detail: { state: notification.state },
-          })
-          return
+          return () =>
+            events.dispatchEvent('connectionChanged', {
+              detail: { state: notification.state },
+            })
         case 'broken': {
           const { operation, error } = notification
-          events.dispatchEvent('broken', { detail: { operation, error } })
-          return
+          return () =>
+            events.dispatchEvent('broken', { detail: { operation, error } })
         }
         case 'syncFailed': {
           const { allyId, method, error } = notification
-          events.dispatchEvent('syncFailed', {
-            detail: { allyId, method, error },
-          })
-          return
+          return () =>
+            events.dispatchEvent('syncFailed', {
+              detail: { allyId, method, error },
+            })
         }
         case 'incompatibleAlly': {
           const { allyId, version } = notification
-          events.dispatchEvent('incompatibleAlly', {
-            detail: { allyId, version },
-          })
-          return
+          return () =>
+            events.dispatchEvent('incompatibleAlly', {
+              detail: { allyId, version },
+            })
         }
         default:
-          return
+          return undefined
       }
     },
-    /** 閉じたにし、watch をすべて止める */
-    markClosed() {
+    /** 閉じたにし、watch をすべて止め、event を出す処理を返す */
+    markClosed(): Dispatch {
       connection = { status: 'closed' }
-      events.dispatchEvent('connectionChanged', {
-        detail: { state: connection },
-      })
       for (const stop of [...watches]) {
         stop()
       }
+      const state = connection
+      return () =>
+        events.dispatchEvent('connectionChanged', { detail: { state } })
     },
   }
 }
@@ -362,8 +366,10 @@ export async function connectTerminal(port: TerminalPort) {
     ready.reject(error)
   }
 
-  /** 閉じた状態にし、`closed` を出す。状態の前なら、つなぐ処理を `TerminalClosedError` で reject する */
-  function markClosed() {
+  /**
+   * 閉じた状態にし、`closed` を出す処理を `later` に渡す。状態の前なら、つなぐ処理を `TerminalClosedError` で reject する
+   */
+  function markClosed(later: (dispatch: Dispatch) => void) {
     if (!connected) {
       fail(new TerminalClosedError())
       return
@@ -372,10 +378,14 @@ export async function connectTerminal(port: TerminalPort) {
       return
     }
     closed = true
-    events.dispatchEvent('closed', { detail: undefined })
+    later(() => events.dispatchEvent('closed', { detail: undefined }))
   }
 
-  function onNotification(notification: Notification) {
+  /** 知らせで写しを更新し、event を出す処理を `later` に渡す */
+  function onNotification(
+    notification: Notification,
+    later: (dispatch: Dispatch) => void
+  ) {
     switch (notification.type) {
       case 'state':
         for (const state of notification.workspaces) {
@@ -392,24 +402,26 @@ export async function connectTerminal(port: TerminalPort) {
         fail(new TerminalSetupFailedError({ reason: notification.reason }))
         return
       case 'terminalClosed':
-        markClosed()
+        markClosed(later)
         return
       case 'terminalEnded': {
         // 本体はこれより後に応答しない。残る要求は本体が実行していない
         const waiting = [...pending.values()]
         pending.clear()
-        markClosed()
+        markClosed(later)
         for (const { reject } of waiting) {
           reject(new TerminalClosedError())
         }
         return
       }
-      case 'added':
+      case 'added': {
         addOpened(notification.workspace)
-        events.dispatchEvent('changed', {
-          detail: { id: notification.workspace.id, type: 'added' },
-        })
+        const { id } = notification.workspace
+        later(() =>
+          events.dispatchEvent('changed', { detail: { id, type: 'added' } })
+        )
         return
+      }
       case 'removed': {
         const entry = entries.get(notification.workspace)
         if (!entry) {
@@ -417,18 +429,22 @@ export async function connectTerminal(port: TerminalPort) {
         }
         // 開いた項目なら閉じたにして watch を止め、一覧から除き、removed を出す (この順で)
         if (entry.status === 'opened') {
-          entry.replica.markClosed()
+          later(entry.replica.markClosed())
         }
         entries.delete(notification.workspace)
-        events.dispatchEvent('changed', {
-          detail: { id: notification.workspace, type: 'removed' },
-        })
+        const id = notification.workspace
+        later(() =>
+          events.dispatchEvent('changed', { detail: { id, type: 'removed' } })
+        )
         return
       }
       default: {
         const entry = entries.get(notification.workspace)
         if (entry?.status === 'opened') {
-          entry.replica.notify(notification)
+          const dispatch = entry.replica.notify(notification)
+          if (dispatch) {
+            later(dispatch)
+          }
         }
       }
     }
@@ -439,8 +455,18 @@ export async function connectTerminal(port: TerminalPort) {
       return
     }
     const message = decodeMessage<HostMessage>(event.data)
-    if (message.kind === 'notification') {
-      onNotification(message.notification)
+    if (message.kind === 'notifications') {
+      // すべて写してから event を出す (どのリスナにも、本体のある処理が終わった時点の写しが見える)
+      const dispatches: Dispatch[] = []
+      for (const notification of message.notifications) {
+        if (failed) {
+          break
+        }
+        onNotification(notification, (dispatch) => dispatches.push(dispatch))
+      }
+      for (const dispatch of dispatches) {
+        dispatch()
+      }
       return
     }
     const waiting = pending.get(message.id)
