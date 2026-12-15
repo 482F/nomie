@@ -21,11 +21,17 @@ client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグ
 宣言は、その UI プラグインの画面の部品の setup で呼ぶ composable を持 SHALL つ:
 `usePlugins()` (今のワークスペースの、宣言した組の公開面)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
 `useCurrentUser()` (今のワークスペースのログイン中のユーザ。ログインしていなければ null)、`useWatch` (次の要件)。
-UI プラグインの画面の外か、別の UI プラグインの画面で呼ぶと、例外を投げ SHALL る。
+公開面とハンドルは、inject した今のワークスペースの識別子から、宣言した組で引 SHALL く (画面がハンドルや公開面を provide しない)。setup の時点でその状態が読み込み済みでなければ、例外を投げ SHALL る。
+`useParams` は、今の route の UI プラグインと画面が宣言と合わなければ、例外を投げ SHALL る。
 
-#### Scenario: 画面の外で呼ぶ
+#### Scenario: 識別子で引く
 
-- **WHEN** UI プラグインの画面の外の部品が `usePlugins` を呼ぶ
+- **WHEN** timeline の画面の中の部品が `provideWorkspaceId` で別のワークスペースの識別子を渡し、その子の部品が `usePlugins` で投稿する
+- **THEN** 投稿は、子に渡した識別子のワークスペースに入る
+
+#### Scenario: ワークスペースの外で呼ぶ
+
+- **WHEN** ワークスペースの識別子を渡していない部品が `usePlugins` を呼ぶ
 - **THEN** setup が例外を投げる
 
 #### Scenario: URL の引数
