@@ -552,7 +552,7 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(tab, ['beforeReload'])
+      const id = await openSampleWithTags(tab, ['before-reload'])
       await tab.page.reload()
       await tab.page.waitForFunction('window.nomieCheck !== undefined')
       expectEqual(await connect(tab), connected, 'connect after reload')
@@ -562,8 +562,8 @@ const scenarios: Scenario[] = [
         'list after reload'
       )
       expectEqual(
-        await call(tab, 'readTags', id, ['beforeReload']),
-        ['beforeReload'],
+        await call(tab, 'readTags', id, ['before-reload']),
+        ['before-reload'],
         'tags after reload'
       )
     },
@@ -590,7 +590,7 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(tab, ['beforeRemove'])
+      const id = await openSampleWithTags(tab, ['before-remove'])
       // ディレクトリの名前は actorId (一覧の識別子とは別)。見本のワークスペースの 1 つだけがある
       const before = await call(tab, 'workspaceDirectories')
       if (!Array.isArray(before) || before.length !== 1) {
@@ -613,7 +613,7 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(tab, ['beforeRewrite'])
+      const id = await openSampleWithTags(tab, ['before-rewrite'])
       await closeTab(tab)
       const rewriter = await openCheckPage(context, server, 'rewriter')
       await call(rewriter, 'rewriteFormat', 'workspace', 'log', 'operations')
@@ -641,7 +641,7 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(tab, ['beforeRewrite'])
+      const id = await openSampleWithTags(tab, ['before-rewrite'])
       await closeTab(tab)
       const rewriter = await openCheckPage(context, server, 'rewriter')
       await call(rewriter, 'rewriteFormat', 'workspace', 'plugin', 'tag')
@@ -654,8 +654,8 @@ const scenarios: Scenario[] = [
         'list after rewrite'
       )
       expectEqual(
-        await call(reopened, 'readTags', id, ['beforeRewrite']),
-        ['beforeRewrite'],
+        await call(reopened, 'readTags', id, ['before-rewrite']),
+        ['before-rewrite'],
         'tags after rebuild'
       )
     },
@@ -749,13 +749,13 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const a = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(a, ['fromA'])
+      const id = await openSampleWithTags(a, ['from-a'])
       const b = await openCheckPage(context, server, 'B')
       expectEqual(await connect(b), connected, 'B: connect')
       expectEqual((await state(b)).list, [{ id, status: 'opened' }], 'B: list')
       expectEqual(
-        await call(b, 'readTags', id, ['fromA']),
-        ['fromA'],
+        await call(b, 'readTags', id, ['from-a']),
+        ['from-a'],
         'B: tags'
       )
       await poll(
@@ -793,7 +793,7 @@ const scenarios: Scenario[] = [
     server: 'dev',
     async run(context, server) {
       const a = await openCheckPage(context, server, 'A')
-      const id = await openSampleWithTags(a, ['beforeRace'])
+      const id = await openSampleWithTags(a, ['before-race'])
       const winner = await race(context, server)
       expectEqual(
         (await state(winner)).list,
@@ -801,8 +801,8 @@ const scenarios: Scenario[] = [
         `${winner.label}: list`
       )
       expectEqual(
-        await call(winner, 'readTags', id, ['beforeRace']),
-        ['beforeRace'],
+        await call(winner, 'readTags', id, ['before-race']),
+        ['before-race'],
         `${winner.label}: tags`
       )
     },
@@ -931,7 +931,30 @@ const scenarios: Scenario[] = [
           'text while composing'
         )
 
-        // Ctrl+Enter で送ると、投稿が末尾に出て下端に合い、投稿欄が空になる
+        // タグの欄の Enter で確定すると、表示名のチップが並ぶ (空白は名前ではハイフン、表示名ではそのまま)
+        const tagInput = tab.page.locator('.post-form input[name="tag"]')
+        await tagInput.fill('#Browser Tag')
+        await tagInput.press('Enter')
+        await tab.page
+          .locator('.post-form .post-tag', { hasText: '#Browser Tag' })
+          .waitFor({ timeout: timeoutMs })
+        expectEqual(await tagInput.inputValue(), '', 'tag input after commit')
+        // 変換中の Enter (isComposing) では確定しない
+        await tagInput.fill('later')
+        await tagInput.dispatchEvent('keydown', {
+          key: 'Enter',
+          isComposing: true,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expectEqual(
+          await tab.page
+            .locator('.post-form .post-tag > span')
+            .allTextContents(),
+          ['#Browser Tag'],
+          'tags while composing'
+        )
+
+        // Ctrl+Enter で送ると、打ちかけのタグも付けて、投稿が末尾に出て下端に合い、投稿欄が空になる
         await textarea.press('Control+Enter')
         await pollLayout(
           tab,
@@ -940,6 +963,34 @@ const scenarios: Scenario[] = [
             texts(layout).at(-1) === 'typed in the browser' && atBottom(layout)
         )
         expectEqual(await textarea.inputValue(), '', 'text after post')
+        expectEqual(await tagInput.inputValue(), '', 'tag input after post')
+        expectEqual(
+          await tab.page.locator('.post-form .post-tag').count(),
+          0,
+          'tags after post'
+        )
+        // 件のタグは名前の順に #表示名 で出る
+        const posted = tab.page
+          .locator('.timeline-list [data-message-id]')
+          .filter({ hasText: 'typed in the browser' })
+        await posted
+          .locator('.tag', { hasText: '#later' })
+          .waitFor({ timeout: timeoutMs })
+        expectEqual(
+          await posted
+            .locator('.tag')
+            .evaluateAll((items) =>
+              items.map((item) => [
+                item.getAttribute('data-tag-name'),
+                item.textContent?.trim(),
+              ])
+            ),
+          [
+            ['browser-tag', '#Browser Tag'],
+            ['later', '#later'],
+          ],
+          'tags of the post'
+        )
         if (values.screenshot) {
           await tab.page.screenshot({ path: values.screenshot })
         }
@@ -973,8 +1024,10 @@ const scenarios: Scenario[] = [
       const rounds = 5
       const tab = await openCheckPage(context, server, 'A')
       const id = await openSampleWithTags(tab, [])
+      // どの件にもタグを 2 つ付ける (読み直しはタグの組も読む)
+      const tagNames = ['todo', 'work']
       for (let from = 0; from < count; from += 100) {
-        await call(tab, 'postMessages', id, from, 100)
+        await call(tab, 'postMessages', id, from, 100, tagNames)
       }
       const result = (await callWithin(
         120_000,
@@ -983,13 +1036,15 @@ const scenarios: Scenario[] = [
         id,
         rounds
       )) as {
-        latest: { count: number; ms: number[] }
-        range: { count: number; ms: number[] }
+        latest: { count: number; tags: number; ms: number[] }
+        range: { count: number; tags: number; ms: number[] }
       }
       expectEqual(result.latest.count, 51, 'latest count')
       expectEqual(result.range.count, 500, 'range count')
+      expectEqual(result.latest.tags, 51 * tagNames.length, 'latest tags')
+      expectEqual(result.range.tags, 500 * tagNames.length, 'range tags')
       console.log(
-        `    message ${count} 件: 最新の 51 件 ${result.latest.ms.join(', ')} ms、` +
+        `    message ${count} 件 (タグ ${tagNames.length} つずつ、タグも読む): 最新の 51 件 ${result.latest.ms.join(', ')} ms、` +
           `500 件の範囲 ${result.range.ms.join(', ')} ms (${rounds} 回)`
       )
     },

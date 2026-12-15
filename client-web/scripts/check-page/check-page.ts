@@ -148,11 +148,17 @@ const nomieCheck = {
     const tag = sampleTag(id)
     await Promise.all(names.map((name) => tag.operator.saveTag(name, 'gray')))
   },
-  /** message を `from` 番から `count` 件、1 件ずつ結果を待って投稿する */
-  async postMessages(id: string, from: number, count: number) {
+  /** message を `from` 番から `count` 件、1 件ずつ結果を待って投稿する。`tagNames` のタグを (名前を表示名にして) どの件にも付ける */
+  async postMessages(
+    id: string,
+    from: number,
+    count: number,
+    tagNames: string[] = []
+  ) {
     const { message } = samplePlugins(id)
+    const tags = tagNames.map((name) => ({ name, displayName: name }))
     for (let i = from; i < from + count; i++) {
-      await message.operator.post(`message ${i}`, [])
+      await message.operator.post(`message ${i}`, tags)
     }
   },
   /** 中継サーバのワークスペースを、見本と同じプラグインで開き、識別子を返す (画面とは別の端末から投稿するのに使う) */
@@ -186,25 +192,32 @@ const nomieCheck = {
   },
   /**
    * timeline の画面が読み直すのと同じ読み方の時間 (ミリ秒) を `rounds` 回ずつ測る: 最新の 51 件 (追従の 50 件と、より古い件があるかの 1 件) と、
-   * 読み足しで広げた 500 件の範囲 (上限を超えたかを見るための 1 件を足して 501 件まで)
+   * 読み足しで広げた 500 件の範囲 (上限を超えたかを見るための 1 件を足して 501 件まで)。
+   * 画面と同じく、読んだ件のタグも 1 回の呼び出しで読む (`tags` はそのタグの組の数)
    */
   async timeTimelineReads(id: string, rounds: number) {
-    const { message } = samplePlugins(id)
+    const { message, tag } = samplePlugins(id)
     const all = await message.core.getTimeline({ limit: 100_000 })
     const from = all[250]
     const to = all[749]
     if (!from || !to) {
       throw new Error(`too few messages: ${all.length}`)
     }
-    const measure = async (read: () => Promise<unknown[]>) => {
+    const measure = async (read: () => Promise<{ id: string }[]>) => {
       const ms: number[] = []
       let count = 0
+      let tags = 0
       for (let i = 0; i < rounds; i++) {
         const start = performance.now()
-        count = (await read()).length
+        const items = await read()
+        const found = await tag.core.getTagsByRecordIds(
+          items.map((item) => item.id)
+        )
         ms.push(Math.round(performance.now() - start))
+        count = items.length
+        tags = found.length
       }
-      return { count, ms }
+      return { count, tags, ms }
     }
     return {
       latest: await measure(() => message.core.getTimeline({ limit: 51 })),

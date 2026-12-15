@@ -61,8 +61,14 @@
 
 ## 3. ブラウザと仕上げ
 
-- [ ] 3.1 `client-web/scripts/check-page/check-page.ts` の `saveTags` と、`browser-check.ts` の timeline の場面で、タグを付けて投稿し timeline に出ることを確かめる。1,000 件の読み直しの時間を測り直して記録する。
+- [x] 3.1 `client-web/scripts/check-page/check-page.ts` の `saveTags` と、`browser-check.ts` の timeline の場面で、タグを付けて投稿し timeline に出ることを確かめる。1,000 件の読み直しの時間を測り直して記録する。
       chromium のページの中で `normalizeTagName` と `normalizeTagDisplayName` の網羅 (0.1) を実行し、node の結果と同じことを確かめる (結果を tasks に書く)。
       確かめ: `node client-web/scripts/browser-check.ts --only timeline` と全シナリオが通ること
+      結果 (2026-12-15): `check-page.ts` の `saveTags` は名前の形のまま使える (`browser-check.ts` の大文字のタグの名前を `before-reload` などに直した)。
+      timeline の場面に、タグの欄の Enter での確定 (`#Browser Tag` → 名前 `browser-tag`・表示名 `Browser Tag`)・変換中の Enter で確定しない・Ctrl+Enter で打ちかけのタグも付けて送る・件に名前の順で `#表示名` が出る、を足した。全シナリオが通った。
+      1,000 件の読み直し (どの件にもタグ 2 つ、読んだ件のタグも 1 回の呼び出しで読む): 最新の 51 件 7〜11 ms、500 件の範囲 39〜41 ms (タグを読まない前は 4〜7 ms と 16〜19 ms)。
+      変換の網羅: node 24.18.0 の正規表現は chromium (HeadlessChrome 141) より 5,185 個多くの文字を割り当て済みとみる (U+0897 など。Unicode の版の違い) ので、両方で割り当て済みの 287,346 個の前後に文字を足した 2,414 万件で比べ、
+      `normalizeTagName` と `normalizeTagDisplayName` の結果の digest がどちらも同じで、どちらの環境でも冪等で結果は空か規則に合った。
+      chromium だけにまだ無い文字を含む名前は、その端末では規則に合わないと判定されうる (allow は版によらない部分だけを見るので、受信は止まらない。backlog の Unicode の版の注意のとおり)
 - [x] 3.2 `document/architecture.md` (タグの ID は名前・名前の規則・「チャンネルは query と投稿時のタグ」の状態・レコードの ID の生成の記述) と `document/backlog.md` ([3]-4-4 済み、表示名を変える画面・色の変更・補完・タグで絞り込むこと・表示名で引く口・allow だけを変えると端末の結果が分かれることの行き先) を直す。architecture.md に「allow を変えるときは版かテーブル定義も変えて作り直しを起こす (検出する仕組みは無い)」を書く
 - [ ] 3.3 `pnpm run check` と client-web の `build` を通し、archive して `openspec validate --all` を通す
