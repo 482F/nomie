@@ -58,15 +58,23 @@ describe('ビルトインのプラグインの形式の固定', () => {
     ).toEqual([])
   })
 
-  test('tag の固定ファイルは attach / detach / saveTag の版 1 と 4 つのテーブルを持つ', async () => {
+  test('tag の固定ファイルは attach / detach / initDisplayName / rename / saveTag の版 1 と 4 つのテーブルを持ち、tags は表示名の 6 列を nullable で持つ', async () => {
     const tag = (await readPluginFormatLocks(builtinPluginDir)).get('tag')
-    expect(Object.keys(tag?.bodies ?? {}).sort()).toEqual([
-      'attach',
-      'detach',
-      'saveTag',
-    ])
-    for (const type of ['attach', 'detach', 'saveTag']) {
+    const types = ['attach', 'detach', 'initDisplayName', 'rename', 'saveTag']
+    expect(Object.keys(tag?.bodies ?? {}).sort()).toEqual(types)
+    for (const type of types) {
       expect(Object.keys(tag?.bodies[type] ?? {})).toEqual(['1'])
+    }
+    for (const type of ['initDisplayName', 'rename']) {
+      expect(tag?.bodies[type]).toStrictEqual({
+        '1': {
+          kind: 'object',
+          entries: {
+            displayName: { kind: 'string' },
+            tagId: { kind: 'string' },
+          },
+        },
+      })
     }
     expect(Object.keys(tag?.tables ?? {}).sort()).toEqual([
       'tag_aliases',
@@ -74,6 +82,21 @@ describe('ビルトインのプラグインの形式の固定', () => {
       'tag_relations',
       'tags',
     ])
+    const tagsSql = JSON.stringify(tag?.tables['tags'])
+    for (const column of [
+      'initial_display_name',
+      'initial_lamport',
+      'initial_operation_id',
+      'renamed_name',
+      'rename_lamport',
+      'rename_operation_id',
+    ]) {
+      expect(tagsSql).toMatch(
+        new RegExp(`\\\\"${column}\\\\" (TEXT|INTEGER)[,)]`)
+      )
+    }
+    // 名前に一意の制約は置かない (upsert が黙って行を置き換えるので、守りは saveTag の consumer の検査)
+    expect(tagsSql).not.toMatch(/UNIQUE/)
   })
 
   test('tag の固定ファイルの tag_records は id 列を持たず、record_id と tag_id を主キーの列にする', async () => {

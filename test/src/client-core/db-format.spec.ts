@@ -473,9 +473,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
 
     const restarted = await setup.restart()
 
-    expect(statusesOf(restarted)).toEqual([
-      { id: handle.id, status: 'opened' },
-    ])
+    expect(statusesOf(restarted)).toEqual([{ id: handle.id, status: 'opened' }])
     // searchable の表は捨てて作り直すので、行があれば tag と message の operation から作り直している
     const timeline = await restarted
       .get(handle.id)!
@@ -512,9 +510,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       plugins: [hostWithIndexPluginDef],
     })
 
-    expect(statusesOf(restarted)).toEqual([
-      { id: handle.id, status: 'opened' },
-    ])
+    expect(statusesOf(restarted)).toEqual([{ id: handle.id, status: 'opened' }])
     // 作り直しは、最初の公開面の処理 (ここでは operator) の前に行う
     await restarted
       .get(handle.id)!
@@ -553,9 +549,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
     })
 
     expect(statusesOf(restarted)).toEqual([{ id, status: 'opened' }])
-    await restarted
-      .get(id)!
-      .select({ item: itemWithExtraColumnPluginDef })!
+    await restarted.get(id)!.select({ item: itemWithExtraColumnPluginDef })!
       .plugins.item.core.getItemNames!()
     await setup.host().close()
     await withDbFile(setup, { actorId }, async (store) => {
@@ -627,7 +621,6 @@ describe('形式の違う DB を開かない', () => {
       },
     ])
   })
-
 
   test('いくつもの持ち主で止める違いがある DB を用意し直すと、違った持ち主のうち種類と名前の順で最初の持ち主の形式の変化で開けない', async () => {
     const zuluIndexDef = defineIndex()

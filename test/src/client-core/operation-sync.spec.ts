@@ -50,7 +50,7 @@ function probeTagOperation(seq: number, name: string): StampedOperation {
     type: 'saveTag',
     version: 1,
     user: null,
-    body: { tagId: uuidv7(), name, color: 'red' },
+    body: { tagId: `tag:${name}`, name, color: 'red' },
     actor: 'P',
     seq,
     lamport: seq,
@@ -125,16 +125,16 @@ describe('接続はアプリが行う', () => {
     await workspace.waitForAllies()
     await a.connect()
     await workspace.waitForAllies()
-    await b.exposed.tag.operator.saveTag('afterReconnect', 'red')
+    await b.exposed.tag.operator.saveTag('after-reconnect', 'red')
 
-    await waitForTag(a, 'afterReconnect')
+    await waitForTag(a, 'after-reconnect')
   })
 })
 
 describe('アプリが許すまで同期しない', () => {
   test('許す前に ally から届いた配布はログに書かずに成功を応答し、許したあとの取り寄せで受け取って consume する', async () => {
     const workspace = createWorkspace(server)
-    const operation = probeTagOperation(1, 'beforeAllow')
+    const operation = probeTagOperation(1, 'before-allow')
     const probe = await workspace.joinProbe({
       getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: (_, request) => respondFrom([operation], request),
@@ -153,7 +153,7 @@ describe('アプリが許すまで同期しない', () => {
 
     b.operationSync.allowSync()
 
-    await waitForTag(b, 'beforeAllow')
+    await waitForTag(b, 'before-allow')
   })
 
   test('許す前は ally にプラグインの一覧の問い合わせも取り寄せの要求も送らず、ally からの取り寄せの要求には応答する。許したら送る', async () => {
@@ -173,7 +173,7 @@ describe('アプリが許すまで同期しない', () => {
     const b = await workspace.createClient(pluginDefs)
     await b.connectWithoutSync()
     await workspace.waitForAllies()
-    await b.exposed.tag.operator.saveTag('fromB', 'red')
+    await b.exposed.tag.operator.saveTag('from-b', 'red')
 
     const { responses } = await probe.senderToSoleAlly().getOperationsAfter({
       version: coreFormatVersion,
@@ -202,7 +202,7 @@ describe('アプリが許すまで同期しない', () => {
 
   test('接続が終わったあとで許しても、接続し直したあとは許すまで ally から届いた配布をログに書かない', async () => {
     const workspace = createWorkspace(server)
-    const operation = probeTagOperation(1, 'afterReconnect')
+    const operation = probeTagOperation(1, 'after-reconnect')
     const probe = await workspace.joinProbe({
       getPluginNames: () => pluginNamesResponse('label', 'tag'),
       getOperationsAfter: (_, request) => respondFrom([], request),
@@ -259,10 +259,10 @@ describe('リアルタイムの配布', () => {
     const b = await workspace.join(pluginDefs)
     await workspace.waitForAllies()
 
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
-    await waitForTag(b, 'fromA')
+    await a.exposed.tag.operator.saveTag('from-a', 'red')
+    await waitForTag(b, 'from-a')
     // B が配り直していれば、B 自身の operation より先に probe に届く
-    await b.exposed.tag.operator.saveTag('fromB', 'red')
+    await b.exposed.tag.operator.saveTag('from-b', 'red')
 
     await waitFor(() => expect(distributed).toContain(b.actorId))
     expect(distributed.sort()).toEqual([a.actorId, b.actorId].sort())
@@ -329,12 +329,12 @@ describe('ally の検知時の取り寄せ', () => {
 
     a.disconnect()
     await workspace.waitForAllies()
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
-    await b.exposed.tag.operator.saveTag('fromB', 'blue')
+    await a.exposed.tag.operator.saveTag('from-a', 'red')
+    await b.exposed.tag.operator.saveTag('from-b', 'blue')
     await a.connect()
 
-    await waitForTag(b, 'fromA')
-    await waitForTag(a, 'fromB')
+    await waitForTag(b, 'from-a')
+    await waitForTag(a, 'from-b')
   })
 
   test('後から参加した端末は、読み込んでいるプラグインのすべての operation を受信する', async () => {
@@ -344,17 +344,17 @@ describe('ally の検知時の取り寄せ', () => {
       workspace.join(pluginDefs),
     ])
     await workspace.waitForAllies()
-    await a.exposed.label.operator.saveLabel('fromA')
-    await b.exposed.label.operator.saveLabel('fromB')
-    await waitForTag(a, 'fromB')
-    await waitForTag(b, 'fromA')
+    await a.exposed.label.operator.saveLabel('from-a')
+    await b.exposed.label.operator.saveLabel('from-b')
+    await waitForTag(a, 'from-b')
+    await waitForTag(b, 'from-a')
 
     const c = await workspace.join(pluginDefs)
     const tagOnly = await workspace.join({ tag: tagPluginDef })
 
-    await waitForTag(c, 'fromA')
-    await waitForTag(c, 'fromB')
-    await waitForTag(tagOnly, 'fromA')
+    await waitForTag(c, 'from-a')
+    await waitForTag(c, 'from-b')
+    await waitForTag(tagOnly, 'from-a')
     await waitFor(async () =>
       expect(await tagOnly.operationLog.getSummary(['label', 'tag'])).toEqual({
         label: {},
@@ -401,10 +401,10 @@ describe('ally の検知時の取り寄せ', () => {
     // B が probe への取り寄せの応答を待っている間に、A が参加する
     await requested.promise
     const a = await workspace.createClient(pluginDefs)
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await a.exposed.tag.operator.saveTag('from-a', 'red')
     await a.connect()
 
-    await waitForTag(b, 'fromA')
+    await waitForTag(b, 'from-a')
     expect(failed).toContain('getOperationsAfter')
   })
 
@@ -421,14 +421,14 @@ describe('ally の検知時の取り寄せ', () => {
     const b = await workspace.join(pluginDefs)
     await requested.promise
     const a = await workspace.createClient(pluginDefs)
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await a.exposed.tag.operator.saveTag('from-a', 'red')
     await a.connect()
     await workspace.waitForAllies()
-    expect(await b.plugins.tag.core.getTagByName('fromA')).toBeNull()
+    expect(await b.plugins.tag.core.getTagByName('from-a')).toBeNull()
 
     probe.disconnect()
 
-    await waitForTag(b, 'fromA')
+    await waitForTag(b, 'from-a')
   })
 
   test('応答を待っている間に自身の接続が終わったら打ち切り、接続し直したときに次の ally から取り寄せる', async () => {
@@ -453,15 +453,15 @@ describe('ally の検知時の取り寄せ', () => {
 
     b.disconnect()
     const a = await workspace.join(pluginDefs)
-    await a.exposed.tag.operator.saveTag('fromA', 'red')
+    await a.exposed.tag.operator.saveTag('from-a', 'red')
     await b.connect()
 
-    await waitForTag(b, 'fromA')
+    await waitForTag(b, 'from-a')
   })
 
   test('取り寄せの途中で自身が接続し直すと、前の接続で始めた取り寄せは要求を送らず、接続し直した後の取り寄せだけが要求する', async () => {
     const workspace = createWorkspace(server)
-    const operation = probeTagOperation(1, 'fromP')
+    const operation = probeTagOperation(1, 'from-p')
     let requests = 0
     await workspace.joinProbe({
       getPluginNames: () => pluginNamesResponse('tag'),
@@ -483,7 +483,7 @@ describe('ally の検知時の取り寄せ', () => {
     gate.resolve()
     await held
 
-    await waitForTag(b, 'fromP')
+    await waitForTag(b, 'from-p')
     expect(requests).toBe(1)
   })
 })
@@ -704,7 +704,7 @@ describe('版の違う ally', () => {
         requests.push(request)
         return {
           version: 2,
-          operations: [probeTagOperation(1, 'fromV2')],
+          operations: [probeTagOperation(1, 'from-v2')],
           hasMore: true,
         } as never
       },
@@ -743,7 +743,7 @@ describe('版の違う ally', () => {
     expect(received).toEqual([])
     // 取り寄せの応答を適用せず、続きも求めない
     expect(requests).toHaveLength(1)
-    expect(await a.plugins.tag.core.getTagByName('fromV2')).toBeNull()
+    expect(await a.plugins.tag.core.getTagByName('from-v2')).toBeNull()
     expect(failed).toEqual([])
   })
 
@@ -853,13 +853,13 @@ describe('版の違う要求', () => {
       probe,
       probe.senderToSoleAlly().operate({
         version: 2,
-        operations: [probeTagOperation(1, 'fromV2')],
+        operations: [probeTagOperation(1, 'from-v2')],
       } as never)
     )
 
     expect(result).toEqual({ succeeded: true, value: null })
     expect(await b.operationLog.getSummary(['tag'])).toEqual({ tag: {} })
-    expect(await b.plugins.tag.core.getTagByName('fromV2')).toBeNull()
+    expect(await b.plugins.tag.core.getTagByName('from-v2')).toBeNull()
   })
 
   test('版の違う取り寄せの要求には、自身の版と空の operation の並びを、続きが無いものとして応答する', async () => {

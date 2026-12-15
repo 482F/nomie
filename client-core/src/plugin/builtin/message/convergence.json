@@ -5,183 +5,183 @@
   },
   "operations": [
     {
-      "id": "019b76da-a802-7cf1-865b-58b739d9efbc",
+      "id": "019b76da-a801-7a66-af67-b0643516d628",
       "plugin": "message",
       "actor": "actor-a",
       "seq": 1,
-      "lamport": 2,
+      "lamport": 1,
       "type": "post",
       "version": 1,
       "user": "alice",
       "body": {
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "hello"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a803-72f0-8d4d-b31f71144e24",
+      "id": "019b76da-a802-72f0-8d4d-b31f71144e24",
       "plugin": "message",
       "actor": "actor-b",
       "seq": 1,
-      "lamport": 2,
+      "lamport": 1,
       "type": "post",
       "version": 1,
       "user": "bob",
       "body": {
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
         "text": "from bob"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a804-7ac1-bbf7-aca51ed0569f",
+      "id": "019b76da-a803-7451-81e8-dd0a341413b5",
       "plugin": "message",
       "actor": "actor-a",
       "seq": 2,
-      "lamport": 4,
+      "lamport": 7,
       "type": "edit",
       "version": 1,
       "user": "alice",
       "body": {
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "bases": ["019b76da-a802-7cf1-865b-58b739d9efbc"],
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "bases": ["019b76da-a801-7a66-af67-b0643516d628"],
         "text": "from a"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a805-7c18-843e-f8b00bb6d3b8",
+      "id": "019b76da-a804-7263-9dd1-d2781921ba56",
       "plugin": "message",
       "actor": "actor-b",
       "seq": 2,
-      "lamport": 4,
+      "lamport": 7,
       "type": "edit",
       "version": 1,
       "user": "alice",
       "body": {
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "bases": ["019b76da-a802-7cf1-865b-58b739d9efbc"],
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "bases": ["019b76da-a801-7a66-af67-b0643516d628"],
         "text": "from b"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a806-79ff-94f4-45ff1dbbbbf5",
+      "id": "019b76da-a805-789e-a3f4-bbe11bdb133e",
       "plugin": "message",
       "actor": "actor-a",
       "seq": 3,
-      "lamport": 5,
+      "lamport": 8,
       "type": "edit",
       "version": 1,
       "user": "alice",
       "body": {
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "bases": [
-          "019b76da-a805-7c18-843e-f8b00bb6d3b8",
-          "019b76da-a804-7ac1-bbf7-aca51ed0569f"
+          "019b76da-a804-7263-9dd1-d2781921ba56",
+          "019b76da-a803-7451-81e8-dd0a341413b5"
         ],
         "text": "merged"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a807-719c-bfae-e03682eb755e",
+      "id": "019b76da-a806-755d-9c4b-2483b794224f",
       "plugin": "message",
       "actor": "actor-b",
       "seq": 3,
-      "lamport": 5,
+      "lamport": 8,
       "type": "delete",
       "version": 1,
       "user": "alice",
-      "body": { "messageId": "019b76da-a802-715c-9e23-a0ea225e520b" },
+      "body": { "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a808-7a8b-8f0f-57b2def96620",
+      "id": "019b76da-a807-72ab-a42b-558beba8a140",
       "plugin": "message",
       "actor": "actor-a",
       "seq": 4,
-      "lamport": 6,
+      "lamport": 9,
       "type": "edit",
       "version": 1,
       "user": "alice",
       "body": {
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "bases": ["019b76da-a806-79ff-94f4-45ff1dbbbbf5"],
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "bases": ["019b76da-a805-789e-a3f4-bbe11bdb133e"],
         "text": "after delete"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a809-7451-81e8-dd0a341413b5",
+      "id": "019b76da-a808-7fdc-8666-e2065c0446eb",
       "plugin": "message",
       "actor": "actor-b",
       "seq": 4,
-      "lamport": 6,
+      "lamport": 9,
       "type": "edit",
       "version": 1,
       "user": "bob",
       "body": {
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
-        "bases": ["019b76da-a803-72f0-8d4d-b31f71144e24"],
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
+        "bases": ["019b76da-a802-72f0-8d4d-b31f71144e24"],
         "text": "edited by bob"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a80a-7263-9dd1-d2781921ba56",
+      "id": "019b76da-a809-77d3-9aa0-bea787c3f3e6",
       "plugin": "message",
       "actor": "actor-forged",
       "seq": 1,
-      "lamport": 7,
+      "lamport": 10,
       "type": "edit",
       "version": 1,
       "user": "mallory",
       "body": {
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
-        "bases": ["019b76da-a803-72f0-8d4d-b31f71144e24"],
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
+        "bases": ["019b76da-a802-72f0-8d4d-b31f71144e24"],
         "text": "hijacked"
       },
       "status": "ignored"
     },
     {
-      "id": "019b76da-a80a-789e-a3f4-bbe11bdb133e",
+      "id": "019b76da-a809-780e-b7cb-6f413408b9f1",
       "plugin": "message",
       "actor": "actor-forged",
       "seq": 2,
-      "lamport": 8,
+      "lamport": 11,
       "type": "delete",
       "version": 1,
       "user": "mallory",
-      "body": { "messageId": "019b76da-a803-7173-b1a2-26af27fa9573" },
+      "body": { "messageId": "019b76da-a802-7173-b1a2-26af27fa9573" },
       "status": "ignored"
     },
     {
-      "id": "019b76da-a80b-72ab-a42b-558beba8a140",
+      "id": "019b76da-a80a-7e18-bd8b-76d196ed151c",
       "plugin": "message",
       "actor": "actor-forged",
       "seq": 3,
-      "lamport": 9,
+      "lamport": 12,
       "type": "post",
       "version": 1,
       "user": "mallory",
       "body": {
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
         "text": "forged"
       },
       "status": "applied"
     },
     {
-      "id": "019b76da-a80b-7fdc-8666-e2065c0446eb",
+      "id": "019b76da-a80a-785b-9c81-f7fdb738c010",
       "plugin": "message",
       "actor": "actor-forged",
       "seq": 4,
-      "lamport": 10,
+      "lamport": 13,
       "type": "delete",
       "version": 1,
       "user": "mallory",
-      "body": { "messageId": "019b76da-a803-7173-b1a2-26af27fa9573" },
+      "body": { "messageId": "019b76da-a802-7173-b1a2-26af27fa9573" },
       "status": "ignored"
     }
   ],
@@ -189,108 +189,108 @@
     "messages": [
       {
         "author": "alice",
-        "createdAt": 1767225600002,
+        "createdAt": 1767225600001,
         "deleted": true,
-        "id": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "postId": "019b76da-a802-7cf1-865b-58b739d9efbc",
-        "postLamport": 2
+        "id": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "postId": "019b76da-a801-7a66-af67-b0643516d628",
+        "postLamport": 1
       },
       {
         "author": "bob",
-        "createdAt": 1767225600003,
+        "createdAt": 1767225600002,
         "deleted": false,
-        "id": "019b76da-a803-7173-b1a2-26af27fa9573",
-        "postId": "019b76da-a803-72f0-8d4d-b31f71144e24",
-        "postLamport": 2
+        "id": "019b76da-a802-7173-b1a2-26af27fa9573",
+        "postId": "019b76da-a802-72f0-8d4d-b31f71144e24",
+        "postLamport": 1
       }
     ],
     "message_versions": [
       {
-        "id": "019b76da-a802-7cf1-865b-58b739d9efbc",
-        "lamport": 2,
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "id": "019b76da-a801-7a66-af67-b0643516d628",
+        "lamport": 1,
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "hello",
         "user": "alice"
       },
       {
-        "id": "019b76da-a803-72f0-8d4d-b31f71144e24",
-        "lamport": 2,
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "id": "019b76da-a802-72f0-8d4d-b31f71144e24",
+        "lamport": 1,
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
         "text": "from bob",
         "user": "bob"
       },
       {
-        "id": "019b76da-a804-7ac1-bbf7-aca51ed0569f",
-        "lamport": 4,
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "id": "019b76da-a803-7451-81e8-dd0a341413b5",
+        "lamport": 7,
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "from a",
         "user": "alice"
       },
       {
-        "id": "019b76da-a805-7c18-843e-f8b00bb6d3b8",
-        "lamport": 4,
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "id": "019b76da-a804-7263-9dd1-d2781921ba56",
+        "lamport": 7,
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "from b",
         "user": "alice"
       },
       {
-        "id": "019b76da-a806-79ff-94f4-45ff1dbbbbf5",
-        "lamport": 5,
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "id": "019b76da-a805-789e-a3f4-bbe11bdb133e",
+        "lamport": 8,
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "merged",
         "user": "alice"
       },
       {
-        "id": "019b76da-a808-7a8b-8f0f-57b2def96620",
-        "lamport": 6,
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
+        "id": "019b76da-a807-72ab-a42b-558beba8a140",
+        "lamport": 9,
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
         "text": "after delete",
         "user": "alice"
       },
       {
-        "id": "019b76da-a809-7451-81e8-dd0a341413b5",
-        "lamport": 6,
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "id": "019b76da-a808-7fdc-8666-e2065c0446eb",
+        "lamport": 9,
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
         "text": "edited by bob",
         "user": "bob"
       }
     ],
     "message_version_bases": [
       {
-        "baseId": "019b76da-a802-7cf1-865b-58b739d9efbc",
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "versionId": "019b76da-a804-7ac1-bbf7-aca51ed0569f"
+        "baseId": "019b76da-a801-7a66-af67-b0643516d628",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "versionId": "019b76da-a803-7451-81e8-dd0a341413b5"
       },
       {
-        "baseId": "019b76da-a802-7cf1-865b-58b739d9efbc",
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "versionId": "019b76da-a805-7c18-843e-f8b00bb6d3b8"
+        "baseId": "019b76da-a801-7a66-af67-b0643516d628",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "versionId": "019b76da-a804-7263-9dd1-d2781921ba56"
       },
       {
-        "baseId": "019b76da-a803-72f0-8d4d-b31f71144e24",
-        "messageId": "019b76da-a803-7173-b1a2-26af27fa9573",
-        "versionId": "019b76da-a809-7451-81e8-dd0a341413b5"
+        "baseId": "019b76da-a802-72f0-8d4d-b31f71144e24",
+        "messageId": "019b76da-a802-7173-b1a2-26af27fa9573",
+        "versionId": "019b76da-a808-7fdc-8666-e2065c0446eb"
       },
       {
-        "baseId": "019b76da-a804-7ac1-bbf7-aca51ed0569f",
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "versionId": "019b76da-a806-79ff-94f4-45ff1dbbbbf5"
+        "baseId": "019b76da-a803-7451-81e8-dd0a341413b5",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "versionId": "019b76da-a805-789e-a3f4-bbe11bdb133e"
       },
       {
-        "baseId": "019b76da-a805-7c18-843e-f8b00bb6d3b8",
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "versionId": "019b76da-a806-79ff-94f4-45ff1dbbbbf5"
+        "baseId": "019b76da-a804-7263-9dd1-d2781921ba56",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "versionId": "019b76da-a805-789e-a3f4-bbe11bdb133e"
       },
       {
-        "baseId": "019b76da-a806-79ff-94f4-45ff1dbbbbf5",
-        "messageId": "019b76da-a802-715c-9e23-a0ea225e520b",
-        "versionId": "019b76da-a808-7a8b-8f0f-57b2def96620"
+        "baseId": "019b76da-a805-789e-a3f4-bbe11bdb133e",
+        "messageId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "versionId": "019b76da-a807-72ab-a42b-558beba8a140"
       }
     ],
     "searchable_records": [
       {
-        "createdAt": 1767225600003,
-        "id": "019b76da-a803-7173-b1a2-26af27fa9573",
+        "createdAt": 1767225600002,
+        "id": "019b76da-a802-7173-b1a2-26af27fa9573",
         "source": "message",
         "type": "messages"
       }

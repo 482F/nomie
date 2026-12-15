@@ -261,4 +261,3 @@ plugin-manager は、プラグインを読み込むときに、`table` に宣言
 
 - **WHEN** `table` を宣言したプラグインを読み込み、何も consume せずに core で読む
 - **THEN** エラーにならず、空の結果が返る
-

@@ -52,7 +52,7 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     ).toEqual([])
   })
 
-  test('tag の固定ファイルは、tag の 3 つの type の operation と、tags・tag_records・元が tag の searchable_records の行を持つ', async () => {
+  test('tag の固定ファイルは、tag の 5 つの type の operation と、tags・tag_records・元が tag の searchable_records の行を持つ', async () => {
     const snapshot = JSON.parse(
       await readFile(
         join(builtinPluginDir, 'tag', convergenceSnapshotFile),
@@ -61,11 +61,28 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     ) as ConvergenceSnapshot
 
     expect(new Set(snapshot.operations.map(({ type }) => type))).toEqual(
-      new Set(['saveTag', 'attach', 'detach'])
+      new Set(['saveTag', 'attach', 'detach', 'initDisplayName', 'rename'])
     )
-    for (const { plugin, status } of snapshot.operations) {
-      expect({ plugin, status }).toEqual({ plugin: 'tag', status: 'applied' })
+    // 偽造した (ID と名前の合わない) saveTag と (規則に合わない表示名の) rename だけが ignored で、残りは applied
+    type TagBody = { tagId: string; name: string; color: string }
+    type DisplayNameBody = { tagId: string; displayName: string }
+    const isForged = ({ type, body }: { type: string; body: unknown }) =>
+      (type === 'saveTag' &&
+        (body as TagBody).tagId !== `tag:${(body as TagBody).name}`) ||
+      (type === 'rename' &&
+        (body as DisplayNameBody).displayName.startsWith('#'))
+    for (const operation of snapshot.operations) {
+      expect({ plugin: operation.plugin, status: operation.status }).toEqual({
+        plugin: 'tag',
+        status: isForged(operation) ? 'ignored' : 'applied',
+      })
     }
+    expect(
+      snapshot.operations.filter(({ status }) => status === 'ignored')
+    ).toHaveLength(2)
+    const applied = snapshot.operations.filter(
+      ({ status }) => status === 'applied'
+    )
     expect(Object.keys(snapshot.rows).sort()).toEqual([
       'searchable_records',
       'tag_aliases',
@@ -74,8 +91,7 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       'tags',
     ])
     // 同じタグ ID の saveTag が重なっても、タグは (lamport, id) が前の saveTag のとおり
-    type TagBody = { tagId: string; name: string; color: string }
-    const saves = snapshot.operations
+    const saves = applied
       .filter(({ type }) => type === 'saveTag')
       .toSorted(compareOperations)
     const firstSaves = new Map<string, (typeof saves)[number]>()
@@ -103,6 +119,46 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       expect.objectContaining({ source: 'tag', type: 'tags' }),
       expect.objectContaining({ source: 'tag', type: 'tags' }),
     ])
+    // 表示名: 変更 (rename) は (lamport, id) が最も後のもの、最初の表示名 (initDisplayName) は最も前のもの
+    const displayNameOf = (
+      type: string,
+      tagId: string,
+      pick: 'first' | 'last'
+    ) =>
+      applied
+        .filter(
+          (operation) =>
+            operation.type === type &&
+            (operation.body as DisplayNameBody).tagId === tagId
+        )
+        .toSorted(compareOperations)
+        .at(pick === 'first' ? 0 : -1)
+    for (const row of snapshot.rows['tags']! as {
+      id: string
+      initialDisplayName: string | null
+      renamedName: string | null
+    }[]) {
+      const init = displayNameOf('initDisplayName', row.id, 'first')
+      const rename = displayNameOf('rename', row.id, 'last')
+      expect({
+        initialDisplayName: row.initialDisplayName,
+        renamedName: row.renamedName,
+      }).toEqual({
+        initialDisplayName:
+          (init?.body as DisplayNameBody | undefined)?.displayName ?? null,
+        renamedName:
+          (rename?.body as DisplayNameBody | undefined)?.displayName ?? null,
+      })
+    }
+    // todo は 2 つの端末の最初の表示名と、2 つの変更と、それより後の最初の表示名を持つ
+    expect(
+      applied.filter(
+        ({ type, body }) =>
+          type !== 'saveTag' &&
+          (body as { tagId: string }).tagId === 'tag:todo' &&
+          (type === 'rename' || type === 'initDisplayName')
+      )
+    ).toHaveLength(5)
 
     // (タグ, record) の組ごとに、(lamport, id) が最も後の operation の付け外しになっている
     type Body = { tagId: string; recordId: string }

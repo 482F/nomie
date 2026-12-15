@@ -1,11 +1,17 @@
 {
   "format": {
-    "versions": { "attach": 1, "detach": 1, "saveTag": 1 },
-    "tables": "fa4d148e3f51d933d91835ca586f43df1282e5a56231c8638a405be820547078"
+    "versions": {
+      "attach": 1,
+      "detach": 1,
+      "initDisplayName": 1,
+      "rename": 1,
+      "saveTag": 1
+    },
+    "tables": "0c79a4b6dfba288a64483cb1a4791ff54b3e736dcccfa2508acc11c191394dc9"
   },
   "operations": [
     {
-      "id": "019b76da-a801-7a66-af67-b0643516d628",
+      "id": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
       "plugin": "tag",
       "actor": "actor-a",
       "seq": 1,
@@ -13,15 +19,11 @@
       "type": "saveTag",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "name": "todo",
-        "color": "red"
-      },
+      "body": { "tagId": "tag:todo", "name": "todo", "color": "red" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a802-7cf1-865b-58b739d9efbc",
+      "id": "019b76da-a803-715c-9e23-a0ea225e520b",
       "plugin": "tag",
       "actor": "actor-b",
       "seq": 1,
@@ -29,150 +31,229 @@
       "type": "saveTag",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "name": "done",
-        "color": "green"
-      },
+      "body": { "tagId": "tag:todo", "name": "todo", "color": "blue" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a803-72ed-9a9b-f581dd6a08f2",
+      "id": "019b76da-a802-7a66-af67-b0643516d628",
       "plugin": "tag",
       "actor": "actor-a",
       "seq": 2,
       "lamport": 2,
-      "type": "attach",
+      "type": "initDisplayName",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "recordId": "record-1"
-      },
+      "body": { "tagId": "tag:todo", "displayName": "ToDo" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a804-7173-b1a2-26af27fa9573",
+      "id": "019b76da-a804-7cf1-865b-58b739d9efbc",
       "plugin": "tag",
       "actor": "actor-b",
       "seq": 2,
       "lamport": 2,
-      "type": "detach",
+      "type": "initDisplayName",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "recordId": "record-1"
-      },
+      "body": { "tagId": "tag:todo", "displayName": "TODO" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a805-72f0-8d4d-b31f71144e24",
+      "id": "019b76da-a805-72ed-9a9b-f581dd6a08f2",
       "plugin": "tag",
       "actor": "actor-b",
       "seq": 3,
       "lamport": 3,
-      "type": "detach",
+      "type": "saveTag",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "recordId": "record-2"
-      },
+      "body": { "tagId": "tag:done", "name": "done", "color": "green" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
+      "id": "019b76da-a806-7173-b1a2-26af27fa9573",
       "plugin": "tag",
       "actor": "actor-a",
       "seq": 3,
-      "lamport": 3,
-      "type": "attach",
-      "version": 1,
-      "user": null,
-      "body": {
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "recordId": "record-1"
-      },
-      "status": "applied"
-    },
-    {
-      "id": "019b76da-a807-7c18-843e-f8b00bb6d3b8",
-      "plugin": "tag",
-      "actor": "actor-b",
-      "seq": 4,
       "lamport": 4,
       "type": "attach",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "recordId": "record-1"
-      },
+      "body": { "tagId": "tag:todo", "recordId": "record-1" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a808-79ff-94f4-45ff1dbbbbf5",
+      "id": "019b76da-a807-72f0-8d4d-b31f71144e24",
       "plugin": "tag",
-      "actor": "actor-a",
+      "actor": "actor-b",
       "seq": 4,
       "lamport": 4,
       "type": "detach",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "recordId": "record-1"
-      },
+      "body": { "tagId": "tag:todo", "recordId": "record-1" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a809-719c-bfae-e03682eb755e",
+      "id": "019b76da-a808-7ac1-bbf7-aca51ed0569f",
       "plugin": "tag",
-      "actor": "actor-a",
+      "actor": "actor-b",
       "seq": 5,
+      "lamport": 5,
+      "type": "detach",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:done", "recordId": "record-2" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a809-7c18-843e-f8b00bb6d3b8",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 4,
       "lamport": 5,
       "type": "attach",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "recordId": "record-2"
-      },
+      "body": { "tagId": "tag:done", "recordId": "record-1" },
       "status": "applied"
     },
     {
-      "id": "019b76da-a80a-7451-81e8-dd0a341413b5",
+      "id": "019b76da-a80a-79ff-94f4-45ff1dbbbbf5",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 5,
+      "lamport": 6,
+      "type": "rename",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "displayName": "To Do" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80b-719c-bfae-e03682eb755e",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 6,
+      "lamport": 6,
+      "type": "rename",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "displayName": "To-Do" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80c-7a8b-8f0f-57b2def96620",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 7,
+      "lamport": 7,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "recordId": "record-1" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80d-7451-81e8-dd0a341413b5",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 6,
+      "lamport": 7,
+      "type": "detach",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "recordId": "record-1" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80e-7263-9dd1-d2781921ba56",
+      "plugin": "tag",
+      "actor": "actor-a",
+      "seq": 7,
+      "lamport": 8,
+      "type": "attach",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:done", "recordId": "record-2" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a80f-789e-a3f4-bbe11bdb133e",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 8,
+      "lamport": 8,
+      "type": "initDisplayName",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:done", "displayName": "Done" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a810-755d-9c4b-2483b794224f",
+      "plugin": "tag",
+      "actor": "actor-b",
+      "seq": 9,
+      "lamport": 9,
+      "type": "initDisplayName",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "displayName": "todo!" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a811-72ab-a42b-558beba8a140",
       "plugin": "tag",
       "actor": "actor-forged",
       "seq": 1,
-      "lamport": 6,
+      "lamport": 9,
       "type": "saveTag",
       "version": 1,
       "user": null,
-      "body": {
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
-        "name": "forged",
-        "color": "black"
-      },
-      "status": "applied"
+      "body": { "tagId": "tag:todo", "name": "forged", "color": "black" },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a811-7fdc-8666-e2065c0446eb",
+      "plugin": "tag",
+      "actor": "actor-forged",
+      "seq": 2,
+      "lamport": 10,
+      "type": "rename",
+      "version": 1,
+      "user": null,
+      "body": { "tagId": "tag:todo", "displayName": "#evil" },
+      "status": "ignored"
     }
   ],
   "rows": {
     "tags": [
       {
         "color": "green",
-        "id": "584246d2-54ff-415c-9e23-a0ea225e520b",
-        "lamport": 1,
+        "id": "tag:done",
+        "initialDisplayName": "Done",
+        "initialLamport": 8,
+        "initialOperationId": "019b76da-a80f-789e-a3f4-bbe11bdb133e",
+        "lamport": 3,
         "name": "done",
-        "operationId": "019b76da-a802-7cf1-865b-58b739d9efbc"
+        "operationId": "019b76da-a805-72ed-9a9b-f581dd6a08f2",
+        "renameLamport": null,
+        "renameOperationId": null,
+        "renamedName": null
       },
       {
         "color": "red",
-        "id": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "id": "tag:todo",
+        "initialDisplayName": "ToDo",
+        "initialLamport": 2,
+        "initialOperationId": "019b76da-a802-7a66-af67-b0643516d628",
         "lamport": 1,
         "name": "todo",
-        "operationId": "019b76da-a801-7a66-af67-b0643516d628"
+        "operationId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "renameLamport": 6,
+        "renameOperationId": "019b76da-a80b-719c-bfae-e03682eb755e",
+        "renamedName": "To-Do"
       }
     ],
     "tag_aliases": [],
@@ -180,36 +261,36 @@
     "tag_records": [
       {
         "attached": false,
-        "lamport": 4,
-        "operationId": "019b76da-a808-79ff-94f4-45ff1dbbbbf5",
+        "lamport": 7,
+        "operationId": "019b76da-a80d-7451-81e8-dd0a341413b5",
         "recordId": "record-1",
-        "tagId": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec"
-      },
-      {
-        "attached": true,
-        "lamport": 3,
-        "operationId": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
-        "recordId": "record-1",
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b"
+        "tagId": "tag:todo"
       },
       {
         "attached": true,
         "lamport": 5,
-        "operationId": "019b76da-a809-719c-bfae-e03682eb755e",
+        "operationId": "019b76da-a809-7c18-843e-f8b00bb6d3b8",
+        "recordId": "record-1",
+        "tagId": "tag:done"
+      },
+      {
+        "attached": true,
+        "lamport": 8,
+        "operationId": "019b76da-a80e-7263-9dd1-d2781921ba56",
         "recordId": "record-2",
-        "tagId": "584246d2-54ff-415c-9e23-a0ea225e520b"
+        "tagId": "tag:done"
       }
     ],
     "searchable_records": [
       {
         "createdAt": 1767225600001,
-        "id": "7bbbaa05-8e61-4f8c-8a69-1de86bdd17ec",
+        "id": "tag:todo",
         "source": "tag",
         "type": "tags"
       },
       {
-        "createdAt": 1767225600002,
-        "id": "584246d2-54ff-415c-9e23-a0ea225e520b",
+        "createdAt": 1767225600005,
+        "id": "tag:done",
         "source": "tag",
         "type": "tags"
       }

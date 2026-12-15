@@ -7,7 +7,8 @@ import {
 } from '../../definer/index.ts'
 import { searchableIndexDef } from '../searchable/index.ts'
 import { tagPluginDef } from '../tag/index.ts'
-import type { Tag } from '../tag/table.ts'
+import { attachTagByName } from '../tag/attach-by-name.ts'
+import type { TagInput } from '../tag/name.ts'
 import * as table from './table.ts'
 
 type MessageId = table.Message['id']
@@ -279,15 +280,25 @@ export const messagePluginDef = definePlugin()
   })
   .operation(({ repo, plugins }) => ({
     /**
-     * message を投稿する。message の ID は UUIDv7 で作り、tagIds の順に tag の attach を続ける
-     * (attach の recordId に同じ ID を使うため、ここで決める)。タグを付けないときは空の配列を渡す
+     * message を投稿する。message の ID は UUIDv7 で作り、tags の順に、名前でタグを付ける operation を続ける
+     * (attach の recordId に同じ ID を使うため、ここで決める)。手元に無いタグは作り、最初の表示名を付ける。
+     * 同じ名前が重なれば前のものだけを使う。名前か表示名が規則に合わなければ例外を投げる (変換は画面の役目)。
+     * タグを付けないときは空の配列を渡す
      */
-    async post(text: string, tagIds: Tag['id'][]) {
+    async post(text: string, tags: readonly TagInput[]) {
       const messageId = table.messages.columns.id.as(uuidv7())
-      const attaches = await Promise.all(
-        tagIds.map((tagId) => plugins.tag.operation.attach(tagId, messageId))
-      )
-      return [{ messageId, text }, ...attaches.flat()]
+      const names = new Set<string>()
+      const tagOperations = []
+      for (const tag of tags) {
+        if (names.has(tag.name)) {
+          continue
+        }
+        names.add(tag.name)
+        tagOperations.push(
+          ...(await attachTagByName(plugins.tag, tag, messageId))
+        )
+      }
+      return [{ messageId, text }, ...tagOperations]
     },
     /**
      * message の本文の新しい版を作る。bases は元にした版 (ふつうは表示した message の heads)。

@@ -1237,7 +1237,7 @@ describe('公開面の読み取りの直列化', () => {
       seq: 1,
       lamport: 1,
       user: null,
-      body: { tagId: crypto.randomUUID(), name: 'todo', color: 'red' },
+      body: { tagId: 'tag:todo', name: 'todo', color: 'red' },
     }
 
     // 読む文の検査の結果を覚えさせておく (core がすぐに読める状態にする)
@@ -1327,7 +1327,7 @@ describe('変化の知らせ', () => {
       seq,
       lamport: seq,
       user: null,
-      body: { tagId: crypto.randomUUID(), name, color: 'red' },
+      body: { tagId: `tag:${name}`, name, color: 'red' },
     }
   }
 

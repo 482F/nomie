@@ -209,7 +209,9 @@ describe('プラグインの作り直し', () => {
     expect(after).toEqual(before)
     const inLogOrder = await setupPlugins(messageDefs)
     await inLogOrder.pluginRuntime.applyReceived(
-      operations.toSorted((x, y) => x.lamport - y.lamport || x.id.localeCompare(y.id))
+      operations.toSorted(
+        (x, y) => x.lamport - y.lamport || x.id.localeCompare(y.id)
+      )
     )
     expect(await messageStateOf(inLogOrder.sqlStore)).toEqual(after)
     expect(
@@ -245,8 +247,9 @@ describe('作り直しで捨てるもの', () => {
     const { first, reopen } = await setupFile(messageDefs)
     const exposed = first.pluginRuntime.expose(first.plugins)
     await exposed.tag.operator.saveTag('todo', 'red')
-    const todo = (await exposed.tag.core.getTagByName('todo'))!
-    await exposed.message.operator.post('hello', [todo.id])
+    await exposed.message.operator.post('hello', [
+      { name: 'todo', displayName: 'todo' },
+    ])
     const before = await tagStateOf(first.sqlStore)
     await changeMessageRecord(first.sqlStore)
 
@@ -305,9 +308,9 @@ describe('途中で止まった作り直し', () => {
     const opened = await reopen(first, messageDefs)
 
     // 作り直しの始め (照合のトランザクション) まで済み、表は空で、記録は印
-    expect(await fetchFormatRecord(opened.sqlStore, messageRecord)).toHaveProperty(
-      'rebuilding'
-    )
+    expect(
+      await fetchFormatRecord(opened.sqlStore, messageRecord)
+    ).toHaveProperty('rebuilding')
     expect(await opened.sqlStore.sql`SELECT * FROM messages`.fetch()).toEqual(
       []
     )
@@ -474,9 +477,7 @@ describe('実行時の作り直し', () => {
       expect(await operationLog.getStatus(id)).toBe('applied')
     }
     expect(
-      await pluginRuntime
-        .expose(plugins)
-        .message.core.getMessage(messageId)
+      await pluginRuntime.expose(plugins).message.core.getMessage(messageId)
     ).toMatchObject({ author: 'bob', text: 'edited', heads: [bobEdit.id] })
   })
 
@@ -540,19 +541,19 @@ describe('実行時の作り直し', () => {
 })
 
 describe('tag の重なったタグの作成', () => {
-  test('同じタグ ID の名前の違う 2 つの saveTag をログの順と逆の順に受信すると、タグの名前と検索対象の作成時刻はログの順で前の saveTag のもの', async () => {
-    const tagId = crypto.randomUUID()
+  test('同じ名前で色の違う 2 つの saveTag をログの順と逆の順に受信すると、タグの色と検索対象の作成時刻はログの順で前の saveTag のもの', async () => {
+    const tagId = 'tag:todo'
     const earlier = received({
       plugin: 'tag',
       type: 'saveTag',
-      body: { tagId, name: 'earlier', color: 'red' },
+      body: { tagId, name: 'todo', color: 'red' },
       lamport: 1,
     })
     await new Promise((resolve) => setTimeout(resolve, 2))
     const later = received({
       plugin: 'tag',
       type: 'saveTag',
-      body: { tagId, name: 'later', color: 'blue' },
+      body: { tagId, name: 'todo', color: 'blue' },
       lamport: 2,
     })
     const { plugins, pluginRuntime, sqlStore } = await setupPlugins({
@@ -563,16 +564,67 @@ describe('tag の重なったタグの作成', () => {
     await pluginRuntime.applyReceived([earlier])
 
     const exposed = pluginRuntime.expose(plugins)
-    expect(await exposed.tag.core.getTagByName('earlier')).toEqual({
+    expect(await exposed.tag.core.getTagByName('todo')).toEqual({
       id: tagId,
-      name: 'earlier',
+      name: 'todo',
+      displayName: 'todo',
       color: 'red',
     })
-    expect(await exposed.tag.core.getTagByName('later')).toBeNull()
     expect(
       await sqlStore.sql`
         SELECT created_at FROM searchable_records WHERE id = ${tagId}
       `.fetch()
     ).toEqual([{ createdAt: uuidv7Timestamp(earlier.id) }])
+  })
+})
+
+describe('前の形のタグ', () => {
+  test('ランダムな ID のタグを作って付けたワークスペースを今の形の tag で開くと、tag が作り直され、そのタグは無く、saveTag は ignored、attach は waiting', async () => {
+    const { first, reopen } = await setupFile({ tag: tagPluginDef })
+    const store = first.sqlStore
+    const tagId = crypto.randomUUID()
+    const saveTagId = uuidv7()
+    // 前の形の tag の端末が書いたログと表 (ID はランダム、表示名の type は無い)
+    await store.sql`
+      INSERT INTO operations (id, plugin, actor, seq, lamport, type, version, user, body, status)
+      VALUES
+        (${saveTagId}, 'tag', 'X', 1, 1, 'saveTag', 1, NULL, ${JSON.stringify({ tagId, name: 'todo', color: 'red' })}, 'applied'),
+        (${uuidv7()}, 'tag', 'X', 2, 2, 'attach', 1, NULL, ${JSON.stringify({ tagId, recordId: 'record-1' })}, 'applied')
+    `.execute()
+    await store.sql`
+      INSERT INTO tags (id, name, color, operation_id, lamport)
+      VALUES (${tagId}, 'todo', 'red', ${saveTagId}, 1)
+    `.execute()
+    await store.sql`
+      INSERT INTO tag_records (tag_id, record_id, attached, lamport, operation_id)
+      VALUES (${tagId}, 'record-1', 1, 2, ${saveTagId})
+    `.execute()
+    await rewriteFormatRecord(
+      store,
+      { kind: 'plugin', name: 'tag' },
+      (format) => {
+        const {
+          initDisplayName: _init,
+          rename: _rename,
+          ...bodies
+        } = format['bodies'] as Record<string, unknown>
+        return { ...format, bodies: bodies as (typeof format)['bodies'] }
+      }
+    )
+
+    const reopened = await reopen(first, { tag: tagPluginDef })
+    await reopened.pluginRuntime.retryUnapplied()
+
+    expect(await statusesOf(reopened.sqlStore, 'tag')).toMatchObject([
+      { type: 'saveTag', status: 'ignored' },
+      { type: 'attach', status: 'waiting' },
+    ])
+    expect(await reopened.sqlStore.sql`SELECT id FROM tags`.fetch()).toEqual([])
+    expect(
+      await reopened.sqlStore.sql`SELECT tag_id FROM tag_records`.fetch()
+    ).toEqual([])
+    expect(
+      await reopened.plugins.tag.core.getTagsByRecordId('record-1')
+    ).toEqual([])
   })
 })

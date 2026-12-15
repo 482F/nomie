@@ -10,10 +10,7 @@ import {
   type UnappliedStatus,
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
-import {
-  RebuildRequiredError,
-  WaitingError,
-} from './plugin/definer/index.ts'
+import { RebuildRequiredError, WaitingError } from './plugin/definer/index.ts'
 import { watchReads, type WatchReceivers } from './watch.ts'
 import type {
   ExposedFace,

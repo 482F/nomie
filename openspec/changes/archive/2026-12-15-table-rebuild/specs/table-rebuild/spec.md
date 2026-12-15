@@ -10,7 +10,6 @@
 3. waiting の operation が残れば、applied になるものが無くなるまで、そのプラグインの waiting の operation を同じ順に再び consume する
 4. 終わり: そのプラグインの今の形式を記録する
 
-
 #### Scenario: 状態を求め直す
 
 - **WHEN** 他のユーザの編集で ignored になる operation を含む message の operation を受信したワークスペースを閉じ、ワークスペース DB の message の形式の記録を今の形式と違う値に書き換えて、同じ保存先から開き直す

@@ -1,6 +1,7 @@
 # message-timeline Specification
 
 ## Purpose
+
 message の UI プラグインの timeline の画面: `@type:messages` の一覧、下端への追従と上端での読み足し、「新着 N 件」、描き直しで読んでいる件の位置を保つこと、表示の上限、本文だけの投稿欄 (Ctrl/Cmd+Enter で送る)。
 
 ## Requirements

@@ -100,14 +100,14 @@ null は「今のワークスペースが無い」(`#/` のようなワークス
 
 戻り値は読み取り専用の `shallowRef` (ハンドルと公開面を Vue の proxy で包まない) で、値は次のどれか (`status` で分ける):
 
-| status | いつ | 持つもの |
-|---|---|---|
-| `terminalClosed` | 端末の層が閉じた (他のどの状態よりも先に決まる) | — |
-| `none` | 識別子が null | — |
-| `notFound` | 一覧に無い (外した、または来ていない) | `id` |
-| `failed` | 開けなかった項目 | `id`・`reason` (一覧の項目の理由) |
-| `unavailable` | 定義の組を読み込んでいない (`select` が null) | `id`・`handle` |
-| `ready` | 使える | `id`・`handle`・`plugins`・`watch` (`select` の結果) |
+| status           | いつ                                            | 持つもの                                             |
+| ---------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| `terminalClosed` | 端末の層が閉じた (他のどの状態よりも先に決まる) | —                                                    |
+| `none`           | 識別子が null                                   | —                                                    |
+| `notFound`       | 一覧に無い (外した、または来ていない)           | `id`                                                 |
+| `failed`         | 開けなかった項目                                | `id`・`reason` (一覧の項目の理由)                    |
+| `unavailable`    | 定義の組を読み込んでいない (`select` が null)   | `id`・`handle`                                       |
+| `ready`          | 使える                                          | `id`・`handle`・`plugins`・`watch` (`select` の結果) |
 
 - 求め直す時: 端末の層の `changed` (その識別子のものだけ)・`closed`・識別子の変化。部品が外れたら (`onScopeDispose`) 端末の層のリスナを `abort` で外す
 - 端末の層が閉じたら `terminalClosed` にする (閉じた後の要求は `TerminalClosedError` で失敗するので、`ready` のまま公開面を渡さない。`terminalEnded` では項目が残るため、一覧からは分からない)

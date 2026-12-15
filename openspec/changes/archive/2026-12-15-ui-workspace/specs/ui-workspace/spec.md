@@ -54,7 +54,6 @@ client-web は、つないだ後の画面の側の端末の層を Vue のアプ�
 - 開いた項目で、ハンドルの `select(defs)` が null: `unavailable` (識別子とハンドルを持つ)
 - 開いた項目で、`select(defs)` が公開面を返す: `ready` (識別子・ハンドル・公開面・`watch` を持つ)
 
-
 #### Scenario: 開いたワークスペースの公開面を使う
 
 - **WHEN** 端末の層で tag を含む定義の組でワークスペースを開き、その識別子を provide した部品で tag の定義の組の `useWorkspace` を呼び、`ready` の公開面の operator を呼んでから core で読む

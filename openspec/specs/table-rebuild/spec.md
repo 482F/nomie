@@ -1,6 +1,7 @@
 # table-rebuild Specification
 
 ## Purpose
+
 TBD - created by archiving change table-rebuild. Update Purpose after archive.
 
 ## Requirements

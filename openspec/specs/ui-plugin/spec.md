@@ -1,6 +1,7 @@
 # ui-plugin Specification
 
 ## Purpose
+
 UI プラグインの仕組み: 使う core のプラグインと画面・URL の引数の宣言 (`defineUi`)、宣言から得る型付きの公開面・行き先・画面の部品の結びつけと、今の状態に追従する composable (`usePlugins`・`useWatch`・`useParams`・`useCurrentUser`)、外枠への登録と画面の置き場所、補完のテスト。
 
 ## Requirements

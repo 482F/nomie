@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { attachTagByName } from '@nomie/client-core/plugin/builtin/tag/attach-by-name.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
@@ -49,11 +50,11 @@ describe('tag', () => {
     expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
       { plugin: 'tag', type: 'saveTag' },
     ])
-    expect(Object.keys(operations[0]!.body).sort()).toEqual([
-      'color',
-      'name',
-      'tagId',
-    ])
+    expect(operations[0]!.body).toStrictEqual({
+      tagId: 'tag:todo',
+      name: 'todo',
+      color: 'red',
+    })
   })
 
   test('consume saves the tag', async () => {
@@ -66,7 +67,12 @@ describe('tag', () => {
     await consume(operations)
 
     const tag = await plugins.tag.core.getTagByName('todo')
-    expect(tag).toMatchObject({ name: 'todo', color: 'red' })
+    expect(tag).toStrictEqual({
+      id: 'tag:todo',
+      name: 'todo',
+      displayName: 'todo',
+      color: 'red',
+    })
     assertIsNotAny(tag?.name).is<string | undefined>()
   })
 
@@ -163,7 +169,9 @@ describe('tag の付け外し', () => {
     await exposed.tag.operator.attach(tag.id, 'record-1')
     const attached = await plugins.tag.core.getTagsByRecordId('record-1')
     expect(attached).toStrictEqual([tag])
-    assertIsNotAny(attached).is<{ id: TagId; name: string; color: string }[]>()
+    assertIsNotAny(attached).is<
+      { id: TagId; name: string; displayName: string; color: string }[]
+    >()
 
     await exposed.tag.operator.detach(tag.id, 'record-1')
     expect(await plugins.tag.core.getTagsByRecordId('record-1')).toStrictEqual(
@@ -290,7 +298,7 @@ describe('tag の付け外し', () => {
   test('タグより先に届いた attach は waiting になり、saveTag の適用のあとで applied になる', async () => {
     const { plugins, pluginRuntime, operationLog, sqlStore } =
       await setupPlugins(builtinPluginDefs)
-    const tagId = tagTable.tags.columns.id.as(crypto.randomUUID())
+    const tagId = tagTable.tags.columns.id.as('tag:todo')
     const saveTag = remoteTagOperation({
       type: 'saveTag',
       body: { tagId, name: 'todo', color: 'red' },
@@ -347,5 +355,465 @@ describe('tag の付け外し', () => {
     await plugin.consume(attach)
     await plugin.consume(detach)
     expect(await fetchTagRecords()).toStrictEqual(rows)
+  })
+})
+
+describe('タグ ID と名前', () => {
+  test('規則に合わない名前の saveTag は reject し、ログにも tags にも残さない', async () => {
+    const { plugins, pluginRuntime, sqlStore } =
+      await setupPlugins(builtinPluginDefs)
+    const exposed = pluginRuntime.expose(plugins)
+
+    for (const name of ['Todo', '', '#todo', 'a b', 'to​do']) {
+      await expect(exposed.tag.operator.saveTag(name, 'red')).rejects.toThrow()
+    }
+    expect(await sqlStore.sql`SELECT id FROM operations`.fetch()).toEqual([])
+    expect(await sqlStore.table(tagTable.tags).select``).toEqual([])
+  })
+
+  test('1,000 文字の名前のタグも作れ、ID は tag: + 名前', async () => {
+    const name = 'a'.repeat(1000)
+    const { tag } = await setupWithTag(name)
+
+    expect(tag).toMatchObject({ id: `tag:${name}`, name, displayName: name })
+  })
+
+  test('同じ名前の 2 つの saveTag をログの順と逆の順に受信すると、色と検索対象の作成時刻はログの順で前のもの', async () => {
+    const { plugins, pluginRuntime, sqlStore } =
+      await setupPlugins(builtinPluginDefs)
+    const tagId = tagTable.tags.columns.id.as('tag:todo')
+    const [firstId, secondId] = [uuidv7(), uuidv7()].sort()
+    const first = remoteTagOperation({
+      type: 'saveTag',
+      body: { tagId, name: 'todo', color: 'red' },
+      seq: 1,
+      lamport: 3,
+      id: firstId,
+    })
+    const second = remoteTagOperation({
+      type: 'saveTag',
+      body: { tagId, name: 'todo', color: 'blue' },
+      seq: 1,
+      actor: 'Z',
+      lamport: 3,
+      id: secondId,
+    })
+
+    await pluginRuntime.applyReceived([second])
+    await pluginRuntime.applyReceived([first])
+
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      color: 'red',
+    })
+    expect(
+      await sqlStore.table(searchableTable.records).select``
+    ).toStrictEqual([
+      {
+        id: tagId,
+        source: 'tag',
+        type: 'tags',
+        createdAt: uuidv7Timestamp(firstId!),
+      },
+    ])
+  })
+
+  test('ID と名前の合わない saveTag、ランダムな ID の saveTag、名前が空の saveTag の受信は ignored', async () => {
+    const { pluginRuntime, operationLog, sqlStore } =
+      await setupPlugins(builtinPluginDefs)
+    const operations = [
+      { tagId: 'tag:todo', name: 'forged' },
+      { tagId: crypto.randomUUID(), name: 'todo' },
+      { tagId: 'tag:', name: '' },
+      { tagId: 'tag:#todo', name: '#todo' },
+      { tagId: 'tag:a b', name: 'a b' },
+    ].map(({ tagId, name }, i) =>
+      remoteTagOperation({
+        type: 'saveTag',
+        body: { tagId: tagTable.tags.columns.id.as(tagId), name, color: '' },
+        seq: i + 1,
+      })
+    )
+
+    await pluginRuntime.applyReceived(operations)
+
+    for (const { id } of operations) {
+      expect(await operationLog.getStatus(id)).toBe('ignored')
+    }
+    expect(await sqlStore.table(tagTable.tags).select``).toEqual([])
+  })
+
+  test('consumer は、同じ名前で別の ID の行があると throw し (broken)、既にある行は変えない', async () => {
+    const { pluginManager, sqlStore } = await setupPlugins(builtinPluginDefs)
+    const plugin = pluginManager.getPluginByName('tag')!
+    // allow を通らない形の行 (ID が tag: + 名前でない) を表に直接書く
+    await sqlStore.table(tagTable.tags).saveAll([
+      {
+        id: tagTable.tags.columns.id.as('other'),
+        name: 'todo',
+        color: 'blue',
+        operationId: uuidv7(),
+        lamport: 1,
+        initialDisplayName: null,
+        initialLamport: null,
+        initialOperationId: null,
+        renamedName: null,
+        renameLamport: null,
+        renameOperationId: null,
+      },
+    ])
+    const before = await sqlStore.table(tagTable.tags).select``
+    const { seq: _seq, ...saveTag } = remoteTagOperation({
+      type: 'saveTag',
+      body: {
+        tagId: tagTable.tags.columns.id.as('tag:todo'),
+        name: 'todo',
+        color: 'red',
+      },
+      seq: 1,
+    })
+
+    await expect(plugin.consume(saveTag)).rejects.toThrow('already used')
+    expect(await sqlStore.table(tagTable.tags).select``).toStrictEqual(before)
+  })
+
+  test('getTagByName と hasTag は、名前の規則を検査せずに tag: + 名前で引く', async () => {
+    const { plugins, pluginManager } = await setupPlugins(builtinPluginDefs)
+    const plugin = pluginManager.getPluginByName('tag')!
+    // 手元の規則には合わないが、他の端末 (Unicode の版の違うもの) が作りうる名前
+    const name = 'Todo'
+    const { seq: _seq, ...saveTag } = remoteTagOperation({
+      type: 'saveTag',
+      body: {
+        tagId: tagTable.tags.columns.id.as(`tag:${name}`),
+        name,
+        color: '',
+      },
+      seq: 1,
+    })
+    await plugin.consume(saveTag)
+
+    expect(await plugins.tag.core.getTagByName(name)).toMatchObject({
+      id: `tag:${name}`,
+    })
+    expect(await plugins.tag.query.hasTag(name)).toHaveLength(1)
+  })
+})
+
+describe('名前でタグを付ける', () => {
+  test('手元に無いタグは、色が空の saveTag と attach をこの順に返す', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+
+    expect(
+      await attachTagByName(
+        plugins.tag,
+        { name: 'todo', displayName: 'todo' },
+        'record-1'
+      )
+    ).toStrictEqual([
+      {
+        plugin: 'tag',
+        type: 'saveTag',
+        body: { tagId: 'tag:todo', name: 'todo', color: '' },
+      },
+      {
+        plugin: 'tag',
+        type: 'attach',
+        body: { tagId: 'tag:todo', recordId: 'record-1' },
+      },
+    ])
+  })
+
+  test('表示名が名前と違えば、saveTag・initDisplayName・attach をこの順に返す', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+
+    expect(
+      await attachTagByName(
+        plugins.tag,
+        { name: 'iphone', displayName: 'iPhone' },
+        'record-1'
+      )
+    ).toStrictEqual([
+      {
+        plugin: 'tag',
+        type: 'saveTag',
+        body: { tagId: 'tag:iphone', name: 'iphone', color: '' },
+      },
+      {
+        plugin: 'tag',
+        type: 'initDisplayName',
+        body: { tagId: 'tag:iphone', displayName: 'iPhone' },
+      },
+      {
+        plugin: 'tag',
+        type: 'attach',
+        body: { tagId: 'tag:iphone', recordId: 'record-1' },
+      },
+    ])
+  })
+
+  test('手元にあるタグは attach だけを返す', async () => {
+    const { plugins } = await setupWithTag()
+
+    expect(
+      await attachTagByName(
+        plugins.tag,
+        { name: 'todo', displayName: 'ToDo' },
+        'record-1'
+      )
+    ).toStrictEqual([
+      {
+        plugin: 'tag',
+        type: 'attach',
+        body: { tagId: 'tag:todo', recordId: 'record-1' },
+      },
+    ])
+  })
+
+  test('名前か表示名が規則に合わなければ throw する', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+
+    for (const input of [
+      { name: 'ToDo', displayName: 'ToDo' },
+      { name: 'todo', displayName: '#todo' },
+      { name: 'todo', displayName: '' },
+    ]) {
+      await expect(
+        attachTagByName(plugins.tag, input, 'record-1')
+      ).rejects.toThrow()
+    }
+  })
+})
+
+describe('複数の record に付いたタグの取得', () => {
+  test('付いている (record, タグ) の組だけを、record の ID とタグの名前の順に返す', async () => {
+    const { plugins, exposed, tag: b } = await setupWithTag('b')
+    await exposed.tag.operator.saveTag('a', 'red')
+    await exposed.tag.operator.rename(tagTable.tags.columns.id.as('tag:a'), 'A')
+    await exposed.tag.operator.attach(b.id, 'record-1')
+    await exposed.tag.operator.attach(
+      tagTable.tags.columns.id.as('tag:a'),
+      'record-1'
+    )
+    await exposed.tag.operator.attach(
+      tagTable.tags.columns.id.as('tag:a'),
+      'record-2'
+    )
+    await exposed.tag.operator.detach(b.id, 'record-1')
+
+    expect(
+      await plugins.tag.core.getTagsByRecordIds([
+        'record-2',
+        'record-1',
+        'record-3',
+      ])
+    ).toStrictEqual([
+      {
+        recordId: 'record-1',
+        id: 'tag:a',
+        name: 'a',
+        displayName: 'A',
+        color: 'red',
+      },
+      {
+        recordId: 'record-2',
+        id: 'tag:a',
+        name: 'a',
+        displayName: 'A',
+        color: 'red',
+      },
+    ])
+  })
+
+  test('空の配列には空の配列を返す', async () => {
+    const { plugins } = await setupWithTag()
+
+    expect(await plugins.tag.core.getTagsByRecordIds([])).toEqual([])
+  })
+})
+
+describe('タグの表示名', () => {
+  const tagId = tagTable.tags.columns.id.as('tag:todo')
+  const saveTagBody = { tagId, name: 'todo', color: 'red' }
+
+  /** 表示名の operation (actor Y、seq は lamport と同じ) */
+  function displayNameOperation(
+    type: 'initDisplayName' | 'rename',
+    displayName: string,
+    lamport: number,
+    actor = 'Y'
+  ) {
+    return remoteTagOperation({
+      type,
+      body: { tagId, displayName },
+      seq: lamport,
+      lamport,
+      actor,
+    })
+  }
+
+  test('rename で表示名を変えると、名前はそのままで表示名が変わる', async () => {
+    const { plugins, exposed } = await setupWithTag()
+
+    await exposed.tag.operator.rename(tagId, 'ToDo')
+
+    expect(await plugins.tag.core.getTagByName('todo')).toStrictEqual({
+      id: 'tag:todo',
+      name: 'todo',
+      displayName: 'ToDo',
+      color: 'red',
+    })
+  })
+
+  test('initDisplayName と rename は、tagId と displayName だけの operation を 1 つずつ生成する', async () => {
+    const { plugins } = await setupPlugins(builtinPluginDefs)
+
+    expect(
+      await plugins.tag.operation.initDisplayName(tagId, 'ToDo')
+    ).toStrictEqual([
+      {
+        plugin: 'tag',
+        type: 'initDisplayName',
+        body: { tagId, displayName: 'ToDo' },
+      },
+    ])
+    expect(await plugins.tag.operation.rename(tagId, 'ToDo')).toStrictEqual([
+      { plugin: 'tag', type: 'rename', body: { tagId, displayName: 'ToDo' } },
+    ])
+  })
+
+  test('規則に合わない表示名の rename は reject し、ログに残さない', async () => {
+    const { exposed, sqlStore } = await setupWithTag()
+    const fetchOperationIds = () =>
+      sqlStore.sql`SELECT id FROM operations ORDER BY id`.fetch()
+    const before = await fetchOperationIds()
+
+    for (const displayName of ['#todo', '', ' todo', 'a‮b']) {
+      await expect(
+        exposed.tag.operator.rename(tagId, displayName)
+      ).rejects.toThrow()
+    }
+    expect(await fetchOperationIds()).toStrictEqual(before)
+  })
+
+  test('2 つの initDisplayName をログの順と逆に受信すると、ログの順で前のものが残る (先勝ち)', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(builtinPluginDefs)
+    await pluginRuntime.applyReceived([
+      remoteTagOperation({ type: 'saveTag', body: saveTagBody, seq: 1 }),
+    ])
+
+    await pluginRuntime.applyReceived([
+      displayNameOperation('initDisplayName', 'TODO', 5, 'Z'),
+    ])
+    await pluginRuntime.applyReceived([
+      displayNameOperation('initDisplayName', 'ToDo', 4),
+    ])
+
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      displayName: 'ToDo',
+    })
+  })
+
+  test('2 つの rename とどちらより後の initDisplayName を、どの順に受信しても、ログの順で後の rename が表示名になる', async () => {
+    const operations = [
+      displayNameOperation('rename', 'ToDo', 2),
+      displayNameOperation('rename', 'TODO', 3, 'Z'),
+      displayNameOperation('initDisplayName', 'Todo', 9, 'W'),
+    ]
+    const orders = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]
+    for (const order of orders) {
+      const { plugins, pluginRuntime } = await setupPlugins(builtinPluginDefs)
+      await pluginRuntime.applyReceived([
+        remoteTagOperation({ type: 'saveTag', body: saveTagBody, seq: 1 }),
+      ])
+      for (const i of order) {
+        await pluginRuntime.applyReceived([operations[i]!])
+      }
+      expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+        displayName: 'TODO',
+      })
+    }
+  })
+
+  test('タグより先に届いた initDisplayName と rename は waiting になり、saveTag の後で applied になる', async () => {
+    const { plugins, pluginRuntime, operationLog } =
+      await setupPlugins(builtinPluginDefs)
+    const init = displayNameOperation('initDisplayName', 'ToDo', 2)
+    const rename = displayNameOperation('rename', 'TODO', 3)
+
+    await pluginRuntime.applyReceived([init, rename])
+    expect(await operationLog.getStatus(init.id)).toBe('waiting')
+    expect(await operationLog.getStatus(rename.id)).toBe('waiting')
+
+    await pluginRuntime.applyReceived([
+      remoteTagOperation({
+        type: 'saveTag',
+        body: saveTagBody,
+        seq: 1,
+        actor: 'Z',
+      }),
+    ])
+    expect(await operationLog.getStatus(init.id)).toBe('applied')
+    expect(await operationLog.getStatus(rename.id)).toBe('applied')
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      displayName: 'TODO',
+    })
+  })
+
+  test('rename の後で、ログの順で前の saveTag を受信すると、色は前のものになり、表示名は rename のまま', async () => {
+    const { plugins, pluginRuntime } = await setupPlugins(builtinPluginDefs)
+    await pluginRuntime.applyReceived([
+      remoteTagOperation({
+        type: 'saveTag',
+        body: saveTagBody,
+        seq: 1,
+        lamport: 5,
+      }),
+      displayNameOperation('rename', 'ToDo', 6),
+    ])
+
+    await pluginRuntime.applyReceived([
+      remoteTagOperation({
+        type: 'saveTag',
+        body: { ...saveTagBody, color: 'blue' },
+        seq: 1,
+        actor: 'Z',
+        lamport: 1,
+      }),
+    ])
+
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      color: 'blue',
+      displayName: 'ToDo',
+    })
+  })
+
+  test('規則に合わない表示名の initDisplayName と rename の受信は ignored で、表示名は変わらない', async () => {
+    const { plugins, pluginRuntime, operationLog } =
+      await setupPlugins(builtinPluginDefs)
+    await pluginRuntime.applyReceived([
+      remoteTagOperation({ type: 'saveTag', body: saveTagBody, seq: 1 }),
+    ])
+    const forged = ['', 'a\u0007b', 'a‮b', '#todo'].flatMap(
+      (displayName, i) => [
+        displayNameOperation('initDisplayName', displayName, 10 + i, 'Z'),
+        displayNameOperation('rename', displayName, 20 + i, 'W'),
+      ]
+    )
+
+    await pluginRuntime.applyReceived(forged)
+
+    for (const { id } of forged) {
+      expect(await operationLog.getStatus(id)).toBe('ignored')
+    }
+    expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
+      displayName: 'todo',
+    })
   })
 })

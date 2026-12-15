@@ -25,14 +25,24 @@ export const tags = createTableDef('tags', ({ string, integer }) => ({
     type: integer(),
     notNull: true,
   },
+  /**
+   * 最初の表示名 (このタグの initDisplayName のうち (lamport, id) が最も先のもの) の表示名・lamport・operation の id。無ければ 3 つとも null。
+   * saveTag の consume はこの列に触れない
+   */
+  initialDisplayName: { type: string() },
+  initialLamport: { type: integer() },
+  initialOperationId: { type: string() },
+  /** 表示名の変更 (このタグの rename のうち (lamport, id) が最も後のもの)。無ければ 3 つとも null。最初の表示名によらず勝つ */
+  renamedName: { type: string() },
+  renameLamport: { type: integer() },
+  renameOperationId: { type: string() },
 }))
-/** タグ (作った operation の列を除く) */
-export type Tag = Omit<
-  ExtractRecordType<typeof tags.columns>,
-  'operationId' | 'lamport'
->
 /** tags の表の行 */
 export type TagRow = ExtractRecordType<typeof tags.columns>
+/** タグの表示に要るもの。表示名は `renamedName ?? initialDisplayName ?? name` */
+export type Tag = Pick<TagRow, 'id' | 'name' | 'color'> & {
+  displayName: string
+}
 
 export const aliases = createTableDef('tagAliases', ({ string }) => ({
   alias: {

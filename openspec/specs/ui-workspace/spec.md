@@ -1,6 +1,7 @@
 # ui-workspace Specification
 
 ## Purpose
+
 画面の部品が、アプリに 1 つの端末の層と今のワークスペースの識別子を Vue の provide/inject で受け取り、識別子からワークスペースの状態と公開面を得る口。ワークスペースごとに変わるもの (ハンドル・公開面) は provide しない。
 
 ## Requirements

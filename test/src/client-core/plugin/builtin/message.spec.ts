@@ -87,16 +87,14 @@ async function post({ exposed, fetchOperations }: Terminal, text: string) {
 
 describe('message', () => {
   describe('投稿の operation', () => {
-    test('post は、message の post と、tagIds の順の tag の attach を返し、attach の recordId は post の messageId', async () => {
+    test('post は、message の post と、tags の順の tag の attach を返し、attach の recordId は post の messageId', async () => {
       const { plugins, exposed } = await setup()
-      await exposed.tag.operator.saveTag('todo', 'red')
-      await exposed.tag.operator.saveTag('done', 'green')
-      const todo = (await plugins.tag.core.getTagByName('todo'))!
-      const done = (await plugins.tag.core.getTagByName('done'))!
+      await exposed.tag.operator.saveTag('a', 'red')
+      await exposed.tag.operator.saveTag('b', 'green')
 
       const operations = await plugins.message.operation.post('hello', [
-        todo.id,
-        done.id,
+        { name: 'a', displayName: 'a' },
+        { name: 'b', displayName: 'B' },
       ])
 
       expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
@@ -112,8 +110,8 @@ describe('message', () => {
       const messageId = postOperation!.body['messageId']
       expect(postOperation!.body['text']).toBe('hello')
       expect(attaches.map(({ body }) => body)).toEqual([
-        { tagId: todo.id, recordId: messageId },
-        { tagId: done.id, recordId: messageId },
+        { tagId: 'tag:a', recordId: messageId },
+        { tagId: 'tag:b', recordId: messageId },
       ])
     })
 
@@ -126,17 +124,45 @@ describe('message', () => {
         { plugin: 'message', type: 'post' },
       ])
       expect(() =>
-        // @ts-expect-error -- tagIds は省略できない (境を越える関数は省略できる引数を持たない)
+        // @ts-expect-error -- tags は省略できない (境を越える関数は省略できる引数を持たない)
         plugins.message.operation.post('hello')
       ).toBeTypeOf('function')
     })
 
-    test('手元に無いタグを付けた post は reject し、ログにも message のテーブルにも何も残らない', async () => {
+    test('手元に無いタグを付けた post は、タグを作り、最初の表示名を付けて、message に付ける', async () => {
+      const { plugins, exposed } = await setup()
+
+      await exposed.message.operator.post('hello', [
+        { name: 'todo', displayName: 'ToDo' },
+      ])
+
+      const [message] = await plugins.message.core.getTimeline({ limit: 10 })
+      expect(
+        await plugins.tag.core.getTagsByRecordId(message!.id)
+      ).toStrictEqual([
+        { id: 'tag:todo', name: 'todo', displayName: 'ToDo', color: '' },
+      ])
+    })
+
+    test('同じ名前を 2 回渡すと、attach は 1 つだけ', async () => {
+      const { plugins, exposed } = await setup()
+      await exposed.tag.operator.saveTag('a', 'red')
+
+      const operations = await plugins.message.operation.post('hello', [
+        { name: 'a', displayName: 'a' },
+        { name: 'a', displayName: 'A' },
+      ])
+
+      expect(operations.map(({ type }) => type)).toEqual(['post', 'attach'])
+    })
+
+    test('規則に合わない名前のタグを含む post は reject し、ログにも message と tag のテーブルにも何も残らない', async () => {
       const { exposed, sqlStore, fetchOperations } = await setup()
 
       await expect(
         exposed.message.operator.post('hello', [
-          tagTable.tags.columns.id.as(crypto.randomUUID()),
+          { name: 'ok', displayName: 'ok' },
+          { name: 'Not Ok', displayName: 'Not Ok' },
         ])
       ).rejects.toThrow()
 
@@ -145,22 +171,9 @@ describe('message', () => {
       expect(
         await sqlStore.table(messageTable.messageVersions).select``
       ).toEqual([])
+      expect(await sqlStore.table(tagTable.tags).select``).toEqual([])
     })
 
-    test('post の tagIds は、タグの ID の配列だけを受け付ける', async () => {
-      const { plugins } = await setup()
-
-      expect(() =>
-        plugins.message.operation.post(
-          'hello',
-          // @ts-expect-error -- tags.id の型でない、ただの文字列の配列
-          ['tag-1']
-        )
-      ).toBeTypeOf('function')
-    })
-  })
-
-  describe('投稿の consume', () => {
     test('user alice で投稿した message は、本文が hello、投稿者が alice、未削除・未編集で、heads が post の operation の id だけ', async () => {
       const context = await setup({ user: 'alice' })
       const { messageId, postId } = await post(context, 'hello')

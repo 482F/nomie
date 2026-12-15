@@ -52,7 +52,7 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 
 #### Scenario: 同じ名前で別の ID の行の保存
 
-- **WHEN** allow を通さずに consumer へ、`tags` にある名前と同じ名前で別の ID の `saveTag` を渡す
+- **WHEN** `tags` に、allow を通らない形の行 (名前 `todo`、ID が `tag:todo` でない) を表に直接書いてから、`saveTag('todo', 'red')` の operation を consume する
 - **THEN** consumer が throw し (broken)、既にある行は変わらない
 
 #### Scenario: 前の形のタグのあるワークスペースを開く
@@ -87,13 +87,13 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 
 タグの名前は、`isWellFormedTagName` に合い、制御文字 (`\p{Cc}`)・書式の文字 (`\p{Cf}`)・空白を含まず、`normalizeTagName` の結果と等し SHALL い (`isValidTagName`)。長さの上限は置かない。
 `normalizeTagName(input)` は、書式の文字と空白でない制御文字を除き、NFKC で正規化し、`toUpperCase()` してから `toLowerCase()` することを変わらなくなるまで繰り返し、もう一度 NFKC で正規化し、
-空白を U+0020 にし、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除き、U+0020 を `_` にした文字列を返 SHALL す。
+空白を U+0020 にし、先頭に続く U+0020 と `#` を除き、U+0020 の続きを 1 つにし、後ろの U+0020 を除き、U+0020 を `-` にした文字列を返 SHALL す。
 規則の検査と変換と ID の組み立て (`tagIdOf`) は `client-core/src/plugin/builtin/tag/name.ts` の 1 か所に置き、画面もそれを使う。
 
 #### Scenario: 変換
 
-- **WHEN** `normalizeTagName` に ` #ToDo `、全角の `ｔｏｄｏ`、全角の `＃仕事`、`to` + ゼロ幅空白 + `do`、`Shopping` + 全角の空白 + タブ + `List ` を渡す
-- **THEN** それぞれ `todo`、`todo`、`仕事`、`todo`、`shopping_list` が返り、どれも `isValidTagName` に合う
+- **WHEN** `normalizeTagName` に `#ToDo`、全角の `ｔｏｄｏ`、全角の `＃仕事`、`to` + ゼロ幅空白 + `do`、`Shopping` + 全角の空白 + タブ + `List ` を渡す
+- **THEN** それぞれ `todo`、`todo`、`仕事`、`todo`、`shopping-list` が返り、どれも `isValidTagName` に合う
 
 #### Scenario: 冪等
 
@@ -108,7 +108,7 @@ consume すると、`tags` テーブルにタグが、それを作った `saveTa
 #### Scenario: 規則に合わない名前
 
 - **WHEN** 空文字列、空白を含む名前、タブを含む名前、ゼロ幅空白を含む名前、`#todo`、`Todo` を `isValidTagName` に渡す
-- **THEN** どれも false が返り、1,000 文字の `a` と `shopping_list` は true が返る
+- **THEN** どれも false が返り、1,000 文字の `a` と `shopping-list` は true が返る
 
 ### Requirement: 名前でタグを付ける
 
@@ -205,7 +205,7 @@ core の `getTagsByRecordIds(recordIds)` は、渡した record に付いてい�
 
 #### Scenario: 表示名の変換
 
-- **WHEN** `normalizeTagDisplayName` に ` #iPhone `、`a` + U+202E + `b`、家族の絵文字 (ZWJ でつないだもの)、イングランドの旗の絵文字、全角の `ＴｏＤｏ`、`Shopping` + 全角の空白 + `List` を渡す
+- **WHEN** `normalizeTagDisplayName` に `#iPhone`、`a` + U+202E + `b`、家族の絵文字 (ZWJ でつないだもの)、イングランドの旗の絵文字、全角の `ＴｏＤｏ`、`Shopping` + 全角の空白 + `List` を渡す
 - **THEN** それぞれ `iPhone`、`ab`、同じ家族の絵文字、同じ旗の絵文字、`ToDo`、`Shopping List` が返る
 
 #### Scenario: 表示名の冪等

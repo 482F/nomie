@@ -68,7 +68,9 @@ function defineItemPlugin(addItemVersion: number) {
           const [row] = await store.sql`
             SELECT created_operation_id, created_lamport FROM items WHERE id = ${id}
           `.fetch<{ createdOperationId: string; createdLamport: number }>()
-          return row && { id: row.createdOperationId, lamport: row.createdLamport }
+          return (
+            row && { id: row.createdOperationId, lamport: row.createdLamport }
+          )
         },
         /** item を作った user。item が無ければ undefined */
         async fetchCreator(id: string) {

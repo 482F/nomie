@@ -399,7 +399,9 @@ export async function reconcileFormats(
     const recordOf = (spec: OwnerFormat) =>
       records.get(ownerKey(spec.owner))?.format
     const differedProviders = new Set(
-      differed.flatMap(({ owner }) => (owner.kind === 'index' ? [owner.name] : []))
+      differed.flatMap(({ owner }) =>
+        owner.kind === 'index' ? [owner.name] : []
+      )
     )
     const rebuilt = all.filter(
       (spec) =>
@@ -418,8 +420,9 @@ export async function reconcileFormats(
         continue
       }
       const versions = versionsOf(spec.format['bodies'] ?? {})
-      const removed = [...versionsOf(recordBodies(recordOf(spec))).keys()]
-        .filter((type) => !versions.has(type))
+      const removed = [
+        ...versionsOf(recordBodies(recordOf(spec))).keys(),
+      ].filter((type) => !versions.has(type))
       if (
         await options.log.hasStaleOperations(tx, spec.owner.name, {
           versions,

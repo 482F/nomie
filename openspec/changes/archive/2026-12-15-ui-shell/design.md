@@ -95,12 +95,12 @@ pinipi と tsutil のソースも nomie の program に入り nomie の設定で
 
 ### Decision 1: route の形と URL の組み立て
 
-| route | 名前 | 出すもの |
-|---|---|---|
-| `/` | `home` | 一覧・開く・作る・外す (Decision 4) |
-| `/w/:server/:ws` | — | `replace` で `screen` の既定 (`message` / `timeline`、`?q=@type:messages`) に置き換える |
-| `/w/:server/:ws/:ui/:screen` | `screen` | ワークスペースの外枠と画面 (Decision 2) |
-| それ以外 | `notFound` | 「この画面はありません」 |
+| route                        | 名前       | 出すもの                                                                                |
+| ---------------------------- | ---------- | --------------------------------------------------------------------------------------- |
+| `/`                          | `home`     | 一覧・開く・作る・外す (Decision 4)                                                     |
+| `/w/:server/:ws`             | —          | `replace` で `screen` の既定 (`message` / `timeline`、`?q=@type:messages`) に置き換える |
+| `/w/:server/:ws/:ui/:screen` | `screen`   | ワークスペースの外枠と画面 (Decision 2)                                                 |
+| それ以外                     | `notFound` | 「この画面はありません」                                                                |
 
 - URL の組み立ては、route の名前と params を返す純粋な関数 (`shell/url.ts`) に寄せ、文字列の符号化は vue-router に任せる。部品は文字列で URL を書かない
   (lint: `client-web/src` のうち `shell/url.ts`・`shell/router.ts` 以外で、`/w/` か `#/w/` で始まる文字列と template literal の断片を禁じる。
@@ -135,13 +135,13 @@ pinipi と tsutil のソースも nomie の program に入り nomie の設定で
 `main.ts` は Vue のアプリをすぐに作って mount し、`terminal.ts` の Promise を root の部品 (`ShellRoot.vue`) の props で渡す。
 `ShellRoot` は Promise の状態 (つないでいる途中・失敗・つないだ) と端末の層の `closed` を見て、全体を次のどれかにする:
 
-| 状態 | 出すもの |
-|---|---|
-| つないでいる途中 | 「本体を用意しています」 |
-| `TerminalSetupFailedError` (形式の変化) | 形式の変わった持ち主と、戻し方 (サイトのデータを消す。すべての登録とワークスペースのデータを失う) |
-| `TerminalSetupFailedError` (その他) | 名前と message |
-| `TerminalClosedError`・つないだ後の `closed` | 「別のタブがこの端末を使い始めました。このタブで使うには再読み込みします」と再読み込みのボタン |
-| つないだ | 子の部品 (`ConnectedShell.vue`) が `provideTerminal(terminal)` してから `RouterView` を出す |
+| 状態                                         | 出すもの                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| つないでいる途中                             | 「本体を用意しています」                                                                          |
+| `TerminalSetupFailedError` (形式の変化)      | 形式の変わった持ち主と、戻し方 (サイトのデータを消す。すべての登録とワークスペースのデータを失う) |
+| `TerminalSetupFailedError` (その他)          | 名前と message                                                                                    |
+| `TerminalClosedError`・つないだ後の `closed` | 「別のタブがこの端末を使い始めました。このタブで使うには再読み込みします」と再読み込みのボタン    |
+| つないだ                                     | 子の部品 (`ConnectedShell.vue`) が `provideTerminal(terminal)` してから `RouterView` を出す       |
 
 - `installTerminal(app, terminal)` を `provideTerminal(terminal)` (部品の setup で呼ぶ) に替える。テストの helper (`mountComponent`) も、包む部品で `provideTerminal` を呼ぶ形にする。
   渡す口を 1 つにする (アプリにも部品にも渡せると、どちらが勝つかを考えることになる)

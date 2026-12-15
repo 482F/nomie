@@ -842,7 +842,7 @@ describe('識別子を保存するまで同期しない', () => {
       type: 'saveTag',
       version: 1,
       user: null,
-      body: { tagId: uuidv7(), name: 'fromA', color: 'red' },
+      body: { tagId: 'tag:from-a', name: 'from-a', color: 'red' },
       actor: 'A',
       seq: 1,
       lamport: 1,
@@ -894,8 +894,8 @@ describe('識別子を保存するまで同期しない', () => {
     await waitForConnection(handle, { status: 'connected' })
     await vi.waitFor(
       async () =>
-        expect(await plugins.tag.core.getTagByName('fromA')).toMatchObject({
-          name: 'fromA',
+        expect(await plugins.tag.core.getTagByName('from-a')).toMatchObject({
+          name: 'from-a',
         }),
       { timeout: 10_000 }
     )
