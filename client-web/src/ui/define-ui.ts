@@ -49,6 +49,12 @@ export type Tracked<Defs extends PluginDefs> = TrackedFace<{
   [key in keyof Defs]: LoadedPluginOf<Defs[key]>
 }>
 
+/**
+ * 読むたびに今の状態から求める値 (読んだ部品と watch は、元の状態の変化に追従する)。
+ * 求めるときに例外を投げることがあるので computed にしない (Vue の computed は、getter が投げた後に読み直すと例外を投げずに undefined を返す)
+ */
+export type LiveValue<T> = { readonly value: T }
+
 /** 今のワークスペースが読み込み済みでないときに、`usePlugins` の値や `useWatch` が出す例外 */
 export class WorkspaceNotReadyError extends Error {
   readonly ui: string
@@ -76,7 +82,7 @@ export type UiDefinition<
     params: ScreenParams<Screens[S]>
   ): ScreenTarget
   /** 今のワークスペースの、宣言した組の公開面 (operator・can・core)。読んだ時点で読み込み済みでなければ例外 */
-  usePlugins(): ComputedRef<Selected<Defs>['plugins']>
+  usePlugins(): LiveValue<Selected<Defs>['plugins']>
   /**
    * 読む関数をすぐに実行し、依存に当たる変化で実行し直す (ハンドルの `watch`)。部品が外れたら止める。
    * ハンドルか `source` (Vue の getter) の値が変わるたびに止めて始め直す (前の結果は次の結果が来るまで残す)
@@ -91,7 +97,7 @@ export type UiDefinition<
   /** 今の URL の、画面の引数。今の route がこの UI プラグインのこの画面でなければ例外 */
   useParams<S extends keyof Screens & string>(
     screen: S
-  ): ComputedRef<ScreenParams<Screens[S]>>
+  ): LiveValue<ScreenParams<Screens[S]>>
   /** 今のワークスペースのログイン中のユーザ (ログインしていないか、開いていなければ null) */
   useCurrentUser(): ComputedRef<string | null>
   /** 画面ごとの部品を結びつけ、外枠に登録する UI プラグインにする */
@@ -195,13 +201,15 @@ function createDefinition<
     },
     usePlugins() {
       const workspace = useWorkspace(plugins)
-      return computed(() => {
-        const current = workspace.value
-        if (current.status !== 'ready') {
-          throw new WorkspaceNotReadyError(name, current.status)
-        }
-        return current.plugins
-      })
+      return {
+        get value() {
+          const current = workspace.value
+          if (current.status !== 'ready') {
+            throw new WorkspaceNotReadyError(name, current.status)
+          }
+          return current.plugins
+        },
+      }
     },
     useWatch,
     useParams(screen) {
@@ -210,19 +218,24 @@ function createDefinition<
       if (!decl) {
         throw new Error(`the UI plugin ${name} has no screen ${screen}`)
       }
-      return computed(() => {
-        if (route.params['ui'] !== name || route.params['screen'] !== screen) {
-          throw new Error(
-            `the current route is not the screen ${screen} of the UI plugin ${name}`
-          )
-        }
-        const values: { [key in string]: string } = {}
-        for (const key of decl.params) {
-          values[key] = firstString(route.query[key])
-        }
-        // 宣言の params の名前ごとに入れたので、ScreenParams の形になっている (Object の型は名前を持たない)
-        return values as ScreenParams<Screens[typeof screen]>
-      })
+      return {
+        get value() {
+          if (
+            route.params['ui'] !== name ||
+            route.params['screen'] !== screen
+          ) {
+            throw new Error(
+              `the current route is not the screen ${screen} of the UI plugin ${name}`
+            )
+          }
+          const values: { [key in string]: string } = {}
+          for (const key of decl.params) {
+            values[key] = firstString(route.query[key])
+          }
+          // 宣言の params の名前ごとに入れたので、ScreenParams の形になっている (Object の型は名前を持たない)
+          return values as ScreenParams<Screens[typeof screen]>
+        },
+      }
     },
     useCurrentUser() {
       const workspace = useWorkspace(plugins)

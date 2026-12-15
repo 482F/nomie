@@ -74,12 +74,12 @@ export const messageUi = defineUi()
 
 - 宣言は名前 → プラグインの組 → 画面の順の builder (補完が、書いている位置の文脈の型から出る)。画面の `params` は URL の query の名前で、値は文字列 (URL に無ければ空文字列)。
 - 宣言の composable (画面の部品の setup で呼ぶ):
-  - `usePlugins()`: 宣言した組の公開面 (`operator`・`can`・`core`) の computed
+  - `usePlugins()`: 宣言した組の公開面 (`operator`・`can`・`core`)。`.value` を読むたびに今の状態から求める
   - `useWatch(fn)` / `useWatch(source, fn)`: Decision 3
-  - `useParams(screen)`: 今の URL の引数 (`{ q: string }`。computed)
+  - `useParams(screen)`: 今の URL の引数 (`{ q: string }`。`.value` を読むたびに求める)
   - `useCurrentUser()`: 今のワークスペースのログイン中のユーザ (`useHandleStatus` の `user`)
   - `usePlugins`・`useWatch`・`useCurrentUser` は、宣言した組で `useWorkspace(definition.plugins)` を呼び、inject した識別子から引く (ハンドルと公開面を provide しない。architecture.md「DI と Vue」のとおり)。
-    どれも今の状態に追従する: `usePlugins()` は公開面の computed (読んだ時点で `ready` でなければ例外)、`useWatch` はハンドルが替わると購読し直し、`ready` でなくなれば `error`、`useCurrentUser` は今のハンドルのユーザ。
+    どれも今の状態に追従する: `usePlugins()` は読むたびに今の公開面を求める (読んだ時点で `ready` でなければ例外。Vue の computed は getter が投げた後の読み直しで例外を投げずに undefined を返すので、computed にしない)、`useWatch` はハンドルが替わると購読し直し、`ready` でなくなれば `error`、`useCurrentUser` は今のハンドルのユーザ。
     setup の時点の値で固めない (画面の中で識別子を上書きした部品の値が後から変わっても、前のワークスペースに書かないように)。識別子が無ければ setup で例外
   - `useParams(screen)` は、今の route の UI プラグインと画面が宣言と合わなければ例外 (別の画面の引数を読む間違いを防ぐ)
 - `target(screen, params)`: 画面の行き先 (`ScreenTarget`。UI プラグインと画面の名前と query)。画面の名前と引数の名前を型で縛る。外枠の `url.ts` が route にする。

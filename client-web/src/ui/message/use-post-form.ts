@@ -40,7 +40,12 @@ export function usePostForm(send: (text: string) => Promise<void>) {
 }
 
 /** 送る鍵の組み合わせか (Ctrl+Enter か Cmd+Enter。文字の変換中は送らない) */
-export function isSendKey(event: KeyboardEvent): boolean {
+export function isSendKey(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'ctrlKey' | 'metaKey' | 'isComposing' | 'keyCode'
+  >
+): boolean {
   return (
     event.key === 'Enter' &&
     (event.ctrlKey || event.metaKey) &&

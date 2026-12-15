@@ -13,6 +13,6 @@ const isTimeline = computed(() => params.value.q.trim() === '@type:messages')
   <TimelineView v-if="isTimeline" />
   <section v-else class="unsupported-query">
     <p>この検索はまだ使えません</p>
-    <p class="query">{{ params.q }}</p>
+    <p class="query">{{ params.value.q }}</p>
   </section>
 </template>

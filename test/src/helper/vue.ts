@@ -1,6 +1,12 @@
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { provideTerminal } from '@nomie/client-web/src/workspace/use-workspace.ts'
-import { createRenderer, defineComponent, h, type Component } from 'vue'
+import {
+  createRenderer,
+  defineComponent,
+  h,
+  type Component,
+  type Plugin,
+} from 'vue'
 
 /*
  * 部品を DOM を使わずに mount する (node の環境のまま)。
@@ -63,14 +69,15 @@ const renderer = createRenderer<TestNode, TestNode>({
 
 /**
  * 部品を、DOM の代わりの最小の木に mount する。`terminal` を渡すと、部品を包む部品で `provideTerminal` してから描く (外枠と同じ渡し方)。
+ * `plugins` は mount の前にアプリに入れる (vue-router など)。
  * 部品の setup や描画で投げた例外は、mount から投げずに `errors` に集める (Vue の errorHandler)。
  * 返す `unmount` でアプリを外す (部品の `onScopeDispose` が走る)
  */
 export function mountComponent(
   component: Component,
-  options: { terminal?: ConnectedTerminal } = {}
+  options: { terminal?: ConnectedTerminal; plugins?: readonly Plugin[] } = {}
 ) {
-  const { terminal } = options
+  const { terminal, plugins = [] } = options
   const root = terminal
     ? defineComponent({
         setup() {
@@ -80,6 +87,9 @@ export function mountComponent(
       })
     : component
   const app = renderer.createApp(root)
+  for (const plugin of plugins) {
+    app.use(plugin)
+  }
   const errors: unknown[] = []
   app.config.errorHandler = (error) => {
     errors.push(error)

@@ -19,7 +19,7 @@ client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグ
 ### Requirement: 宣言の composable
 
 宣言は、その UI プラグインの画面の部品の setup で呼ぶ composable を持 SHALL つ:
-`usePlugins()` (今のワークスペースの、宣言した組の公開面の computed)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
+`usePlugins()` (今のワークスペースの、宣言した組の公開面。`.value` を読むたびに求める)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
 `useCurrentUser()` (今のワークスペースのログイン中のユーザ。ログインしていなければ null)、`useWatch` (次の要件)。
 `useParams` は、今の route の UI プラグインと画面が宣言と合わなければ、例外を投げ SHALL る。
 
@@ -31,7 +31,7 @@ client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグ
 ### Requirement: 今のワークスペースから引く
 
 composable は、公開面とハンドルを、inject した今のワークスペースの識別子から、宣言した組で引 SHALL き (画面がハンドルや公開面を provide しない)、識別子やハンドルが後から替わったら、それに追従 SHALL する。
-`usePlugins()` は公開面の computed で、読んだ時点で読み込み済みでなければ例外を投げ SHALL る。識別子が渡されていなければ、setup で例外を投げ SHALL る。
+`usePlugins()` は、`.value` を読むたびに、読んだ時点で読み込み済みでなければ例外を投げ SHALL る。識別子が渡されていなければ、setup で例外を投げ SHALL る。
 
 #### Scenario: 識別子で引く
 
