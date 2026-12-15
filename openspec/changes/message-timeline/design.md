@@ -12,9 +12,9 @@
    ブラウザ自身の位置合わせ (scroll anchoring) に任せないのは、Safari が持たないことがあり、また上端に読み足したときに働かないことがあって、ブラウザごとに振る舞いが分かれるため (どちらも未確認で、browser-check で chromium だけ確かめる)。
    見た目を作り直すときの制約として、architecture.md と部品の先頭に書く。browser-check は `pnpm run check` に入らない (サンドボックスでは chromium が起動しない) ので、崩れを落とす仕組みは、見た目を変えたときに手で走らせる browser-check だけである。
    - 勧める案: このまま進める。代わりに、配置の前提を書き、browser-check に timeline の場面を足す
-2. **投稿欄は Enter で送り、Shift+Enter で改行する** (Decision 6)。日本語の変換を確定する Enter では送らない (`isComposing`。Safari の古い形の `keyCode === 229` も見る)。
+2. **投稿欄は Ctrl+Enter (macOS は Cmd+Enter) で送り、Enter は改行にする** (Decision 6。2026-12-15 にナンさんが選んだ)。変換中のキー (`isComposing`。Safari の古い形の `keyCode === 229` も見る) では送らない。
    変換中の扱いは chromium の headless で確かめられるのは合成したイベントまでで、実際の IME (macOS・Windows・スマートフォン) では確かめない。
-   - 勧める案: Enter で送る (Slack と同じ)。比べた案は Ctrl+Enter (Cmd+Enter) で送る形 (変換の確定と取り違えないが、短い投稿の多い使い方では手数が増える)
+   - 決めたこと: Ctrl/Cmd+Enter で送る (変換の確定と取り違えない)。比べた案は Enter で送る形 (Slack と同じ。短い投稿の手数は少ない)。送るキーの判定は `PostForm.vue` の 1 か所
 3. **backlog で決めた形から、この change では作らないもの** (Decision 1・7)。どれも後から足せる (保存するものが無い)。
    - 「各件を type で振り分けて描く」: `getTimeline` は message だけを返し、type の混ざる一覧は [5] の検索で初めて現れる。振り分けの先が 1 つしか無い分岐を今は置かない ([5] に移す)
    - 型付きの `link()` と、使えないワークスペースでリンクを出さないこと: 画面から別の画面へのリンクがまだ無い。型付きの行き先 (`target`) だけを作り、既定の画面に使う
@@ -152,9 +152,9 @@ export const messageUi = defineUi()
 - ログイン中のユーザが null なら、投稿欄の場所に「ログインして投稿」を出す (ログインのダイアログは外枠のヘッダにある。UI プラグインから外枠のダイアログを開く口は、要るまで作らない (2026-11-14 に決めた))。
 - 本文だけ。空白だけの本文は送らない。送る間はボタンを押せない。`operator.post(text, [])`。
 - 送れたら本文を空にし、`showLatest()` で下端へ移る (上に読み進めていても、自分の投稿を見せる)。失敗したら理由 (外枠の `errorLabel`) を出し、本文を残す。
-- Enter で送り、Shift+Enter で改行。変換中 (`isComposing`、または `keyCode === 229`) の Enter では送らない (「ユーザーが判断する点」の 2)。
+- Ctrl+Enter か Cmd+Enter (`ctrlKey || metaKey`) で送り、Enter だけなら改行 (textarea の既定のまま)。変換中 (`isComposing`、または `keyCode === 229`) は送らない (「ユーザーが判断する点」の 2)。
 - 送る手順 (空白の検査・送る間・成功と失敗) は `use-post-form.ts` (`usePostForm(send)`) に置く。失敗は、画面の上では起こせない (message の `post` に allow は無く、ワークスペースが閉じると画面ごと外れる) ので、失敗する `send` を渡したテストで確かめる。
-- 戻せる。守る仕組み: `usePostForm` のテスト (送る・失敗)、DOM のテスト (ログインの前後、送る、変換中の Enter)。
+- 戻せる。守る仕組み: `usePostForm` のテスト (送る・失敗)、DOM のテスト (ログインの前後、Ctrl/Cmd+Enter で送る、Enter だけでは送らない、変換中は送らない)。
 
 ### Decision 7: 各件の描き方
 

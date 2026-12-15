@@ -80,7 +80,7 @@ timeline は、下端にいる間は新着に追従 SHALL し (加わった件�
 ### Requirement: 投稿欄
 
 timeline は、今のワークスペースでログインしている間だけ投稿欄を出 SHALL し、ログインしていなければその場所に「ログインして投稿」を出 SHALL す。
-投稿欄は本文だけを持ち、空白だけの本文は送らな SHALL い。送る間は送るボタンを押せな SHALL い。Enter で送り、Shift+Enter で改行し、文字の変換中の Enter では送らな SHALL い。
+投稿欄は本文だけを持ち、空白だけの本文は送らな SHALL い。送る間は送るボタンを押せな SHALL い。Ctrl+Enter か Cmd+Enter で送 SHALL り、Enter だけでは送らずに改行 SHALL し、文字の変換中は送らな SHALL い。
 送れたら本文を空にして、下端に移って追従 SHALL する。失敗したら理由を出し、本文を残 SHALL す。
 
 #### Scenario: ログインの前後
@@ -90,12 +90,17 @@ timeline は、今のワークスペースでログインしている間だけ�
 
 #### Scenario: 投稿する
 
-- **WHEN** ログインした timeline の投稿欄に本文を入れて Enter を押す
+- **WHEN** ログインした timeline の投稿欄に本文を入れて Ctrl+Enter を押す
 - **THEN** 本文が空になり、投稿した message が最後に、ログインしたユーザを投稿者として描かれる
 
-#### Scenario: 変換中の Enter
+#### Scenario: Enter だけでは送らない
 
-- **WHEN** 変換中 (`isComposing`) の Enter を押す
+- **WHEN** 投稿欄に本文を入れて、Ctrl も Cmd も押さずに Enter を押す
+- **THEN** 何も送られず、本文が残る
+
+#### Scenario: 変換中は送らない
+
+- **WHEN** 変換中 (`isComposing`) の Ctrl+Enter を押す
 - **THEN** 何も送られず、本文が残る
 
 #### Scenario: 送れない
