@@ -159,10 +159,20 @@ describe('timeline の読む形 (useTimeline)', () => {
     await waitFor(timeline, () => timeline.latest.value?.newCount === 2)
     expect(texts(timeline)).toEqual([...all.slice(0, 3), 'following-0'])
 
+    // 新着は 100 件で数えるのを打ち切る
+    await postMany(handle, newCountCap, 'more')
+    await waitFor(
+      timeline,
+      () => timeline.latest.value?.newCount === newCountCap
+    )
+
     timeline.showLatest()
     expect(timeline.following.value).toBe(true)
-    await waitFor(timeline, () => texts(timeline).length === 6)
-    expect(texts(timeline).slice(-2)).toEqual(['new-0', 'new-1'])
+    await waitFor(
+      timeline,
+      () => texts(timeline).at(-1)?.startsWith('more-') ?? false
+    )
+    expect(texts(timeline)).toHaveLength(pageSize)
     expect(timeline.latest.value?.newCount).toBe(0)
   })
 
