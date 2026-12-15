@@ -85,4 +85,3 @@ describe('DOM のテストの本体の側を Worker で動かす', () => {
     expect(texts).toEqual(['hello'])
   })
 })
-

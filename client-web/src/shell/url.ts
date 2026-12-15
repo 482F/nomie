@@ -21,13 +21,6 @@ export type ScreenTarget = {
   query?: LocationQueryRaw
 }
 
-/** 既定の画面 (`#/w/<server>/<ws>` はここに置き換える) */
-export const defaultScreen: ScreenTarget = {
-  ui: 'message',
-  screen: 'timeline',
-  query: { q: '@type:messages' },
-}
-
 /** 一覧の項目のうち、URL に使うもの */
 type EntryAddress = { serverUrl: string; workspaceName: string }
 
@@ -50,7 +43,7 @@ export function homeLocation(): RouteLocationRaw {
 export function screenLocation(
   server: string,
   ws: string,
-  target: ScreenTarget = defaultScreen
+  target: ScreenTarget
 ): RouteLocationRaw {
   return {
     name: routeNames.screen,
@@ -59,10 +52,10 @@ export function screenLocation(
   }
 }
 
-/** 項目の画面の route (画面を省くと既定の画面) */
+/** 項目の画面の route (既定の画面は shell/ui-plugins.ts の `defaultScreen`。url.ts は UI プラグインを import しない) */
 export function workspaceLocation(
   entry: EntryAddress,
-  target: ScreenTarget = defaultScreen
+  target: ScreenTarget
 ): RouteLocationRaw {
   return screenLocation(
     serverSegment(entry.serverUrl),

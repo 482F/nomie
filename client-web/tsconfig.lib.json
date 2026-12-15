@@ -18,6 +18,8 @@
   "include": [
     "src/workspace/**/*.ts",
     "src/shell/**/*.ts",
-    "src/shell/**/*.vue"
+    "src/shell/**/*.vue",
+    "src/ui/**/*.ts",
+    "src/ui/**/*.vue"
   ]
 }

@@ -12,6 +12,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { useEntries, useTerminal } from '../workspace/use-workspace.ts'
 import { errorLabel } from './labels.ts'
 import { appPluginDefs } from './plugins.ts'
+import { defaultScreen } from './ui-plugins.ts'
 import { canLink, serverSegment, workspaceLocation } from './url.ts'
 
 /*
@@ -126,7 +127,7 @@ async function submit() {
     values.serverPass = ''
     values.workspacePass = ''
     if (props.navigate && canLink(handle)) {
-      await router.push(workspaceLocation(handle))
+      await router.push(workspaceLocation(handle, defaultScreen))
     }
   } finally {
     busy.value = false
@@ -162,7 +163,7 @@ async function submit() {
       <RouterLink
         v-if="existing"
         class="existing-link"
-        :to="workspaceLocation(existing)"
+        :to="workspaceLocation(existing, defaultScreen)"
       >
         {{ existing.workspaceName }} を見る
       </RouterLink>

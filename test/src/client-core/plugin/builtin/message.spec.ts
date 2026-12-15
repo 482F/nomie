@@ -747,9 +747,8 @@ describe('message', () => {
     async function postAt(context: Terminal, text: string, second: number) {
       vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, second))
       const { messageId } = await post(context, text)
-      const { createdAt } = (await context.plugins.message.core.getMessage(
-        messageId
-      ))!
+      const { createdAt } =
+        (await context.plugins.message.core.getMessage(messageId))!
       return { createdAt, id: messageId }
     }
 
@@ -759,7 +758,12 @@ describe('message', () => {
       for (const [i, text] of ['1', '2', '3', '4'].entries()) {
         cursors.push(await postAt(context, text, i * 2))
       }
-      return cursors as [MessageCursor, MessageCursor, MessageCursor, MessageCursor]
+      return cursors as [
+        MessageCursor,
+        MessageCursor,
+        MessageCursor,
+        MessageCursor,
+      ]
     }
 
     test('両端のカーソルの message を含めて、古い順に返る', async () => {

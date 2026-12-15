@@ -2,7 +2,8 @@ import { createRouter, type RouterHistory } from 'vue-router'
 import HomePage from './HomePage.vue'
 import NotFoundPage from './NotFoundPage.vue'
 import WorkspacePage from './WorkspacePage.vue'
-import { defaultScreen, routeNames, screenLocation } from './url.ts'
+import { defaultScreen } from './ui-plugins.ts'
+import { routeNames, screenLocation } from './url.ts'
 
 /**
  * 外枠の router (architecture.md の「ルーティングと URL」)。アプリは hash history で作る (テストも同じ)。

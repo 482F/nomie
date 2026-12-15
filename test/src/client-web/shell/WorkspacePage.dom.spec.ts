@@ -1,3 +1,4 @@
+import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
 import { describe, expect, test } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import {
@@ -23,7 +24,7 @@ function headerServer(wrapper: VueWrapper) {
 }
 
 describe('ワークスペースの画面の外枠', () => {
-  test('登録済みの項目の画面では、外枠に名前・サーバの URL・接続の状態を出し、画面の場所に「この画面はありません」を出す', async () => {
+  test('登録済みの項目の画面では、外枠に名前・サーバの URL・接続の状態を出し、画面の場所に UI プラグインの画面を描く', async () => {
     const host = await startHost({ relayPort })
     const terminal = await host.terminal
     const settings = {
@@ -31,7 +32,7 @@ describe('ワークスペースの画面の外枠', () => {
       workspace: { name: 'ws1', pass: 'pass' },
     }
     await terminal.createWorkspaceOnServer(settings)
-    await terminal.open(settings, {})
+    await terminal.open(settings, appPluginDefs)
     const server = host.relay!.url.replace('ws://', '')
     const { wrapper } = await mountShell(
       host.terminal,
@@ -47,7 +48,10 @@ describe('ワークスペースの画面の外枠', () => {
     expect(wrapper.find('.workspace-name').text()).toBe('ws1')
     expect(headerServer(wrapper)).toBe(host.relay!.url)
     expect(wrapper.find('.connection').text()).toBe('接続しました')
-    expect(wrapper.find('.not-found').text()).toBe('この画面はありません')
+    await waitUntil(() => wrapper.find('.unsupported-query').exists())
+    expect(wrapper.find('.unsupported-query').text()).toContain(
+      'この検索はまだ使えません'
+    )
   })
 
   test('登録に無ければ、開いていないことと、サーバと名前を入れた開くフォームを出す', async () => {

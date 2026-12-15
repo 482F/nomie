@@ -208,13 +208,13 @@ const testDomToolPatterns: ImportPattern[] = [
  * DOM のテスト (`*.dom.spec.ts`) が import できるもの (許す一覧)。本体の側は helper/dom.ts が Worker で動かすので、
  * DOM のテストは本体の側の module も、本体の側を同じプロセスで動かす helper も使わない
  */
-const domSpecAllowed = `(vitest|vue|vue-router|@vue/test-utils)$|@nomie/client-web/src/(workspace|shell)/|@nomie/client-core/(${uiCoreModules})|(\\.\\./)+helper/dom\\.ts$|\\./dom\\.ts$|\\./[^/]+\\.dom\\.spec\\.ts$`
+const domSpecAllowed = `(vitest|vue|vue-router|@vue/test-utils)$|@nomie/client-web/src/(workspace|shell|ui)/|@nomie/client-core/(${uiCoreModules})|(\\.\\./)+helper/dom\\.ts$|\\./dom\\.ts$|\\./[^/]+\\.dom\\.spec\\.ts$`
 
 const domSpecPatterns: ImportPattern[] = [
   {
     regex: `^(?!${domSpecAllowed})`,
     message:
-      'DOM のテストが import できるのは vitest・vue・vue-router・@vue/test-utils・client-web の src/workspace と src/shell・client-core の画面の module・helper/dom.ts だけ (本体の側は helper/dom.ts が Worker で動かす)。',
+      'DOM のテストが import できるのは vitest・vue・vue-router・@vue/test-utils・client-web の src/workspace・src/shell・src/ui・client-core の画面の module・helper/dom.ts だけ (本体の側は helper/dom.ts が Worker で動かす)。',
   },
 ]
 

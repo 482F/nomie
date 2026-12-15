@@ -1,4 +1,5 @@
 import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
+import { defaultScreen } from '@nomie/client-web/src/shell/ui-plugins.ts'
 import {
   canLink,
   findWorkspace,
@@ -22,7 +23,8 @@ describe('URL の組み立てと解析', () => {
     const router = createShellRouter(createMemoryHistory())
     const name = '日本語 ?#%2F/x'
     const location = workspaceLocation(
-      entry('wss://relay.example.com:8443/nomie/a b', name)
+      entry('wss://relay.example.com:8443/nomie/a b', name),
+      defaultScreen
     )
 
     const { fullPath } = router.resolve(location)
@@ -52,8 +54,9 @@ describe('URL の組み立てと解析', () => {
     const router = createShellRouter(createMemoryHistory())
     await router.push('/w/localhost:25891/ws1')
     expect(router.currentRoute.value.fullPath).toBe(
-      router.resolve(workspaceLocation(entry('ws://localhost:25891', 'ws1')))
-        .fullPath
+      router.resolve(
+        workspaceLocation(entry('ws://localhost:25891', 'ws1'), defaultScreen)
+      ).fullPath
     )
 
     await router.push('/nope')

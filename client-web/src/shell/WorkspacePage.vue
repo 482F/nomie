@@ -3,7 +3,7 @@ import type { WorkspaceEntry } from '@nomie/client-core/terminal-channel/connect
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { provideWorkspaceId, useEntries } from '../workspace/use-workspace.ts'
-import NotFoundPage from './NotFoundPage.vue'
+import ScreenHost from './ScreenHost.vue'
 import WorkspaceForm from './WorkspaceForm.vue'
 import WorkspaceHeader from './WorkspaceHeader.vue'
 import {
@@ -47,8 +47,7 @@ function choose(entry: WorkspaceEntry) {
   <main class="workspace" :data-found="found.kind">
     <template v-if="found.kind === 'found'">
       <WorkspaceHeader />
-      <!-- UI プラグインの画面は message-timeline から。今はどの画面も無い -->
-      <NotFoundPage />
+      <ScreenHost />
     </template>
     <section v-else-if="found.kind === 'choose'">
       <p>同じ名前のワークスペースが複数あります</p>

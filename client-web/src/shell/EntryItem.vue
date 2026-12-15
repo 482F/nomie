@@ -4,6 +4,7 @@ import { shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useHandleStatus, useTerminal } from '../workspace/use-workspace.ts'
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
+import { defaultScreen } from './ui-plugins.ts'
 import { canLink, workspaceLocation } from './url.ts'
 
 /* 一覧の 1 項目: 名前・サーバの URL・状態と、外す操作 (失うものを書いた確認を経る) */
@@ -37,7 +38,7 @@ async function remove() {
     <RouterLink
       v-if="entry.status === 'opened' && canLink(entry)"
       class="entry-name"
-      :to="workspaceLocation(entry)"
+      :to="workspaceLocation(entry, defaultScreen)"
     >
       {{ entry.workspaceName }}
     </RouterLink>
