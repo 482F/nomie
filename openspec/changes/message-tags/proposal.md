@@ -13,23 +13,27 @@ backlog の「決めた未決事項 (2026-11-14)」に、残した問題があ�
 
 ## What Changes
 
+点検の後に聞いた 4 点へのナンさんの答え (2026-12-15) を入れた: 表示名を ID と別に持つ、名前の長さの上限をなくす、タグを空白で区切った文字列でなく 1 つずつの項目で扱う、前の形のタグは捨ててよい。
+
 - **BREAKING (tag の ID の決め方)**: タグの ID を名前から決める (`tag:` + 名前。user の handle と同じ考えで、同じ名前は同じタグ)。
-  - `operation.saveTag(name, color)` は、新しい ID を作らず、`tagId` を `tag:` + `name` にする。名前は規則 (下) に合わなければ throw する (手元で作るときだけ)
-  - tag に allow を足す: `saveTag` は `tagId` が `tag:` + `name` と等しく、`name` が規則のうち Unicode の版によらない部分 (空でない・64 文字以下・ASCII と C1 の制御文字と空白を含まない・`#` で始まらない) に合うときだけ許可する
+  - `operation.saveTag(name, color)` は、新しい ID を作らず、`tagId` を `tag:` + `name` にする。名前は規則 (下) に合わなければ throw する (手元で作るときだけ)。`saveTag` の body の形は変えない
+  - tag に allow を足す: `saveTag` は `tagId` が `tag:` + `name` と等しく、`name` が規則のうち Unicode の版によらない部分 (空でない・制御文字を含まない・`#` と空白で始まらない・空白で終わらない・空白が 2 つ続かない) に合うときだけ許可する
   - `tags` の `name` に一意の制約を足す (テーブル定義が変わるので、既にあるワークスペースは開くときに tag を作り直し、前の形のタグはどの端末でも ignored になる)
   - `saveTag` の consumer は、同じ名前で別の ID の行があれば throw する (一意の制約は作り直しの引き金で、tsutil の upsert は衝突を黙って置き換えるため、同じ名前の行はこの検査で防ぐ)
   - 同じ名前の `saveTag` が 2 つ届いたら、今の「同じタグ ID の `saveTag` はログの順で前のものを残す」がそのまま働く (色はログの順で前のもの)
-  - 名前の規則 (`client-core/src/plugin/builtin/tag/name.ts`): 空でない、64 文字以下、空白・制御文字・見えない書式の文字を含まない、`#` で始まらない、画面の変換 (`normalizeTagName`。NFKC・先頭の `#` の除去・大文字と小文字を区別しない形) の結果と等しい。
+  - 名前の規則 (`client-core/src/plugin/builtin/tag/name.ts`): 空でない、制御文字・見えない書式の文字を含まない、空白は間に 1 つずつだけ、`#` で始まらない、画面の変換 (`normalizeTagName`。NFKC・先頭の `#` の除去・大文字と小文字を区別しない形) の結果と等しい。長さの上限は置かない。
     変換は画面の役目で、core は変換せず拒否する。規則と変換は同じファイルの 1 か所
-- tag のディレクトリに関数 `attachTagByName(tag, name, recordId)` を足す: 依存先面を受け取り、手元にその名前のタグが無ければ `saveTag(name, '')` の operation を出してから `attach` を出す
+- タグの表示名: tag に operation の type `rename(tagId, displayName)` を足す (後勝ち。user の `rename` と同じ形)。表示名は `rename` が無ければ名前。
+  表示名は大文字・小文字や組み合わせの絵文字を保ち、向きを変える書式の文字と制御文字だけを除く (`normalizeTagDisplayName`)。受信の `rename` も allow で規則の一部を検査する
+- tag のディレクトリに関数 `attachTagByName(tag, { name, displayName }, recordId)` を足す: 依存先面を受け取り、手元にその名前のタグが無ければ `saveTag(name, '')` と (表示名が名前と違えば) `rename` の operation を出してから `attach` を出す
   (operation の関数は schema の type と 1 対 1 なので、組み合わせは operation の関数にせず、依存元が呼ぶ関数にする)
-- message の `operation.post(text, tagIds)` を `post(text, tagNames)` にする: 名前の重なりを除き、名前ごとに `attachTagByName` を続ける (手元に無いタグは作る。規則に合わない名前は reject)
+- message の `operation.post(text, tagIds)` を `post(text, tags)` (`{ name, displayName }` の配列) にする: 名前の重なりを除き、タグごとに `attachTagByName` を続ける
 - tag の core に `getTagsByRecordIds(recordIds)` を足す: 複数の record に付いているタグを 1 回で読む (timeline の表示中の件のタグをまとめて引く口)。
   返す形は (record の ID, タグ) の組の配列で、record の ID、タグの名前の順
 - message の UI プラグイン:
   - 宣言に `tag` を足す (`.plugins({ message, tag })`)
-  - timeline の読み直しで、描く件のタグを `getTagsByRecordIds` で一緒に読み、各件の本文の後に `#名前` を出す
-  - 投稿欄にタグの入力欄を足す (空白で区切った名前。先頭の `#` は除く。`normalizeTagName` で規則の形にし、規則に合わないものがあれば送れずに理由を出す)。送れたら本文とタグの両方を空にする
+  - timeline の読み直しで、描く件のタグを `getTagsByRecordIds` で一緒に読み、各件の本文の後に `#表示名` を出す
+  - 投稿欄にタグを 1 つずつ確定して並べる入力を足す (Enter で確定、× で外す、送るときに打ちかけを確定)。送れたら本文とタグの両方を空にする
 - ブラウザでの確認 (`browser-check.ts`) で、タグを付けて投稿し、timeline に出ることを確かめる
 
 backlog の未決事項のうち、この change で決めること:
@@ -45,16 +49,16 @@ backlog の未決事項のうち、この change で決めること:
 
 ### Modified Capabilities
 
-- `builtin-tag`: タグの ID は `tag:` + 名前、名前の規則、`saveTag` の allow、`tags.name` の一意の制約、`attachTagByName`、`getTagsByRecordIds`
-- `builtin-message`: `post(text, tagNames)` (手元に無いタグは作る)
-- `message-timeline`: 各件のタグの表示、投稿欄のタグの入力
+- `builtin-tag`: タグの ID は `tag:` + 名前、名前の規則、`saveTag` の allow、`tags.name` の一意の制約、表示名 (`rename`) とその規則、`attachTagByName`、`getTagsByRecordIds`、形式と収束の固定
+- `builtin-message`: `post(text, tags)` (手元に無いタグは作る)
+- `message-timeline`: 各件のタグの表示 (表示名)、投稿欄のタグの入力 (1 つずつ確定する)
 
 ## Impact
 
 - コード: `client-core/src/plugin/builtin/tag/` (`index.ts`・`table.ts`・`format.json`・新規 `name.ts`・`attach-by-name.ts`)、`client-core/src/plugin/builtin/message/index.ts` (`post`)、
   `client-web/src/ui/message/` (`ui.ts`・`use-timeline.ts`・`use-post-form.ts`・`TimelineView.vue`・`TimelineItem.vue`・`PostForm.vue`)、
   `client-web/scripts/browser-check.ts`・`scripts/check-page/check-page.ts`
-- 保存するデータ: operation の body のスキーマは変えない。tag のテーブル定義が変わる (`tags.name` の一意の制約。`format.json` の `tags` が変わる)。タグの ID に入る値 (`tag:` + 名前) と、受信した `saveTag` の許可が変わる
+- 保存するデータ: 既にある operation の body のスキーマは変えない。tag に type `rename` を足す。tag のテーブル定義が変わる (`tags.name` の一意の制約と表示名の 3 列。`format.json` の `tags` が変わる)。タグの ID に入る値 (`tag:` + 名前) と、受信した `saveTag` の許可が変わる
 - 既にあるワークスペース: 開くときに tag を作り直し、ランダムな ID で作ったタグの `saveTag` は ignored、そのタグへの `attach` は waiting に残る。
   画面からタグを作る口はこれまで無かった (browser-check の見本のワークスペースだけ) ので、ナンさんのワークスペースには無いとみている (未確認)
 - テスト: `test/src/client-core/plugin/builtin/tag.spec.ts`・`message.spec.ts`・`fixture/tag.ts` (収束)・`convergence.json`・`format.json` の更新、
