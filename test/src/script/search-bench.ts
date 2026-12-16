@@ -1,0 +1,544 @@
+/**
+ * 検索の実行器を作る前の試し (backlog の [5] の「実行器を先に試す」)。
+ * ビルトインのテーブル (searchable・message・tag) と同じ DDL の DB に合成データを入れ、検索の候補の SQL の時間と実行計画を測る。
+ * 実行器は使わない (まだ無い)。SQL は手で書いた候補で、どの形で組み立てるかを決める材料にする。
+ *
+ * 使い方 (nomie のルートで):
+ *   node test/src/script/search-bench.ts                 # 10 万件、node:sqlite と sqlite-wasm (メモリ)
+ *   node test/src/script/search-bench.ts --records 20000 --runs 3 --plans
+ *
+ * - DDL は client-core の各 format.json の `sql` から取る (テーブル名だけ実際の名前に置き換える)。表の形が変われば、ここも追従する
+ * - sqlite-wasm は、ブラウザと同じ wasm を Node のメモリで動かす。OPFS の読み書きの時間は含まない (実際の端末で測るのは別)
+ * - 乱数は seed から決まるので、同じ引数なら同じデータになる
+ */
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const nomieRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..')
+const builtinDir = join(nomieRoot, 'client-core/src/plugin/builtin')
+
+const { values: args } = parseArgs({
+  options: {
+    records: { type: 'string', default: '100000' },
+    runs: { type: 'string', default: '5' },
+    seed: { type: 'string', default: '1' },
+    plans: { type: 'boolean', default: false },
+    engine: { type: 'string', multiple: true },
+    /** 名前にこの文字列を含む候補を飛ばす (時間のかかりすぎるもの) */
+    skip: { type: 'string', multiple: true },
+  },
+})
+const recordCount = Number(args.records)
+const runs = Number(args.runs)
+const engines = args.engine ?? ['node-sqlite', 'sqlite-wasm']
+const skips = args.skip ?? []
+
+// ---- DDL ----
+
+/** format.json の `tables` の、テーブル名ごとの表を作る文 */
+function readDdl(plugin: string): Map<string, string> {
+  const json = JSON.parse(
+    readFileSync(join(builtinDir, plugin, 'format.json'), 'utf8')
+  ) as { tables: Record<string, { sql: string[] }> }
+  return new Map(
+    Object.entries(json.tables).map(([name, table]) => [
+      name,
+      table.sql.join(';\n'),
+    ])
+  )
+}
+
+function schemaStatements(): string[] {
+  const statements: string[] = []
+  for (const plugin of ['searchable', 'message', 'tag']) {
+    for (const [name, sql] of readDdl(plugin)) {
+      statements.push(
+        sql.replaceAll('CREATE TABLE "t"', `CREATE TABLE "${name}"`)
+      )
+    }
+  }
+  return statements
+}
+
+// ---- 合成データ ----
+
+function createRandom(seed: number) {
+  let s = seed >>> 0 || 1
+  return () => {
+    // xorshift32
+    s ^= s << 13
+    s >>>= 0
+    s ^= s >>> 17
+    s ^= s << 5
+    s >>>= 0
+    return s / 0x1_0000_0000
+  }
+}
+
+const words = [
+  ...'設計 実装 テスト 会議 予定 メモ 買い物 旅行 読書 映画 料理 運動 仕事 家族 友人 天気 電車 写真 音楽 散歩 掃除 洗濯 勉強 英語 数学 歴史 地図 公園 病院 銀行'.split(
+    ' '
+  ),
+  ...'nomie pinipi sqlite vue router worker opfs sync relay server client query index plugin timeline message tag search cursor lamport version merge conflict draft note link'.split(
+    ' '
+  ),
+]
+/** 1 回しか現れない語 (まれな語の検索に使う) */
+const rareWord = 'ほとんど出ない語'
+
+type Data = {
+  records: { id: string; type: string; createdAt: number }[]
+  texts: Map<string, string>
+  tagIds: string[]
+  attachments: { recordId: string; tagId: string }[]
+}
+
+function createData(count: number, seed: number): Data {
+  const random = createRandom(seed)
+  const start = Date.UTC(2025, 0, 1)
+  const span = 2 * 365 * 24 * 60 * 60 * 1000
+  const tagIds = Array.from({ length: 300 }, (_, i) => `tag:t${i}`)
+  const records: Data['records'] = []
+  const texts = new Map<string, string>()
+  const attachments: Data['attachments'] = []
+  const times = Array.from(
+    { length: count },
+    () => start + Math.floor(random() * span)
+  ).sort((a, b) => a - b)
+  times.forEach((createdAt, i) => {
+    // UUIDv7 に似た、時刻で並ぶ ID
+    const id = `${createdAt.toString(16).padStart(12, '0')}-${i.toString(16).padStart(8, '0')}`
+    // 8 割は message、2 割は searchable にだけある別の type (RSS の記事を想定)
+    const type = random() < 0.8 ? 'messages' : 'rssArticles'
+    records.push({ id, type, createdAt })
+    if (type === 'messages') {
+      const length = 5 + Math.floor(random() * 25)
+      const text = Array.from(
+        { length },
+        () => words[Math.floor(random() * words.length)]
+      ).join(' ')
+      texts.set(id, i === Math.floor(count / 3) ? `${text} ${rareWord}` : text)
+    }
+    // タグは 0〜3 個。番号の小さいタグほど多く付く (Zipf に近い)
+    const tagCount = Math.floor(random() * 4)
+    const chosen = new Set<string>()
+    for (let t = 0; t < tagCount; t++) {
+      chosen.add(tagIds[Math.floor(tagIds.length * random() ** 3)]!)
+    }
+    for (const tagId of chosen) {
+      attachments.push({ recordId: id, tagId })
+    }
+  })
+  return { records, texts, tagIds, attachments }
+}
+
+// ---- 実行の口 (node:sqlite と sqlite-wasm を同じ形で使う) ----
+
+type Value = SQLInputValue
+type Row = Record<string, unknown>
+type Engine = {
+  name: string
+  exec(sql: string): void
+  all(sql: string, params?: Value[]): Row[]
+  /** 1 つのトランザクションで、同じ文を行ごとに実行する */
+  insertMany(sql: string, rows: Value[][]): void
+  close(): void
+}
+
+function openNodeSqlite(): Engine {
+  const db = new DatabaseSync(':memory:')
+  return {
+    name: 'node-sqlite',
+    exec: (sql) => db.exec(sql),
+    all(sql, params = []) {
+      return db.prepare(sql).all(...params)
+    },
+    insertMany(sql, rows) {
+      const statement = db.prepare(sql)
+      db.exec('BEGIN')
+      for (const row of rows) statement.run(...row)
+      db.exec('COMMIT')
+    },
+    close: () => db.close(),
+  }
+}
+
+async function openSqliteWasm(): Promise<Engine> {
+  // nomie の test は sqlite-wasm に直接依存しないので、tsutil の依存から読む (tsutil と同じ版)
+  const require = createRequire(join(nomieRoot, '../tsutil/package.json'))
+  const entry = require
+    .resolve('@sqlite.org/sqlite-wasm')
+    .replace(/index\.mjs$/, 'node.mjs')
+  const { default: init } = (await import(entry)) as {
+    default: () => Promise<any>
+  }
+  const sqlite3 = await init()
+  const db = new sqlite3.oo1.DB(':memory:')
+  return {
+    name: 'sqlite-wasm',
+    exec: (sql) => db.exec(sql),
+    all: (sql, params = []) =>
+      db.exec({
+        sql,
+        bind: params.length > 0 ? params : undefined,
+        rowMode: 'object',
+        returnValue: 'resultRows',
+      }),
+    insertMany(sql, rows) {
+      const statement = db.prepare(sql)
+      db.exec('BEGIN')
+      for (const row of rows) {
+        statement.bind(row).stepReset()
+      }
+      db.exec('COMMIT')
+      statement.finalize()
+    },
+    close: () => db.close(),
+  }
+}
+
+function load(engine: Engine, data: Data) {
+  for (const statement of schemaStatements()) engine.exec(statement)
+  engine.insertMany(
+    'INSERT INTO searchable_records (source, id, type, created_at) VALUES (?, ?, ?, ?)',
+    data.records.map((r) => [
+      r.type === 'messages' ? 'message' : 'rss',
+      r.id,
+      r.type,
+      r.createdAt,
+    ])
+  )
+  const messages = data.records.filter((r) => r.type === 'messages')
+  engine.insertMany(
+    'INSERT INTO messages (id, author, created_at, deleted, post_id, post_lamport) VALUES (?, ?, ?, 0, ?, ?)',
+    messages.map((r, i) => [r.id, 'nan', r.createdAt, r.id, i])
+  )
+  engine.insertMany(
+    'INSERT INTO message_versions (id, lamport, message_id, text, user) VALUES (?, ?, ?, ?, ?)',
+    messages.map((r, i) => [r.id, i, r.id, data.texts.get(r.id)!, 'nan'])
+  )
+  engine.insertMany(
+    "INSERT INTO tags (id, name, color, lamport, operation_id) VALUES (?, ?, '', 0, ?)",
+    data.tagIds.map((id) => [id, id.slice(4), id])
+  )
+  engine.insertMany(
+    'INSERT INTO tag_records (record_id, tag_id, attached, lamport, operation_id) VALUES (?, ?, 1, 0, ?)',
+    data.attachments.map((a) => [
+      a.recordId,
+      a.tagId,
+      `${a.recordId}/${a.tagId}`,
+    ])
+  )
+}
+
+// ---- 候補の SQL ----
+
+const order = 'ORDER BY sr.created_at DESC, sr.id DESC LIMIT 50'
+type Case = { name: string; sql: string; params?: Value[] }
+
+function cases(data: Data, fts: boolean): Case[] {
+  /** 新しい方から 5,000 件目あたりのカーソルの前 (読み足しの深いページ) */
+  const deep = data.records[Math.max(0, data.records.length - 5000)]!
+  const popularTag = data.tagIds[0]!
+  const rareTag = data.tagIds[data.tagIds.length - 1]!
+  const secondTag = data.tagIds[1]!
+  const text = `SELECT v.message_id AS id FROM message_versions AS v WHERE v.text LIKE '%' || ? || '%'`
+  const tag =
+    'SELECT record_id AS id FROM tag_records WHERE tag_id = ? AND attached = 1'
+  // CTE で条件ごとの id の集合を作り、searchable と結合して並べる (type.ts のコメントの構想)
+  const cte = (name: string, body: string, params: Value[]): Case => ({
+    name: `cte  ${name}`,
+    sql: `WITH c AS (${body}) SELECT sr.id, sr.type FROM searchable_records AS sr JOIN c ON sr.id = c.id ${order}`,
+    params,
+  })
+  // searchable を時刻の順に読み、条件を EXISTS で確かめる (索引で順に読めば、50 件見つかった時点で止まる)
+  const exists = (name: string, where: string, params: Value[]): Case => ({
+    name: `exst ${name}`,
+    sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE ${where} ${order}`,
+    params,
+  })
+  // 条件の id の集合を IN で引き、searchable は時刻の順に読む (集合は作り切るが、並べ替えは要らない)
+  const inSet = (name: string, body: string, params: Value[]): Case => ({
+    name: `in   ${name}`,
+    sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE sr.id IN (${body}) ${order}`,
+    params,
+  })
+  const list: Case[] = [
+    {
+      name: 'all  最新 50 件',
+      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr ${order}`,
+    },
+    {
+      name: 'all  5,000 件目より前の 50 件',
+      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE (sr.created_at, sr.id) < (?, ?) ${order}`,
+      params: [deep.createdAt, deep.id],
+    },
+    {
+      name: 'type @type:messages',
+      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE sr.type = 'messages' ${order}`,
+    },
+    cte('#多いタグ', tag, [popularTag]),
+    exists(
+      '#多いタグ',
+      `EXISTS (SELECT 1 FROM tag_records AS t WHERE t.record_id = sr.id AND t.tag_id = ? AND t.attached = 1)`,
+      [popularTag]
+    ),
+    inSet('#多いタグ', tag, [popularTag]),
+    cte('#少ないタグ', tag, [rareTag]),
+    exists(
+      '#少ないタグ',
+      `EXISTS (SELECT 1 FROM tag_records AS t WHERE t.record_id = sr.id AND t.tag_id = ? AND t.attached = 1)`,
+      [rareTag]
+    ),
+    inSet('#少ないタグ', tag, [rareTag]),
+    cte('よく出る語', text, ['買い物']),
+    exists(
+      'よく出る語',
+      `EXISTS (SELECT 1 FROM message_versions AS v WHERE v.message_id = sr.id AND v.text LIKE '%' || ? || '%')`,
+      ['買い物']
+    ),
+    cte('まれな語', text, [rareWord]),
+    exists(
+      'まれな語',
+      `EXISTS (SELECT 1 FROM message_versions AS v WHERE v.message_id = sr.id AND v.text LIKE '%' || ? || '%')`,
+      [rareWord]
+    ),
+    cte('#多いタグ and #2 番目のタグ', `${tag} INTERSECT ${tag}`, [
+      popularTag,
+      secondTag,
+    ]),
+    cte('#多いタグ or #少ないタグ', `${tag} UNION ${tag}`, [
+      popularTag,
+      rareTag,
+    ]),
+    cte('#多いタグ and よく出る語', `${tag} INTERSECT ${text}`, [
+      popularTag,
+      '買い物',
+    ]),
+  ]
+  if (fts) {
+    const match =
+      'SELECT message_id AS id FROM message_text WHERE message_text MATCH ?'
+    list.push(
+      cte('よく出る語 (FTS5 trigram)', match, ['"買い物"']),
+      inSet('よく出る語 (FTS5 trigram)', match, ['"買い物"']),
+      cte('まれな語 (FTS5 trigram)', match, [`"${rareWord}"`]),
+      inSet('まれな語 (FTS5 trigram)', match, [`"${rareWord}"`]),
+      inSet(
+        '#多いタグ and よく出る語 (FTS5 trigram)',
+        `${tag} INTERSECT ${match}`,
+        [popularTag, '"買い物"']
+      ),
+      // trigram は 3 文字に満たない語を MATCH で引けない。2 文字の語は LIKE に頼るが、FTS 表の LIKE は索引を使える
+      cte(
+        '2 文字の語 (FTS5 表に LIKE)',
+        "SELECT message_id AS id FROM message_text WHERE text LIKE '%' || ? || '%'",
+        ['設計']
+      ),
+      cte('2 文字の語 (FTS5 MATCH、0 件になる)', match, ['"設計"'])
+    )
+    // 1 文字ずつに区切った FTS5 (unicode61)。語は文字の並びの phrase で引くので、1 文字の語も引ける
+    const unigram =
+      'SELECT message_id AS id FROM message_chars WHERE message_chars MATCH ?'
+    const phrase = (word: string) => `"${Array.from(word).join(' ')}"`
+    const codes =
+      'SELECT message_id AS id FROM message_codes WHERE message_codes MATCH ?'
+    const codePhrase = (word: string) => `"${toCodeTokens(word)}"`
+    const paddedShort = `SELECT message_id AS id FROM message_padded WHERE message_padded MATCH (
+      SELECT group_concat('"' || replace(term, '"', '""') || '"', ' OR ') FROM message_padded_vocab WHERE term >= ? AND term < ?)`
+    list.push(
+      cte('1 文字の語・多い (1 文字ずつの FTS5)', unigram, [phrase('銀')]),
+      inSet('1 文字の語・多い (1 文字ずつの FTS5)', unigram, [phrase('銀')]),
+      cte('1 文字の語・まれ (1 文字ずつの FTS5)', unigram, [phrase('ほ')]),
+      cte('2 文字の語 (1 文字ずつの FTS5)', unigram, [phrase('設計')]),
+      inSet('2 文字の語 (1 文字ずつの FTS5)', unigram, [phrase('設計')]),
+      cte('よく出る語 (1 文字ずつの FTS5)', unigram, [phrase('買い物')]),
+      cte('まれな語 (1 文字ずつの FTS5)', unigram, [phrase(rareWord)]),
+      cte('英語の一部 (1 文字ずつの FTS5)', unigram, [phrase('sql')]),
+      // 空白またぎ: 「設計 実装」の「計実」。1 文字ずつの FTS5 は区切りの空白も区切りとして読むので一致してしまう
+      cte('空白またぎの「計実」 (1 文字ずつの FTS5)', unigram, [
+        phrase('計実'),
+      ]),
+      // 1 文字ずつを符号位置の語 (u + 36 進) にした FTS5。空白・記号も 1 つの語になるので、空白をまたいで一致しない
+      cte('空白またぎの「計実」 (符号位置の語)', codes, [codePhrase('計実')]),
+      cte('1 文字の語・多い (符号位置の語)', codes, [codePhrase('銀')]),
+      cte('2 文字の語 (符号位置の語)', codes, [codePhrase('設計')]),
+      cte('まれな語 (符号位置の語)', codes, [codePhrase(rareWord)]),
+      cte('英語の一部 (符号位置の語)', codes, [codePhrase('SQL')]),
+      // trigram の本文の末尾に 2 文字足し、短い語は「その語で始まる trigram」の OR に広げる
+      cte('1 文字の語・多い (trigram の OR に広げる)', paddedShort, [
+        '銀',
+        '銀\uffff',
+      ]),
+      cte('1 文字の語・まれ (trigram の OR に広げる)', paddedShort, [
+        'ほ',
+        'ほ\uffff',
+      ]),
+      cte('2 文字の語 (trigram の OR に広げる)', paddedShort, [
+        '設計',
+        '設計\uffff',
+      ]),
+      cte('1 文字の語・多い (LIKE)', text, ['銀']),
+      exists(
+        '1 文字の語・多い (LIKE)',
+        `EXISTS (SELECT 1 FROM message_versions AS v WHERE v.message_id = sr.id AND v.text LIKE '%' || ? || '%')`,
+        ['銀']
+      )
+    )
+  }
+  return list
+}
+
+function median(values: number[]) {
+  const sorted = values.toSorted((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]!
+}
+
+function measure(engine: Engine, c: Case): { ms: number; rows: number } {
+  let rows = 0
+  const times: number[] = []
+  for (let i = 0; i < runs; i++) {
+    const t = performance.now()
+    rows = engine.all(c.sql, c.params).length
+    times.push(performance.now() - t)
+  }
+  return { ms: median(times), rows }
+}
+
+function plan(engine: Engine, c: Case): string {
+  return engine
+    .all(`EXPLAIN QUERY PLAN ${c.sql}`, c.params)
+    .map((row) => String(row['detail']))
+    .join(' / ')
+}
+
+/**
+ * 1 文字ずつを、符号位置を 36 進で書いた語 (`u` + 36 進) に変える。空白や記号も語になり、区切りは変換で足す空白だけになる。
+ * 大文字・小文字と全角・半角は、先に NFKC と小文字にしてそろえる
+ */
+function toCodeTokens(text: string): string {
+  return Array.from(text.normalize('NFKC').toLowerCase())
+    .map((c) => `u${c.codePointAt(0)!.toString(36)}`)
+    .join(' ')
+}
+
+/** FTS5 の索引の大きさ (shadow table の data の合計) */
+function ftsBytes(engine: Engine, table: string): string {
+  const bytes = engine.all(
+    `SELECT SUM(length(block)) AS bytes FROM ${table}_data`
+  )[0]?.['bytes']
+  return `${(Number(bytes) / 1e6).toFixed(1)} MB`
+}
+
+const indexVariants: { name: string; statements: string[] }[] = [
+  { name: '今の表 (主キーと一意の組だけ)', statements: [] },
+  {
+    name: '索引を足す: searchable (created_at, id)・(type, created_at, id)、tag_records (tag_id, record_id)',
+    statements: [
+      'CREATE INDEX sr_created ON searchable_records (created_at, id)',
+      'CREATE INDEX sr_type_created ON searchable_records (type, created_at, id)',
+      'CREATE INDEX tr_tag ON tag_records (tag_id, record_id)',
+    ],
+  },
+]
+
+const data = createData(recordCount, Number(args.seed))
+console.log(
+  `records ${data.records.length} (messages ${data.texts.size}), tags ${data.tagIds.length}, attachments ${data.attachments.length}, runs ${runs} (中央値)`
+)
+for (const engineName of engines) {
+  const engine =
+    engineName === 'node-sqlite' ? openNodeSqlite() : await openSqliteWasm()
+  const loadStart = performance.now()
+  load(engine, data)
+  const version = engine.all('SELECT sqlite_version() AS version')[0]?.[
+    'version'
+  ]
+  console.log(
+    `\n## ${engine.name} (SQLite ${version}、読み込み ${Math.round(performance.now() - loadStart)} ms)`
+  )
+  const textBytes = engine.all(
+    'SELECT SUM(length(CAST(text AS BLOB))) AS bytes FROM message_versions'
+  )[0]?.['bytes']
+  console.log(`本文: ${(Number(textBytes) / 1e6).toFixed(1)} MB`)
+  let fts = false
+  const ftsStart = performance.now()
+  try {
+    engine.exec(
+      "CREATE VIRTUAL TABLE message_text USING fts5(message_id UNINDEXED, text, tokenize = 'trigram')"
+    )
+    engine.exec(
+      'INSERT INTO message_text (message_id, text) SELECT message_id, text FROM message_versions'
+    )
+    console.log(
+      `FTS5 trigram: 作成 ${Math.round(performance.now() - ftsStart)} ms、索引 ${ftsBytes(engine, 'message_text')}`
+    )
+    const charsStart = performance.now()
+    engine.exec(
+      "CREATE VIRTUAL TABLE message_chars USING fts5(message_id UNINDEXED, text, tokenize = 'unicode61')"
+    )
+    engine.insertMany(
+      'INSERT INTO message_chars (message_id, text) VALUES (?, ?)',
+      [...data.texts].map(([id, body]) => [id, Array.from(body).join(' ')])
+    )
+    console.log(
+      `FTS5 1 文字ずつ: 作成 ${Math.round(performance.now() - charsStart)} ms、索引 ${ftsBytes(engine, 'message_chars')}`
+    )
+    const codesStart = performance.now()
+    engine.exec(
+      "CREATE VIRTUAL TABLE message_codes USING fts5(message_id UNINDEXED, text, tokenize = 'ascii')"
+    )
+    engine.insertMany(
+      'INSERT INTO message_codes (message_id, text) VALUES (?, ?)',
+      [...data.texts].map(([id, body]) => [id, toCodeTokens(body)])
+    )
+    console.log(
+      `FTS5 符号位置の語: 作成 ${Math.round(performance.now() - codesStart)} ms、索引 ${ftsBytes(engine, 'message_codes')}`
+    )
+    const paddedStart = performance.now()
+    engine.exec(
+      "CREATE VIRTUAL TABLE message_padded USING fts5(message_id UNINDEXED, text, tokenize = 'trigram')"
+    )
+    engine.exec(
+      'CREATE VIRTUAL TABLE message_padded_vocab USING fts5vocab(message_padded, row)'
+    )
+    engine.insertMany(
+      'INSERT INTO message_padded (message_id, text) VALUES (?, ?)',
+      [...data.texts].map(([id, body]) => [id, `${body}\ue000\ue000`])
+    )
+    const [vocab] = engine.all(
+      'SELECT count(*) AS terms FROM message_padded_vocab'
+    )
+    console.log(
+      `FTS5 trigram (末尾に 2 文字): 作成 ${Math.round(performance.now() - paddedStart)} ms、索引 ${ftsBytes(engine, 'message_padded')}、trigram ${String(vocab?.['terms'])} 種`
+    )
+    fts = true
+  } catch (e) {
+    console.log(`FTS5: 使えない (${String(e).split('\n')[0]})`)
+  }
+  for (const variant of indexVariants) {
+    for (const statement of variant.statements) engine.exec(statement)
+    engine.exec('ANALYZE')
+    console.log(`\n### ${variant.name}`)
+    for (const c of cases(data, fts)) {
+      if (
+        skips.some((skip) =>
+          `${engine.name} ${variant.name} ${c.name}`.includes(skip)
+        )
+      ) {
+        console.log(`   (飛ばした)       ${c.name}`)
+        continue
+      }
+      const { ms, rows } = measure(engine, c)
+      console.log(
+        `${ms.toFixed(1).padStart(8)} ms  ${String(rows).padStart(3)} 件  ${c.name}`
+      )
+      if (args.plans) console.log(`             ${plan(engine, c)}`)
+    }
+  }
+  engine.close()
+}
