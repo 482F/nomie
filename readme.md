@@ -40,7 +40,8 @@ pnpm --filter @nomie/client-web run dev
 
 1. 中継サーバを置く PC で、`../pinipi` の readme の「run server」に従って `.env` を作る。`SERVER_HOST="0.0.0.0"` にして、
    OS のファイアウォールで `SERVER_PORT` (既定 25891) を LAN の中からだけ通す。WSL2 の中で動かすときは、LAN から WSL2 に届く設定 (ミラーモードなど) が別に要る
-2. `pnpm --filter @pinipi/server run run` (`../pinipi` で) で動かし続ける。pinipi は、各 PC の nomie が使うのと同じコミットにそろえる
+2. `pnpm --filter @pinipi/server run run` (`../pinipi` で) で動かし続ける。pinipi は、各 PC の nomie が使うのと同じコミットにそろえる。
+   ほかの PC から `curl -i http://<中継サーバの PC>:25891/` を送り、`426 Upgrade Required` が返ればポートは届いている (返らなければファイアウォールか待ち受けるアドレス)
 3. 各 PC で setup をして client-web を動かし、ワークスペースを作る・開くフォームのサーバの URL に `ws://<中継サーバの PC>:25891` を入れる。
    保存した登録の URL を後から変える口はまだ無い (`document/backlog.md` の「次に作る順」の 1) ので、変わらない名前を使う:
    その PC のホスト名 (`<名前>.local` が引ければ) か、ルータで固定した IP。
