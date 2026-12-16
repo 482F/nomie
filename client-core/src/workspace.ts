@@ -7,7 +7,10 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import { initWebsocketClient } from '@pinipi/client/communicator/websocket.ts'
-import { c2cCommunicatorI } from './communicator/interface.ts'
+import {
+  c2cCommunicatorI,
+  type C2cConnection,
+} from './communicator/interface.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
@@ -323,10 +326,10 @@ export async function openWorkspace({
     state = next
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
+  // 今の接続。接続の流れの外 (失敗・閉じる処理) から終えるために持つ (pinipi の connect に打ち切る口が入れば要らなくなる。pinipi の backlog)
+  let c2cConnection: C2cConnection | undefined
   function abortConnection() {
-    if (c2c.connected) {
-      c2c.hac.abort()
-    }
+    c2cConnection?.hac.abort()
   }
   /** 接続中のまま、その段階で失敗にする (閉じた後と、既に決まった後は何もしない) */
   function fail(cause: unknown) {
@@ -367,16 +370,14 @@ export async function openWorkspace({
       if (state.status !== 'connecting') {
         return
       }
-      await c2c.connect(settings)
+      const opened = await c2c.connect(settings)
+      c2cConnection = opened
       if (state.status !== 'connecting') {
         abortConnection()
         return
       }
-      if (!c2c.connected) {
-        throw new Error('not connected')
-      }
       stage = 'serverLogin'
-      const serverLoggedIn = await c2c.loginServer()
+      const serverLoggedIn = await opened.loginServer()
       if (state.status !== 'connecting') {
         return
       }
@@ -385,7 +386,7 @@ export async function openWorkspace({
         return
       }
       stage = 'workspaceLogin'
-      const workspaceLogin = await c2c.loginWorkspace(storedWorkspaceId)
+      const workspaceLogin = await opened.loginWorkspace(storedWorkspaceId)
       if (state.status !== 'connecting') {
         return
       }
@@ -569,25 +570,23 @@ export async function createWorkspaceOnServer(
 ): Promise<void> {
   const c2c = await createCommunicator()
   let timedOut = false
+  // 確立した接続。上限の時点で外から終えるために持つ
+  let c2cConnection: C2cConnection | undefined
   const abortIfConnected = () => {
-    if (c2c.connected) {
-      c2c.hac.abort()
-    }
+    c2cConnection?.hac.abort()
   }
 
   const running = (async () => {
     try {
-      await c2c.connect(settings)
+      const opened = await c2c.connect(settings)
+      c2cConnection = opened
       if (timedOut) {
         return
       }
-      if (!c2c.connected) {
-        throw new Error('failed to connect to the server')
-      }
-      if (!(await c2c.loginServer())) {
+      if (!(await opened.loginServer())) {
         throw new Error('failed to log in to the server')
       }
-      if (!(await c2c.createWorkspace())) {
+      if (!(await opened.createWorkspace())) {
         throw new WorkspaceExistsError()
       }
     } finally {

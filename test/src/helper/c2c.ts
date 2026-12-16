@@ -2,7 +2,10 @@ import { expect, vi } from 'vitest'
 import * as di from '@my/util/di/injectable.ts'
 import { initSqlStore } from './sql-store.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
-import { c2cCommunicatorI } from '@nomie/client-core/communicator/interface.ts'
+import {
+  c2cCommunicatorI,
+  type C2cConnection,
+} from '@nomie/client-core/communicator/interface.ts'
 import {
   currentUserI,
   initCurrentUser,
@@ -54,7 +57,6 @@ import {
 export type C2cCommunicator = ExtractAnnotatedPropTypes<
   typeof c2cCommunicatorI
 >['instance']
-type ConnectedC2cCommunicator = Extract<C2cCommunicator, { connected: true }>
 type OperationSync = ExtractAnnotatedPropTypes<
   typeof operationSyncI
 >['instance']
@@ -151,8 +153,8 @@ export function createWorkspace(server: RelayServer) {
 
   // ワークスペースごとに 1 回だけ作る (pinipi の createWorkspace は既存の名前を上書きせず、偽を返す)
   let created: Promise<boolean> | undefined
-  function createOnce(c2c: ConnectedC2cCommunicator) {
-    created ??= c2c.createWorkspace().catch((e: unknown) => {
+  function createOnce(connection: C2cConnection) {
+    created ??= connection.createWorkspace().catch((e: unknown) => {
       created = undefined
       throw e
     })
@@ -160,21 +162,28 @@ export function createWorkspace(server: RelayServer) {
   }
 
   const clients: { c2c: C2cCommunicator; allyIds: Set<AllyId> }[] = []
+  // communicator ごとの今の接続 (最後の connect が返した値)。disconnect と、テストから接続のメンバを呼ぶのに使う
+  const connections = new Map<C2cCommunicator, C2cConnection>()
+  function currentConnection(c2c: C2cCommunicator) {
+    const connection = connections.get(c2c)
+    if (!connection || !c2c.connected) {
+      throw new Error('not connected')
+    }
+    return connection
+  }
 
   /**
    * サーバに接続し、サーバとワークスペースにログインする。切断後に呼べば再び接続する。
    * ワークスペースの識別子は送らない (端末は識別子を保存しない)。ログインの後で `afterLogin` (同期を許す) を呼ぶ
    */
   async function connect(c2c: C2cCommunicator, afterLogin?: () => void) {
-    await c2c.connect(connectOptions)
-    if (!c2c.connected) {
-      throw new Error('invalid state')
-    }
-    if (!(await c2c.loginServer())) {
+    const connection = await c2c.connect(connectOptions)
+    connections.set(c2c, connection)
+    if (!(await connection.loginServer())) {
       throw new Error('failed to log in to the server')
     }
-    await createOnce(c2c)
-    const login = await c2c.loginWorkspace(null)
+    await createOnce(connection)
+    const login = await connection.loginWorkspace(null)
     if (login.result !== 'loggedIn') {
       throw new Error(`failed to log in to the workspace: ${login.result}`)
     }
@@ -183,9 +192,7 @@ export function createWorkspace(server: RelayServer) {
 
   /** 自身のセッションを終える */
   function disconnect(c2c: C2cCommunicator) {
-    if (c2c.connected) {
-      c2c.hac.abort()
-    }
+    connections.get(c2c)?.hac.abort()
   }
 
   /**
@@ -300,11 +307,10 @@ export function createWorkspace(server: RelayServer) {
       },
       /** ally (1 台) に c2c の RPC を送るクライアント */
       senderToSoleAlly() {
-        if (!c2c.connected) {
-          throw new Error('not connected')
-        }
-        return c2c.getSender([probe.soleAllyId()])
+        return currentConnection(c2c).getSender([probe.soleAllyId()])
       },
+      /** 今の接続 (接続中だけのメンバを持つ)。接続していなければ throw する */
+      connection: () => currentConnection(c2c),
       disconnect: () => disconnect(c2c),
     }
     clients.push(probe)

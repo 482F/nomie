@@ -1,4 +1,5 @@
 import { createCommunicatorI } from '@pinipi/client/communicator/interface.ts'
+import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import type { Messages } from '../core-format.ts'
 
 /**
@@ -15,3 +16,10 @@ export const c2cCommunicatorI = createCommunicatorI<{
   /** 生成された operation を受け取って適用する */
   operate: (request: Messages['operate']['request']) => null
 }>()
+
+/** c2c communicator の `connect` が返す接続。接続中だけのメンバ (`hac`・`loginServer`・`getSender` など) を持つ */
+export type C2cConnection = Awaited<
+  ReturnType<
+    ExtractAnnotatedPropTypes<typeof c2cCommunicatorI>['instance']['connect']
+  >
+>

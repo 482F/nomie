@@ -746,10 +746,7 @@ describe('接続の状態 (ワークスペースの識別子)', () => {
     { settings, probe }: Awaited<ReturnType<typeof createdByProbe>>,
     terminal: ConnectedTerminal
   ) {
-    if (!probe.c2c.connected) {
-      throw new Error('the probe is not connected')
-    }
-    await probe.c2c.deleteWorkspace()
+    await probe.connection().deleteWorkspace()
     await terminal.createWorkspaceOnServer(settings)
   }
 

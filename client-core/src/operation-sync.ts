@@ -1,9 +1,11 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import { formatSchemaPath, type ObjectSchema } from '@my/util/json/schema.ts'
-import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import type { AllyId } from '@pinipi/client/type/ally-id.ts'
-import { c2cCommunicatorI } from './communicator/interface.ts'
+import {
+  c2cCommunicatorI,
+  type C2cConnection,
+} from './communicator/interface.ts'
 import {
   coreFormatVersion,
   findMessageMismatch,
@@ -17,18 +19,15 @@ import { pluginRuntimeI } from './plugin-runtime.ts'
 
 export const defaultResponseTimeoutMs = 30_000
 
-type C2cCommunicator = ExtractAnnotatedPropTypes<
-  typeof c2cCommunicatorI
->['instance']
-type Sender = ReturnType<
-  Extract<C2cCommunicator, { connected: true }>['getSender']
->
+type Sender = ReturnType<C2cConnection['getSender']>
 
 type Method = 'getPluginNames' | 'getOperationsAfter' | 'operate'
 
 /** 接続中の ally ごとの状態 */
 type Ally = {
   id: AllyId
+  /** ally を通知した接続 (pinipi の updateAllies に添えられた値)。この ally への要求は、この接続から送る */
+  connection: C2cConnection
   /** ally が読み込んでいるプラグインの一覧。問い合わせに失敗したか、版の違う ally なら undefined */
   plugins: Promise<ReadonlySet<string> | undefined>
   /** 応答の版が自身のコアの形式の版と違った (この ally とは同期しない) */
@@ -154,7 +153,7 @@ export const operationSyncI = di.defineInjectable({
     // 同期を許したか。自身の接続が終わったら戻す
     let allowed = false
     // 許す前に検知した ally (検知した順)。許したら、この順に同期を始める
-    const pendingAllies: AllyId[] = []
+    const pendingAllies: { allyId: AllyId; connection: C2cConnection }[] = []
 
     function loadedPlugins() {
       return new Set(pluginManager.getPluginNames())
@@ -184,18 +183,17 @@ export const operationSyncI = di.defineInjectable({
       }>,
       check: (value: unknown) => T
     ): Promise<T> {
-      // 外れた ally には送らない。自身が切断して接続し直しても ally の ID は変わらないので、送らなければ、
-      // 前の接続の Ally の要求が新しい接続で生きている相手に届く。確かめてから送るまでに await を挟まない。
-      // 送る前に止めるだけで、やりとりの失敗ではないので failed は出さない
+      // 外れた ally には送らない。確かめてから送るまでに await を挟まない。
+      // 送る前に止めるだけで、やりとりの失敗ではないので failed は出さない。
+      // 要求は ally を通知した接続から送るので、前の接続の Ally の要求が新しい接続に届くことは無く、
+      // ここで止めなくても pinipi が SessionEndedError で reject する (そのときは failed を出す)。
+      // 判断が 2 か所にあることになるが、この確かめを残すかは、backlog の [4] の「自動の再接続」で決める
       if (ally.abortController.signal.aborted) {
         throw new Error('the ally was removed')
       }
       try {
-        if (!c2c.connected) {
-          throw new Error('not connected')
-        }
         const { responses } = await withTimeout(
-          call(c2c.getSender([ally.id])),
+          call(ally.connection.getSender([ally.id])),
           responseTimeoutMs
         )
         const result = responses[ally.id] as
@@ -369,10 +367,11 @@ export const operationSyncI = di.defineInjectable({
       })
     }
 
-    function addAlly(allyId: AllyId) {
+    function addAlly(allyId: AllyId, connection: C2cConnection) {
       removeAlly(allyId)
       const ally: Ally = {
         id: allyId,
+        connection,
         plugins: Promise.resolve(undefined),
         incompatible: false,
         abortController: new AbortController(),
@@ -457,18 +456,18 @@ export const operationSyncI = di.defineInjectable({
 
     // 自身の接続が終わったときも、pinipi が disconnect より前に、すべての ally の removed を通知する
     c2c.addEventListener('updateAllies', ({ detail }) => {
-      for (const { type, allyId } of detail) {
+      for (const { type, allyId, connection } of detail) {
         switch (type) {
           case 'added': {
             if (allowed) {
-              addAlly(allyId)
-            } else if (!pendingAllies.includes(allyId)) {
-              pendingAllies.push(allyId)
+              addAlly(allyId, connection)
+            } else if (!pendingAllies.some((p) => p.allyId === allyId)) {
+              pendingAllies.push({ allyId, connection })
             }
             break
           }
           case 'removed': {
-            const i = pendingAllies.indexOf(allyId)
+            const i = pendingAllies.findIndex((p) => p.allyId === allyId)
             if (0 <= i) {
               pendingAllies.splice(i, 1)
             }
@@ -508,8 +507,8 @@ export const operationSyncI = di.defineInjectable({
           return
         }
         allowed = true
-        for (const allyId of pendingAllies.splice(0)) {
-          addAlly(allyId)
+        for (const { allyId, connection } of pendingAllies.splice(0)) {
+          addAlly(allyId, connection)
         }
       },
     }

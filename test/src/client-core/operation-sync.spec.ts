@@ -200,6 +200,41 @@ describe('アプリが許すまで同期しない', () => {
     )
   })
 
+  test('許す前に検知して、許す前に外れた ally には、許したあとも送らない。残った ally とは同期を始める', async () => {
+    const workspace = createWorkspace(server)
+    const b = await workspace.createClient(pluginDefs)
+    await b.connectWithoutSync()
+    const failed: AllyId[] = []
+    b.operationSync.addEventListener('failed', ({ detail }) => {
+      failed.push(detail.allyId)
+    })
+    // B は、残る probe、外れる probe の順に検知する
+    const received: string[] = []
+    await workspace.joinProbe({
+      getPluginNames() {
+        received.push('getPluginNames')
+        return pluginNamesResponse('label', 'tag')
+      },
+      getOperationsAfter() {
+        received.push('getOperationsAfter')
+        return noOperationsResponse()
+      },
+      operate: () => null,
+    })
+    await waitFor(() => expect(b.allyIds.size).toBe(1))
+    const leaving = await workspace.joinProbe({})
+    await waitFor(() => expect(b.allyIds.size).toBe(2))
+    leaving.disconnect()
+    await waitFor(() => expect(b.allyIds.size).toBe(1))
+
+    b.operationSync.allowSync()
+
+    await waitFor(() =>
+      expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
+    )
+    expect(failed).toEqual([])
+  })
+
   test('接続が終わったあとで許しても、接続し直したあとは許すまで ally から届いた配布をログに書かない', async () => {
     const workspace = createWorkspace(server)
     const operation = probeTagOperation(1, 'after-reconnect')
@@ -790,11 +825,11 @@ describe('版の違う ally', () => {
     await waitFor(() => expect(requests).toHaveLength(1))
 
     available = operations
-    if (!probe.c2c.connected) {
-      throw new Error('not connected')
-    }
     // seq 1 を飛ばして seq 2 だけを送る。A は接続中の ally から、検知した順 (版の違う ally、この probe) に 1 台ずつ取り寄せる
-    await probe.c2c.getSender([aId]).operate(operateRequest([operations[1]!]))
+    await probe
+      .connection()
+      .getSender([aId])
+      .operate(operateRequest([operations[1]!]))
 
     await waitForTag(a, 'first')
     expect(requests).toHaveLength(2)
