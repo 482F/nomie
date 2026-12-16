@@ -1,11 +1,13 @@
 /**
- * 検索の実行器を作る前の試し (backlog の [5] の「実行器を先に試す」)。
- * ビルトインのテーブル (searchable・message・tag) と同じ DDL の DB に合成データを入れ、検索の候補の SQL の時間と実行計画を測る。
- * 実行器は使わない (まだ無い)。SQL は手で書いた候補で、どの形で組み立てるかを決める材料にする。
+ * 検索の実行器の SQL の時間と実行計画を測る台 (backlog の [5])。
+ * ビルトインのテーブル (searchable・message・tag) と同じ DDL の DB に合成データを入れ、
+ * 実行器の SQL を組む関数 (`client-core/src/search.ts` の `buildSearchSql`) で組んだ SQL と、本文の検索の候補の手書きの SQL を測る。
+ * 実行器の SQL の形や索引を変えるときは、これを両方のエンジンで `--plans` を付けて回し、索引が効くことを確かめる。
  *
  * 使い方 (nomie のルートで):
  *   node test/src/script/search-bench.ts                 # 10 万件、node:sqlite と sqlite-wasm (メモリ)
  *   node test/src/script/search-bench.ts --records 20000 --runs 3 --plans
+ *   node test/src/script/search-bench.ts --text kana --only 本文  # 本文を日本語の文に似せ、多く出る文字の語で本文の索引を比べる
  *
  * - DDL は client-core の各 format.json の `sql` から取る (テーブル名だけ実際の名前に置き換える)。表の形が変われば、ここも追従する
  * - sqlite-wasm は、ブラウザと同じ wasm を Node のメモリで動かす。OPFS の読み書きの時間は含まない (実際の端末で測るのは別)
@@ -17,6 +19,15 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
+import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
+import type { Queries } from '@nomie/client-core/plugin/type.ts'
+import {
+  buildSearchSql,
+  searchSqlText,
+  type ResolvedTree,
+  type SearchPage,
+} from '@nomie/client-core/search.ts'
 
 const nomieRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..')
 const builtinDir = join(nomieRoot, 'client-core/src/plugin/builtin')
@@ -30,12 +41,24 @@ const { values: args } = parseArgs({
     engine: { type: 'string', multiple: true },
     /** 名前にこの文字列を含む候補を飛ばす (時間のかかりすぎるもの) */
     skip: { type: 'string', multiple: true },
+    /** 名前にこの文字列を含む候補だけを測る (どれかを含めば測る) */
+    only: { type: 'string', multiple: true },
+    /**
+     * 本文の作り方。words は語の一覧から選んで空白で区切る (語の種類が少ない)。
+     * kana は、名詞・助詞・動詞・語尾をつないだ空白の無い文にし、ひらがな (て・い・る・し・た など) が多く出る
+     */
+    text: { type: 'string', default: 'words' },
   },
 })
 const recordCount = Number(args.records)
 const runs = Number(args.runs)
 const engines = args.engine ?? ['node-sqlite', 'sqlite-wasm']
 const skips = args.skip ?? []
+const onlys = args.only ?? []
+const textMode = args.text
+if (textMode !== 'words' && textMode !== 'kana') {
+  throw new Error(`--text は words か kana: ${textMode}`)
+}
 
 // ---- DDL ----
 
@@ -56,9 +79,8 @@ function schemaStatements(): string[] {
   const statements: string[] = []
   for (const plugin of ['searchable', 'message', 'tag']) {
     for (const [name, sql] of readDdl(plugin)) {
-      statements.push(
-        sql.replaceAll('CREATE TABLE "t"', `CREATE TABLE "${name}"`)
-      )
+      // 表の名前 "t" と、索引の名前 "t(列,...)" の先頭を、実際の表の名前にする
+      statements.push(sql.replaceAll(/"t([("])/g, `"${name}$1`))
     }
   }
   return statements
@@ -90,6 +112,36 @@ const words = [
 /** 1 回しか現れない語 (まれな語の検索に使う) */
 const rareWord = 'ほとんど出ない語'
 
+// --text kana の文の部品。日本語の文のように、ひらがなの語尾と助詞が多く出る
+const kanaNouns = [
+  ...'設計 実装 会議 予定 買い物 旅行 読書 映画 料理 運動 仕事 家族 友人 天気 電車 写真 音楽 散歩 掃除 洗濯 勉強 英語 歴史 地図 公園 病院 銀行 資料 結果 問題 理由 方法 時間 場所 説明 返事 連絡 準備 確認'.split(
+    ' '
+  ),
+  ...'テスト メモ サーバ データ コード ブラウザ タグ リスト ページ ボタン'.split(
+    ' '
+  ),
+]
+const kanaParticles = 'は が を に で と の も へ から まで より'.split(' ')
+const kanaVerbs =
+  '書い 読ん 行っ 作っ 使っ 考え 話し 思っ 調べ 直し 試し 決め 待っ 見 出し 入れ 送っ 聞い 置い 続け'.split(
+    ' '
+  )
+const kanaEndings =
+  'ている ていた ました ます た ない ません てみた ておく ようにする ということ だと思う かもしれない てしまった ておきたい'.split(
+    ' '
+  )
+
+/** 名詞・助詞を 1〜3 組と、動詞と語尾をつないだ 1 文 */
+function kanaSentence(random: () => number): string {
+  const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]!
+  const pairs = 1 + Math.floor(random() * 3)
+  let sentence = ''
+  for (let i = 0; i < pairs; i++) {
+    sentence += pick(kanaNouns) + pick(kanaParticles)
+  }
+  return `${sentence}${pick(kanaVerbs)}${pick(kanaEndings)}。`
+}
+
 type Data = {
   records: { id: string; type: string; createdAt: number }[]
   texts: Map<string, string>
@@ -116,11 +168,15 @@ function createData(count: number, seed: number): Data {
     const type = random() < 0.8 ? 'messages' : 'rssArticles'
     records.push({ id, type, createdAt })
     if (type === 'messages') {
-      const length = 5 + Math.floor(random() * 25)
-      const text = Array.from(
-        { length },
-        () => words[Math.floor(random() * words.length)]
-      ).join(' ')
+      const text =
+        textMode === 'kana'
+          ? Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
+              kanaSentence(random)
+            ).join('')
+          : Array.from(
+              { length: 5 + Math.floor(random() * 25) },
+              () => words[Math.floor(random() * words.length)]
+            ).join(' ')
       texts.set(id, i === Math.floor(count / 3) ? `${text} ${rareWord}` : text)
     }
     // タグは 0〜3 個。番号の小さいタグほど多く付く (Zipf に近い)
@@ -134,6 +190,11 @@ function createData(count: number, seed: number): Data {
     }
   })
   return { records, texts, tagIds, attachments }
+}
+
+/** searchable の行の source (元のプラグインの名前) */
+function sourceOf(record: Data['records'][number]): string {
+  return record.type === 'messages' ? 'message' : 'rss'
 }
 
 // ---- 実行の口 (node:sqlite と sqlite-wasm を同じ形で使う) ----
@@ -205,12 +266,7 @@ function load(engine: Engine, data: Data) {
   for (const statement of schemaStatements()) engine.exec(statement)
   engine.insertMany(
     'INSERT INTO searchable_records (source, id, type, created_at) VALUES (?, ?, ?, ?)',
-    data.records.map((r) => [
-      r.type === 'messages' ? 'message' : 'rss',
-      r.id,
-      r.type,
-      r.createdAt,
-    ])
+    data.records.map((r) => [sourceOf(r), r.id, r.type, r.createdAt])
   )
   const messages = data.records.filter((r) => r.type === 'messages')
   engine.insertMany(
@@ -237,19 +293,73 @@ function load(engine: Engine, data: Data) {
 
 // ---- 候補の SQL ----
 
-const order = 'ORDER BY sr.created_at DESC, sr.id DESC LIMIT 50'
+const order = 'ORDER BY sr.created_at DESC, sr.id DESC, sr.source DESC LIMIT 50'
 type Case = { name: string; sql: string; params?: Value[] }
+
+const searchable = searchableTable.records.columns
+const tagRecords = tagTable.tagsRecords.columns
+/** searchable の `type` の条件 (実行器では searchable の query の `type` が返すもの) */
+function typeLeaf(type: string): ResolvedTree {
+  const queries: Queries = [
+    {
+      idColumn: searchable.id,
+      condition: { column: searchable.type, operator: 'equal', value: type },
+    },
+  ]
+  return {
+    leaf: { kind: 'index', name: 'searchable', query: 'type', args: [type] },
+    queries,
+  }
+}
+/** tag の `hasTag` が返すのと同じ形の条件 (子孫の無いタグ) */
+function tagLeaf(tagId: string): ResolvedTree {
+  const queries: Queries = [
+    {
+      idColumn: tagRecords.recordId,
+      condition: {
+        connection: 'and',
+        conditions: [
+          { column: tagRecords.tagId, operator: 'in', value: [tagId] },
+          { column: tagRecords.attached, operator: 'equal', value: true },
+        ],
+      },
+    },
+  ]
+  return {
+    leaf: { kind: 'plugin', name: 'tag', query: 'hasTag', args: [tagId] },
+    queries,
+  }
+}
+const and = (...children: ResolvedTree[]): ResolvedTree => ({
+  connection: 'and',
+  children,
+})
+const or = (...children: ResolvedTree[]): ResolvedTree => ({
+  connection: 'or',
+  children,
+})
+/** 実行器の SQL (`buildSearchSql`) の候補 */
+function executor(name: string, tree: ResolvedTree, page?: SearchPage): Case {
+  const built = buildSearchSql(tree, page ?? { limit: 50 })
+  return {
+    name: `exec ${name}`,
+    sql: searchSqlText(built),
+    params: built.values,
+  }
+}
 
 function cases(data: Data, fts: boolean): Case[] {
   /** 新しい方から 5,000 件目あたりのカーソルの前 (読み足しの深いページ) */
   const deep = data.records[Math.max(0, data.records.length - 5000)]!
+  const deepPage: SearchPage = {
+    limit: 50,
+    before: { createdAt: deep.createdAt, id: deep.id, source: sourceOf(deep) },
+  }
   const popularTag = data.tagIds[0]!
   const rareTag = data.tagIds[data.tagIds.length - 1]!
   const secondTag = data.tagIds[1]!
   const text = `SELECT v.message_id AS id FROM message_versions AS v WHERE v.text LIKE '%' || ? || '%'`
-  const tag =
-    'SELECT record_id AS id FROM tag_records WHERE tag_id = ? AND attached = 1'
-  // CTE で条件ごとの id の集合を作り、searchable と結合して並べる (type.ts のコメントの構想)
+  // 本文の検索の候補 (別の change で決める)。条件ごとの id の集合を作り、searchable と結合して並べる
   const cte = (name: string, body: string, params: Value[]): Case => ({
     name: `cte  ${name}`,
     sql: `WITH c AS (${body}) SELECT sr.id, sr.type FROM searchable_records AS sr JOIN c ON sr.id = c.id ${order}`,
@@ -267,34 +377,85 @@ function cases(data: Data, fts: boolean): Case[] {
     sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE sr.id IN (${body}) ${order}`,
     params,
   })
+  /**
+   * 本文の索引の比べ (--text kana)。実行器と同じ `sr.id IN (…)` の形で、多く出る文字の語を trigram・1 文字ずつ・符号位置の語で引く。
+   * 3 文字に満たない語は trigram で引けないので、LIKE (集合と EXISTS) を測る
+   */
+  function kanaCases(data: Data): Case[] {
+    const texts = [...data.texts.values()]
+    const label = (word: string) => {
+      const share = texts.filter((t) => t.includes(word)).length / texts.length
+      return `本文「${word}」(${(share * 100).toFixed(1)}%)`
+    }
+    const trigram =
+      'SELECT message_id AS id FROM message_text WHERE message_text MATCH ?'
+    const chars =
+      'SELECT message_id AS id FROM message_chars WHERE message_chars MATCH ?'
+    const codes =
+      'SELECT message_id AS id FROM message_codes WHERE message_codes MATCH ?'
+    const like = `SELECT v.message_id AS id FROM message_versions AS v WHERE v.text LIKE '%' || ? || '%'`
+    const result: Case[] = []
+    for (const word of [
+      'ている',
+      'ました',
+      'ということ',
+      'かもしれない',
+      '書いている',
+      '資料を確認',
+      rareWord,
+    ]) {
+      result.push(
+        inSet(`${label(word)} trigram`, trigram, [`"${word}"`]),
+        inSet(`${label(word)} 1 文字ずつ`, chars, [
+          `"${Array.from(word).join(' ')}"`,
+        ]),
+        inSet(`${label(word)} 符号位置の語`, codes, [`"${toCodeTokens(word)}"`])
+      )
+    }
+    for (const word of ['て', 'てい', '設計']) {
+      result.push(
+        inSet(`${label(word)} LIKE`, like, [word]),
+        exists(
+          `${label(word)} LIKE`,
+          `EXISTS (SELECT 1 FROM message_versions AS v WHERE v.message_id = sr.id AND v.text LIKE '%' || ? || '%')`,
+          [word]
+        ),
+        inSet(`${label(word)} 1 文字ずつ`, chars, [
+          `"${Array.from(word).join(' ')}"`,
+        ])
+      )
+    }
+    return result
+  }
+
   const list: Case[] = [
-    {
-      name: 'all  最新 50 件',
-      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr ${order}`,
-    },
-    {
-      name: 'all  5,000 件目より前の 50 件',
-      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE (sr.created_at, sr.id) < (?, ?) ${order}`,
-      params: [deep.createdAt, deep.id],
-    },
-    {
-      name: 'type @type:messages',
-      sql: `SELECT sr.id, sr.type FROM searchable_records AS sr WHERE sr.type = 'messages' ${order}`,
-    },
-    cte('#多いタグ', tag, [popularTag]),
-    exists(
-      '#多いタグ',
-      `EXISTS (SELECT 1 FROM tag_records AS t WHERE t.record_id = sr.id AND t.tag_id = ? AND t.attached = 1)`,
-      [popularTag]
+    executor('最新 50 件', and()),
+    executor('5,000 件目より前の 50 件', and(), deepPage),
+    executor('type だけ', typeLeaf('messages')),
+    executor('type だけ、5,000 件目より前', typeLeaf('messages'), deepPage),
+    executor('多いタグ', tagLeaf(popularTag)),
+    executor('少ないタグ', tagLeaf(rareTag)),
+    executor(
+      '多いタグ and type',
+      and(tagLeaf(popularTag), typeLeaf('messages'))
     ),
-    inSet('#多いタグ', tag, [popularTag]),
-    cte('#少ないタグ', tag, [rareTag]),
-    exists(
-      '#少ないタグ',
-      `EXISTS (SELECT 1 FROM tag_records AS t WHERE t.record_id = sr.id AND t.tag_id = ? AND t.attached = 1)`,
-      [rareTag]
+    executor(
+      '少ないタグ and type',
+      and(tagLeaf(rareTag), typeLeaf('messages'))
     ),
-    inSet('#少ないタグ', tag, [rareTag]),
+    executor(
+      '多いタグ or 少ないタグ',
+      or(tagLeaf(popularTag), tagLeaf(rareTag))
+    ),
+    executor('type or 少ないタグ', or(typeLeaf('messages'), tagLeaf(rareTag))),
+    executor(
+      'type (少ない方) or 多いタグ',
+      or(typeLeaf('rssArticles'), tagLeaf(popularTag))
+    ),
+    executor(
+      '多いタグ and 2 番目のタグ',
+      and(tagLeaf(popularTag), tagLeaf(secondTag))
+    ),
     cte('よく出る語', text, ['買い物']),
     exists(
       'よく出る語',
@@ -307,19 +468,9 @@ function cases(data: Data, fts: boolean): Case[] {
       `EXISTS (SELECT 1 FROM message_versions AS v WHERE v.message_id = sr.id AND v.text LIKE '%' || ? || '%')`,
       [rareWord]
     ),
-    cte('#多いタグ and #2 番目のタグ', `${tag} INTERSECT ${tag}`, [
-      popularTag,
-      secondTag,
-    ]),
-    cte('#多いタグ or #少ないタグ', `${tag} UNION ${tag}`, [
-      popularTag,
-      rareTag,
-    ]),
-    cte('#多いタグ and よく出る語', `${tag} INTERSECT ${text}`, [
-      popularTag,
-      '買い物',
-    ]),
   ]
+  const tag =
+    'SELECT record_id AS id FROM tag_records WHERE tag_id = ? AND attached = 1'
   if (fts) {
     const match =
       'SELECT message_id AS id FROM message_text WHERE message_text MATCH ?'
@@ -389,6 +540,7 @@ function cases(data: Data, fts: boolean): Case[] {
         ['銀']
       )
     )
+    if (textMode === 'kana') list.push(...kanaCases(data))
   }
   return list
 }
@@ -433,18 +585,6 @@ function ftsBytes(engine: Engine, table: string): string {
   )[0]?.['bytes']
   return `${(Number(bytes) / 1e6).toFixed(1)} MB`
 }
-
-const indexVariants: { name: string; statements: string[] }[] = [
-  { name: '今の表 (主キーと一意の組だけ)', statements: [] },
-  {
-    name: '索引を足す: searchable (created_at, id)・(type, created_at, id)、tag_records (tag_id, record_id)',
-    statements: [
-      'CREATE INDEX sr_created ON searchable_records (created_at, id)',
-      'CREATE INDEX sr_type_created ON searchable_records (type, created_at, id)',
-      'CREATE INDEX tr_tag ON tag_records (tag_id, record_id)',
-    ],
-  },
-]
 
 const data = createData(recordCount, Number(args.seed))
 console.log(
@@ -520,25 +660,21 @@ for (const engineName of engines) {
   } catch (e) {
     console.log(`FTS5: 使えない (${String(e).split('\n')[0]})`)
   }
-  for (const variant of indexVariants) {
-    for (const statement of variant.statements) engine.exec(statement)
-    engine.exec('ANALYZE')
-    console.log(`\n### ${variant.name}`)
-    for (const c of cases(data, fts)) {
-      if (
-        skips.some((skip) =>
-          `${engine.name} ${variant.name} ${c.name}`.includes(skip)
-        )
-      ) {
-        console.log(`   (飛ばした)       ${c.name}`)
-        continue
-      }
-      const { ms, rows } = measure(engine, c)
-      console.log(
-        `${ms.toFixed(1).padStart(8)} ms  ${String(rows).padStart(3)} 件  ${c.name}`
-      )
-      if (args.plans) console.log(`             ${plan(engine, c)}`)
+  engine.exec('ANALYZE')
+  console.log('')
+  for (const c of cases(data, fts)) {
+    const name = `${engine.name} ${c.name}`
+    if (
+      skips.some((skip) => name.includes(skip)) ||
+      (onlys.length > 0 && !onlys.some((only) => name.includes(only)))
+    ) {
+      continue
     }
+    const { ms, rows } = measure(engine, c)
+    console.log(
+      `${ms.toFixed(1).padStart(8)} ms  ${String(rows).padStart(3)} 件  ${c.name}`
+    )
+    if (args.plans) console.log(`             ${plan(engine, c)}`)
   }
   engine.close()
 }
