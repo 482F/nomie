@@ -142,13 +142,13 @@
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 
-依存する pinipi (`@pinipi/*`) と tsutil (`@my/util`) は兄弟ディレクトリ `../pinipi` と `../tsutil` にある。
+依存する pinipi (`@pinipi/*`)・tsutil (`@my/util`)・vueutil (`@my/vue`) は兄弟ディレクトリ `../pinipi`・`../tsutil`・`../vueutil` にある。
 pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 
 ## 開発環境と検証
 
 - `nix develop` で node 24 / pnpm / fd / openspec が入る
-- `pnpm install` で依存を入れる (兄弟ディレクトリの tsutil と pinipi も、それぞれ `pnpm install` しておく)
+- `pnpm install` で依存を入れる (兄弟ディレクトリの tsutil・pinipi・vueutil も、それぞれ `pnpm install` しておく)
 - `pnpm run check`: type-check → test → lint をすべて実行し、どれかが失敗すると非 0 で終わる。完了前に必ず通す
   - 個別には `pnpm run type-check` / `pnpm run test` / `pnpm run lint`
   - type-check は pinipi と tsutil のソースも、各ワークスペースの設定で型検査する。`tsc --build --force` で毎回すべてを検査する
@@ -216,6 +216,12 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 
 - pinipi は汎用の P2P 中継ライブラリとして扱う。pinipi のコード・spec・コミットに nomie の名前や概念を持ち込まない
 - nomie の都合で pinipi の変更が必要になったら、nomie の change には含めず、pinipi 側に汎用的な要件として別の change を作る
+
+## vueutil との関係
+
+- ボタン・入力欄など、nomie の概念を含まない画面の部品は vueutil (`@my/vue`) に置き、client-web はそれを使う。素の `button`・`input`・`textarea` を client-web に書かない
+- vueutil の部品は class・name・aria-label などの属性を操作の中心の要素に付けるので、DOM テストはこれまでどおり属性で探せる
+- 部品を足すときは vueutil 側で story・テスト・VRT を付ける (`../vueutil/CLAUDE.md`)
 
 ## 作業の流れ
 
