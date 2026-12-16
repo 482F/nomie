@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { WorkspaceEntry } from '@nomie/client-core/terminal-channel/connect.ts'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -53,9 +54,13 @@ function choose(entry: WorkspaceEntry) {
       <p>同じ名前のワークスペースが複数あります</p>
       <ul class="candidates">
         <li v-for="entry in found.entries" :key="entry.id">
-          <button type="button" class="candidate" @click="choose(entry)">
+          <UiButton
+            variant="secondary"
+            class="candidate"
+            @click="choose(entry)"
+          >
             {{ entry.serverUrl }}
-          </button>
+          </UiButton>
         </li>
       </ul>
     </section>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
+import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import { isValidHandle } from '@nomie/client-core/handle.ts'
 import type { WorkspaceHandle } from '@nomie/client-core/terminal-channel/connect.ts'
 import { reactive, shallowRef } from 'vue'
@@ -35,18 +37,20 @@ async function submit() {
 <template>
   <dialog class="login-dialog" open>
     <form @submit.prevent="submit">
-      <label>
-        handle
-        <input v-model="values.userHandle" name="userHandle" type="text" />
-      </label>
-      <label>
-        表示名
-        <input v-model="values.displayName" name="displayName" type="text" />
-      </label>
-      <button type="submit" :disabled="busy">ログイン</button>
-      <button type="button" class="cancel" @click="emit('close')">
+      <UiTextField
+        v-model="values.userHandle"
+        label="handle"
+        name="userHandle"
+      />
+      <UiTextField
+        v-model="values.displayName"
+        label="表示名"
+        name="displayName"
+      />
+      <UiButton type="submit" :disabled="busy">ログイン</UiButton>
+      <UiButton variant="secondary" class="cancel" @click="emit('close')">
         やめる
-      </button>
+      </UiButton>
       <p v-if="message" class="dialog-message">{{ message }}</p>
     </form>
   </dialog>

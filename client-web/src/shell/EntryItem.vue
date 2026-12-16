@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { WorkspaceEntry } from '@nomie/client-core/terminal-channel/connect.ts'
 import { shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -58,30 +59,29 @@ async function remove() {
     >
       {{ connectionLabel(status.connection) }}
     </span>
-    <button
+    <UiButton
       v-if="!confirming"
-      type="button"
+      variant="secondary"
       class="remove"
       @click="confirming = true"
     >
       外す
-    </button>
+    </UiButton>
     <div v-else class="remove-confirm">
       <p>
         この端末から外します。ほかの端末が受け取っていない変更は失われます
         (中継サーバは変更を保存しません)
       </p>
-      <button
-        type="button"
-        class="remove-confirmed"
-        :disabled="removing"
-        @click="remove"
-      >
+      <UiButton class="remove-confirmed" :disabled="removing" @click="remove">
         外す
-      </button>
-      <button type="button" class="remove-cancel" @click="confirming = false">
+      </UiButton>
+      <UiButton
+        variant="secondary"
+        class="remove-cancel"
+        @click="confirming = false"
+      >
         やめる
-      </button>
+      </UiButton>
     </div>
     <p v-if="error" class="entry-error">{{ error }}</p>
   </li>

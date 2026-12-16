@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@my/util": "link:../../tsutil",
+    "@my/vue": "link:../../vueutil",
     "@nomie/client-core": "workspace:*",
     "@pinipi/client": "link:../../pinipi/client",
     "@pinipi/server": "link:../../pinipi/server",

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
 import {
   TerminalClosedError,
   TerminalSetupFailedError,
@@ -75,7 +76,7 @@ function reload() {
       <p>
         別のタブがこの端末を使い始めました。このタブで使うには再読み込みします
       </p>
-      <button type="button" @click="reload">再読み込み</button>
+      <UiButton @click="reload">再読み込み</UiButton>
     </section>
     <section v-else-if="state.status === 'setupFailed'">
       <p>この端末の本体を用意できませんでした</p>

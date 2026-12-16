@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiChip from '@my/vue/components/chip/UiChip.vue'
 import type { MessageView } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import type { Tag } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { computed } from 'vue'
@@ -33,7 +34,7 @@ const createdAt = computed(() =>
         class="tag"
         :data-tag-name="tag.name"
       >
-        #{{ tag.displayName }}
+        <UiChip>#{{ tag.displayName }}</UiChip>
       </li>
     </ul>
   </article>
@@ -50,11 +51,5 @@ const createdAt = computed(() =>
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.tag {
-  border: 1px solid currentColor;
-  border-radius: 0.25em;
-  padding: 0 0.25em;
-  overflow-wrap: anywhere;
 }
 </style>

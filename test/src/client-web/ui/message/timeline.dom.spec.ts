@@ -191,7 +191,7 @@ describe('timeline の画面', () => {
     const textarea = wrapper.find('.post-form textarea')
     const tagInput = wrapper.find('.post-form input[name="tag"]')
     const chips = () =>
-      wrapper.findAll('.post-tag span').map((span) => span.text())
+      wrapper.findAll('.post-tag-name').map((span) => span.text())
     const commit = async (value: string) => {
       await tagInput.setValue(value)
       await tagInput.trigger('keydown', { key: 'Enter' })
@@ -241,7 +241,7 @@ describe('timeline の画面', () => {
     const textarea = wrapper.find('.post-form textarea')
     const tagInput = wrapper.find('.post-form input[name="tag"]')
     const chips = () =>
-      wrapper.findAll('.post-tag span').map((span) => span.text())
+      wrapper.findAll('.post-tag-name').map((span) => span.text())
 
     await textarea.setValue('second')
     await tagInput.trigger('keydown', { key: 'Enter' })

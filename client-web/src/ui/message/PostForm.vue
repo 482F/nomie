@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
+import UiChip from '@my/vue/components/chip/UiChip.vue'
+import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
+import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import {
   isCommitTagKey,
@@ -49,7 +53,7 @@ function onTagKeydown(event: KeyboardEvent) {
 
 <template>
   <form class="post-form" @submit.prevent="form.submit">
-    <textarea
+    <UiTextArea
       v-model="text"
       name="text"
       :readonly="form.sending.value"
@@ -62,18 +66,16 @@ function onTagKeydown(event: KeyboardEvent) {
         class="post-tag"
         :data-tag-name="tag.name"
       >
-        <span>#{{ tag.displayName }}</span>
-        <button
-          type="button"
-          :aria-label="`#${tag.displayName} を外す`"
+        <UiChip
+          :remove-label="`#${tag.displayName} を外す`"
           :disabled="form.sending.value"
-          @click="form.removeTag(tag.name)"
+          @remove="form.removeTag(tag.name)"
         >
-          ×
-        </button>
+          <span class="post-tag-name">#{{ tag.displayName }}</span>
+        </UiChip>
       </li>
     </ul>
-    <input
+    <UiTextField
       v-model="tagDraft"
       name="tag"
       placeholder="タグ"
@@ -81,7 +83,7 @@ function onTagKeydown(event: KeyboardEvent) {
       :readonly="form.sending.value"
       @keydown="onTagKeydown"
     />
-    <button type="submit" :disabled="!form.canSend.value">送る</button>
+    <UiButton type="submit" :disabled="!form.canSend.value">送る</UiButton>
     <p v-if="form.error.value" class="post-error">{{ form.error.value }}</p>
   </form>
 </template>
@@ -94,11 +96,5 @@ function onTagKeydown(event: KeyboardEvent) {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.post-tag {
-  border: 1px solid currentColor;
-  border-radius: 0.25em;
-  padding: 0 0.25em;
-  overflow-wrap: anywhere;
 }
 </style>

@@ -55,6 +55,9 @@ importers:
       '@my/util':
         specifier: link:../../tsutil
         version: link:../../tsutil
+      '@my/vue':
+        specifier: link:../../vueutil
+        version: link:../../vueutil
       '@nomie/client-core':
         specifier: workspace:*
         version: link:../client-core

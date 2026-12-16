@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
 import { computed, shallowRef } from 'vue'
 import { useHandleStatus, useWorkspace } from '../workspace/use-workspace.ts'
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
@@ -43,17 +44,17 @@ async function logout() {
       </span>
       <span v-if="status.user !== null" class="user">{{ status.user }}</span>
       <span v-else class="user">ログインしていません</span>
-      <button
+      <UiButton
         v-if="status.user === null"
-        type="button"
+        variant="secondary"
         class="login"
         @click="dialogOpen = true"
       >
         ログイン
-      </button>
-      <button v-else type="button" class="logout" @click="logout">
+      </UiButton>
+      <UiButton v-else variant="secondary" class="logout" @click="logout">
         ログアウト
-      </button>
+      </UiButton>
       <p v-if="error" class="header-error">{{ error }}</p>
       <LoginDialog
         v-if="dialogOpen"

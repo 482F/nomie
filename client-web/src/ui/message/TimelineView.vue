@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import { computed, useTemplateRef } from 'vue'
 import { errorLabel } from '../../shell/labels.ts'
@@ -63,14 +64,14 @@ function findTag(name: string) {
         古い件を読んでいます
       </p>
     </div>
-    <button
+    <UiButton
       v-if="!timeline.following.value && (latest?.newCount ?? 0) > 0"
-      type="button"
+      variant="secondary"
       class="new-messages"
       @click="timeline.showLatest"
     >
       {{ newLabel }}
-    </button>
+    </UiButton>
     <PostForm v-if="user" :send="send" :find-tag="findTag" />
     <p v-else class="login-to-post">ログインして投稿</p>
   </section>

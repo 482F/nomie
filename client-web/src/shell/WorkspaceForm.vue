@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
+import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import {
   AlreadyOpenError,
   ResultUnknownError,
@@ -137,27 +139,29 @@ async function submit() {
 
 <template>
   <form class="workspace-form" :data-form="mode" @submit.prevent="submit">
-    <label>
-      サーバの URL
-      <input v-model="values.serverUrl" name="serverUrl" type="text" />
-    </label>
-    <label>
-      サーバのパスワード
-      <input v-model="values.serverPass" name="serverPass" type="password" />
-    </label>
-    <label>
-      ワークスペースの名前
-      <input v-model="values.name" name="name" type="text" />
-    </label>
-    <label>
-      ワークスペースのパスワード
-      <input
-        v-model="values.workspacePass"
-        name="workspacePass"
-        type="password"
-      />
-    </label>
-    <button type="submit" :disabled="busy">{{ label }}</button>
+    <UiTextField
+      v-model="values.serverUrl"
+      label="サーバの URL"
+      name="serverUrl"
+    />
+    <UiTextField
+      v-model="values.serverPass"
+      label="サーバのパスワード"
+      name="serverPass"
+      type="password"
+    />
+    <UiTextField
+      v-model="values.name"
+      label="ワークスペースの名前"
+      name="name"
+    />
+    <UiTextField
+      v-model="values.workspacePass"
+      label="ワークスペースのパスワード"
+      name="workspacePass"
+      type="password"
+    />
+    <UiButton type="submit" :disabled="busy">{{ label }}</UiButton>
     <p v-if="message" class="form-message">
       {{ message.text }}
       <RouterLink
