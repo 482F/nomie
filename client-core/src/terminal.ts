@@ -23,6 +23,7 @@ import {
   toErrorSummary,
   type ConnectionSettings,
   type OpenedWorkspace,
+  type ReconnectOptions,
 } from './workspace.ts'
 import { workspaceKey } from './workspace-key.ts'
 
@@ -120,10 +121,13 @@ export async function createTerminal({
   plugins,
   storage,
   checkReadScope,
+  reconnect,
 }: {
   plugins: readonly PluginDefinition<any>[]
   storage: TerminalStorage
   checkReadScope: boolean
+  /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
+  reconnect?: ReconnectOptions
 }) {
   // 依存先と宣言した索引の提供者までたどり、同じ名前の別の定義があれば失敗する
   const definitions = new Map(
@@ -253,6 +257,7 @@ export async function createTerminal({
         actorId: row.actorId,
         user: row.user,
         checkReadScope,
+        reconnect,
       })
       return { handle }
     } catch (error) {
@@ -316,6 +321,7 @@ export async function createTerminal({
           actorId,
           user: null,
           checkReadScope,
+          reconnect,
         })
       } catch (error) {
         await discard(actorId)

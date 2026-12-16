@@ -55,14 +55,76 @@ export type ConnectionStage =
   | 'workspaceId'
 
 /**
- * 接続の状態。失敗は、どの段階 (サーバへの接続・サーバのログイン・ワークスペースのログイン・ワークスペースの識別子) で失敗したかを持つ
+ * 接続の状態。失敗は、どの段階 (サーバへの接続・サーバのログイン・ワークスペースのログイン・ワークスペースの識別子) で失敗したかと、
+ * 接続し直す予定があるか (`retrying`。サーバが拒否したなら false) を持つ。切断のあとは常に接続し直す
  */
 export type ConnectionState =
   | { status: 'connecting' }
   | { status: 'connected' }
-  | { status: 'failed'; stage: ConnectionStage }
+  | { status: 'failed'; stage: ConnectionStage; retrying: boolean }
   | { status: 'disconnected' }
   | { status: 'closed' }
+
+/**
+ * 接続し直す間隔と、1 回の接続の試行の上限 (ミリ秒)。n 回目の再試行の前に `min(initialIntervalMs × 2^(n-1), maxIntervalMs)` 待ち、
+ * 接続済みになったら n を数え直す。試行の上限は、サーバへの接続からワークスペースのログインの応答まで
+ */
+export type ReconnectOptions = {
+  initialIntervalMs: number
+  maxIntervalMs: number
+  attemptTimeoutMs: number
+}
+
+/** 接続し直す間隔と試行の上限の既定 (2026-12-16 に決めた値) */
+export const defaultReconnectOptions: ReconnectOptions = {
+  initialIntervalMs: 1000,
+  maxIntervalMs: 30_000,
+  attemptTimeoutMs: 15_000,
+}
+
+/** n 回目 (1 から) の再試行の前に待つ時間 */
+export function reconnectIntervalMs(
+  n: number,
+  { initialIntervalMs, maxIntervalMs }: ReconnectOptions
+): number {
+  return Math.min(initialIntervalMs * 2 ** (n - 1), maxIntervalMs)
+}
+
+/**
+ * pinipi の connect に signal を渡して接続し、接続が返ったあとも signal の中断で接続を終えるように結び付ける。
+ * 呼ぶ側は signal を中断するだけで、握手の途中でもログインの途中でも接続を終えられる (接続の値を外に持たなくてよい)
+ */
+async function connectUntil(
+  c2c: C2cCommunicator,
+  settings: ConnectionSettings,
+  signal: AbortSignal
+): Promise<C2cConnection> {
+  const connection = await c2c.connect({ ...settings, signal })
+  // pinipi は connect が返る前に signal のリスナを外すので、その間の中断はここで拾う
+  if (signal.aborted) {
+    connection.hac.abort()
+    throw signal.reason
+  }
+  const abortConnection = () => connection.hac.abort()
+  signal.addEventListener('abort', abortConnection, { once: true })
+  connection.hac.signal.addEventListener(
+    'abort',
+    () => signal.removeEventListener('abort', abortConnection),
+    { once: true }
+  )
+  return connection
+}
+
+/** signal が中断されるまで待つ */
+function waitAbort(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+    } else {
+      signal.addEventListener('abort', () => resolve(), { once: true })
+    }
+  })
+}
 
 /** 失敗を、境を越える形 (名前と message) にしたもの */
 export type ErrorSummary = { name: string; message: string }
@@ -177,6 +239,7 @@ export async function openWorkspace({
   actorId,
   user: initialUser,
   checkReadScope,
+  reconnect = defaultReconnectOptions,
 }: {
   connection: ConnectionSettings
   plugins: readonly PluginDefinition<any>[]
@@ -185,6 +248,8 @@ export async function openWorkspace({
   actorId: string
   user: string | null
   checkReadScope: boolean
+  /** 接続し直す間隔と試行の上限。省略すると既定 */
+  reconnect?: ReconnectOptions
 }) {
   const connection = await storage()
   let injecteds: {
@@ -318,111 +383,144 @@ export async function openWorkspace({
     }
   }
 
-  // 接続の状態の機械
+  // 接続の状態
   let state: ConnectionState = { status: 'connecting' }
-  // 接続中の段階 (失敗したときの段階)
-  let stage: ConnectionStage = 'connect'
   function setState(next: ConnectionState) {
     state = next
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
-  // 今の接続。接続の流れの外 (失敗・閉じる処理) から終えるために持つ (pinipi の connect に打ち切る口が入れば要らなくなる。pinipi の backlog)
-  let c2cConnection: C2cConnection | undefined
-  function abortConnection() {
-    c2cConnection?.hac.abort()
-  }
-  /** 接続中のまま、その段階で失敗にする (閉じた後と、既に決まった後は何もしない) */
-  function fail(cause: unknown) {
-    if (state.status !== 'connecting') {
-      return
+  // 試行の中から状態を書く口。閉じたあとは何もしない (閉じたの状態を上書きしない)
+  function report(next: ConnectionState) {
+    if (!closing) {
+      setState(next)
     }
-    console.warn(`failed to connect to the workspace (${stage})`, cause)
-    setState({ status: 'failed', stage })
-    abortConnection()
   }
-  listenerAborts.push(
-    c2c.addEventListener('disconnect', () => {
-      if (state.status === 'connected') {
-        setState({ status: 'disconnected' })
-      } else {
-        // 接続中に終わったら、ここで今の段階の失敗にする。pinipi は応答待ちの要求を SessionEndedError で reject するが、
-        // 応答が届いてから connect の続きが次の段階に進むまでの間に終わると、待っている要求が無いので reject では知れない
-        // (この分岐が無ければ、続きが接続済みにし、disconnect は発行済みなので接続済みのまま残る)。
-        // その間に終わりうるかは、Node で応答と切断を続けて送って試した範囲では起きなかったが (復号のマイクロタスクの段数による)、ブラウザでは確かめていない。
-        // 順を決まって起こせないので、この分岐を守るテストは無い
-        // (応答の前に終わる場合のテストは、この分岐が無くても reject の経路で通る)。応答待ちの打ち切りの重複ではないので消さない
-        fail(new Error('disconnected'))
-      }
-    })
-  )
+  // 今の試行の AbortController と、再試行の待ちを打ち切る関数。閉じる処理だけが外から使う
+  let currentAttempt: AbortController | undefined
+  let cancelRetryWait: (() => void) | undefined
+
+  type AttemptOutcome = { retry: boolean; connected: boolean }
 
   /**
-   * 接続とログインを、待たずに進める。各段階の後で、閉じたか失敗 (切断) になっていたら次に進まない
-   * (閉じている途中に connect が終わったら、ここで接続を終える)。
-   * ワークスペースのログインでは保存した識別子を送り、保存していなければ受け取った識別子を保存してから、同期を許して接続済みにする
+   * 1 回の接続の試行。識別子を読み、接続してログインし、接続済みになったら、その接続が終わるまで続く。
+   * ワークスペースのログインでは保存した識別子を送り、保存していなければ受け取った識別子を保存してから、同期を許して接続済みにする。
+   * 接続し直すかを返す (サーバの拒否なら接続し直さない)。試行を終える手段は signal の中断だけで、上限・閉じる処理がそれを使う。
+   * 打ち切られても、pinipi の connect の決着を待ってから終わる (導出は途中で止まらず、その間の次の connect は失敗するため)。
+   * 試行が終わったあとに残る処理は無い (接続は finally で終える) ので、前の試行の後始末が次の試行の状態を書くことは無い
    */
-  async function connect() {
+  async function attempt(controller: AbortController): Promise<AttemptOutcome> {
+    const { signal } = controller
+    let stage: ConnectionStage = 'connect'
+    let connection: C2cConnection | undefined
+    const failed = (retry: boolean, cause: unknown): AttemptOutcome => {
+      if (!closing) {
+        console.warn(`failed to connect to the workspace (${stage})`, cause)
+      }
+      report({ status: 'failed', stage, retrying: retry })
+      return { retry, connected: false }
+    }
+    // 応答を受けてから次の段階に進むまでの間に接続が終わっても、待っている要求が無いので reject では知れない。各段階の後で確かめる
+    const assertConnectionAlive = () => {
+      if (connection?.hac.signal.aborted) {
+        throw new Error('disconnected')
+      }
+    }
     try {
-      // サーバのログインのあとで読むと、exclusive の待ちがサーバの認証の上限に掛かりうるので、接続の前に読む
+      // サーバのログインのあとで読むと、exclusive の待ちがサーバの認証の上限に掛かりうるので、接続の前に読む。
+      // 端末の中の待ちなので、試行の上限には含めない
       const storedWorkspaceId = await operationLog.exclusive(() =>
         readWorkspaceId(sqlStore)
       )
-      if (state.status !== 'connecting') {
-        return
-      }
-      const opened = await c2c.connect(settings)
-      c2cConnection = opened
-      if (state.status !== 'connecting') {
-        abortConnection()
-        return
-      }
-      stage = 'serverLogin'
-      const serverLoggedIn = await opened.loginServer()
-      if (state.status !== 'connecting') {
-        return
-      }
-      if (!serverLoggedIn) {
-        fail(new Error('the server rejected the login'))
-        return
-      }
-      stage = 'workspaceLogin'
-      const workspaceLogin = await opened.loginWorkspace(storedWorkspaceId)
-      if (state.status !== 'connecting') {
-        return
-      }
-      switch (workspaceLogin.result) {
-        case 'loggedIn':
-          break
-        case 'rejected':
-          fail(new Error('the workspace rejected the login'))
-          return
-        case 'workspaceIdMismatch':
-          stage = 'workspaceId'
-          fail(
-            new Error(
-              'the workspace on the server is not the one this workspace DB belongs to'
-            )
-          )
-          return
-        default: {
-          const neverResult: never = workspaceLogin
-          throw new Error(`invalid result: ${JSON.stringify(neverResult)}`)
+      // 読む間に閉じていたら、下の connect が (signal が中断済みなので) 接続を開かずに reject する
+      let workspaceId: string
+      const timer = setTimeout(
+        () => controller.abort(new Error('the connection attempt timed out')),
+        reconnect.attemptTimeoutMs
+      )
+      try {
+        connection = await connectUntil(c2c, settings, signal)
+        stage = 'serverLogin'
+        const serverLoggedIn = await connection.loginServer()
+        assertConnectionAlive()
+        if (!serverLoggedIn) {
+          return failed(false, new Error('the server rejected the login'))
         }
+        stage = 'workspaceLogin'
+        const workspaceLogin =
+          await connection.loginWorkspace(storedWorkspaceId)
+        assertConnectionAlive()
+        switch (workspaceLogin.result) {
+          case 'loggedIn':
+            workspaceId = workspaceLogin.workspaceId
+            break
+          case 'rejected':
+            return failed(false, new Error('the workspace rejected the login'))
+          case 'workspaceIdMismatch':
+            stage = 'workspaceId'
+            return failed(
+              false,
+              new Error(
+                'the workspace on the server is not the one this workspace DB belongs to'
+              )
+            )
+          default: {
+            const neverResult: never = workspaceLogin
+            throw new Error(`invalid result: ${JSON.stringify(neverResult)}`)
+          }
+        }
+      } finally {
+        clearTimeout(timer)
       }
       if (storedWorkspaceId === null) {
         // 途中で閉じても、サーバの照合を通った識別子なので保存は終える (閉じる処理が exclusive の中の書き込みを待つ)
-        const { workspaceId } = workspaceLogin
         await operationLog.exclusive(() =>
           saveWorkspaceId(sqlStore, workspaceId)
         )
-        if (state.status !== 'connecting') {
-          return
-        }
+        assertConnectionAlive()
       }
       operationSync.allowSync()
-      setState({ status: 'connected' })
+      report({ status: 'connected' })
+      await waitAbort(connection.hac.signal)
+      report({ status: 'disconnected' })
+      return { retry: true, connected: true }
     } catch (error) {
-      fail(error)
+      return failed(true, error)
+    } finally {
+      connection?.hac.abort()
+    }
+  }
+
+  /**
+   * 試行を 1 本ずつ繰り返す。前の試行が終わり切ってから、接続し直すなら間隔を待って次の試行を始める。閉じたら止める
+   */
+  async function runConnection() {
+    let retries = 0
+    for (;;) {
+      if (retries > 0) {
+        report({ status: 'connecting' })
+      }
+      const controller = new AbortController()
+      currentAttempt = controller
+      const outcome = await attempt(controller)
+      currentAttempt = undefined
+      if (closing || !outcome.retry) {
+        return
+      }
+      retries = outcome.connected ? 1 : retries + 1
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(
+          resolve,
+          reconnectIntervalMs(retries, reconnect)
+        )
+        cancelRetryWait = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      cancelRetryWait = undefined
+      if (closing) {
+        return
+      }
     }
   }
 
@@ -451,7 +549,7 @@ export async function openWorkspace({
     return fn
   }
 
-  void connect()
+  runConnection().catch((e: unknown) => console.error(e))
 
   return {
     /** サーバの URL */
@@ -531,8 +629,9 @@ export async function openWorkspace({
       // 閉じた印を、閉じたの知らせを出す前に立てる (知らせのリスナから呼ばれた close が、同じ Promise を返すように)
       closing = true
       setState({ status: 'closed' })
-      // connect の途中なら、connect の後で終える (connect の決着は待たない)
-      abortConnection()
+      // 今の試行と再試行の待ちを打ち切る (試行の決着は待たない)
+      currentAttempt?.abort(new WorkspaceClosedError())
+      cancelRetryWait?.()
       void (async () => {
         // 受け付けた login と logout の変化を知らせてから、リスナを外す (外してから終わると、成功した login が知らされない)
         await userQueue(async () => {})
@@ -559,54 +658,35 @@ export const createWorkspaceTimeoutMs = 30_000
  * 同じ名前のワークスペースが無ければ作る。あれば作らずに `WorkspaceExistsError` で reject する。
  * 接続かログインに失敗したら reject する。成否によらず、その接続を終える。ワークスペースは開かない。
  *
- * 始めてから `timeoutMs` が過ぎても終わらなければ、「結果が分からない」(`ResultUnknownError`) で reject し、確立した接続を終える。
- * pinipi の `connect` は握手の前に鍵を導出するので、上限の時点で接続がまだ無いことがある。そのときは、後で確立した接続をすぐ終え、
- * ログインと作る要求を送らない (上限の後で確立した接続が、応答しないサーバを待ち続けないように)。
- * WebSocket の握手の途中で止まった接続は、pinipi に中断する口が無いので終えられない (backlog)
+ * 始めてから `timeoutMs` が過ぎても終わらなければ、接続を (握手の途中でも) 打ち切り、「結果が分からない」(`ResultUnknownError`) で reject する
  */
 export async function createWorkspaceOnServer(
   settings: ConnectionSettings,
   options: { timeoutMs?: number } = {}
 ): Promise<void> {
   const c2c = await createCommunicator()
-  let timedOut = false
-  // 確立した接続。上限の時点で外から終えるために持つ
-  let c2cConnection: C2cConnection | undefined
-  const abortIfConnected = () => {
-    c2cConnection?.hac.abort()
-  }
-
-  const running = (async () => {
-    try {
-      const opened = await c2c.connect(settings)
-      c2cConnection = opened
-      if (timedOut) {
-        return
-      }
-      if (!(await opened.loginServer())) {
-        throw new Error('failed to log in to the server')
-      }
-      if (!(await opened.createWorkspace())) {
-        throw new WorkspaceExistsError()
-      }
-    } finally {
-      abortIfConnected()
-    }
-  })()
-
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      timedOut = true
-      abortIfConnected()
-      reject(new ResultUnknownError())
-    }, options.timeoutMs ?? createWorkspaceTimeoutMs)
-  })
+  const controller = new AbortController()
+  const timer = setTimeout(
+    () => controller.abort(new ResultUnknownError()),
+    options.timeoutMs ?? createWorkspaceTimeoutMs
+  )
+  let connection: C2cConnection | undefined
   try {
-    await Promise.race([running, timeout])
+    connection = await connectUntil(c2c, settings, controller.signal)
+    if (!(await connection.loginServer())) {
+      throw new Error('failed to log in to the server')
+    }
+    if (!(await connection.createWorkspace())) {
+      throw new WorkspaceExistsError()
+    }
+  } catch (error) {
+    // 上限で打ち切ったなら、続きの失敗 (終えた接続での失敗) でなく、結果が分からないとして reject する
+    if (controller.signal.aborted) {
+      throw controller.signal.reason
+    }
+    throw error
   } finally {
     clearTimeout(timer)
-    // 上限で打ち切った後の、続きの失敗 (終えた接続での失敗) を、受け手の無い reject にしない
-    running.catch(() => {})
+    connection?.hac.abort()
   }
 }

@@ -56,9 +56,14 @@ import {
   setupFileTerminal,
   setupTerminal,
   createWorkspaceOnServerDirect,
+  defaultReconnectOptions,
+  reconnectIntervalMs,
   startDroppingServer,
   startSilentServer,
+  startTcpRelay,
+  startUnansweringServer,
   unreachableSettings,
+  type ReconnectOptions,
 } from '../helper/terminal.ts'
 
 const openable = [
@@ -137,6 +142,24 @@ async function waitForConnection(
   await vi.waitFor(() => expect(handle.getConnection()).toEqual(expected), {
     timeout: 10_000,
   })
+}
+
+/** 短い間隔で接続し直す設定 (間隔のあとの状態を、テストの時間の中で確かめるため) */
+const fastReconnect: ReconnectOptions = {
+  initialIntervalMs: 50,
+  maxIntervalMs: 200,
+  attemptTimeoutMs: 5000,
+}
+
+/** 接続し直すまでが長い設定 (失敗のあとの状態を、次の試行に変えられずに確かめるため) */
+const slowRetry: ReconnectOptions = {
+  initialIntervalMs: 60_000,
+  maxIntervalMs: 60_000,
+  attemptTimeoutMs: 5000,
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** 外から解決する Promise と、待ち始めたことの知らせ */
@@ -617,6 +640,9 @@ describe('ハンドルのログイン (用意し直す)', () => {
 })
 
 describe('接続の状態', () => {
+  /** 間隔を過ぎても状態が変わらないことを確かめるために待つ時間 (`fastReconnect` の最大の間隔より長い) */
+  const pastIntervalMs = 400
+
   test('サーバに作ったワークスペースの正しい設定で開くと、接続中から接続済みになり、変化の event が出る', async () => {
     const { terminal } = await setup()
     const settings = await createdSettings(terminal)
@@ -628,29 +654,56 @@ describe('接続の状態', () => {
     expect(states).toEqual([{ status: 'connecting' }, { status: 'connected' }])
   })
 
-  test('接続を受け付けないサーバは、サーバへの接続の失敗になる', async () => {
-    const { terminal } = await setup()
+  test('接続を受け付けないサーバは、サーバへの接続の失敗 (接続し直す予定あり) になり、間隔のあとに接続中に戻る', async () => {
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: fastReconnect,
+    })
 
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
+    const states = recordConnection(handle)
 
-    await waitForConnection(handle, { status: 'failed', stage: 'connect' })
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(3), {
+      timeout: 10_000,
+    })
+    expect(states.slice(0, 3)).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'connect', retrying: true },
+      { status: 'connecting' },
+    ])
   })
 
-  test('サーバのパスワードが違うと、サーバのログインの失敗になる', async () => {
-    const { terminal } = await setup()
+  test('サーバのパスワードが違うと、サーバのログインの失敗 (接続し直す予定なし) になり、間隔を過ぎても接続中に戻らない', async () => {
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: fastReconnect,
+    })
 
     const { handle } = await terminal.open(
       newSettings({ serverPass: 'wrong' }),
       { tag: tagPluginDef }
     )
+    const states = recordConnection(handle)
+    await waitForConnection(handle, {
+      status: 'failed',
+      stage: 'serverLogin',
+      retrying: false,
+    })
+    await sleep(pastIntervalMs)
 
-    await waitForConnection(handle, { status: 'failed', stage: 'serverLogin' })
+    expect(states).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'serverLogin', retrying: false },
+    ])
   })
 
-  test('ワークスペースのパスワードが違うと、ワークスペースのログインの失敗になり、その後も operator の結果を core で読める', async () => {
-    const { terminal } = await setup()
+  test('ワークスペースのパスワードが違うと、ワークスペースのログインの失敗 (接続し直す予定なし) になって接続中に戻らず、その後も operator の結果を core で読める', async () => {
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: fastReconnect,
+    })
     const settings = await createdSettings(terminal)
 
     const { handle, plugins } = await terminal.open(
@@ -660,15 +713,22 @@ describe('接続の状態', () => {
       },
       { tag: tagPluginDef }
     )
+    const states = recordConnection(handle)
     await waitForConnection(handle, {
       status: 'failed',
       stage: 'workspaceLogin',
+      retrying: false,
     })
     await plugins.tag.operator.saveTag('todo', 'red')
+    await sleep(pastIntervalMs)
 
     expect(await plugins.tag.core.getTagByName('todo')).toMatchObject({
       name: 'todo',
     })
+    expect(states).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'workspaceLogin', retrying: false },
+    ])
   })
 
   test('サーバに無いワークスペースは、ワークスペースのログインの失敗になり、サーバに作られない', async () => {
@@ -679,6 +739,7 @@ describe('接続の状態', () => {
     await waitForConnection(handle, {
       status: 'failed',
       stage: 'workspaceLogin',
+      retrying: false,
     })
 
     // 作られていなければ、同じ名前で作れる
@@ -687,48 +748,353 @@ describe('接続の状態', () => {
     ).resolves.toBeUndefined()
   })
 
-  test('サーバのログインに応答する前にサーバが接続を切ると、サーバのログインの失敗になる', async () => {
+  test('サーバのログインに応答する前にサーバが接続を切ると、サーバのログインの失敗 (接続し直す予定あり) になり、間隔のあとに接続中に戻る', async () => {
     const dropping = await startDroppingServer()
     disposes.push(dropping.close)
-    const { terminal } = await setup()
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: fastReconnect,
+    })
 
     const { handle } = await terminal.open(dropping.settings(), {
       tag: tagPluginDef,
     })
     const states = recordConnection(handle)
-    await waitForConnection(handle, { status: 'failed', stage: 'serverLogin' })
 
-    expect(states).toEqual([
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(3), {
+      timeout: 10_000,
+    })
+    expect(states.slice(0, 3)).toEqual([
       { status: 'connecting' },
-      { status: 'failed', stage: 'serverLogin' },
+      { status: 'failed', stage: 'serverLogin', retrying: true },
+      { status: 'connecting' },
     ])
   })
 
-  test('接続済みのハンドルの接続先のサーバを止めると切断になり、接続中に戻らない', async () => {
-    const stopping = await startRelayServer(48703)
-    let stopped = false
-    disposes.push(() => {
-      if (!stopped) {
-        stopping.close()
-      }
-    })
-    const { terminal } = await setup()
-    const settings = {
-      server: { url: stopping.url, pass: stopping.pass },
-      workspace: { name: crypto.randomUUID(), pass: 'pass' },
-    }
-    await terminal.createWorkspaceOnServer(settings)
-    const { handle } = await terminal.open(settings, { tag: tagPluginDef })
-    await waitForConnection(handle, { status: 'connected' })
-    const states = recordConnection(handle)
+  test('接続済みの端末とサーバの間の接続が切れると、切断から接続中を経て接続済みに戻り、そのあと別の端末の operation が届く', async () => {
+    const a = await setup({ plugins: openable, reconnect: fastReconnect })
+    const b = await setup()
+    const settings = await createdSettings(a.terminal)
+    const relay = await startTcpRelay(settings.server.url)
+    disposes.push(relay.close)
+    const opened = await a.terminal.open(
+      { ...settings, server: { ...settings.server, url: relay.url } },
+      { tag: tagPluginDef }
+    )
+    const other = await b.terminal.open(settings, { tag: tagPluginDef })
+    await waitForConnection(opened.handle, { status: 'connected' })
+    await waitForConnection(other.handle, { status: 'connected' })
+    const states = recordConnection(opened.handle)
 
-    stopping.close()
-    stopped = true
-    await waitForConnection(handle, { status: 'disconnected' })
+    relay.cut()
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(4), {
+      timeout: 10_000,
+    })
+    await other.plugins.tag.operator.saveTag('todo', 'red')
 
     expect(states).toEqual([
       { status: 'connected' },
       { status: 'disconnected' },
+      { status: 'connecting' },
+      { status: 'connected' },
+    ])
+    await vi.waitFor(
+      async () =>
+        expect(
+          await opened.plugins.tag.core.getTagByName('todo')
+        ).toMatchObject({ name: 'todo' }),
+      { timeout: 10_000 }
+    )
+  })
+
+  test('握手に答えないサーバは、試行の上限のあとにサーバへの接続の失敗 (接続し直す予定あり) になり、次の試行で新しい TCP の接続を開く', async () => {
+    const unanswering = await startUnansweringServer()
+    disposes.push(unanswering.close)
+    // 鍵の導出 (この環境で 0.2 秒ほど) より十分長い上限にして、上限の時点で TCP の接続を開いているようにする。
+    // 打ち切った接続のサーバの側の TCP が閉じることは確かめない (Node の WebSocket は、開く途中の close() で TCP を閉じない。
+    // ブラウザは閉じる。pinipi のテストが、開く途中の物理接続に close() を呼ぶことを確かめている)
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: {
+        initialIntervalMs: 100,
+        maxIntervalMs: 100,
+        attemptTimeoutMs: 2000,
+      },
+    })
+
+    const { handle } = await terminal.open(unanswering.settings(), {
+      tag: tagPluginDef,
+    })
+    const states = recordConnection(handle)
+    await vi.waitFor(() => expect(unanswering.accepted()).toBe(1), {
+      timeout: 5000,
+    })
+    expect(handle.getConnection()).toEqual({ status: 'connecting' })
+
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(3), {
+      timeout: 10_000,
+    })
+    expect(states.slice(0, 3)).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'connect', retrying: true },
+      { status: 'connecting' },
+    ])
+    await vi.waitFor(() => expect(unanswering.accepted()).toBe(2), {
+      timeout: 5000,
+    })
+  })
+
+  test('サーバのログインに答えないサーバは、試行の上限のあとにサーバのログインの失敗 (接続し直す予定あり) になり、サーバの側の接続が閉じる', async () => {
+    const silent = await startSilentServer()
+    disposes.push(silent.close)
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: { ...slowRetry, attemptTimeoutMs: 2000 },
+    })
+
+    const { handle } = await terminal.open(silent.settings(), {
+      tag: tagPluginDef,
+    })
+    await vi.waitFor(() => expect(silent.received()).toBe(1), {
+      timeout: 5000,
+    })
+    expect(handle.getConnection()).toEqual({ status: 'connecting' })
+
+    await waitForConnection(handle, {
+      status: 'failed',
+      stage: 'serverLogin',
+      retrying: true,
+    })
+    await vi.waitFor(() => expect(silent.openConnections()).toBe(0))
+  })
+
+  test('試行の途中で閉じると、本体のハンドルの接続の状態は閉じたのままで、打ち切った試行の失敗を書かず、警告も出さない', async () => {
+    const silent = await startSilentServer()
+    disposes.push(silent.close)
+    const prepared = await setup({ plugins: openable, reconnect: slowRetry })
+    const { handle } = await prepared.terminal.open(silent.settings(), {
+      tag: tagPluginDef,
+    })
+    await vi.waitFor(() => expect(silent.received()).toBe(1), {
+      timeout: 5000,
+    })
+    // 画面の側は、外した項目の知らせを受けないので、本体のハンドルで確かめる
+    const hostHandle = prepared.host().get(handle.id)!
+    const warn = vi.spyOn(console, 'warn')
+    disposes.push(() => warn.mockRestore())
+
+    await prepared.terminal.remove(handle.id)
+    await vi.waitFor(() => expect(silent.openConnections()).toBe(0))
+    await sleep(100)
+
+    expect(hostHandle.getConnection()).toEqual({ status: 'closed' })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  test('ワークスペースのログインを拒否されて失敗したら、その接続を終える', async () => {
+    // サーバのログインの拒否はサーバがセッションを終えるが、ワークスペースのログインの拒否では終えないので、端末の側が終える
+    const relay = await startTcpRelay(server.url)
+    disposes.push(relay.close)
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: fastReconnect,
+    })
+    const settings = await createdSettings(terminal)
+
+    const { handle } = await terminal.open(
+      {
+        server: { ...settings.server, url: relay.url },
+        workspace: { ...settings.workspace, pass: 'wrong' },
+      },
+      { tag: tagPluginDef }
+    )
+    await waitForConnection(handle, {
+      status: 'failed',
+      stage: 'workspaceLogin',
+      retrying: false,
+    })
+
+    await vi.waitFor(() => expect(relay.openConnections()).toBe(0))
+  })
+
+  test('接続済みのあとは、試行の上限を過ぎても接続を打ち切らない', async () => {
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: { ...slowRetry, attemptTimeoutMs: 1500 },
+    })
+    const settings = await createdSettings(terminal)
+
+    const { handle } = await terminal.open(settings, { tag: tagPluginDef })
+    const states = recordConnection(handle)
+    await waitForConnection(handle, { status: 'connected' })
+    await sleep(2000)
+
+    expect(states).toEqual([{ status: 'connecting' }, { status: 'connected' }])
+  })
+
+  test('識別子の保存の途中で接続が終わると、接続済みにならずにワークスペースのログインの失敗 (接続し直す予定あり) になる', async () => {
+    const { gate, beforeStatement } = gateWorkspaceIdWrite()
+    const prepared = await setupWithFile({
+      plugins: openable,
+      reconnect: slowRetry,
+      beforeWorkspaceStatement: (_, sql) => beforeStatement(sql),
+    })
+    const settings = await createdSettings(prepared.terminal)
+    const relay = await startTcpRelay(settings.server.url)
+    disposes.push(relay.close)
+    const { handle } = await prepared.terminal.open(
+      { ...settings, server: { ...settings.server, url: relay.url } },
+      { tag: tagPluginDef }
+    )
+    const states = recordConnection(handle)
+    await gate.reached
+
+    relay.cut()
+    await vi.waitFor(() => expect(relay.openConnections()).toBe(0))
+    // 端末の側が接続の終わりを受け取るのを待つ
+    await sleep(200)
+    gate.release()
+    await waitForConnection(handle, {
+      status: 'failed',
+      stage: 'workspaceLogin',
+      retrying: true,
+    })
+
+    expect(states.slice(0, 2)).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'workspaceLogin', retrying: true },
+    ])
+  })
+
+  test('鍵の導出より短い上限では、打ち切った試行が終わってから次の試行を始め、サーバの側で同時に開いている接続は 1 本まで', async () => {
+    const unanswering = await startUnansweringServer()
+    disposes.push(unanswering.close)
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: {
+        initialIntervalMs: 20,
+        maxIntervalMs: 20,
+        attemptTimeoutMs: 20,
+      },
+    })
+    let maxOpen = 0
+    const sampler = setInterval(() => {
+      maxOpen = Math.max(maxOpen, unanswering.openConnections())
+    }, 5)
+    disposes.push(() => clearInterval(sampler))
+
+    const { handle } = await terminal.open(unanswering.settings(), {
+      tag: tagPluginDef,
+    })
+    const states = recordConnection(handle)
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(7), {
+      timeout: 10_000,
+    })
+
+    expect(states.slice(0, 7)).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'connect', retrying: true },
+      { status: 'connecting' },
+      { status: 'failed', stage: 'connect', retrying: true },
+      { status: 'connecting' },
+      { status: 'failed', stage: 'connect', retrying: true },
+      { status: 'connecting' },
+    ])
+    expect(maxOpen).toBeLessThanOrEqual(1)
+  })
+
+  test('接続し直す間隔は、失敗のたびに倍になり、接続済みになったら最初の間隔に戻る', async () => {
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: {
+        initialIntervalMs: 100,
+        maxIntervalMs: 10_000,
+        attemptTimeoutMs: 5000,
+      },
+    })
+    const settings = await createdSettings(terminal)
+    const relay = await startTcpRelay(settings.server.url)
+    disposes.push(relay.close)
+    relay.block(true)
+    const { handle } = await terminal.open(
+      { ...settings, server: { ...settings.server, url: relay.url } },
+      { tag: tagPluginDef }
+    )
+    const events: { status: string; at: number }[] = []
+    handle.addEventListener('connectionChanged', ({ detail }) => {
+      events.push({ status: detail.state.status, at: performance.now() })
+    })
+    /** n 番目の status の event から、次の connecting の event までの時間 */
+    const gapAfter = (status: string, n: number) => {
+      const index = events.filter((e) => e.status === status)[n]!
+      const next = events.find(
+        (e) => e.at > index.at && e.status === 'connecting'
+      )!
+      return next.at - index.at
+    }
+    // 失敗 → 接続中を 3 回繰り返してから、接続できるようにする
+    await vi.waitFor(
+      () =>
+        expect(
+          events.filter((e) => e.status === 'connecting').length
+        ).toBeGreaterThanOrEqual(3),
+      { timeout: 10_000 }
+    )
+    relay.block(false)
+    await waitForConnection(handle, { status: 'connected' })
+
+    const beforeCut = events.length
+    relay.cut()
+    await vi.waitFor(
+      () =>
+        expect(events.slice(beforeCut).map((e) => e.status)).toEqual([
+          'disconnected',
+          'connecting',
+          'connected',
+        ]),
+      { timeout: 10_000 }
+    )
+
+    // 100 ms、200 ms、400 ms と倍になる (event が届くまでの遅れの分の幅を持たせる)
+    expect(gapAfter('failed', 0)).toBeLessThan(180)
+    expect(gapAfter('failed', 2)).toBeGreaterThanOrEqual(380)
+    // 切断のあとは 100 ms に戻る
+    expect(gapAfter('disconnected', 0)).toBeLessThan(180)
+  })
+
+  test('接続し直す間隔は、1 秒から再試行のたびに倍になり、30 秒より長くならない', () => {
+    expect(
+      [1, 2, 3, 4, 5, 6, 7].map((n) =>
+        reconnectIntervalMs(n, defaultReconnectOptions)
+      )
+    ).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000])
+  })
+
+  test('再試行を待つ間に閉じると、閉じたのままで、間隔を過ぎても接続を試みない', async () => {
+    const dropping = await startDroppingServer()
+    disposes.push(dropping.close)
+    const { terminal } = await setup({
+      plugins: openable,
+      reconnect: { ...fastReconnect, initialIntervalMs: 300 },
+    })
+    const { handle } = await terminal.open(dropping.settings(), {
+      tag: tagPluginDef,
+    })
+    const states = recordConnection(handle)
+    await waitForConnection(handle, {
+      status: 'failed',
+      stage: 'serverLogin',
+      retrying: true,
+    })
+
+    await terminal.remove(handle.id)
+    await sleep(600)
+
+    expect(dropping.accepted()).toBe(1)
+    expect(states).toEqual([
+      { status: 'connecting' },
+      { status: 'failed', stage: 'serverLogin', retrying: true },
+      { status: 'closed' },
     ])
   })
 })
@@ -785,6 +1151,7 @@ describe('接続の状態 (ワークスペースの識別子)', () => {
     await waitForConnection(reopened, {
       status: 'failed',
       stage: 'workspaceId',
+      retrying: false,
     })
     const { plugins } = reopened.select({ tag: tagPluginDef })!
     await plugins.tag.operator.saveTag('todo', 'red')
@@ -1221,7 +1588,7 @@ describe('サーバにワークスペースを作る', () => {
       newSettings({ serverPass: 'wrong' })
     )
 
-    await expect(result).rejects.toThrow()
+    await expect(result).rejects.toThrow('failed to log in to the server')
     await expect(result).rejects.not.toBeInstanceOf(WorkspaceExistsError)
   })
 
@@ -1252,7 +1619,20 @@ describe('サーバにワークスペースを作る', () => {
     await vi.waitFor(() => expect(silent.openConnections()).toBe(0))
   })
 
-  test('上限の後で接続が確立したら、その接続をすぐ終え、ログインの要求を送らない', async () => {
+  test('作り終えたら、その接続を終える', async () => {
+    const relay = await startTcpRelay(server.url)
+    disposes.push(relay.close)
+    const settings = newSettings()
+
+    await createWorkspaceOnServerDirect({
+      ...settings,
+      server: { ...settings.server, url: relay.url },
+    })
+
+    await vi.waitFor(() => expect(relay.openConnections()).toBe(0))
+  })
+
+  test('鍵の導出の途中で上限が過ぎたら、ResultUnknownError で reject し、そのあとも接続を開かない', async () => {
     const silent = await startSilentServer()
     disposes.push(silent.close)
 
@@ -1262,14 +1642,21 @@ describe('サーバにワークスペースを作る', () => {
     })
 
     await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
+    // 導出が終わるより長く待つ
+    await sleep(1000)
     expect(silent.accepted()).toBe(0)
-    // 後で確立した接続が終わるまで待つ
-    await vi.waitFor(() => expect(silent.accepted()).toBe(1), {
-      timeout: 5000,
+  })
+
+  test('握手に答えないサーバでは、上限時間の後に ResultUnknownError で reject する', async () => {
+    const unanswering = await startUnansweringServer()
+    disposes.push(unanswering.close)
+
+    // サーバの側の TCP が閉じることは確かめない (Node の WebSocket は、開く途中の close() で TCP を閉じない)
+    const result = createWorkspaceOnServerDirect(unanswering.settings(), {
+      timeoutMs: 2000,
     })
-    await vi.waitFor(() => expect(silent.openConnections()).toBe(0), {
-      timeout: 5000,
-    })
-    expect(silent.received()).toBe(0)
+
+    await expect(result).rejects.toBeInstanceOf(ResultUnknownError)
+    expect(unanswering.accepted()).toBe(1)
   })
 })

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
+import {
+  createServer as createTcpServer,
+  connect as connectTcp,
+  type Socket,
+} from 'node:net'
 import type { Duplex } from 'node:stream'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,7 +20,10 @@ import {
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
 import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
-import { createWorkspaceOnServer } from '@nomie/client-core/workspace.ts'
+import {
+  createWorkspaceOnServer,
+  type ReconnectOptions,
+} from '@nomie/client-core/workspace.ts'
 import {
   createTerminal,
   type TerminalStorage,
@@ -59,8 +67,22 @@ export function startSilentServer() {
   return startHandshakeServer({ onData: 'ignore' })
 }
 
-/** 握手だけを受け付けるサーバ。最初のデータで接続を切るか (drop)、何もしないか (ignore) */
-async function startHandshakeServer(options: { onData: 'drop' | 'ignore' }) {
+/**
+ * TCP の接続と WebSocket の握手の要求を受けるが、握手に答えない (接続は切らない) サーバを立てる。
+ * 受け付けた接続の数と、開いている接続の数を返す口を持つ
+ */
+export function startUnansweringServer() {
+  return startHandshakeServer({ onData: 'ignore', handshake: false })
+}
+
+/**
+ * 握手だけを受け付けるサーバ。最初のデータで接続を切るか (drop)、何もしないか (ignore)。
+ * handshake が false なら、握手の要求に答えない
+ */
+async function startHandshakeServer(options: {
+  onData: 'drop' | 'ignore'
+  handshake?: boolean
+}) {
   const sockets = new Set<Duplex>()
   let received = 0
   let accepted = 0
@@ -71,6 +93,9 @@ async function startHandshakeServer(options: { onData: 'drop' | 'ignore' }) {
     socket.once('close', () => sockets.delete(socket))
     // 相手が先に切ったときの ECONNRESET などで、受け手の無い 'error' がプロセスを落とさないように受ける
     socket.on('error', () => {})
+    if (options.handshake === false) {
+      return
+    }
     const key = request.headers['sec-websocket-key']
     if (key === undefined) {
       socket.destroy()
@@ -130,6 +155,74 @@ async function startHandshakeServer(options: { onData: 'drop' | 'ignore' }) {
     /** 開いている接続の数 */
     openConnections: () => sockets.size,
     /** 受け付けた接続を切ってから、サーバを止める */
+    async close() {
+      for (const socket of sockets) {
+        socket.destroy()
+      }
+      await new Promise<void>((resolve, reject) => {
+        server.close((e) => (e === undefined ? resolve() : reject(e)))
+      })
+    },
+  }
+}
+
+/**
+ * 渡した URL の WebSocket サーバへの TCP の中継を立てる。`cut` で中継している接続をすべて切る (そのあとの接続は中継する)。
+ * `block` で、そのあとの接続を受けてすぐ切るようにする。
+ * 端末とサーバの間の接続が切れることを起こすために使う。ポートは OS が選ぶ
+ */
+export async function startTcpRelay(targetUrl: string) {
+  const target = new URL(targetUrl)
+  const sockets = new Set<Socket>()
+  const track = (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+  }
+  const clients = new Set<Socket>()
+  let blocked = false
+  const server = createTcpServer((client) => {
+    if (blocked) {
+      client.on('error', () => {})
+      client.destroy()
+      return
+    }
+    track(client)
+    clients.add(client)
+    client.once('close', () => clients.delete(client))
+    const upstream = connectTcp(Number(target.port), target.hostname)
+    track(upstream)
+    client.pipe(upstream)
+    upstream.pipe(client)
+    client.once('close', () => upstream.destroy())
+    upstream.once('close', () => client.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, 'localhost', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  if (address === null || typeof address === 'string') {
+    throw new Error(`Unexpected server address: ${String(address)}`)
+  }
+  return {
+    url: `ws://localhost:${address.port}`,
+    /** 中継している端末の側の接続の数 */
+    openConnections: () => clients.size,
+    /** true にすると、そのあとの接続を受けてすぐ切る (中継しない) */
+    block(value: boolean) {
+      blocked = value
+    },
+    /** 中継している接続をすべて切る */
+    cut() {
+      for (const socket of sockets) {
+        socket.destroy()
+      }
+    },
+    /** 中継している接続を切ってから、中継を止める */
     async close() {
       for (const socket of sockets) {
         socket.destroy()
@@ -457,12 +550,14 @@ export function serveSetup(
   options: {
     plugins?: readonly PluginDefinition<any>[]
     storage?: TerminalStorage
+    reconnect?: ReconnectOptions
   } = {}
 ) {
   const setup = createTerminal({
     plugins: options.plugins ?? Object.values(builtinPluginDefs),
     storage: options.storage ?? createMemoryStorage(),
     checkReadScope: true,
+    reconnect: options.reconnect,
   })
   const served = serveTerminal(setup)
   let ports: MessagePort[] = []
@@ -507,16 +602,19 @@ export function serveSetup(
  *
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
  * @param options.storage 保存先の口 (省略するとメモリ)
+ * @param options.reconnect 接続し直す間隔と試行の上限 (省略すると既定。用意し直すときも同じ値)
  */
 export async function setupTerminal(
   options: {
     plugins?: readonly PluginDefinition<any>[]
     storage?: TestStorage
+    reconnect?: ReconnectOptions
   } = {}
 ) {
   const storage = options.storage ?? createMemoryStorage()
+  const { reconnect } = options
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
-  let served = serveSetup({ plugins, storage })
+  let served = serveSetup({ plugins, storage, reconnect })
   let host = await served.setup
 
   return {
@@ -537,7 +635,7 @@ export async function setupTerminal(
       await host.close()
       served.closePorts()
       plugins = restartOptions.plugins ?? plugins
-      served = serveSetup({ plugins, storage })
+      served = serveSetup({ plugins, storage, reconnect })
       host = await served.setup
       return await served.connect()
     },
@@ -558,6 +656,7 @@ export async function setupTerminal(
 export async function setupFileTerminal(
   options: {
     plugins?: readonly PluginDefinition<any>[]
+    reconnect?: ReconnectOptions
   } & Parameters<typeof createFileStorage>[0] = {}
 ) {
   const { beforeWorkspaceStatement, ...rest } = options
@@ -586,3 +685,9 @@ export function firstCreatedActorId(storage: TestStorage): string {
   }
   return actorId
 }
+
+export {
+  defaultReconnectOptions,
+  reconnectIntervalMs,
+  type ReconnectOptions,
+} from '@nomie/client-core/workspace.ts'

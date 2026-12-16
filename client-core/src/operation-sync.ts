@@ -185,9 +185,9 @@ export const operationSyncI = di.defineInjectable({
     ): Promise<T> {
       // 外れた ally には送らない。確かめてから送るまでに await を挟まない。
       // 送る前に止めるだけで、やりとりの失敗ではないので failed は出さない。
-      // 要求は ally を通知した接続から送るので、前の接続の Ally の要求が新しい接続に届くことは無く、
-      // ここで止めなくても pinipi が SessionEndedError で reject する (そのときは failed を出す)。
-      // 判断が 2 か所にあることになるが、この確かめを残すかは、backlog の [4] の「自動の再接続」で決める
+      // 要るのは、接続が続いたまま ally だけが外れた場合 (pinipi は要求を reject せず、サーバに届いて失敗の応答になり、failed が出る)。
+      // 接続し直す場合は、要求は ally を通知した接続から送るので、前の接続の ally の要求が新しい接続に届くことは無く、
+      // ここで止めなくても pinipi が SessionEndedError で reject する
       if (ally.abortController.signal.aborted) {
         throw new Error('the ally was removed')
       }

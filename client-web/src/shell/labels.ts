@@ -6,7 +6,7 @@ import type {
 
 /* 外枠が出す文言のうち、状態から決まるもの */
 
-/** 接続の状態の文言 (失敗は段階ごと) */
+/** 接続の状態の文言 (失敗は段階ごと。接続し直す予定があれば、そう添える) */
 export function connectionLabel(state: ConnectionState): string {
   switch (state.status) {
     case 'connecting':
@@ -14,20 +14,28 @@ export function connectionLabel(state: ConnectionState): string {
     case 'connected':
       return '接続しました'
     case 'disconnected':
-      return '接続が切れました'
+      return `接続が切れました${retryingSuffix}`
     case 'closed':
       return '閉じました'
     case 'failed':
-      switch (state.stage) {
-        case 'connect':
-          return 'サーバに接続できません'
-        case 'serverLogin':
-          return 'サーバのログインに失敗しました'
-        case 'workspaceLogin':
-          return 'ワークスペースのログインに失敗しました'
-        case 'workspaceId':
-          return 'サーバのワークスペースが、この端末で開いたものと違います'
-      }
+      return `${failedStageLabel(state.stage)}${state.retrying ? retryingSuffix : ''}`
+  }
+}
+
+const retryingSuffix = '。自動で接続し直します'
+
+function failedStageLabel(
+  stage: Extract<ConnectionState, { status: 'failed' }>['stage']
+): string {
+  switch (stage) {
+    case 'connect':
+      return 'サーバに接続できません'
+    case 'serverLogin':
+      return 'サーバのログインに失敗しました'
+    case 'workspaceLogin':
+      return 'ワークスペースのログインに失敗しました'
+    case 'workspaceId':
+      return 'サーバのワークスペースが、この端末で開いたものと違います'
   }
 }
 
