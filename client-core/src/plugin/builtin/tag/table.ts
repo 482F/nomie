@@ -89,4 +89,6 @@ export const tagsRecords = createTableDef(
   // record ごとの表示 (getTagsByRecordId) に主キーの索引が効くよう、recordId を先にする
   { primaryKey: ['recordId', 'tagId'] }
 )
+// タグでの検索 (hasTag の条件) は tagId から recordId を引く
+tagsRecords.setIndexes(tagsRecords.columns.tagId, tagsRecords.columns.recordId)
 export type TagRecord = ExtractRecordType<typeof tagsRecords.columns>

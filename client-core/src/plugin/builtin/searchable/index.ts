@@ -33,6 +33,17 @@ export const searchableIndexDef = defineIndex()
     },
   }))
   .query(() => ({
+    /** 元のプラグインの、名前が `typeName` のテーブル定義のレコード (`put` の `tableDef` の名前) */
+    type: (typeName: string) => [
+      {
+        idColumn: table.records.columns.id,
+        condition: {
+          column: table.records.columns.type,
+          operator: 'equal',
+          value: typeName,
+        },
+      },
+    ],
     createdAt: (datetime: string) => [
       {
         idColumn: table.records.columns.id,

@@ -9,7 +9,9 @@
         "type": "string"
       },
       "sql": [
-        "CREATE TABLE \"t\"(\"created_at\" INTEGER,\"id\" TEXT NOT NULL,\"source\" TEXT NOT NULL,\"type\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT"
+        "CREATE TABLE \"t\"(\"created_at\" INTEGER NOT NULL,\"id\" TEXT NOT NULL,\"source\" TEXT NOT NULL,\"type\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT",
+        "CREATE INDEX \"t(created_at,id,source)\" ON \"t\"(\"created_at\",\"id\",\"source\")",
+        "CREATE INDEX \"t(type,created_at,id,source)\" ON \"t\"(\"type\",\"created_at\",\"id\",\"source\")"
       ]
     }
   }

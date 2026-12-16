@@ -16,8 +16,22 @@ export const records = createIndexTableDef(
     },
     createdAt: {
       type: integer(),
+      notNull: true,
     },
   })
 )
+// 検索 (client-core/src/search.ts) は (作成時刻, ID, source) の新しい順に読む。type の条件はその前に type を置いた索引で読む
+records
+  .setIndexes(
+    records.columns.createdAt,
+    records.columns.id,
+    records.columns.source
+  )
+  .setIndexes(
+    records.columns.type,
+    records.columns.createdAt,
+    records.columns.id,
+    records.columns.source
+  )
 
 export type SearchableRecord = ExtractRecordType<typeof records.columns>

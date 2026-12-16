@@ -1,5 +1,6 @@
 import type { Json } from '@my/util/json/index.ts'
 import type { ObjectSchema } from '@my/util/json/schema.ts'
+import type { ColumnDef } from '@my/util/sql-store/interface.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import type { StampedOperation } from '../core-format.ts'
 import type {
@@ -63,22 +64,15 @@ export type ConsumeResult = 'applied' | 'ignored'
 /** consume に渡す operation。ログに記録した operation から、consume に使わない seq を除いたもの */
 export type ConsumedOperation = Omit<StampedOperation, 'seq'>
 
-export type Column = {
-  name: string
-  table: Table<{}>
-  references?: Column
-}
-
-export type Table<Columns extends { [name in string]: Column }> = {
-  name: string
-  columns: Columns
-}
+/** 条件の列。tsutil の列の定義 (列の型と表を持つ)。値は検索の実行器が列の型に合わせて SQL の値に変える */
+export type Column = ColumnDef<string>
 
 export type Condition =
   | {
-      column: Column // reactions.name
+      column: Column
       operator: QueryOperator
-      value: unknown // 'react'
+      /** 列の型の値。`in` と `not in` は列の型の値の配列 */
+      value: unknown
     }
   | {
       connection: 'and' | 'or'
@@ -91,42 +85,15 @@ export type QueryOperator =
   | 'greater_than'
   | 'in'
   | 'not in'
+/**
+ * query の関数が返す、レコードの一致の条件。要素ごとに、`condition` を満たす行の `idColumn` の値を ID の集合とし、要素の一致の和を表す
+ * (prefix を提供する複数のテーブルの条件を or でつなぐため)。空の配列はどのレコードにも一致しない。
+ * `condition` の列は `idColumn` と同じ表の列に限る (検索の実行器が検査する。`client-core/src/search.ts`)
+ */
 export type Queries = {
-  idColumn: Column // records_reactions.record_id
-  joins?: Column[] // records_reactions.reaction_id (.references -> reactions.id)
+  idColumn: Column
   condition: Condition
 }[]
-
-// WITH
-//   c1 AS ( -- ここが、必要なら trigram index とかになる
-//     SELECT m.id
-//     FROM messages AS m
-//     WHERE messages.text LIKE '%foo%'
-//   ),
-//   c2 AS (
-//     SELECT r.record_id
-//     FROM records_reactions as r
-//     INNER JOIN reactions ON records_reactions.reaction_id = reactions.id
-//     WHERE reactions.name = 'react'
-//   ),
-//   c3 AS (
-//     SELECT m.id
-//     FROM messages AS m
-//     WHERE messages.text LIKE '%react%'
-//   ),
-//   c2_3 AS (
-//     SELECT c2.id
-//     FROM c2
-//     INNER JOIN c3 ON c2.id = c3.id
-//   ),
-//   c AS (
-//     SELECT id
-//     FROM c1
-//     UNION c2_3
-//   )
-// SELECT sr.id, sr.type FROM searchable_records AS sr
-//   INNER JOIN c ON sr.id = c.id;
-// ORDER BY sr.created_at LIMIT 100;
 
 /** `define()` が返す定義の型の情報 */
 export type PluginTypes = {

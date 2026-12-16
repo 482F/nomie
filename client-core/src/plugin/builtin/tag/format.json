@@ -87,7 +87,8 @@
         "tag_id": "string"
       },
       "sql": [
-        "CREATE TABLE \"t\"(\"attached\" INTEGER NOT NULL CHECK(\"attached\" IN(0,1)),\"lamport\" INTEGER NOT NULL,\"operation_id\" TEXT NOT NULL,\"record_id\" TEXT NOT NULL,\"tag_id\" TEXT NOT NULL,PRIMARY KEY(\"record_id\",\"tag_id\"),FOREIGN KEY(\"tag_id\")REFERENCES \"tags\"(\"id\"))STRICT"
+        "CREATE TABLE \"t\"(\"attached\" INTEGER NOT NULL CHECK(\"attached\" IN(0,1)),\"lamport\" INTEGER NOT NULL,\"operation_id\" TEXT NOT NULL,\"record_id\" TEXT NOT NULL,\"tag_id\" TEXT NOT NULL,PRIMARY KEY(\"record_id\",\"tag_id\"),FOREIGN KEY(\"tag_id\")REFERENCES \"tags\"(\"id\"))STRICT",
+        "CREATE INDEX \"t(tag_id,record_id)\" ON \"t\"(\"tag_id\",\"record_id\")"
       ]
     }
   }

@@ -158,6 +158,24 @@ function pluginDefinitionsOf(def: AnyDefinition): AnyDefinition[] {
   ]
 }
 
+/**
+ * プラグインか索引の提供者の `query` の関数 (プラグインは core と operation の関数も) が読めるテーブルの SQL の名前 (spec plugin-read-scope)。
+ * プラグインは自分と推移的な依存先のテーブル、提供者は提供者のテーブルだけ。
+ * 読む側の store の範囲と、検索の実行器の列の検査 (`getQueryReadableTables`) が同じ求め方を使う
+ */
+function queryReadableTables(entry: NamedDefinition): readonly string[] {
+  if (entry.kind === 'index') {
+    return sqlTableNames(entry.def.table)
+  }
+  return [
+    ...new Set(
+      pluginDefinitionsOf(entry.def).flatMap((d) =>
+        sqlTableNames(d.table as TableDefs)
+      )
+    ),
+  ]
+}
+
 /** 2 つのオブジェクトを合わせる。キーが重なればエラー */
 function mergeRepository(pluginName: string, read: {}, write: {}) {
   const overlapped = Object.keys(write).filter((key) =>
@@ -297,13 +315,7 @@ function instantiate(
     context: 'while consuming or allowing',
   }
   const dependencyRange: ReadRange = {
-    readable: [
-      ...new Set(
-        pluginDefinitionsOf(def).flatMap((d) =>
-          sqlTableNames(d.table as TableDefs)
-        )
-      ),
-    ],
+    readable: queryReadableTables({ kind: 'plugin', def }),
     context: 'outside consume and allow',
   }
   const read = def.repository.read({
@@ -438,7 +450,9 @@ export const pluginManagerI = di.defineInjectable({
     /** 索引の提供者のインスタンスを作る (DB に触らない)。提供者は他に依存しない */
     function instantiateIndex(def: AnyIndexDefinition): AnyLoadedIndex {
       // 提供者の query は、提供者のテーブルだけを読める
-      const range: ReadRange = { readable: sqlTableNames(def.table) }
+      const range: ReadRange = {
+        readable: queryReadableTables({ kind: 'index', def }),
+      }
       return {
         name: def.name,
         table: def.table,
@@ -671,6 +685,17 @@ export const pluginManagerI = di.defineInjectable({
       },
       getPluginByName(name: string): AnyLoadedPlugin | undefined {
         return pluginsByName.get(name)
+      },
+      /**
+       * getPlugins で読み込んだプラグイン (`plugin`) か索引の提供者 (`index`) の、`query` の関数が読めるテーブルの SQL の名前。
+       * 読む側の store の範囲と同じ求め方 (spec plugin-read-scope)。読み込んでいない名前は undefined
+       */
+      getQueryReadableTables(
+        kind: 'plugin' | 'index',
+        name: string
+      ): readonly string[] | undefined {
+        const entry = named.get(name)
+        return entry?.kind === kind ? queryReadableTables(entry) : undefined
       },
       /** getPlugins で読み込んだプラグインが宣言した索引の提供者を、名前から引く */
       getIndexByName(name: string): AnyLoadedIndex | undefined {

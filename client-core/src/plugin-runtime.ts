@@ -1,5 +1,6 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
+import { sqlStoreI } from '@my/util/sql-store/interface.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import { checkStampedOperation } from './core-format.ts'
 import { currentUserI } from './current-user.ts'
@@ -10,6 +11,13 @@ import {
   type UnappliedStatus,
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
+import { searchableIndexDef } from './plugin/builtin/searchable/index.ts'
+import {
+  runSearch,
+  type SearchPage,
+  type SearchResult,
+  type SearchTree,
+} from './search.ts'
 import { RebuildRequiredError, WaitingError } from './plugin/definer/index.ts'
 import { watchReads, type WatchReceivers } from './watch.ts'
 import type {
@@ -40,8 +48,9 @@ export const pluginRuntimeI = di.defineInjectable({
     pluginManager: pluginManagerI,
     operationLog: operationLogI,
     currentUser: currentUserI,
+    sqlStore: sqlStoreI,
   },
-  adapt({ pluginManager, operationLog, currentUser }) {
+  adapt({ pluginManager, operationLog, currentUser, sqlStore }) {
     const writer = operationLog.takeWriter()
     const events = createTypedEventTarget<{
       /**
@@ -484,8 +493,43 @@ export const pluginRuntimeI = di.defineInjectable({
           receivers
         )
       },
-      query(_queryString: string) {
-        throw new Error('not implemented')
+      /**
+       * 条件の木 `tree` に一致する検索の対象のレコード (searchable に登録された行) を、(作成時刻, ID, source) の新しい順に `page.limit` 件まで返す
+       * (`client-core/src/search.ts`)。葉の query の関数の呼び出しと結果を読むことを 1 つの exclusive の中で行い、間に operation の適用を挟まない。
+       * 葉の名前のプラグインか提供者を読み込んでいないか、その `query` に関数が無ければ、その葉は何にも一致せず `unresolved` に入る。
+       * searchable の提供者を読み込んでいなければ失敗する
+       */
+      async search(tree: SearchTree, page: SearchPage): Promise<SearchResult> {
+        return await exclusive(async () => {
+          if (
+            pluginManager.getIndexByName(searchableIndexDef.name)?.table !==
+            searchableIndexDef.table
+          ) {
+            throw new Error(
+              `cannot search: index ${searchableIndexDef.name} is not loaded`
+            )
+          }
+          return await runSearch(
+            {
+              sqlStore,
+              lookup({ kind, name }) {
+                const target =
+                  kind === 'plugin'
+                    ? pluginManager.getPluginByName(name)
+                    : pluginManager.getIndexByName(name)
+                const readable = pluginManager.getQueryReadableTables(
+                  kind,
+                  name
+                )
+                return target === undefined || readable === undefined
+                  ? undefined
+                  : { query: target.query, readable }
+              },
+            },
+            tree,
+            page
+          )
+        })
       },
     }
   },

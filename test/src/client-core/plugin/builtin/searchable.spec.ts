@@ -5,6 +5,7 @@ import { searchableIndexDef } from '@nomie/client-core/plugin/builtin/searchable
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import type { LoadedIndexOf } from '@nomie/client-core/plugin/type.ts'
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 const memos = createTableDef('memos', ({ string }) => ({
@@ -48,12 +49,19 @@ const memoPluginDef = definePlugin()
   .define()
 
 async function setup() {
-  const { plugins, pluginRuntime, sqlStore } = await setupPlugins({
-    memo: memoPluginDef,
-  })
+  const { plugins, pluginRuntime, pluginManager, sqlStore } =
+    await setupPlugins({
+      memo: memoPluginDef,
+    })
   const operator = pluginRuntime.expose(plugins).memo.operator
   return {
     operator,
+    pluginRuntime,
+    /** 読み込んだ searchable の提供者の query */
+    query: () =>
+      pluginManager.getIndexByName('searchable')!.query as LoadedIndexOf<
+        typeof searchableIndexDef
+      >['query'],
     selectRecords: () => sqlStore.table(searchableTable.records).select``,
     /** 記録した operation の id (記録した順) */
     operationIds: async () =>
@@ -131,5 +139,35 @@ describe('searchable', () => {
     expect(await selectRecords()).toMatchObject([
       { id: 'm1', createdAt: 1_000 },
     ])
+  })
+
+  test('type は、searchable の id を対象にし、type 列がテーブル定義の名前に等しい条件を返す', async () => {
+    const { query } = await setup()
+
+    expect(query().type('memos')).toStrictEqual([
+      {
+        idColumn: searchableTable.records.columns.id,
+        condition: {
+          column: searchableTable.records.columns.type,
+          operator: 'equal',
+          value: 'memos',
+        },
+      },
+    ])
+  })
+
+  test('type で検索すると、そのテーブル定義の名前で登録した行だけが返る', async () => {
+    const { operator, pluginRuntime } = await setup()
+    await operator.put('m1', 1_000)
+    const search = (typeName: string) =>
+      pluginRuntime.search(
+        { kind: 'index', name: 'searchable', query: 'type', args: [typeName] },
+        { limit: 10 }
+      )
+
+    expect((await search('memos')).records).toEqual([
+      { source: 'memo', id: 'm1', type: 'memos', createdAt: 1_000 },
+    ])
+    expect((await search('tags')).records).toEqual([])
   })
 })

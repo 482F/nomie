@@ -886,7 +886,14 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
         if (entry?.kind !== owner.kind) {
           throw new Error(`no definition of ${owner.kind} '${owner.name}'`)
         }
-        return Object.values(entry.def.table as TableDefs).map(sqlTableName)
+        // 表と、表の定義の索引 (名前は tsutil の `<表>(<列>,...)`。名前の形は固定した約束)
+        return Object.values(entry.def.table as TableDefs).flatMap((def) => [
+          sqlTableName(def),
+          ...def.indexes.map(
+            (columns) =>
+              `${sqlTableName(def)}(${columns.map(({ name }) => name).join(',')})`
+          ),
+        ])
       }
       const internal = internalOwners[db].find(
         ({ owner: { kind, name } }) =>

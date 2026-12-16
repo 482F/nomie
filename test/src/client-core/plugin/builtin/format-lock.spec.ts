@@ -26,7 +26,10 @@ const builtinDefs: {
   [name in string]: Parameters<typeof describePluginFormat>[0]
 } = { ...builtinPluginDefs, ...builtinIndexDefs }
 
-/** tag の固定ファイルの tag_records (id 列を持たず、主キーは (record_id, tag_id)、外部キーは tag_id だけ) */
+/**
+ * tag の固定ファイルの tag_records (id 列を持たず、主キーは (record_id, tag_id)、外部キーは tag_id だけ)。
+ * タグでの検索のため (tag_id, record_id) の索引を持つ
+ */
 const tagRecordsFormat = {
   types: {
     attached: 'boolean',
@@ -37,6 +40,7 @@ const tagRecordsFormat = {
   },
   sql: [
     'CREATE TABLE "t"("attached" INTEGER NOT NULL CHECK("attached" IN(0,1)),"lamport" INTEGER NOT NULL,"operation_id" TEXT NOT NULL,"record_id" TEXT NOT NULL,"tag_id" TEXT NOT NULL,PRIMARY KEY("record_id","tag_id"),FOREIGN KEY("tag_id")REFERENCES "tags"("id"))STRICT',
+    'CREATE INDEX "t(tag_id,record_id)" ON "t"("tag_id","record_id")',
   ],
 }
 
@@ -104,7 +108,7 @@ describe('ビルトインのプラグインの形式の固定', () => {
     expect(tag?.tables['tag_records']).toStrictEqual(tagRecordsFormat)
   })
 
-  test('searchable の固定ファイルは body を持たず、source と id を主キーの列にした searchable_records を持つ', async () => {
+  test('searchable の固定ファイルは body を持たず、source と id を主キーの列にし、検索の並びの索引を持つ searchable_records を持つ', async () => {
     const searchable = (await readPluginFormatLocks(builtinPluginDir)).get(
       'searchable'
     )
@@ -118,7 +122,9 @@ describe('ビルトインのプラグインの形式の固定', () => {
           type: 'string',
         },
         sql: [
-          'CREATE TABLE "t"("created_at" INTEGER,"id" TEXT NOT NULL,"source" TEXT NOT NULL,"type" TEXT NOT NULL,PRIMARY KEY("source","id"))STRICT',
+          'CREATE TABLE "t"("created_at" INTEGER NOT NULL,"id" TEXT NOT NULL,"source" TEXT NOT NULL,"type" TEXT NOT NULL,PRIMARY KEY("source","id"))STRICT',
+          'CREATE INDEX "t(created_at,id,source)" ON "t"("created_at","id","source")',
+          'CREATE INDEX "t(type,created_at,id,source)" ON "t"("type","created_at","id","source")',
         ],
       },
     })
