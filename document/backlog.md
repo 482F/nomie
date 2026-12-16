@@ -164,6 +164,13 @@ architecture.md の判断と CLAUDE.md の規約について、守る仕組み (
      ID を作る operation の関数だけを例外にする)。今 `crypto.randomUUID()` を使うのは `tag/index.ts` の operation の関数 (consume の外) の 1 か所だけ
    - 置けないもの: ビルトイン以外のプラグイン (他のパッケージ) には lint が届かない。そこは収束のテスト (`checkConvergence`) を通すことを求めるだけ
    - 確かめ方: ビルトインの consumer に `Date.now()` を書くと lint が落ちる
+7. **`workspace.spec.ts` の「ワークスペースのログインが成功してから識別子の保存が終わるまで…」が、まれに落ちる** (2026-12-16 に `pnpm run check` で 1 回。単独で 6 回と、全体のやり直しでは通った)。
+   落ちたときは、ally が受けた要求の順が `['getOperationsAfter', 'getPluginNames']` で、テストは逆の順を求める。
+   見立て (コードを読んだだけで、順が入れ替わる瞬間は見ていない): `operation-sync.ts` の `addAlly` は `getPluginNames` を送り、続けて `enqueueFetch` から `fetchFrom` が
+   `operationLog.exclusive` で summary を読んでから `getOperationsAfter` を送る。2 つは互いを待たず、pinipi の c2c の送信は呼ぶたびに別々に暗号化するので、ally に届く順は決まらない。
+   - 先に決めること: この 2 つの順を、仕組みとして決めるか。決めないなら、テストは順を問わずに両方が届いたことだけを確かめる (今のテストは、決まっていない順を固定している)
+   - 再現の手がかり: 単独では起きにくく、全体のテスト (`pnpm run test`) を繰り返すと、まれに起きる
+   - 確かめ方: 順を決めるなら、`getPluginNames` の送信を遅らせても順が保たれるテスト。決めないなら、テストが順によらず通ること
 
 ## [1] operation の形式
 
