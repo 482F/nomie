@@ -386,34 +386,54 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 ## [5] 検索
 
-- 実行器を先に試す (2026-11-15 の設計レビュー)。「チャンネルは query」「一覧は query の結果」が画面の中心なのに、実行器が最後で、
-  今の timeline は message の `getTimeline` の仮置き。searchable の形が変わると画面も作り直しになるので、
-  10 万件ほどの合成データで、下の未決事項 (`ORDER BY created_at LIMIT` が全件を読む) を画面を作り込む前に確かめる
-  (2026-12-16 に試した。下の「合成データで試した結果」)
-- 各プラグインの `query` は自身を検索する条件 (Queries) を返す。それらを and / or で組み合わせ、SQL にして実行する仕組み (検索の実行器) が未実装
-  (`plugin-runtime` の `query` は未実装)
-- 構想 (`client-core/src/plugin/type.ts` のコメントにも SQL の例がある)
-  - 条件ごとに CTE を作り、and は id での INNER JOIN、or は UNION で組み合わせ、`searchable_records` と結合して `ORDER BY created_at LIMIT` を付ける
+- 検索の実行器は済んだ (2026-12-16。change `search-executor`)。`pluginRuntime.search(tree, page)` が条件の木を `searchable_records` の 1 つの SELECT にし、
+  (createdAt, id, source) の新しい順に件数とカーソルで区切って返す。searchable 自身の条件 (`type`・`createdAt`) は外側の表に直接掛け、
+  ほかの表の条件 (タグなど) は `sr.id IN (SELECT …)` の ID の集合で引く (2026-12-16 にナンさんが承認した「CTE 固定」の読み替え)。
+  解決できない葉は何にも一致せず `unresolved` に返り、条件の列は葉の query の読める範囲で検査する。
+  searchable の (created_at, id, source)・(type, created_at, id, source) と tag_records の (tag_id, record_id) の索引を足した (tsutil の change `table-indexes`)
+  - 索引が効くことを守る仕組みは無い (テストは結果だけを確かめる。実行計画は SQLite の版と統計で変わる)。
+    実行器の SQL の形 (`client-core/src/search.ts` の `buildSearchSql`) か索引を変えるときは、
+    `node test/src/script/search-bench.ts --plans --skip "cte " --skip exst --skip "in   "` を node:sqlite と sqlite-wasm の両方で回し、
+    下の数と計画 (type だけは `(type,created_at,id,source)` の COVERING INDEX、条件の無い一覧は `(created_at,id,source)`) から外れないことを確かめる
+  - 10 万件の数 (2026-12-16、1 ページ 50 件、node:sqlite 3.50.4 / sqlite-wasm 3.54.1、中央値): 条件の無い一覧と type だけは深いカーソルでも 0.1〜0.3 ms、
+    少ないタグは 0.8〜0.9 ms、多いタグ (全体の 2 割ほどに付く) は単独でも and / or でも 37〜63 ms (一致した全件の集合を作って並べるため)、
+    type or 少ないタグは 0.2〜0.5 ms、type (少ない方) or 多いタグは 10〜15 ms
+  - 一致の多い条件を EXISTS で確かめる形に切り替える使い分け (多いタグが 0.2 ms になる) は、実運用で遅さが見えてから (2026-12-16 のナンさんの「CTE 固定で実装し、実運用後にハイブリッドに」)。
+    形を選ぶのは `buildSearchSql` だけで、プラグインの Queries と木と結果の形は変えずに足せる
+- 検索の文字列 (query の言語) とその解析。`#tag`・`@type:messages`・語・`or`・括弧の書き方は URL とチャンネルの設定に入り、端末の外に残る (戻しにくい)。
+  解析した木を `search` に渡す。query の言語に相対の語 (「自分」など) を持たせないか確かめる (「ルーティングと URL」)
   - `@created_at` のような prefix は各プラグインが定義し、prefix を提供するプラグインすべての条件を or でつなぐ。頻出の条件は util にする
   - 同じ prefix でもテーブルごとに実装は異なる (file の `@size` と music の `@size`)
-  - 全文検索の索引の提供者 (textSearch。`defineIndex()` で、テーブルは `createIndexTableDef`) をビルトインに含め、
-    各プラグインは `.indexes({ textSearch })` で宣言し、consume の中で書き口 (`derived.textSearch.put(...)` など) からインデックスを作る。
-    検索 prefix は提供者の `query` で提供する (searchable の `query.createdAt` と同じ形)
-- ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)。
+  - `@type:<テーブル定義の名前>` は searchable の `type` の葉にする ([3] の 4 で決めた prefix)
+- 本文の検索 (語で探す) と、その索引の提供者 (別の change)。探す本文は message の「表示する版」で、それを知るのは message の consume だけなので、
+  提供者 (`defineIndex()`、表は `createIndexTableDef`) に consume の中で書き口から入れる。`message_versions` に LIKE を掛けると、古い版や競合で表示していない版にも一致する
+  - 本文の索引は FTS5 の trigram と、3 文字に満たない語は LIKE にする方向 (2026-12-16 のナンさんの問い「1 文字ずつの方だと trigram よりは遅くなる想定ですよね？
+    であれば trigram にしますか」による。それまでの案は、1 文字ずつを符号位置の語にした FTS5)。
+    ひらがなの多い合成の本文 (`search-bench.ts --text kana --only 本文`。名詞・助詞・動詞・語尾をつないだ文を 1〜4 個、10 万件のうち message 8 万件、本文 8 MB) で、
+    実行器と同じ `sr.id IN (…)` の形で 50 件を引いて比べた (2026-12-16、node:sqlite 3.50.4 / sqlite-wasm 3.54.1、中央値):
+    - 多く出る文字だけの 3 文字以上の語 (「ている」「ました」「ということ」「かもしれない」。どれも本文の 15% ほどに出る): trigram 42〜45 / 30〜32 ms、
+      1 文字ずつ 46〜50 / 35〜39 ms、符号位置の語 47〜49 / 35〜38 ms。trigram が 1〜2 割速い。どの形も時間の多くは、一致した全件の集合を作って並べることにかかる
+    - 少し出る語 (「書いている」0.8%): trigram 2.9 / 3.4 ms、1 文字ずつ 5.9 / 7.1 ms。まれな語 (「資料を確認」4 件): trigram 0.1 / 0.3 ms、1 文字ずつ 1.0 / 1.7 ms。
+      どの文字も多く出るので、1 文字ずつの形は語の文字ごとの長い位置の列を突き合わせる分だけ遅い
+    - 3 文字に満たない語を LIKE で引く: 「て」(67%) 137 / 86 ms、「てい」(29%) 76 / 50 ms、「設計」(10%) 59 / 32 ms (集合の形)。1 文字ずつの FTS5 も同じくらい (159 / 105、93 / 60、30 / 20 ms)。
+      LIKE を EXISTS の形にすると、node:sqlite は 1 件ごとに全件を読み 1.6〜13 秒かかる (sqlite-wasm は 18〜33 ms)。短い語の LIKE は集合の形で引く
+    - 索引の大きさは trigram 13.9 MB、1 文字ずつ 10.6 MB、符号位置の語 11.1 MB。作成は 0.6〜1.3 秒
+    - 合成の文は語の種類が少ない。実際の本文 (長さ・語の散らばり) では測れていない
+  - trigram と LIKE は空白も 1 つの文字として扱うので、1 文字ずつの形で起きた空白をまたぐ一致 (「設計 実装」に「計実」が一致する) は起きない。
+    trigram は英字の大文字・小文字をそろえるが、全角と半角はそろえないので、本文と語を NFKC にしてから入れる (LIKE の側も同じにそろえる)
+- 結果の取り直し (watch) と「新しい結果 N 件」の見せ方 ([3] の 4 から移した。architecture.md の「変更の通知」)。本体と画面の境 (ワークスペースのハンドル) に検索を載せること
+- timeline を実行器に置き換える (今は message の `getTimeline` の仮置き)。各件を type で振り分けて描く
+- ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)。各ワークスペースの結果を (createdAt, id, source) で k-way merge する。
   一覧の URL は `#/<UI プラグイン>/<画面>?ws=<server>/<ws>&ws=...&q=...` (形だけ決めた。[3] の「決めた未決事項 (2026-11-14)」)
 - thumbnail (architecture.md の「1 件の開き方 (view) と thumbnail」) を [3] の 4 から移した (2026-11-14。[3] の 4 の一覧は message だけで使い手が無いため)
   - record の type の宣言 (client-core)。searchable の `put` の引数をその宣言に限る (型と実行時。change `derived-index-writer` の design の Risks に残した、
     自分の別のテーブルを渡しても落ちない穴)。宣言の形は、searchable を type によらず読む口と一緒に決める
   - UI 側の thumbnail の登録 (`defineUi` で table の定義ごとに 1 つ) と、thumbnail の無い type の検出 (組み立ての型エラーと、開発時の起動時のエラー)
   - message の timeline に、各件を type で振り分けて描く作りを入れ、そこに thumbnail を差し込む ([3] の 4 では振り分けを置かなかった。一覧が message だけのため)
-- 空の q (全 record) の一覧: searchable を type によらず (`createdAt`, `id`) の順に読む口
-- `@type:<テーブル定義の名前>` は searchable の prefix と決めた ([3] の 4)。[3] の 4 では `@type:messages` だけを message の `getTimeline` で動かしているので、実行器に置き換える
-- 検索の結果の「新しい結果 N 件」の見せ方 ([3] の 4 から移した。architecture.md の「変更の通知」)
 - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (「チャンネルは query と投稿時のタグ」)
-- 要件 (仮置き)
-  - 1 つのワークスペースの検索は、(`createdAt`, `id`) の順の結果とカーソルを返す
-  - 読み込んでいないプラグインの prefix の扱いを決める (and の中なら何も一致しない、or の中ならその枝を無視する、など)
-- 合成データで試した結果 (2026-12-16。`test/src/script/search-bench.ts`、10 万件、node:sqlite 3.50 と sqlite-wasm 3.54、中央値。新しい方から 50 件)
+- 一致は ID で決めるので、source をまたいで同じ ID のレコードは、タグなどほかの表の条件にどれも一致する (`tag_records` が source を持たない)。
+  1 つの文に渡せる値は 32766 個まで (tsutil) で、`hasTag` の子孫のタグが多いと超えうる
+- 合成データで試した結果 (2026-12-16、実行器を作る前。`test/src/script/search-bench.ts`、10 万件、node:sqlite 3.50 と sqlite-wasm 3.54、中央値。新しい方から 50 件)
   - 今の表 (主キーと一意の組だけ) では、どの検索も全件を読んで並べ替える。条件の無い一覧でも 20〜50 ms
   - 索引 `searchable_records (created_at, id)`・`(type, created_at, id)` と `tag_records (tag_id, record_id)` を足すと、
     条件の無い一覧・深いカーソル・`@type` は 0.1 ms 前後。tsutil の表の定義は主キーと一意の組しか持てないので、索引の宣言が要る
@@ -435,20 +455,12 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - trigram で 1・2 文字を引く形 (本文の末尾に 2 文字足し、短い語は fts5vocab から「その語で始まる trigram」を集めて OR にする。
     https://www.space-i.com/post-blog/sqlite-fts-trigram-tokenizerでunigram＆bigram検索までサポート-日本語全文検索/) も同じ速さで引けた。
     索引は 28.7 MB。合成データは語の種類が少なく trigram が 2,102 種しかないので、実際の本文では 1 文字の語の OR が数千に広がりうる (測れていない)
-- 未決事項
-  - 索引を表の定義に持たせるか (tsutil の表の定義と format.json。上の結果)
-  - 条件の形を 1 つに固定するか、一致の多さで選ぶか (上の結果。固定なら CTE で、10 万件で最悪 110 ms ほど)
-  - 本文の索引を持つか (上の結果。持つなら符号位置の語の FTS5。索引の表の分の容量と、consume での書き込み)
-  - 実行計画を取って確かめる (`search-bench.ts --plans`)
-  - query の言語に相対の語 (「自分」など) を持たせないか確かめる (「ルーティングと URL」)
 - タグ ([3] の 4 の change `message-tags` から残したもの)
   - タグの表示名を変える画面 (core の `rename` はある)。タグの色を変える口と画面 (`saveTag` の色は先勝ちで、投稿欄で作ると空)
   - 投稿欄のタグの補完 (手元のタグを名前と表示名で探す)。表示名でタグを引く口 (今は名前でだけ引ける)
-  - タグで絞り込むこと (timeline の各件のタグを押すと、そのタグの query を開くなど。検索の実行器ができてから)
+  - タグで絞り込むこと (timeline の各件のタグを押すと、そのタグの query を開くなど。実行器はできたので、query の言語と検索の画面ができてから)
   - 名前の変換 (NFKC と大文字・小文字) は JavaScript の実装 (Unicode の版) で結果が違いうる。違う端末が同じ入力から違う名前を作ると、その文字についてだけ 2 つのタグができる
     (収束は崩れない。node と chromium では網羅で同じ結果を確かめた。Firefox と Safari は確かめていない)
-- `tag` の `hasTag` は条件の形だけをテストしている (`tagRecords.tagId` の `in` と `attached` の `equal true`)。実行器を作るときに実際に引いて確かめる
-  (真偽値を SQL の値にする変換、`tagId` での検索の索引を含む)
 
 ## 許可 (allow) の規則と収束のテスト
 

@@ -309,3 +309,12 @@ tag の収束のテストの fixture は、2 つの端末で同じ名前のタ�
 
 - **WHEN** tag の fixture を収束のテストで検査する
 - **THEN** 違反が無く、表示名はどの順で届いてもログの順で最も後の `rename` のものになり、`rename` が無ければ最も前の `initDisplayName` のものになる
+
+### Requirement: タグで引く索引
+
+`tagRecords` の定義は、(`tagId`, `recordId`) の一意でない索引を持 SHALL つ。検索の実行器 (search-executor を参照) が、`hasTag` の条件を全件を読まずに引くため。
+
+#### Scenario: 固定ファイルの索引
+
+- **WHEN** tag の固定ファイルの `tag_records` のテーブル定義を読む
+- **THEN** (`tag_id`, `record_id`) の索引を作る文が入っている

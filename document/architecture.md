@@ -828,10 +828,33 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らない)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
 - 状態: 実装済み (change `workspace-handle` と `persist-client-web`。知らせをまとめることは change `ui-workspace`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
 
+### 検索の実行器
+
+- 検索は条件の木で表す。葉は、読み込んだプラグインか索引の提供者の `query` の関数を名前で指して引数を渡し、節は and / or でつなぐ。
+  実行器 (`pluginRuntime.search(tree, page)`) は木を `searchable_records` の 1 つの SELECT にし、(`createdAt`, `id`, `source`) の新しい順に、件数とカーソルで区切って返す。
+  検索の文字列 (`#tag` など) の解析は木を作る側に置く (未実装、[5])。
+  - 理由: 条件の解析と実行を分けると、木はコードからも作れ、query の言語を後から決められる。`searchable_records` は (source, id) で一意なので、
+    同じ `createdAt` の並びも一意に決まり、カーソルで漏れも重なりも無い
+- query の関数は `Queries` (`{idColumn, condition}` の並び。並びの要素は or) を返す。idColumn が searchable の `id` の要素は外側の表に直接掛け、
+  ほかの表の要素は `sr.id IN (SELECT q.<idColumn> FROM <表> AS q WHERE …)` の ID の集合にする。条件の列は idColumn と同じ表の列に限り、
+  idColumn の表は葉の読める範囲 (プラグインは自分と推移的な依存先の表、索引の提供者は自分の表) に限る (実行時に検査し、違えばエラー)。
+  - 理由: 「CTE に固定する」(2026-12-16 にナンさんが承認) を、条件の表ごとに ID の集合を作る形として実装した。外側の表の条件 (`type` など) は集合にすると索引の順に読めなくなるので直接掛ける
+  - 比べた案: searchable を時刻の順に読み、条件を EXISTS で確かめる形。一致の多い条件では速い (0.2 ms と 55 ms) が、一致の少ない条件では遅い (9〜21 ms と 0.8 ms)。
+    形を選ぶのは実行器の中だけで、プラグインの Queries は変えずに使い分けを足せる
+  - 考え直す条件: 実運用で、一致の多い条件の検索が遅いと分かったとき (EXISTS との使い分けを実行器に足す)
+- 葉が解決できない (プラグインや関数が無い) ときは、その葉は何にも一致せず、結果の `unresolved` に返す。関数が投げた・配列を返さない・値が不正なときはエラーにする。
+  - 理由: 読み込んでいないプラグインの葉は、共有した URL や古いチャンネルの設定で起きうる。全体を失敗させず、何が効いていないかを画面が出せる
+- 検索は runtime の `exclusive` の中で、1 つの状態に対して行う (途中で consume や読み込みが挟まらない)。
+- 索引: `searchable_records` に (created_at, id, source) と (type, created_at, id, source)、`tag_records` に (tag_id, record_id)。表の定義が持つ (tsutil の `setIndexes`)。
+  名前は `表(列,列)` で、形式の固定 (format.json) に入る。
+- 守る仕組み: テスト (`test/src/client-core/search.spec.ts`。並び・カーソル・解決できない葉・列の検査・1 つの状態)、format.json と収束の固定ファイル (索引と表の定義)。
+  索引が効くことを守る仕組みは無い。形か索引を変えるときに `test/src/script/search-bench.ts --plans` を node:sqlite と sqlite-wasm の両方で回す (backlog の [5])
+- 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。検索の文字列・本文の検索・結果の取り直しは未実装 ([5])。
+
 ### ワークスペースを横断する検索
 
 - 端末の層に置き、読み取りだけを行う (operation を作らず、同期しない)。
-- 各ワークスペースで検索し、結果を (`createdAt`, `id`) の順に k-way merge する。SQLite の ATTACH は使わない。
+- 各ワークスペースで検索し、結果を (`createdAt`, `id`, `source`) の順に k-way merge する (各ワークスペースの実行器の並びと同じ鍵)。SQLite の ATTACH は使わない。
   - 理由: 検索条件はワークスペースごとにしか作れない (hasTag はそのワークスペースの tags を引き、「自分」の userId も違う)。
     Lamport はワークスペースをまたいで比べられない。保存先の作りに依存しない。
 - 結果には wsId を持たせ、表示も操作もそのワークスペースのスコープで行う。
@@ -845,7 +868,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - チャンネル = query + 投稿時に付けるタグ。設定の画面で、付けるタグの初期値を query の最初のタグにする。
   - 理由: query はタグ以外の条件 (特定のユーザの投稿など) も持ち、タグを含むとは限らない。
   - 比べた案: query の最上位の and の `#tag` から付けるタグを導く案は、query がタグの and でないとずれを防げず、`#a or #b` で #a を付ける指定も表せない。
-  - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (検索の実行器ができてから)。
+  - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (未実装。検索の文字列の解析ができてから)。
   - 投稿とタグ付けは 1 回の operator で行う (「複数のプラグインにまたがる操作は operation として合成する」)。
 - チャンネルの一覧は同期するデータ (channel プラグイン)。パブリックとプライベート (ユーザ固有) がある。
 - タグの名前は、同じタグを見分ける形 (大文字と小文字を区別しない・NFKC・空白は `-`・`#` で始まらない・長さの上限なし。`client-core/src/plugin/builtin/tag/name.ts`) で、ID は `tag:` + 名前。
