@@ -1,7 +1,7 @@
 {
   "format": {
     "versions": { "delete": 1, "edit": 1, "post": 1 },
-    "tables": "2037737eb93e94ce63b39787349b25e5eb2dab740847bfa2dc29906958d244fe"
+    "tables": "b6f9b4c0d0382248521058ffc67f364e6ac1e2e7348f45f2a5bc685b9c48f755"
   },
   "operations": [
     {
@@ -293,6 +293,13 @@
         "id": "019b76da-a802-7173-b1a2-26af27fa9573",
         "source": "message",
         "type": "messages"
+      }
+    ],
+    "text_records": [
+      {
+        "id": "019b76da-a802-7173-b1a2-26af27fa9573",
+        "source": "message",
+        "text": "edited by bob"
       }
     ]
   }

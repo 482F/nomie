@@ -8,9 +8,10 @@ import {
 import {
   formatQuery,
   isSameQuery,
-  countQueryWords,
+  countShortQueryWords,
   maxQueryTerms,
   parseQuery,
+  shortQueryWordWarningThreshold,
   toSearchTree,
   type Query,
   type QueryErrorReason,
@@ -372,7 +373,8 @@ describe('spec: 条件から文字列を作る', () => {
 })
 
 describe('spec: 検索の実行器の木にする', () => {
-  async function setup() {
+  /** m1 (#a #b)・m2 (#a)・m3 (#c)・m4 と、`extra` (本文とタグ) の順に投稿する */
+  async function setup(extra: readonly (readonly string[])[] = []) {
     const { pluginRuntime, plugins } = await setupPlugins({
       message: messagePluginDef,
       tag: tagPluginDef,
@@ -387,6 +389,9 @@ describe('spec: 検索の実行器の木にする', () => {
     await post('m2', 'a')
     await post('m3', 'c')
     await post('m4')
+    for (const [text, ...tags] of extra) {
+      await post(text!, ...tags)
+    }
     const texts = new Map<string, string>(
       (await message.core.getTimeline({ limit: 10 })).map(({ id, text }) => [
         id,
@@ -434,12 +439,18 @@ describe('spec: 検索の実行器の木にする', () => {
     ])
   })
 
-  test('語と知らない @名前 は、何にも一致せず、まだ使えない条件として返る', async () => {
-    const { search } = await setup()
+  test('語は本文の部分一致の条件になる', async () => {
+    const { search } = await setup([['定例会議'], ['雑談', 'a']])
     expect(await search('#a or 会議')).toStrictEqual({
-      found: ['m1', 'm2'],
-      unusable: [word('会議')],
+      found: ['m1', 'm2', '定例会議', '雑談'],
+      unusable: [],
     })
+    expect((await search('m 1')).found).toStrictEqual(['m1'])
+    expect((await search('"m 1"')).found).toStrictEqual([])
+  })
+
+  test('知らない @名前 は、何にも一致せず、まだ使えない条件として返る', async () => {
+    const { search } = await setup()
     expect(await search('#a @foo:1')).toStrictEqual({
       found: [],
       unusable: [{ kind: 'prefix', prefix: 'foo', value: '1' }],
@@ -459,10 +470,18 @@ describe('spec: 検索の実行器の木にする', () => {
   })
 })
 
-test('語の数を数える (同じ語も 1 つずつ。タグと @名前 は数えない)', () => {
-  expect(countQueryWords(parse(''))).toBe(0)
-  expect(countQueryWords(parse('#a @type:messages'))).toBe(0)
-  expect(countQueryWords(parse('a #b (a or "c d")'))).toBe(3)
+test('3 文字に満たない語の数を数える (そろえた後の符号位置で。同じ語も 1 つずつ。タグと @名前、そろえて空の語は数えない)', () => {
+  expect(countShortQueryWords(parse(''))).toBe(0)
+  expect(countShortQueryWords(parse('#a @type:messages'))).toBe(0)
+  expect(countShortQueryWords(parse('a #b (a or "c d")'))).toBe(2)
+  // 前後の空白は除き、空白の連なりは 1 つにそろえて数える
+  expect(countShortQueryWords(parse('" ab "'))).toBe(1)
+  expect(countShortQueryWords(parse('"a    b"'))).toBe(0)
+  expect(countShortQueryWords(parse('" "'))).toBe(0)
+  // ㍿ は NFKC で 4 文字、𠮷 (サロゲートペア) は 1 文字
+  expect(countShortQueryWords(parse('㍿'))).toBe(0)
+  expect(countShortQueryWords(parse('𠮷野'))).toBe(1)
+  expect(shortQueryWordWarningThreshold).toBe(3)
 })
 
 test('今の URL の q (message の一覧) は、messages の type の条件として読める', () => {

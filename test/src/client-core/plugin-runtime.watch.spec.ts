@@ -8,7 +8,11 @@ import type {
   TrackedFace,
 } from '@nomie/client-core/plugin/type.ts'
 import type { SearchResult, SearchTree } from '@nomie/client-core/search.ts'
-import type { WatchSearch } from '@nomie/client-core/watch.ts'
+import {
+  watchReads,
+  type WatchSearch,
+  type WatchSource,
+} from '@nomie/client-core/watch.ts'
 import { setupPlugins } from '../helper/client-core.ts'
 
 const timeline = { limit: 10 } as const
@@ -575,5 +579,89 @@ describe('読む関数の中の検索', () => {
     await expect(leaked!.search(all, { limit: 1 })).rejects.toThrowError(
       'search was called after the read function of watch finished'
     )
+  })
+})
+
+describe('実行中の検索の打ち切り', () => {
+  /** 検索が打ち切りの信号を受け取るまで決着しない、作り物の読み取り元。`changed` で変化を知らせる */
+  function fakeSource() {
+    const signals: AbortSignal[] = []
+    let listener: ((plugins: string[]) => void) | undefined
+    let unsubscribed = false
+    const source: WatchSource = {
+      callCore: async () => undefined,
+      getDependencies: (plugin) => [plugin],
+      search: (_tree, _page, signal) => {
+        signals.push(signal!)
+        return new Promise((_resolve, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+        )
+      },
+      getPluginNames: () => ['message', 'tag'],
+      subscribeChanged: (receive) => {
+        listener = receive
+        return () => {
+          unsubscribed = true
+        }
+      },
+    }
+    return {
+      source,
+      signals,
+      changed: (plugins: string[]) => listener?.(plugins),
+      unsubscribed: () => unsubscribed,
+    }
+  }
+  const all: SearchTree = { connection: 'and', children: [] }
+
+  test('検索中に変化が出ると、その検索を打ち切って実行し直す', async () => {
+    const fake = fakeSource()
+    const receivers = recordReceivers<unknown>()
+    watchReads(
+      fake.source,
+      {},
+      async (_face, { search }) => await search(all, { limit: 10 }),
+      receivers
+    )
+    expect(fake.signals).toHaveLength(1)
+    fake.changed(['message'])
+    expect(fake.signals[0]!.aborted).toBe(true)
+    await settle()
+    // 打ち切った実行の例外は渡さず、実行し直した検索が始まっている
+    expect(receivers.received).toStrictEqual([])
+    expect(fake.signals).toHaveLength(2)
+    expect(fake.signals[1]!.aborted).toBe(false)
+  })
+
+  test('止めると、実行中の検索を打ち切る', () => {
+    const fake = fakeSource()
+    const stop = watchReads(
+      fake.source,
+      {},
+      async (_face, { search }) => await search(all, { limit: 10 }),
+      recordReceivers<unknown>()
+    )
+    stop()
+    expect(fake.signals[0]!.aborted).toBe(true)
+    expect(fake.unsubscribed()).toBe(true)
+  })
+
+  test('検索していない実行は、変化で打ち切る信号を出さない', async () => {
+    const fake = fakeSource()
+    const gate = Promise.withResolvers<void>()
+    watchReads(
+      fake.source,
+      {},
+      async (_face, { search }) => {
+        await gate.promise
+        return await search(all, { limit: 10 })
+      },
+      recordReceivers<unknown>()
+    )
+    fake.changed(['message'])
+    gate.resolve()
+    await settle()
+    expect(fake.signals).toHaveLength(1)
+    expect(fake.signals[0]!.aborted).toBe(false)
   })
 })

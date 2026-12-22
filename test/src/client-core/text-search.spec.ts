@@ -1,0 +1,461 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, test } from 'vitest'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import {
+  createTableDef,
+  dropTable,
+  fullTextIndexName,
+  type SqlConnection,
+} from '@my/util/sql-store/interface.ts'
+import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
+import { searchableIndexDef } from '@nomie/client-core/plugin/builtin/searchable/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { records as textRecords } from '@nomie/client-core/plugin/builtin/text/table.ts'
+import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
+import type {
+  Queries,
+  StampedOperation,
+} from '@nomie/client-core/plugin/type.ts'
+import {
+  buildSearchSql,
+  resolveSearchTree,
+  searchSqlText,
+  type SearchLeaf,
+  type SearchTree,
+} from '@nomie/client-core/search.ts'
+import { setupPlugins } from '../helper/client-core.ts'
+import { deleteFormatRecord, rewriteFormatRecord } from '../helper/db-format.ts'
+import { openStatementGatedConnection } from '../helper/sql-store.ts'
+
+let disposes: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const dispose of disposes.reverse()) {
+    await dispose()
+  }
+  disposes = []
+})
+
+/** 本文の索引の `contains` の葉 */
+function containsLeaf(word: string): SearchLeaf {
+  return { kind: 'index', name: 'text', query: 'contains', args: [word] }
+}
+
+type Engine = 'node-sqlite' | 'sqlite-wasm'
+const engines: Engine[] = ['node-sqlite', 'sqlite-wasm']
+
+/** エンジンの、メモリ上の新しい DB の接続。node:sqlite は helper の既定 (undefined) */
+async function connectionOf(
+  engine: Engine
+): Promise<SqlConnection | undefined> {
+  return engine === 'sqlite-wasm'
+    ? await openSqliteWasmInThisThread({ type: 'memory' })
+    : undefined
+}
+
+/** message と tag を読み込んだ、bob がログインしている端末。`find` は語の検索に一致した message の本文 (古い順) */
+async function setupMessages(engine: Engine) {
+  const setup = await setupPlugins(
+    { message: messagePluginDef, tag: tagPluginDef },
+    { user: 'bob', connection: await connectionOf(engine) }
+  )
+  disposes.push(() => setup.sqlStore.close())
+  const { message } = setup.pluginRuntime.expose(setup.plugins)
+  /** 投稿して、その message の ID を返す (timeline の最も新しい件) */
+  async function post(text: string) {
+    await message.operator.post(text, [])
+    const [view] = await message.core.getTimeline({ limit: 1 })
+    return view!.id
+  }
+  async function find(tree: SearchTree | string): Promise<string[]> {
+    const { records, unresolved } = await setup.pluginRuntime.search(
+      typeof tree === 'string' ? containsLeaf(tree) : tree,
+      { limit: 1000 }
+    )
+    expect(unresolved).toStrictEqual([])
+    const views = await message.core.getMessages(
+      records
+        .filter(({ source }) => source === 'message')
+        .map(({ id }) => messages.columns.id.as(id))
+    )
+    return views.map(({ text }) => text).toReversed()
+  }
+  return { ...setup, message, post, find }
+}
+
+describe.each(engines)('spec: 本文の索引 (%s)', (engine) => {
+  test('部分一致 (3 文字以上は全文索引、それ未満は LIKE で、語の長さで一致は変わらない)', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('会議の資料を確認した')
+    await post('設計 実装')
+    expect(await find('資料を')).toStrictEqual(['会議の資料を確認した'])
+    expect(await find('計 実')).toStrictEqual(['設計 実装'])
+    expect(await find('計実')).toStrictEqual([])
+    expect(await find('資')).toStrictEqual(['会議の資料を確認した'])
+    expect(await find('資料')).toStrictEqual(['会議の資料を確認した'])
+  })
+
+  test('全角と半角、大文字と小文字をそろえる', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('ＡＢＣのｶﾞｲﾄﾞ')
+    expect(await find('abc')).toStrictEqual(['ＡＢＣのｶﾞｲﾄﾞ'])
+    expect(await find('ガイド')).toStrictEqual(['ＡＢＣのｶﾞｲﾄﾞ'])
+    expect(await find('Ａb')).toStrictEqual(['ＡＢＣのｶﾞｲﾄﾞ'])
+  })
+
+  test('語の前後の空白は除き、空白だけの語はどれにも一致しない', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('定例会議')
+    expect(await find('会議 ')).toStrictEqual(['定例会議'])
+    expect(await find(' ')).toStrictEqual([])
+  })
+
+  test('空白の連なり (改行・全角の空白を含む) は 1 つの空白にそろえ、改行をまたいで一致する', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('定例会議\n\n議事録')
+    await post('定例　\t会議')
+    expect(await find('会議 議事')).toStrictEqual(['定例会議\n\n議事録'])
+    expect(await find('例 会')).toStrictEqual(['定例　\t会議'])
+    expect(
+      await find({
+        connection: 'and',
+        children: [containsLeaf('会議'), containsLeaf('議事')],
+      })
+    ).toStrictEqual(['定例会議\n\n議事録'])
+  })
+
+  test('LIKE と MATCH の記号も、その文字として一致する', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('100%_done')
+    await post('say "hi"')
+    await post('a\\b')
+    expect(await find('%_d')).toStrictEqual(['100%_done'])
+    expect(await find('"hi"')).toStrictEqual(['say "hi"'])
+    expect(await find('\\')).toStrictEqual(['a\\b'])
+    expect(await find('%')).toStrictEqual(['100%_done'])
+    expect(await find('_')).toStrictEqual(['100%_done'])
+  })
+
+  test('message の投稿と編集: 編集した本文の語に一致し、前の本文の語に一致しない', async () => {
+    const { message, post, find } = await setupMessages(engine)
+    const id = await post('会議の資料')
+    const view = (await message.core.getMessage(id))!
+    await message.operator.edit(id, view.heads, '議事録')
+    expect(await find('議事録')).toStrictEqual(['議事録'])
+    expect(await find('資料')).toStrictEqual([])
+  })
+
+  test('message の削除: 消した message の本文の語に一致しない', async () => {
+    const { message, post, find } = await setupMessages(engine)
+    const id = await post('会議の資料')
+    await post('別の資料')
+    await message.operator.delete(id)
+    expect(await find('資料')).toStrictEqual(['別の資料'])
+  })
+
+  test('message の競合: 表示する版の本文の語にだけ一致する', async () => {
+    const { message, post, find, pluginRuntime } = await setupMessages(engine)
+    const id = await post('元の案')
+    const base = (await message.core.getMessage(id))!.versionId
+    const edit = (text: string, lamport: number): StampedOperation => ({
+      id: uuidv7(),
+      actor: crypto.randomUUID(),
+      seq: 1,
+      version: 1,
+      user: 'bob',
+      plugin: 'message',
+      type: 'edit',
+      body: { messageId: id, bases: [base], text },
+      lamport,
+    })
+    await pluginRuntime.applyReceived([edit('案B', 11), edit('案A', 10)])
+    const view = (await message.core.getMessage(id))!
+    expect(view.conflicted).toBe(true)
+    expect(await find(view.text)).toStrictEqual([view.text])
+    expect(view.text).toBe('案B')
+    expect(await find('案A')).toStrictEqual([])
+  })
+})
+
+describe('spec: 本文の索引の作り直し', () => {
+  test('本文の索引を宣言していない message の形式で作ったワークスペースを開き直すと、投稿した message の本文の語で引ける', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nomie-text-search-'))
+    disposes.push(() => rm(dir, { recursive: true, force: true }))
+    const fileName = join(dir, 'workspace.sqlite')
+    const actorId = crypto.randomUUID()
+    const defs = { message: messagePluginDef, tag: tagPluginDef }
+    const first = await setupPlugins(defs, {
+      fileName,
+      actorId,
+      user: 'bob',
+    })
+    await first.pluginRuntime
+      .expose(first.plugins)
+      .message.operator.post('定例会議の議事録', [])
+    // 本文の索引の無い形式の DB にする: 提供者の表と記録を消し、message の記録の索引から text を外す
+    await dropTable(first.sqlStore, 'text_records')
+    await deleteFormatRecord(first.sqlStore, { kind: 'index', name: 'text' })
+    await rewriteFormatRecord(
+      first.sqlStore,
+      { kind: 'plugin', name: 'message' },
+      (format) => ({ ...format, indexes: ['searchable'] })
+    )
+    await first.sqlStore.close()
+
+    const reopened = await setupPlugins(defs, {
+      fileName,
+      actorId,
+      mode: 'open',
+    })
+    disposes.push(() => reopened.sqlStore.close())
+    await reopened.pluginRuntime.retryUnapplied()
+    const { records } = await reopened.pluginRuntime.search(
+      containsLeaf('議事録'),
+      { limit: 10 }
+    )
+    expect(records.map(({ source, type }) => ({ source, type }))).toEqual([
+      { source: 'message', type: 'messages' },
+    ])
+  })
+})
+
+// ---- 実行器の contains (全文索引のある列とない列) ----
+
+const noteTable = {
+  notes: createTableDef('searchNotes', ({ string, integer }) => ({
+    id: { type: string(), notNull: true },
+    /** 全文索引のある列 */
+    indexed: { type: string(), notNull: true },
+    /** 全文索引のない列 (indexed と同じ本文) */
+    plain: { type: string(), notNull: true },
+    count: { type: integer(), notNull: true },
+  })),
+}
+noteTable.notes.setFullTextIndex(noteTable.notes.columns.indexed, {
+  tokenize: 'trigram',
+})
+const notes = noteTable.notes.columns
+
+/** 実行器の contains を試すプラグイン。`addMany` は 1 つの operation で多くの行を足す (区切りを試す) */
+const notePluginDef = definePlugin()
+  .name('note')
+  .indexes({ searchable: searchableIndexDef })
+  .table(noteTable)
+  .repository({
+    write: ({ store }) => ({
+      async saveNotes(rows: { id: string; text: string }[]) {
+        await store.table(noteTable.notes).saveAll(
+          rows.map(({ id, text }) => ({
+            id: notes.id.as(id),
+            indexed: text,
+            plain: text,
+            count: 0,
+          }))
+        )
+      },
+    }),
+  })
+  .schema(({ string, integer }) => ({
+    addMany: {
+      version: 1,
+      body: { prefix: string(), text: string(), count: integer() },
+    },
+  }))
+  .consumer(({ repo, derived }) => ({
+    async addMany(_meta, { prefix, text, count }) {
+      const rows = Array.from({ length: count }, (_, i) => ({
+        id: `${prefix}-${i}`,
+        text,
+      }))
+      await repo.saveNotes(rows)
+      for (const { id } of rows) {
+        await derived.searchable.put(noteTable.notes, id)
+      }
+    },
+  }))
+  .operation(() => ({
+    addMany: (prefix: string, text: string, count: number) => [
+      { prefix, text, count },
+    ],
+  }))
+  .query(() => ({
+    contains: (column: 'indexed' | 'plain', value: string): Queries => [
+      {
+        idColumn: notes.id,
+        condition: { column: notes[column], operator: 'contains', value },
+      },
+    ],
+    countContains: (): Queries => [
+      {
+        idColumn: notes.id,
+        condition: { column: notes.count, operator: 'contains', value: '1' },
+      },
+    ],
+  }))
+  .define()
+
+function noteLeaf(query: string, ...args: string[]): SearchLeaf {
+  return { kind: 'plugin', name: 'note', query, args }
+}
+
+async function setupNotes(connection?: SqlConnection) {
+  const setup = await setupPlugins({ note: notePluginDef }, { connection })
+  disposes.push(() => setup.sqlStore.close())
+  const { note } = setup.pluginRuntime.expose(setup.plugins)
+  const ids = async (tree: SearchTree, signal?: AbortSignal) =>
+    (await setup.pluginRuntime.search(tree, { limit: 100_000 }, signal)).records
+      .map(({ id }) => id)
+      .sort()
+  return { ...setup, note, ids }
+}
+
+describe('spec: 部分一致の条件', () => {
+  test('全文索引のある列とない列で、3 文字の値と 2 文字の値の結果は同じ行', async () => {
+    const { note, ids } = await setupNotes()
+    await note.operator.addMany('a', '会議の資料を確認した', 2)
+    await note.operator.addMany('b', '設計 実装', 1)
+    await note.operator.addMany('c', '100%_done', 1)
+    for (const value of ['資料を', '資料', '計 実', '%_d']) {
+      const indexed = await ids(noteLeaf('contains', 'indexed', value))
+      expect(indexed.length).toBeGreaterThan(0)
+      expect(await ids(noteLeaf('contains', 'plain', value))).toStrictEqual(
+        indexed
+      )
+    }
+  })
+
+  test('文字列でない列の contains は、葉の名前を含むエラーで失敗する', async () => {
+    const { pluginRuntime } = await setupNotes()
+    await expect(
+      pluginRuntime.search(noteLeaf('countContains'), { limit: 10 })
+    ).rejects.toThrow('plugin note query countContains')
+  })
+
+  test('全文索引のある列の 3 文字以上の値は、全文索引の仮想表を引く', async () => {
+    const { sqlStore, pluginManager } = await setupNotes()
+    const lookup = ({ name }: SearchLeaf) => ({
+      query: pluginManager.getPluginByName(name)!.query,
+      readable: pluginManager.getQueryReadableTables('plugin', name)!,
+    })
+    const plan = async (value: string) => {
+      const { tree } = await resolveSearchTree(
+        noteLeaf('contains', 'indexed', value),
+        lookup
+      )
+      const { strings, values } = buildSearchSql(tree, { limit: 10 })
+      const rows = await sqlStore
+        .sql(
+          ['EXPLAIN QUERY PLAN ' + strings[0], ...strings.slice(1)],
+          ...values
+        )
+        .fetch<{ detail: string }>()
+      return {
+        text: searchSqlText({ strings, values }),
+        detail: rows.map(({ detail }) => detail).join('\n'),
+      }
+    }
+    const fts = fullTextIndexName(notes.indexed)
+    const long = await plan('会議の')
+    expect(long.text).toContain(`"${fts}" MATCH`)
+    expect(long.detail).toContain(fts)
+    const short = await plan('会議')
+    expect(short.text).toContain('LIKE')
+    expect(short.text).not.toContain('MATCH')
+  })
+})
+
+// ---- 遅い要素を区切って集める (design の Decision 7) ----
+
+/** 区切って集める文 (遅い要素の 1 区切り) か */
+const isCollectStatement = (sql: string) =>
+  sql.startsWith('INSERT OR IGNORE INTO temp.')
+
+/**
+ * 区切って集める文を数え、`stopAt` 回目の文の手前で止める接続。`reached` で止まったことを、`release` で放す
+ */
+function gatedCollect(stopAt: number) {
+  let collects = 0
+  const reached = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const connection = openStatementGatedConnection(':memory:', async (sql) => {
+    if (!isCollectStatement(sql)) {
+      return
+    }
+    collects++
+    if (collects === stopAt) {
+      reached.resolve()
+      await released.promise
+    }
+  })
+  return {
+    connection,
+    reached: reached.promise,
+    release: () => released.resolve(),
+    collects: () => collects,
+  }
+}
+
+describe('遅い要素を区切って集める', () => {
+  // 1 区切りは 2000 行なので、5000 行は 3 区切り
+  const rows = 5000
+
+  test('遅い検索の区切りの間に投稿の operator が終わり、区切りの間の変化を含めて集め直す', async () => {
+    const gate = gatedCollect(1)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('old', '短い語 ab を含む', rows)
+
+    const order: string[] = []
+    const searching = ids(noteLeaf('contains', 'plain', 'ab')).then((found) => {
+      order.push('search')
+      return found
+    })
+    await gate.reached
+    const posting = note.operator.addMany('new', 'ab', 1).then(() => {
+      order.push('post')
+    })
+    gate.release()
+    await posting
+    const found = await searching
+
+    expect(order).toStrictEqual(['post', 'search'])
+    expect(found).toHaveLength(rows + 1)
+    expect(found).toContain('new-0')
+    // 最初の試みの 1 区切りの後、集め直しで 3 区切り
+    expect(gate.collects()).toBe(1 + 3)
+  })
+
+  test('打ち切った検索は、集めるのをやめて reject し、集めた temp の表を残さない', async () => {
+    const gate = gatedCollect(1)
+    const { note, ids, sqlStore } = await setupNotes(gate.connection)
+    await note.operator.addMany('old', 'ab', rows)
+
+    const abort = new AbortController()
+    const searching = ids(noteLeaf('contains', 'plain', 'ab'), abort.signal)
+    await gate.reached
+    abort.abort()
+    gate.release()
+
+    await expect(searching).rejects.toThrow(
+      expect.objectContaining({ name: 'AbortError' })
+    )
+    expect(gate.collects()).toBe(1)
+    expect(
+      await sqlStore.sql`SELECT name FROM temp.sqlite_schema`.fetch()
+    ).toStrictEqual([])
+  })
+
+  test('全文索引で引ける語だけの検索は区切らない', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('old', 'abc', rows)
+    expect(await ids(noteLeaf('contains', 'indexed', 'abc'))).toHaveLength(rows)
+    expect(gate.collects()).toBe(0)
+  })
+})
+
+test('本文の索引の表は、全文索引を持つ', () => {
+  expect(textRecords.fullTextIndexes).toStrictEqual([textRecords.columns.text])
+})

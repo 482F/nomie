@@ -616,18 +616,34 @@ describe('検索の画面', () => {
     expect(wrapper.find('.query-error').exists()).toBe(false)
   })
 
-  test('まだ使えない語があれば知らせて、残りの条件の結果は描く。語だけの検索で「一致するものはありません」とは言わない', async () => {
-    const { wrapper, router } = await open('#a or 会議')
+  test('語で本文を引く。まだ使えない条件は知らせて残りの条件の結果を描き、使えない条件だけの検索で「一致するものはありません」とは言わない', async () => {
+    const { wrapper, router } = await open('#a or foo')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a,with foo')
+    expect(wrapper.find('.query-unusable').exists()).toBe(false)
+
+    await router.push({ query: { q: '#a or @foo:1' } })
     await waitUntil(() => itemTexts(wrapper).join() === 'with a')
     expect(wrapper.find('.query-unusable').text()).toBe(
-      '「会議」での検索はまだ使えません'
+      '「@foo:1」での検索はまだ使えません'
     )
 
-    await router.push({ query: { q: '会議' } })
+    await router.push({ query: { q: '@foo:1' } })
     await waitUntil(() => itemTexts(wrapper).length === 0)
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(wrapper.find('.query-unusable').exists()).toBe(true)
     expect(wrapper.find('.no-results').exists()).toBe(false)
+  })
+
+  test('3 文字に満たない語が 3 つ以上なら時間がかかりうることを知らせ、検索の結果は描く', async () => {
+    const { wrapper, router } = await open('w i t')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a,with foo')
+    expect(wrapper.find('.query-slow').text()).toBe(
+      '短い言葉が多いので、検索に時間がかかることがあります'
+    )
+
+    await router.push({ query: { q: 'with foo w i' } })
+    await waitUntil(() => itemTexts(wrapper).join() === 'with foo')
+    expect(wrapper.find('.query-slow').exists()).toBe(false)
   })
 
   test('一致する件が無ければ「一致するものはありません」を出し、一致する件が増えれば描く', async () => {

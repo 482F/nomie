@@ -1,6 +1,7 @@
 import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
 import { tagPluginDef } from './tag/index.ts'
+import { textIndexDef } from './text/index.ts'
 import { userPluginDef } from './user/index.ts'
 
 /**
@@ -20,4 +21,5 @@ export const builtinPluginDefs = {
  */
 export const builtinIndexDefs = {
   searchable: searchableIndexDef,
+  text: textIndexDef,
 }

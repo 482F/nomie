@@ -1,5 +1,5 @@
 import type { Json } from '@my/util/json/index.ts'
-import { raw, type SqlStore } from '@my/util/sql-store/interface.ts'
+import { dropTable, raw, type SqlStore } from '@my/util/sql-store/interface.ts'
 import {
   formatsOwner,
   internalOwners,
@@ -149,7 +149,7 @@ const internalNames = new Set(
   )
 )
 
-/** 表を捨てる。外部キーで参照し合う表を、どの順でも捨てられるように、トランザクションの終わりまで外部キーの検査を遅らせる */
+/** 表を捨てる (全文索引の仮想表を含む)。外部キーで参照し合う表を、どの順でも捨てられるように、トランザクションの終わりまで外部キーの検査を遅らせる */
 async function dropTables(store: SqlStore, names: readonly string[]) {
   const internal = names.filter((name) => internalNames.has(name))
   if (0 < internal.length) {
@@ -157,7 +157,8 @@ async function dropTables(store: SqlStore, names: readonly string[]) {
   }
   await store.sql`PRAGMA defer_foreign_keys = ON`.execute()
   for (const name of names) {
-    await store.sql`DROP TABLE IF EXISTS ${raw(quoteIdentifier(name))}`.execute()
+    // 全文索引を持つ表は、仮想表 (影の表を含む) も一緒に捨てる (DROP TABLE だけでは残る)
+    await dropTable(store, name)
   }
 }
 

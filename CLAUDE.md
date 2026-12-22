@@ -14,7 +14,7 @@
     `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
     `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store、
     読む側の store の文が読むテーブルを `EXPLAIN` で求める部品 (`createReadTableFinder`。読む範囲の検査に使う)。
-    `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable)。
+    `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable・本文の部分一致の text。本文と語のそろえ方は `text/normalize.ts`)。
     user のログインの関数 `login` (部品 `currentUser`・user の `getUser`・user を指定した `register` を受け取り、`register` を記録してからログイン中のユーザを変える) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
@@ -49,7 +49,9 @@
   - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、ワークスペースの識別子の表 `workspace_identity` (`readWorkspaceId`・`saveWorkspaceId`)、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
     照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
-  - `search.ts`: 検索の実行器 (条件の木を 1 つの SELECT にする。`plugin-runtime.ts` の `search` が使う)
+  - `search.ts`: 検索の実行器 (条件の木を 1 つの SELECT にする。`plugin-runtime.ts` の `search` が使う)。
+    全文索引で引けない部分一致 (`contains`) は、先に 2000 行ずつに区切って temp の表に集め、区切りごとに `exclusive` に入り直す (投稿と同期を止めない)。`AbortSignal` で打ち切る。
+    `contains` の 3 文字の境は `contains-length.ts` (画面の側も使う)
   - `query-language.ts`: 検索の文字列の書き方 (URL に残る)。文字列 ↔ 条件 (`parseQuery`・`formatQuery`) と、条件 → 実行器の木 (`toSearchTree`)。画面の側も使う
   - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・検索・`changed` の購読を受け取る。読む関数は検索の口も受け取り、検索した実行は全プラグインを依存にする
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う

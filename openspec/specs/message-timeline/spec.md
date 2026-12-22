@@ -12,7 +12,8 @@ chat の UI プラグインは、message と tag の core のプラグインを�
 timeline は、`q` を検索の文字列 (query-language を参照) として解き、その検索の結果を描 SHALL く。空の `q` はすべての record の一覧である。
 既定の画面は `chat/timeline?q=@type:messages` と SHALL する。
 `q` が読めなければ、一覧を描かずに、理由と読めない所の文字を出 SHALL す。
-まだ使えない条件 (語、知らない `@名前`、読み込んでいないプラグインの条件) があれば、それを知らせた上で一覧を描 SHALL く。
+まだ使えない条件 (知らない `@名前`、読み込んでいないプラグインの条件) があれば、それを知らせた上で一覧を描 SHALL く。
+3 文字に満たない語 (builtin-text の規則でそろえた後の符号位置で数える) の数が閾値以上なら、検索に時間がかかりうることを知らせた上で一覧を描 SHALL く。
 検索の結果が 1 件も無ければ (描く件も、古い件も、新着も無い)、「一致するものはありません」を出 SHALL す。message の一覧と、まだ使えない条件があるときは出さない。
 表示中の範囲の件がすべて一致しなくなったら、最新の件に戻 SHALL る。
 `q` が替わったら、新しい検索で開き直 SHALL す (前の範囲と位置を持ち越さない)。
@@ -34,8 +35,8 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 #### Scenario: まだ使えない条件
 
-- **WHEN** タグ `a` の付いた message が 1 件あるワークスペースで、`#a or 会議` の timeline を開く
-- **THEN** `会議` がまだ使えないことが描かれ、`a` の付いた件も描かれる
+- **WHEN** タグ `a` の付いた message が 1 件あるワークスペースで、`#a or @foo:1` の timeline を開く
+- **THEN** `@foo:1` がまだ使えないことが描かれ、`a` の付いた件も描かれる
 
 #### Scenario: 一致しない
 
@@ -44,8 +45,18 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 #### Scenario: 使えない語だけ
 
-- **WHEN** `会議` の timeline を開く
-- **THEN** `会議` がまだ使えないことが描かれ、「一致するものはありません」は描かれない
+- **WHEN** `@foo:1` の timeline を開く (語は使えるようになったので、使えない条件だけの検索の場面として残す)
+- **THEN** `@foo:1` がまだ使えないことが描かれ、「一致するものはありません」は描かれない
+
+#### Scenario: 語
+
+- **WHEN** タグ `a` の付いた本文 `with a` の message と、タグの無い本文 `with foo`・`plain` の message があるワークスペースで、`#a or foo` の timeline を開く
+- **THEN** `with a` と `with foo` の件が描かれ、まだ使えない条件は描かれない
+
+#### Scenario: 語が多い
+
+- **WHEN** 本文 `with a`・`with foo`・`plain` の message があるワークスペースで、`w i t` の timeline と、`with foo w i` の timeline をそれぞれ開く
+- **THEN** 前者では検索に時間がかかりうることが描かれ、後者 (3 文字に満たない語は 2 つ) では描かれない。どちらも一致した件 (前者は `with a` と `with foo`、後者は `with foo`) が描かれる
 
 ### Requirement: timeline の各件
 

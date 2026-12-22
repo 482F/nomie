@@ -710,7 +710,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 採らなかった案: SQLite の authorizer (tsutil の `createTagStore` がキャッシュした文の 2 回目の実行で呼ばれない。文のキャッシュを止めると本番の速さに響く)、
     (2026-11-19: tsutil の sql-store の作り直しで、実装は文を呼び出しのたびに準備するようになり、キャッシュは無くなった。この理由の前提が変わったので、authorizer を考え直す余地がある)
     生 SQL の字面からテーブル名を拾う (サブクエリ・`WITH`・別名で漏れる)。書き込みは、書く側の store が既に定義の同一性で限っている
-  - 仮想テーブル (FTS5 など) の読み取りは `VOpen` になり、テーブル名を引けないので見逃す。[5] で全文検索の提供者を作るときに扱う
+  - 仮想テーブル (FTS5 など) の読み取りは `VOpen` になり、テーブル名を引けないので見逃す。
+    全文索引の仮想表を読む文を組むのは検索の実行器 (`buildSearchSql`) だけで、プラグインの core と consume は Queries の条件しか返さないので、見逃しを受け入れる (change `text-search`)。
+    考え直す条件: プラグインの core が全文索引を直接読む必要が出たとき (仮想表の名前から持ち主の表を引く検査を足す)
 - 検索の結果の取り直し: 読む関数は、追跡用の面の次に検索の口 (`{ search }`) を受け取り、検索した実行は、読み込んだすべてのプラグインを依存にする。
   - 理由: 結果は、葉のプラグインに限らず、searchable に登録するどのプラグインの変化でも変わる。葉から正しい依存を集めても、今のビルトインで省けるのは user の変化だけで、集め漏れは「変わったのに読み直さない」見つけにくい間違いになる
   - 考え直す条件: 検索の結果に関わらない変化をよく出すプラグイン (既読など) を足すとき
@@ -852,11 +854,40 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 理由: 読み込んでいないプラグインの葉は、共有した URL や古いチャンネルの設定で起きうる。全体を失敗させず、何が効いていないかを画面が出せる
 - 画面は、ハンドルの `search(tree, page)` で境の向こうから同じ検索をする。木は JSON の値で、文字列は画面の側で解いてから送る (読めない理由をすぐに出せ、本体は文字列を知らない)。
 - 検索は runtime の `exclusive` の中で、1 つの状態に対して行う (途中で consume や読み込みが挟まらない)。
+  ただし遅い要素 (全文索引で引けない `contains`) は、先に区切って ID の集合にする (下の「部分一致」)。
+- 部分一致: 条件の演算子 `contains` は `string` の列の部分一致。列に tsutil の全文索引 (FTS5 の trigram) があり値が 3 文字 (符号位置) 以上なら
+  `q.rowid IN (SELECT rowid FROM <仮想表> WHERE <仮想表> MATCH '"値"')`、それ以外は `LIKE '%値%' ESCAPE '\'`。3 文字の境は `client-core/src/contains-length.ts` の 1 か所
+  - 遅い要素は、要素の表を rowid の範囲 2000 行ずつに区切って temp の表に集め、区切りごとに `exclusive` に入り直す (区切りの間に投稿・編集・受信の適用が入れる)。
+    区切りの間に operation が applied になったら集め直し、3 回続いたら区切らずに集める。最後の SELECT で、遅い要素を temp の表の ID の集合に置き換える
+  - 理由: web 版の保存先 (opfs-sahpool) は 1 つの DB を 1 つの接続でしか開けず、別の接続で並行に読めない。重い検索をしながら別のタブで作業するので、
+    検索が投稿と同期を止めないようにする (2026-12-22 にナンさんが承認。change `text-search` の Decision 7)。
+    区切りの合計は区切らないときとほぼ同じ (10 万行で区切りごと最大 3 ms)。`and` の短絡は失われる
+  - 打ち切り: `search(tree, page, signal)` は `AbortSignal` で区切りの間に打ち切る。watch は結果を捨てると決まったとき (実行中の変化) と止めたときに打ち切り、
+    画面の側の検索は境の要求 `cancelSearch` で本体の検索を打ち切る
+  - 本番の sqlite-wasm は `SQLITE_TEMP_STORE=2` で組まれ、temp の表はメモリに置く (opfs-sahpool のファイルの枠を使わない)
 - 索引: `searchable_records` に (created_at, id, source) と (type, created_at, id, source)、`tag_records` に (tag_id, record_id)。表の定義が持つ (tsutil の `setIndexes`)。
   名前は `表(列,列)` で、形式の固定 (format.json) に入る。
 - 守る仕組み: テスト (`test/src/client-core/search.spec.ts`。並び・カーソル・解決できない葉・列の検査・1 つの状態)、format.json と収束の固定ファイル (索引と表の定義)。
   索引が効くことを守る仕組みは無い。形か索引を変えるときに `test/src/script/search-bench.ts --plans` を node:sqlite と sqlite-wasm の両方で回す (backlog の [5])
-- 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。結果の取り直しと境は change `search-timeline`。本文の検索は未実装 ([5])。
+- 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。結果の取り直しと境は change `search-timeline`。
+  部分一致と区切って集める実行は change `text-search`
+
+### 本文の索引
+
+- ビルトインの索引の提供者 `text` (`client-core/src/plugin/builtin/text/`) は、元のプラグインのレコードごとに 1 つの本文を持ち、query の `contains(語)` で部分一致を引く。
+  表 `text_records` の本文の列に tsutil の全文索引 (FTS5 の external content、trigram、大文字と小文字を区別する) を付け、表を書くとトリガーで揃う。
+- 本文と語は、NFKC にし、小文字にし、`ς` を `σ` にし、空白の連なり (改行・タブ・全角の空白を含む) を 1 つの半角の空白にしてそろえる (`normalize.ts`)。語は前後の空白も除く。
+  全角と半角・英字の大小を区別せず、囲んだ語は本文の改行をまたいで一致する。そろえて空の語は何にも一致しない
+  - 理由: 語は URL の `q` に残るので、一致の規則は戻せない (2026-12-22 にナンさんが承認)。タグの名前と同じく値の比べ方として NFKC を受け入れる。
+    本文は consume した時点の NFKC で索引に入るので、実行環境の Unicode の版が上がって分解の変わる文字は、作り直すまで一致しないことがある
+- message は表示する版 (heads のうち (lamport, id) が最も後の版。画面の本文と同じ規則で、repository の `fetchShownVersions` の 1 か所) の本文を書く。
+  post は投稿した本文、edit は表示する版の本文を書き直し (削除済みなら書かない)、delete は消す。古い版と、競合で表示していない版には一致しない
+- 検索の文字列の語は `text` の `contains` の葉になる (「検索の文字列」)。3 文字に満たない語は全件を区切って読むので遅い (10 万件で 1 語 50〜60 ms)
+- 表を捨てるときは、全文索引の仮想表 (影の表を含む) も捨てる (tsutil の `dropTable`。`db-format.ts` の `dropTables`)
+- ネイティブ版の SQLite にも FTS5 の trigram (3.34 以降) が要る。`recursive_triggers` は tsutil が接続を store に登録するときに有効にする (REPLACE で置き換わる行の削除のトリガーを動かすため)
+- 守る仕組み: `test/src/client-core/text-search.spec.ts` (spec のシナリオを node:sqlite と sqlite-wasm で、区切り・打ち切り・作り直し)、形式と収束の固定ファイル、
+  `db-format.spec.ts` (仮想表と影の表の名前も記録のある持ち主のもの)、browser-check の検索の場面 (OPFS)
+- 状態: 実装済み (change `text-search`)
 
 ### 検索の文字列
 
@@ -870,14 +901,15 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   除外の `-` と、囲まない `and`・`not` は、後のために空けてある。囲まずに書けるタグの文字は、通す側を決める (`#a、 #b` を名前 `a、` のタグとして黙って通さない)
 - 条件は特定のワークスペースによらない (タグは ID でなく名前で持ち、DB を引かずに解ける)。横断検索は、同じ条件をワークスペースごとに引く
 - `@名前` と条件の対応は、同じファイルの 1 つの表に置く。考え直す条件: 2 つ目の `@名前` をプラグインが提供するとき (プラグインの宣言から集める形にする。文字列と解いた条件は変わらない)
-- 語は、本文の検索ができるまで何にも一致せず、まだ使えない条件として返る。語の読み方は、使えるようにする前に決めた (2026-12-22 にナンさんが承認。change `query-words`):
+- 語は、本文の索引 (`text`) の `contains` の葉になり、本文の部分一致で引く (「本文の索引」。change `text-search`)。語の読み方は、使えるようにする前に決めた (2026-12-22 にナンさんが承認。change `query-words`):
   - 囲まない語は、空白・括弧・`"`・かぎ括弧 (`「」『』｢｣`) と、途中の `#` (末尾の `C#` は通す) を除く文字で書ける。途中の `'` は文字 (`don't`)
   - 囲まない語の先頭の長音符 (`ー`・`ｰ`。全角で打った除外の `-` と見分けられない) と、文字も数字も無い語 (`|`・`&`。後で組み合わせの記号にできる) は、後のために空けてある
   - かぎ括弧は、後で引用符の意味を足せるようにエラーにしてある。考え直す条件: 本文の検索を試用して、途中の `#` やかぎ括弧を囲む手間が目立つとき (エラーを緩めるだけで、残っている文字列の意味は変わらない)
-  - 語の数は条件の数の上限のほかに制限しない。`queryWordWarningThreshold` (5) 以上なら画面が時間のかかりうることを知らせる (語は 1 つで 30〜137 ms かかりうる)
+  - 語の数は条件の数の上限のほかに制限しない。3 文字に満たない語 (そろえた後の符号位置で数える。`countShortQueryWords`) が `shortQueryWordWarningThreshold` (3) 以上なら、
+    画面が「短い言葉が多いので、検索に時間がかかることがあります」と知らせる。3 文字以上の語は全文索引で速いので数えない (change `text-search`)
 - 条件の数と括弧の深さは 200 まで (SQLite の式の深さの上限を超えて SQL のエラーにならないように)。上げることはできるが、下げると残っている文字列がエラーになる
 - 守る仕組み: `test/src/client-core/query-language.spec.ts` (書き方の例ごとに条件とエラーを固定し、乱数の条件で往復を確かめる)。`formatQuery` は作った文字列を解いて元と比べ、違えば例外を投げる
-- 状態: 実装済み (change `query-language`、語の読み方は change `query-words`)。chat の timeline が `q` に使う (change `search-timeline`)
+- 状態: 実装済み (change `query-language`、語の読み方は change `query-words`、語の検索は change `text-search`)。chat の timeline が `q` に使う (change `search-timeline`)
 
 ### ワークスペースを横断する検索
 

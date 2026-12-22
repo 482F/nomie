@@ -358,7 +358,11 @@ describe('開く関数と初期化の順の後始末', () => {
     let closes = 0
     const failing = createSqlConnection({
       all: () => Promise.reject(new Error('the statement failed')),
-      run: () => Promise.reject(new Error('the statement failed')),
+      // store に登録するときの設定の文 (tsutil が全文索引のために送る) だけは通し、最初の部品の初期化で失敗させる
+      run: (sql) =>
+        sql === 'PRAGMA recursive_triggers = ON'
+          ? Promise.resolve()
+          : Promise.reject(new Error('the statement failed')),
       close: async () => {
         closes++
         await gate.wait()

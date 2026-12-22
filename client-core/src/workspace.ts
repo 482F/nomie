@@ -593,9 +593,13 @@ export async function openWorkspace({
       return await fnOf(can, plugin, 'operator', type)(...args)
     },
     /** 検索する (`pluginRuntime.search`) */
-    async search(tree: SearchTree, page: SearchPage): Promise<SearchResult> {
+    async search(
+      tree: SearchTree,
+      page: SearchPage,
+      signal?: AbortSignal
+    ): Promise<SearchResult> {
       assertOpen()
-      return await pluginRuntime.search(tree, page)
+      return await pluginRuntime.search(tree, page, signal)
     },
     /**
      * handle でログインする (builtin-user のログイン)。`login` と `logout` は、呼んだ順に 1 つずつ行う

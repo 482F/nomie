@@ -85,6 +85,11 @@ export type QueryOperator =
   | 'greater_than'
   | 'in'
   | 'not in'
+  /**
+   * `string` の列の値が、条件の値を部分に含む (`client-core/src/search.ts` の `buildSearchSql`)。列に tsutil の全文索引があり、
+   * 値が 3 文字以上 (`isIndexedContainsValue`) なら全文索引で引く。列の値と条件の値が ASCII の大文字を含まなければ、どちらで引いても同じ一致になる
+   */
+  | 'contains'
 /**
  * query の関数が返す、レコードの一致の条件。要素ごとに、`condition` を満たす行の `idColumn` の値を ID の集合とし、要素の一致の和を表す
  * (prefix を提供する複数のテーブルの条件を or でつなぐため)。空の配列はどのレコードにも一致しない。

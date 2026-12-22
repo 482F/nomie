@@ -21,6 +21,11 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
+import {
+  normalizeText,
+  normalizeWord,
+} from '@nomie/client-core/plugin/builtin/text/normalize.ts'
+import * as textTable from '@nomie/client-core/plugin/builtin/text/table.ts'
 import type { Queries } from '@nomie/client-core/plugin/type.ts'
 import {
   buildSearchSql,
@@ -79,10 +84,15 @@ function readDdl(plugin: string): Map<string, string> {
 
 function schemaStatements(): string[] {
   const statements: string[] = []
-  for (const plugin of ['searchable', 'message', 'tag']) {
+  for (const plugin of ['searchable', 'message', 'tag', 'text']) {
     for (const [name, sql] of readDdl(plugin)) {
-      // 表の名前 "t" と、索引の名前 "t(列,...)" の先頭を、実際の表の名前にする
-      statements.push(sql.replaceAll(/"t([("])/g, `"${name}$1`))
+      // 表の名前 "t" と、索引の名前 "t(列,...)"・全文索引の仮想表とトリガーの名前 "t fts(列)…" の先頭と、
+      // 仮想表の CONTENT='t' を、実際の表の名前にする
+      statements.push(
+        sql
+          .replaceAll(/"t([( "])/g, `"${name}$1`)
+          .replaceAll("CONTENT='t'", `CONTENT='${name}'`)
+      )
     }
   }
   return statements
@@ -280,6 +290,10 @@ function load(engine: Engine, data: Data) {
     messages.map((r, i) => [r.id, i, r.id, data.texts.get(r.id)!, 'nan'])
   )
   engine.insertMany(
+    "INSERT INTO text_records (source, id, text) VALUES ('message', ?, ?)",
+    messages.map((r) => [r.id, normalizeText(data.texts.get(r.id)!)])
+  )
+  engine.insertMany(
     "INSERT INTO tags (id, name, color, lamport, operation_id) VALUES (?, ?, '', 0, ?)",
     data.tagIds.map((id) => [id, id.slice(4), id])
   )
@@ -353,6 +367,21 @@ function recordLeaf(type: string, id: string): ResolvedTree {
       query: 'record',
       args: [type, id],
     },
+    queries,
+  }
+}
+const textColumns = textTable.records.columns
+/** text の `contains` が返すのと同じ形の条件 (語は本文と同じ規則でそろえる) */
+function wordLeaf(word: string): ResolvedTree {
+  const value = normalizeWord(word)
+  const queries: Queries = [
+    {
+      idColumn: textColumns.id,
+      condition: { column: textColumns.text, operator: 'contains', value },
+    },
+  ]
+  return {
+    leaf: { kind: 'index', name: 'text', query: 'contains', args: [word] },
     queries,
   }
 }
@@ -494,6 +523,30 @@ function cases(data: Data, fts: boolean): Case[] {
     executor(
       '多いタグ and 2 番目のタグ',
       and(tagLeaf(popularTag), tagLeaf(secondTag))
+    ),
+    // 実行器の語 (本文の索引の contains)。3 文字以上は全文索引、それ未満は LIKE。
+    // 短い語は実行器が 2,000 行ずつに区切って集めるが、ここでは区切らない 1 つの文の時間 (区切りの合計とほぼ同じ) を測る
+    executor('語: よく出る語 (3 文字)', wordLeaf('買い物')),
+    executor('語: まれな語', wordLeaf(rareWord)),
+    executor('語: 英語の一部 (3 文字)', wordLeaf('SQL')),
+    executor('語: 2 文字の語', wordLeaf('設計')),
+    executor('語: 1 文字の語', wordLeaf('銀')),
+    executor('語: 2 文字の語、5,000 件目より前', wordLeaf('設計'), deepPage),
+    executor(
+      '語: よく出る語 and 多いタグ',
+      and(wordLeaf('買い物'), tagLeaf(popularTag))
+    ),
+    executor(
+      '語: よく出る語 and type',
+      and(wordLeaf('買い物'), typeLeaf('messages'))
+    ),
+    executor(
+      '語: 3 文字の語 3 つ',
+      and(wordLeaf('買い物'), wordLeaf('テスト'), wordLeaf('timeline'))
+    ),
+    executor(
+      '語: 2 文字の語 3 つ',
+      and(wordLeaf('設計'), wordLeaf('実装'), wordLeaf('会議'))
     ),
     cte('よく出る語', text, ['買い物']),
     exists(

@@ -32,6 +32,7 @@ import {
   type RelayServer,
 } from '../helper/c2c.ts'
 import {
+  firstCreatedActorId,
   listHandles,
   setupTerminal,
   unreachableSettings,
@@ -667,6 +668,40 @@ describe('ハンドルの検索', () => {
       timeout: 10000,
     })
     stop()
+  })
+
+  test('打ち切りの信号を中止すると、本体の検索が打ち切られて reject する。中止済みの信号では本体に送らずに失敗する', async () => {
+    const { terminal, storage } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
+    await plugins.message.operator.post('ab', [])
+    const actorId = firstCreatedActorId(storage)
+    // 2 文字の語は区切って集める遅い検索になる (本体の検索は区切りの前で打ち切りを見る)
+    const shortWord: SearchTree = {
+      kind: 'index',
+      name: 'text',
+      query: 'contains',
+      args: ['ab'],
+    }
+
+    const stopped = storage.gate.stop({ statementsOf: { actorId } })
+    const abort = new AbortController()
+    const searching = handle.search(shortWord, { limit: 10 }, abort.signal)
+    await stopped.reached
+    abort.abort()
+    // 打ち切りの要求が本体に届いてから放す
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    stopped.release()
+    await expect(searching).rejects.toThrowError('the search was cancelled')
+
+    const aborted = new AbortController()
+    aborted.abort(new Error('aborted before'))
+    await expect(
+      handle.search(shortWord, { limit: 10 }, aborted.signal)
+    ).rejects.toThrowError('aborted before')
+    // 打ち切りの後も、ハンドルの検索は使える
+    expect(
+      (await handle.search(shortWord, { limit: 10 })).records
+    ).toHaveLength(1)
   })
 
   test('一覧から外したワークスペースのハンドルの検索は、WorkspaceClosedError で失敗する', async () => {

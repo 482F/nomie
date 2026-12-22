@@ -31,3 +31,7 @@ export function queryErrorLabel(text: string, error: QueryError): string {
 export function unusableLabel(terms: readonly QueryTerm[]): string {
   return `${terms.map((term) => `「${formatQuery(term)}」`).join('')}での検索はまだ使えません`
 }
+
+/** 3 文字に満たない語が多い (`shortQueryWordWarningThreshold` 以上) ときの知らせ。検索は止めない */
+export const slowQueryLabel =
+  '短い言葉が多いので、検索に時間がかかることがあります'

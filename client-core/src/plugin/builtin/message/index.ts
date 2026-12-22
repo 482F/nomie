@@ -9,6 +9,7 @@ import { searchableIndexDef } from '../searchable/index.ts'
 import { tagPluginDef } from '../tag/index.ts'
 import { attachTagByName } from '../tag/attach-by-name.ts'
 import type { TagInput } from '../tag/name.ts'
+import { textIndexDef } from '../text/index.ts'
 import * as table from './table.ts'
 
 type MessageId = table.Message['id']
@@ -52,119 +53,141 @@ type Head = Pick<table.MessageVersion, 'id' | 'messageId' | 'text'>
 export const messagePluginDef = definePlugin()
   .name('message')
   .dependencies({ tag: tagPluginDef })
-  .indexes({ searchable: searchableIndexDef })
+  .indexes({ searchable: searchableIndexDef, text: textIndexDef })
   .table(table)
   .repository({
-    read: ({ store }) => ({
-      async fetchMessage(messageId: MessageId) {
-        return await store.table(table.messages)
-          .select`WHERE id = ${messageId}`.then((r) => r[0])
-      },
-      async fetchMessages(messageIds: MessageId[]) {
+    read: ({ store }) => {
+      /** message ごとの heads。message ごとに、表示する版 ((lamport, id) が最も後の版) が先 */
+      async function fetchHeads(messageIds: MessageId[]) {
         if (messageIds.length <= 0) {
           return []
         }
-        return await store.table(table.messages).select`
+        return await store.sql`
+        SELECT v.id, v.message_id, v.text
+        FROM message_versions AS v
+        WHERE v.message_id IN ${messageIds}
+          AND NOT EXISTS (
+            SELECT 1 FROM message_version_bases AS b
+            WHERE b.message_id = v.message_id AND b.base_id = v.id
+          )
+        ORDER BY v.message_id, v.lamport DESC, v.id DESC
+      `.fetch<Head>()
+      }
+      /** message ごとの、(lamport, id) が最も後の版。heads が 0 件の message で heads の代わりにする */
+      async function fetchLatestVersions(messageIds: MessageId[]) {
+        if (messageIds.length <= 0) {
+          return []
+        }
+        return await store.sql`
+        SELECT v.id, v.message_id, v.text
+        FROM message_versions AS v
+        WHERE v.message_id IN ${messageIds}
+          AND NOT EXISTS (
+            SELECT 1 FROM message_versions AS w
+            WHERE w.message_id = v.message_id
+              AND (w.lamport, w.id) > (v.lamport, v.id)
+          )
+      `.fetch<Head>()
+      }
+      return {
+        async fetchMessage(messageId: MessageId) {
+          return await store.table(table.messages)
+            .select`WHERE id = ${messageId}`.then((r) => r[0])
+        },
+        async fetchMessages(messageIds: MessageId[]) {
+          if (messageIds.length <= 0) {
+            return []
+          }
+          return await store.table(table.messages).select`
           WHERE id IN ${messageIds}
         `
-      },
-      /** 削除されていない message の 1 ページ。返す順は (作成時刻, ID) の古い順 */
-      async fetchTimelinePage({ limit, before, after }: TimelineOption) {
-        const messages = store.table(table.messages)
-        if (after) {
-          return await messages.select`
+        },
+        /** 削除されていない message の 1 ページ。返す順は (作成時刻, ID) の古い順 */
+        async fetchTimelinePage({ limit, before, after }: TimelineOption) {
+          const messages = store.table(table.messages)
+          if (after) {
+            return await messages.select`
             WHERE deleted = 0 AND (created_at, id) > (${after.createdAt}, ${after.id})
             ORDER BY created_at, id
             LIMIT ${limit}
           `
-        }
-        // 新しい方から limit 件を読んで、古い順に並べ直す
-        const rows = before
-          ? await messages.select`
+          }
+          // 新しい方から limit 件を読んで、古い順に並べ直す
+          const rows = before
+            ? await messages.select`
               WHERE deleted = 0 AND (created_at, id) < (${before.createdAt}, ${before.id})
               ORDER BY created_at DESC, id DESC
               LIMIT ${limit}
             `
-          : await messages.select`
+            : await messages.select`
               WHERE deleted = 0
               ORDER BY created_at DESC, id DESC
               LIMIT ${limit}
             `
-        return rows.reverse()
-      },
-      /** 投稿者 (post の operation の user)。message が無ければ undefined */
-      async fetchAuthor(messageId: MessageId) {
-        const [row] = await store.sql`
+          return rows.reverse()
+        },
+        /** 投稿者 (post の operation の user)。message が無ければ undefined */
+        async fetchAuthor(messageId: MessageId) {
+          const [row] = await store.sql`
           SELECT author FROM messages WHERE id = ${messageId}
         `.fetch<{ author: string | null }>()
-        return row?.author
-      },
-      /** message ごとの heads。message ごとに、表示する版 ((lamport, id) が最も後の版) が先 */
-      async fetchHeads(messageIds: MessageId[]) {
-        if (messageIds.length <= 0) {
-          return []
-        }
-        return await store.sql`
-          SELECT v.id, v.message_id, v.text
-          FROM message_versions AS v
-          WHERE v.message_id IN ${messageIds}
-            AND NOT EXISTS (
-              SELECT 1 FROM message_version_bases AS b
-              WHERE b.message_id = v.message_id AND b.base_id = v.id
-            )
-          ORDER BY v.message_id, v.lamport DESC, v.id DESC
-        `.fetch<Head>()
-      },
-      /** message ごとの、(lamport, id) が最も後の版。heads が 0 件の message で heads の代わりにする */
-      async fetchLatestVersions(messageIds: MessageId[]) {
-        if (messageIds.length <= 0) {
-          return []
-        }
-        return await store.sql`
-          SELECT v.id, v.message_id, v.text
-          FROM message_versions AS v
-          WHERE v.message_id IN ${messageIds}
-            AND NOT EXISTS (
-              SELECT 1 FROM message_versions AS w
-              WHERE w.message_id = v.message_id
-                AND (w.lamport, w.id) > (v.lamport, v.id)
-            )
-        `.fetch<Head>()
-      },
-      /** ids のうち、その message の版であるものの ID */
-      async fetchVersionIdsOf(messageId: MessageId, ids: string[]) {
-        if (ids.length <= 0) {
-          return new Set<string>()
-        }
-        const rows = await store.sql`
+          return row?.author
+        },
+        /**
+         * message ごとの heads と表示する版。表示する版を決める規則はここだけに置く (画面の本文と本文の索引が同じ版を使う):
+         * heads (同じ message のどの版の bases にも入っていない版) のうち (lamport, id) が最も後の版。
+         * heads が 0 件の message は、版のうち (lamport, id) が最も後の版を heads とみなす。
+         * 手元で作る版の bases は手元にある版だけなので、bases が循環した受信分 (悪意のある ally) でだけ起きる。
+         * throw すると、その message を含む timeline のページ全体が読めなくなる。
+         * その heads を bases にした edit は、どの bases にも入っていない版になるので、heads が元に戻る。
+         * 返す Map の値は、表示する版が先の heads。版の無い message は含めない
+         */
+        async fetchShownVersions(messageIds: MessageId[]) {
+          const headsByMessage = Map.groupBy(
+            await fetchHeads(messageIds),
+            ({ messageId }) => messageId
+          )
+          const headless = messageIds.filter((id) => !headsByMessage.has(id))
+          for (const head of await fetchLatestVersions(headless)) {
+            headsByMessage.set(head.messageId, [head])
+          }
+          return headsByMessage
+        },
+        /** ids のうち、その message の版であるものの ID */
+        async fetchVersionIdsOf(messageId: MessageId, ids: string[]) {
+          if (ids.length <= 0) {
+            return new Set<string>()
+          }
+          const rows = await store.sql`
           SELECT id FROM message_versions
           WHERE message_id = ${messageId} AND id IN ${ids}
         `.fetch<{ id: VersionId }>()
-        return new Set<string>(rows.map(({ id }) => id))
-      },
-      /** message のすべての版。(lamport, id) の順 */
-      async fetchVersions(messageId: MessageId) {
-        return await store.table(table.messageVersions)
-          .select`WHERE message_id = ${messageId} ORDER BY lamport, id`
-      },
-      /** message のすべての版の bases。(版, 元にした版) の順 */
-      async fetchBases(messageId: MessageId) {
-        return await store.table(table.messageVersionBases)
-          .select`WHERE message_id = ${messageId} ORDER BY version_id, base_id`
-      },
-      /** message ごとの版の数 */
-      async fetchVersionCounts(messageIds: MessageId[]) {
-        if (messageIds.length <= 0) {
-          return []
-        }
-        return await store.sql`
+          return new Set<string>(rows.map(({ id }) => id))
+        },
+        /** message のすべての版。(lamport, id) の順 */
+        async fetchVersions(messageId: MessageId) {
+          return await store.table(table.messageVersions)
+            .select`WHERE message_id = ${messageId} ORDER BY lamport, id`
+        },
+        /** message のすべての版の bases。(版, 元にした版) の順 */
+        async fetchBases(messageId: MessageId) {
+          return await store.table(table.messageVersionBases)
+            .select`WHERE message_id = ${messageId} ORDER BY version_id, base_id`
+        },
+        /** message ごとの版の数 */
+        async fetchVersionCounts(messageIds: MessageId[]) {
+          if (messageIds.length <= 0) {
+            return []
+          }
+          return await store.sql`
           SELECT message_id, COUNT(*) AS count
           FROM message_versions
           WHERE message_id IN ${messageIds}
           GROUP BY message_id
         `.fetch<{ messageId: MessageId; count: number }>()
-      },
-    }),
+        },
+      }
+    },
     write: ({ store }) => ({
       saveMessage: (message: table.Message) =>
         store.table(table.messages).saveAll([message]),
@@ -226,8 +249,9 @@ export const messagePluginDef = definePlugin()
         user,
         lamport,
       })
-      // 検索対象への登録は派生データなので、operation にせず書き口で手元に作る (作成時刻の既定は operation の作成時刻)
+      // 検索対象と本文の索引への登録は派生データなので、operation にせず書き口で手元に作る (作成時刻の既定は operation の作成時刻)
       await derived.searchable.put(table.messages, messageId)
+      await derived.text.put(messageId, text)
     },
     async edit({ id, lamport, user }, { messageId, bases, text }) {
       const versionId = table.messageVersions.columns.id.as(id)
@@ -237,6 +261,17 @@ export const messagePluginDef = definePlugin()
       await repo.saveBases(
         [...new Set(bases)].map((baseId) => ({ messageId, versionId, baseId }))
       )
+      // 本文の索引は表示する版の本文。表示する版が変わらない edit でも書き直す (判定を省かない)。
+      // message がまだ無い (post が届いていない) か削除済みなら書かない
+      const message = await repo.fetchMessage(messageId)
+      if (!message || message.deleted) {
+        return
+      }
+      const [shown] =
+        (await repo.fetchShownVersions([messageId])).get(messageId) ?? []
+      if (shown) {
+        await derived.text.put(messageId, shown.text)
+      }
     },
     /** 削除済みにして、検索対象から外す。取り消しは無く、既に削除済みでも同じ結果になる */
     async delete(_meta, { messageId }) {
@@ -247,6 +282,7 @@ export const messagePluginDef = definePlugin()
       }
       await repo.saveMessage({ ...message, deleted: true })
       await derived.searchable.remove(messageId)
+      await derived.text.remove(messageId)
     },
   }))
   .allow(({ repo }) => {
@@ -314,18 +350,7 @@ export const messagePluginDef = definePlugin()
     /** message の行から表示に要るものを組み立てる。heads と版の数は、行の ID でまとめて 1 回ずつ読む */
     async function toViews(messages: table.Message[]): Promise<MessageView[]> {
       const messageIds = messages.map(({ id }) => id)
-      const headsByMessage = Map.groupBy(
-        await repo.fetchHeads(messageIds),
-        ({ messageId }) => messageId
-      )
-      // heads が 0 件の message は、版のうち (lamport, id) が最も後の版を heads とみなす。
-      // 手元で作る版の bases は手元にある版だけなので、bases が循環した受信分 (悪意のある ally) でだけ起きる。
-      // throw すると、その message を含む timeline のページ全体が読めなくなる。
-      // その heads を bases にした edit は、どの bases にも入っていない版になるので、heads が元に戻る
-      const headless = messageIds.filter((id) => !headsByMessage.has(id))
-      for (const head of await repo.fetchLatestVersions(headless)) {
-        headsByMessage.set(head.messageId, [head])
-      }
+      const headsByMessage = await repo.fetchShownVersions(messageIds)
       const counts = new Map(
         (await repo.fetchVersionCounts(messageIds)).map(
           ({ messageId, count }) => [messageId, count]

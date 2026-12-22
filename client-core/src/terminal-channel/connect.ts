@@ -128,21 +128,39 @@ function createHandle(state: HandleState, request: Requester) {
     return await request({ type: 'core', workspace: id, plugin, fn, args })
   }
 
-  /** 検索を、境の要求で行う */
+  /** 検索を、境の要求で行う。`signal` が中止されたら、本体に打ち切りの要求 (`cancelSearch`) を送る */
   async function search(
     tree: SearchTree,
-    page: SearchPage
+    page: SearchPage,
+    signal?: AbortSignal
   ): Promise<SearchResult> {
     assertOpen()
+    signal?.throwIfAborted()
     const args: unknown[] = [tree, page]
     assertJsonArgs(args)
-    // 応答は本体の検索の結果 (同じ版の本体が JSON の値にして送ったもの)
-    return (await request({
-      type: 'search',
-      workspace: id,
-      tree,
-      page,
-    })) as SearchResult
+    const searchId = signal === undefined ? undefined : crypto.randomUUID()
+    const cancel = () => {
+      // 打ち切りの要求の失敗 (閉じた後など) は無視する。検索の要求の結果が決着を知らせる
+      request({
+        type: 'cancelSearch',
+        workspace: id,
+        searchId: searchId!,
+      }).catch(() => {})
+    }
+    signal?.addEventListener('abort', cancel)
+    try {
+      // 応答は本体の検索の結果 (同じ版の本体が JSON の値にして送ったもの)
+      return (await request({
+        type: 'search',
+        workspace: id,
+        tree,
+        page,
+        ...(searchId === undefined ? {} : { searchId }),
+      })) as SearchResult
+    } finally {
+      // リスナは明示的に外す
+      signal?.removeEventListener('abort', cancel)
+    }
   }
 
   /** 定義の組が、読み込んだプラグインと名前と形式で等しいか */

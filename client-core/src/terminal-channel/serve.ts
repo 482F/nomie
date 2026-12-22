@@ -54,6 +54,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
     | undefined
   /** 本体の端末の層が閉じた (`closed` を受けた) */
   let closed = false
+  /** `searchId` を付けた、走っている検索の打ち切り (`cancelSearch` が引く) */
+  const searches = new Map<string, AbortController>()
   /** 受けて応答し終えていない要求 (`end` が待つ) */
   const inflight = new Set<Promise<void>>()
   /** `end` を呼んだ。立っていれば、新しい要求を受けない */
@@ -288,13 +290,31 @@ export function serveTerminal(setup: Promise<Terminal>) {
             request.args
           ),
         }
-      case 'search':
-        return {
-          value: await handleOf(request.workspace).search(
-            request.tree,
-            request.page
-          ),
+      case 'search': {
+        const { searchId } = request
+        const controller = new AbortController()
+        if (searchId !== undefined) {
+          searches.set(searchId, controller)
         }
+        try {
+          return {
+            value: await handleOf(request.workspace).search(
+              request.tree,
+              request.page,
+              controller.signal
+            ),
+          }
+        } finally {
+          if (searchId !== undefined && searches.get(searchId) === controller) {
+            searches.delete(searchId)
+          }
+        }
+      }
+      case 'cancelSearch':
+        searches
+          .get(request.searchId)
+          ?.abort(new Error('the search was cancelled'))
+        return undefined
       case 'login':
         await handleOf(request.workspace).login(
           request.handle,

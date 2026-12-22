@@ -100,6 +100,13 @@ export const initSqlStore = sqlStoreI.register({
   },
 })
 
+/** 開いた接続 (sqlite-wasm など) で、DI の SqlStore を作る */
+export const initSqlStoreWithConnection = sqlStoreI.register({
+  createInternal({}, connection: SqlConnection) {
+    return connection
+  },
+})
+
 /** メモリ上の sqlite の接続 (端末の層の、ワークスペース DB の保存先に渡す) */
 export function openMemoryConnection(): SqlConnection {
   return openConnection(':memory:')

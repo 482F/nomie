@@ -415,10 +415,16 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     2 つ目の提供者が来たら、対応の表 (`client-core/src/query-language.ts`) をプラグインの宣言から集める形にする
   - 知らないテーブル定義の名前 (`@type:message`) は、「一致するものはありません」だけが出る。画面はどの名前が正しいかを知らない (境が type の一覧を渡していない)。
     type の一覧を画面に渡すとき (thumbnail の「record の type の宣言」) に、知らない名前を知らせる
-- 本文の検索 (語で探す) と、その索引の提供者 (別の change)。語の読み方は決めた (2026-12-22。change `query-words`。architecture.md の「検索の文字列」)。
-  語の数の警告 (`queryWordWarningThreshold` 以上) を画面に出すのは、語が使えるようになる change で行う。
-  探す本文は message の「表示する版」で、それを知るのは message の consume だけなので、
-  提供者 (`defineIndex()`、表は `createIndexTableDef`) に consume の中で書き口から入れる。`message_versions` に LIKE を掛けると、古い版や競合で表示していない版にも一致する
+- ~~本文の検索 (語で探す) と、その索引の提供者~~ (済み。2026-12-22。change `text-search`。architecture.md の「本文の索引」「検索の実行器」の部分一致)。
+  提供者 `text` に message が表示する版の本文を書き、語は `contains` の葉になる。3 文字以上は FTS5 の trigram、それ未満は LIKE を 2000 行ずつに区切って集め、投稿と同期を止めない。
+  3 文字に満たない語が 3 つ以上なら画面が知らせる。既存のワークスペースは開いたときに message を 1 回作り直す
+  - 実行器の語の数 (`search-bench.ts --only 語:`。10 万件のうち message 8 万件、語の一覧から作った本文、1 ページ 50 件、2026-12-22、node:sqlite 3.50.4 / sqlite-wasm 3.54.1、中央値):
+    3 文字以上の語 34 / 23 ms、まれな語 51 / 13 ms、2 文字と 1 文字の語 60 / 50 ms、よく出る語 and type 32 / 23 ms、よく出る語 and 多いタグ 57 / 41 ms、
+    3 文字の語 3 つ 113 / 79 ms、2 文字の語 3 つ 182 / 147 ms。3 文字以上の語は全文索引の仮想表を引く (`--plans` の `SCAN text_records fts(text) VIRTUAL TABLE INDEX 0:M1`)
+  - 作り直しの時間 (message の operation 1000 件): browser-check の OPFS で 40 秒が 61〜62 秒、node:sqlite で約 2 秒が約 2.5 秒。
+    投稿も OPFS で 1 件あたり約 50 ms が約 71 ms になる (全文索引の書き込み)。作り直しを速くする案は [4] のまま
+  - 残すこと: 語の一致した箇所の強調、関連度の順、除外 (`-会議`)。2 文字以下の語を索引で引くこと (下の fts5vocab の案)。
+    考え直す条件: 実際の本文で、短い語の検索で投稿が目に見えて遅れるとき、または区切っても検索そのものが遅いと感じるとき
   - 本文の索引は FTS5 の trigram と、3 文字に満たない語は LIKE にする方向 (2026-12-16 のナンさんの問い「1 文字ずつの方だと trigram よりは遅くなる想定ですよね？
     であれば trigram にしますか」による。それまでの案は、1 文字ずつを符号位置の語にした FTS5)。
     ひらがなの多い合成の本文 (`search-bench.ts --text kana --only 本文`。名詞・助詞・動詞・語尾をつないだ文を 1〜4 個、10 万件のうち message 8 万件、本文 8 MB) で、

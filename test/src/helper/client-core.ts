@@ -1,7 +1,11 @@
 import * as di from '@my/util/di/injectable.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
-import { sqlStoreI, type SqlStore } from '@my/util/sql-store/interface.ts'
-import { initSqlStore } from './sql-store.ts'
+import {
+  sqlStoreI,
+  type SqlConnection,
+  type SqlStore,
+} from '@my/util/sql-store/interface.ts'
+import { initSqlStore, initSqlStoreWithConnection } from './sql-store.ts'
 import type { ExtractAnnotatedPropTypes } from '@my/util/type/prop-types-annotation.ts'
 import {
   currentUserI,
@@ -61,9 +65,12 @@ export async function setupPlugins<
     fileName?: string
     /** ワークスペース DB を新しく作るか、既存の DB を開くか。省略すると新しく作る */
     mode?: DbOpenMode
+    /** ワークスペース DB の接続 (sqlite-wasm など)。渡すと `fileName` は使わない */
+    connection?: SqlConnection
   } = {}
 ) {
   const actorId = options.actorId ?? crypto.randomUUID()
+  const connection = options.connection
   const injecteds = await new Promise<{
     sqlStore: SqlStore
     pluginManager: PluginManager
@@ -83,8 +90,10 @@ export async function setupPlugins<
           },
           init(scope) {
             // 依存されるものから順に init する
-            scope
-              .init(initSqlStore, options.fileName ?? ':memory:')
+            ;(connection
+              ? scope.init(initSqlStoreWithConnection, connection)
+              : scope.init(initSqlStore, options.fileName ?? ':memory:')
+            )
               .init(initCurrentUser, { initial: options.user })
               .init(initOperationLog, {
                 actorId,

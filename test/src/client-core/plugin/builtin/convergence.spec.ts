@@ -188,7 +188,7 @@ describe('ビルトインのプラグインの収束のテスト', () => {
     }
   })
 
-  test('message の固定ファイルは、message の 3 つの type の operation と、messages・message_versions・message_version_bases・元が message の searchable_records の行を持つ', async () => {
+  test('message の固定ファイルは、message の 3 つの type の operation と、messages・message_versions・message_version_bases・元が message の searchable_records と text_records の行を持つ', async () => {
     const snapshot = JSON.parse(
       await readFile(
         join(builtinPluginDir, 'message', convergenceSnapshotFile),
@@ -222,6 +222,7 @@ describe('ビルトインのプラグインの収束のテスト', () => {
       'message_versions',
       'messages',
       'searchable_records',
+      'text_records',
     ])
     // 版は applied の post と edit の operation ごとに 1 つ (ignored の edit と、偽造した post は版を作らない)
     expect(snapshot.rows['message_versions']).toHaveLength(
@@ -260,6 +261,14 @@ describe('ビルトインのプラグインの収束のテスト', () => {
           expect.objectContaining({ id, source: 'message', type: 'messages' })
         )
     )
+    // 本文の索引は、削除していない message (bob の message) だけが持ち、本文は表示する版 (bob の edit。mallory の edit は ignored) の本文
+    expect(snapshot.rows['text_records']).toEqual([
+      expect.objectContaining({
+        id: forgedId,
+        source: 'message',
+        text: 'edited by bob',
+      }),
+    ])
   })
 
   test('user の固定ファイルは、user の 2 つの type の operation と users の行を持ち、alice の表示名は後の方の rename の表示名', async () => {

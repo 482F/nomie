@@ -80,7 +80,16 @@ export type Request =
       operation: string
       args: JsonValue[]
     }
-  | { type: 'search'; workspace: string; tree: SearchTree; page: SearchPage }
+  /** 検索。`searchId` を付けた検索は、同じ ID の `cancelSearch` で打ち切れる */
+  | {
+      type: 'search'
+      workspace: string
+      tree: SearchTree
+      page: SearchPage
+      searchId?: string
+    }
+  /** `searchId` の検索を打ち切る (検索は中止の理由で失敗する)。終わった検索と知らない ID には何もしない */
+  | { type: 'cancelSearch'; workspace: string; searchId: string }
   | {
       type: 'login'
       workspace: string

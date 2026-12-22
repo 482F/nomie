@@ -15,8 +15,15 @@ export type WatchSource = {
   callCore: (plugin: string, fn: string, args: unknown[]) => Promise<unknown>
   /** プラグインの名前から、自分と推移的な依存先の名前 */
   getDependencies: (plugin: string) => Iterable<string>
-  /** 検索する (`pluginRuntime.search`)。画面の側では境の要求で */
-  search: (tree: SearchTree, page: SearchPage) => Promise<SearchResult>
+  /**
+   * 検索する (`pluginRuntime.search`)。画面の側では境の要求で。`signal` が中止されたら、検索を打ち切る
+   * (遅い検索は区切りの間で打ち切り、中止の理由で reject する)
+   */
+  search: (
+    tree: SearchTree,
+    page: SearchPage,
+    signal?: AbortSignal
+  ) => Promise<SearchResult>
   /** 読み込んだすべてのプラグインの名前 */
   getPluginNames: () => Iterable<string>
   /** applied になったプラグインの名前の知らせ (`changed`) を購読し、止める関数を返す */
@@ -26,7 +33,9 @@ export type WatchSource = {
 }
 
 /** 読む関数が追跡用の面の次に受け取る、検索の口。追跡用の面と同じく、読む関数の実行が終わるまでだけ使える */
-export type WatchSearch = Pick<WatchSource, 'search'>
+export type WatchSearch = {
+  search: (tree: SearchTree, page: SearchPage) => Promise<SearchResult>
+}
 
 /** 読む関数の結果と例外の受け取り手 */
 export type WatchReceivers<T> = {
@@ -46,6 +55,8 @@ export type WatchReceivers<T> = {
  * - 結果が前と同じでも `next` を呼ぶ。`next` と `error` が投げた例外は、`queueMicrotask` で投げ直して続ける
  * - 追跡用の面は、`fn` の返した Promise が決着するまでだけ使える (後で core を呼ぶと reject する)
  * - 止めた後は、実行中だった `fn` の結果も含めて受け取り手を呼ばず、`changed` の購読を止める
+ * - 実行中の検索は、結果を捨てると決まったとき (実行中に、検索した実行の依存に当たる `changed` が出たとき) と止めたときに打ち切る
+ *   (遅い検索が、捨てる結果のために続かないように。design text-search の Decision 7)
  */
 export function watchReads<Face, T>(
   source: WatchSource,
@@ -58,6 +69,10 @@ export function watchReads<Face, T>(
   let dependencies: ReadonlySet<string> = new Set()
   // 実行中に出た changed のプラグインの名前
   let changedWhileRunning = new Set<string>()
+  // 実行中の検索を打ち切る (実行ごとに作り直す)
+  let runAbort = new AbortController()
+  // 実行中に検索したか
+  let searched = false
 
   /** 受け取り手を呼ぶ。投げた例外は、未処理のエラーとして見えるように投げ直す */
   function deliver(receive: () => void) {
@@ -73,6 +88,9 @@ export function watchReads<Face, T>(
   function run() {
     state = 'running'
     changedWhileRunning = new Set()
+    runAbort = new AbortController()
+    searched = false
+    const { signal } = runAbort
     const touched = new Set<string>()
     let finished = false
     const search: WatchSource['search'] = async (tree, page) => {
@@ -84,7 +102,8 @@ export function watchReads<Face, T>(
       for (const name of source.getPluginNames()) {
         touched.add(name)
       }
-      return await source.search(tree, page)
+      searched = true
+      return await source.search(tree, page, signal)
     }
     const face = Object.fromEntries(
       Object.entries(plugins).map(([key, { name, coreFns }]) => [
@@ -141,6 +160,10 @@ export function watchReads<Face, T>(
       for (const name of changed) {
         changedWhileRunning.add(name)
       }
+      // 検索した実行は読み込んだすべてのプラグインを依存にするので、この実行の結果は捨てると決まる
+      if (searched && 0 < changed.length) {
+        runAbort.abort(new Error('the search was discarded by a change'))
+      }
     } else if (
       state === 'waiting' &&
       changed.some((name) => dependencies.has(name))
@@ -155,6 +178,7 @@ export function watchReads<Face, T>(
       return
     }
     state = 'stopped'
+    runAbort.abort(new Error('the watch was stopped'))
     // リスナは明示的に外す
     unsubscribe()
   }

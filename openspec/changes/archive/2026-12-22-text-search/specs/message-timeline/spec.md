@@ -46,10 +46,10 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 #### Scenario: 語
 
-- **WHEN** 本文 `定例会議` と `雑談` の message があるワークスペースで、`会議` の timeline を開く
-- **THEN** `定例会議` の件だけが描かれ、まだ使えない条件は描かれない
+- **WHEN** タグ `a` の付いた本文 `with a` の message と、タグの無い本文 `with foo`・`plain` の message があるワークスペースで、`#a or foo` の timeline を開く
+- **THEN** `with a` と `with foo` の件が描かれ、まだ使えない条件は描かれない
 
 #### Scenario: 語が多い
 
-- **WHEN** `a b c` の timeline と、`会議室 議事録 資料集 打合せ 進捗報告` の timeline をそれぞれ開く
-- **THEN** 前者では検索に時間がかかりうることが描かれ、後者では描かれない。どちらも検索の結果は描かれる
+- **WHEN** 本文 `with a`・`with foo`・`plain` の message があるワークスペースで、`w i t` の timeline と、`with foo w i` の timeline をそれぞれ開く
+- **THEN** 前者では検索に時間がかかりうることが描かれ、後者 (3 文字に満たない語は 2 つ) では描かれない。どちらも一致した件 (前者は `with a` と `with foo`、後者は `with foo`) が描かれる

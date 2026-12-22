@@ -1,4 +1,6 @@
+import { isIndexedContainsValue } from './contains-length.ts'
 import { normalizeTagName } from './plugin/builtin/tag/name.ts'
+import { normalizeWord } from './plugin/builtin/text/normalize.ts'
 import type { SearchLeaf, SearchTree } from './search.ts'
 
 /*
@@ -64,20 +66,28 @@ export type ParsedQuery =
 export const maxQueryTerms = 200
 
 /**
- * 語の数がこれ以上なら、画面が検索に時間がかかりうることを知らせる (語の数そのものは `maxQueryTerms` のほかに上限を置かない)。
- * 語は 1 つで 30〜137 ms かかりうる (backlog の [5]。10 万件、3 文字に満たない語の LIKE)
+ * 3 文字に満たない語 (`countShortQueryWords`) がこれ以上なら、画面が検索に時間がかかりうることを知らせる
+ * (語の数そのものは `maxQueryTerms` のほかに上限を置かない)。短い語は全文索引で引けず、全件を区切って読む
+ * (1 つで 10 万件あたり 30〜137 ms。backlog の [5])
  */
-export const queryWordWarningThreshold = 5
+export const shortQueryWordWarningThreshold = 3
 
-/** 条件の中の語の数 (同じ語も 1 つずつ数える) */
-export function countQueryWords(query: Query): number {
+/**
+ * 条件の中の、本文の索引で 3 文字に満たない語の数 (本文と同じ規則でそろえた後の符号位置で数える。同じ語も 1 つずつ数える)。
+ * そろえて空になる語は何も読まないので数えない
+ */
+export function countShortQueryWords(query: Query): number {
   if ('connection' in query) {
     return query.children.reduce(
-      (sum, child) => sum + countQueryWords(child),
+      (sum, child) => sum + countShortQueryWords(child),
       0
     )
   }
-  return query.kind === 'word' ? 1 : 0
+  if (query.kind !== 'word') {
+    return 0
+  }
+  const word = normalizeWord(query.text)
+  return word !== '' && !isIndexedContainsValue(word) ? 1 : 0
 }
 
 class QuerySyntaxError extends Error {
@@ -449,7 +459,7 @@ const prefixLeaves: ReadonlyMap<string, (value: string) => SearchLeaf> =
   ])
 
 /**
- * 条件を検索の実行器の木にする。まだ使えない条件 (語と、知らない `@名前`) は、何にも一致しない条件として木に入れ、`unusable` に並べる
+ * 条件を検索の実行器の木にする。語は本文の索引 (`text`) の `contains` の葉にする。まだ使えない条件 (知らない `@名前`) は、何にも一致しない条件として木に入れ、`unusable` に並べる
  * (実行器の「解決できない葉」と同じく、全体を失敗にしない。画面が何の効いていないかを出す)
  */
 export function toSearchTree(query: Query): {
@@ -464,8 +474,10 @@ export function toSearchTree(query: Query): {
     if (q.kind === 'tag') {
       return { kind: 'plugin', name: 'tag', query: 'hasTag', args: [q.name] }
     }
-    const leaf =
-      q.kind === 'prefix' ? prefixLeaves.get(q.prefix)?.(q.value) : undefined
+    if (q.kind === 'word') {
+      return { kind: 'index', name: 'text', query: 'contains', args: [q.text] }
+    }
+    const leaf = prefixLeaves.get(q.prefix)?.(q.value)
     if (leaf) {
       return leaf
     }

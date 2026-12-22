@@ -108,15 +108,25 @@ export const pluginRuntimeI = di.defineInjectable({
       const changed = new Set<string>()
       try {
         return await operationLog.exclusive(async () => {
-          for (const { name, begun } of pluginManager.getPendingRebuilds()) {
-            await rebuild(name, begun, changed)
+          try {
+            for (const { name, begun } of pluginManager.getPendingRebuilds()) {
+              await rebuild(name, begun, changed)
+            }
+            return await fn(changed)
+          } finally {
+            // 列を出る前に世代を進める (次に列に入った処理が、この変化を見落とさないように)
+            if (0 < changed.size) {
+              generation++
+            }
           }
-          return await fn(changed)
         })
       } finally {
         notifyChanged(changed)
       }
     }
+
+    /** 変化の世代。applied になるか作り直すと、その処理が列を出る前に増える (検索が区切りの間の変化を見つける。design の Decision 7) */
+    let generation = 0
 
     /**
      * プラグインを作り直す (table-rebuild の「プラグインの作り直し」)。exclusive の中で呼ぶ。
@@ -367,41 +377,44 @@ export const pluginRuntimeI = di.defineInjectable({
 
     /**
      * 条件の木 `tree` に一致する検索の対象のレコード (searchable に登録された行) を、(作成時刻, ID, source) の新しい順に `page` の分だけ返す
-     * (`client-core/src/search.ts`)。葉の query の関数の呼び出しと結果を読むことを 1 つの exclusive の中で行い、間に operation の適用を挟まない。
+     * (`client-core/src/search.ts` の `runSearch`)。遅い要素 (全文索引で引けない `contains`) は区切って集め、区切りごとに列 (exclusive) を譲る。
+     * 葉の解決・集合・最後の SELECT は同じ世代 (間に変化の無い状態) で行い、変化があれば集め直す。`signal` が中止されたら、次の区切りの前で reject する。
      * 葉の名前のプラグインか提供者を読み込んでいないか、その `query` に関数が無ければ、その葉は何にも一致せず `unresolved` に入る。
      * searchable の提供者を読み込んでいなければ失敗する
      */
     async function search(
       tree: SearchTree,
-      page: SearchPage
+      page: SearchPage,
+      signal?: AbortSignal
     ): Promise<SearchResult> {
-      return await exclusive(async () => {
-        if (
-          pluginManager.getIndexByName(searchableIndexDef.name)?.table !==
-          searchableIndexDef.table
-        ) {
-          throw new Error(
-            `cannot search: index ${searchableIndexDef.name} is not loaded`
-          )
-        }
-        return await runSearch(
-          {
-            sqlStore,
-            lookup({ kind, name }) {
-              const target =
-                kind === 'plugin'
-                  ? pluginManager.getPluginByName(name)
-                  : pluginManager.getIndexByName(name)
-              const readable = pluginManager.getQueryReadableTables(kind, name)
-              return target === undefined || readable === undefined
-                ? undefined
-                : { query: target.query, readable }
-            },
-          },
-          tree,
-          page
+      if (
+        pluginManager.getIndexByName(searchableIndexDef.name)?.table !==
+        searchableIndexDef.table
+      ) {
+        throw new Error(
+          `cannot search: index ${searchableIndexDef.name} is not loaded`
         )
-      })
+      }
+      return await runSearch(
+        {
+          sqlStore,
+          lookup({ kind, name }) {
+            const target =
+              kind === 'plugin'
+                ? pluginManager.getPluginByName(name)
+                : pluginManager.getIndexByName(name)
+            const readable = pluginManager.getQueryReadableTables(kind, name)
+            return target === undefined || readable === undefined
+              ? undefined
+              : { query: target.query, readable }
+          },
+          exclusive: (fn) => exclusive(() => fn()),
+          generation: () => generation,
+        },
+        tree,
+        page,
+        signal
+      )
     }
 
     return {

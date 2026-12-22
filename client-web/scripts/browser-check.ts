@@ -1054,7 +1054,7 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: '検索 (検索欄・タグを押す・戻る・再読み込み)',
+    name: '検索 (検索欄・タグを押す・戻る・再読み込み・語)',
     server: 'dev',
     async run(context, server, relay) {
       const name = await createOnRelay(context, server, relay.url, relay.pass)
@@ -1145,6 +1145,32 @@ const scenarios: Scenario[] = [
             !texts(layout).includes('message 65')
         )
         expectEqual(await box.inputValue(), '#a', 'query of the tag')
+
+        // 語で本文を引く (3 文字以上は全文索引で、囲んだ語は空白を含む並び)
+        await box.fill('"message 6"')
+        await box.press('Enter')
+        await pollLayout(
+          tab,
+          'searched by a word',
+          (layout) =>
+            texts(layout).join() ===
+            ['message 6', ...messageTexts(60, 67)].join()
+        )
+        // 3 文字に満たない語が 3 つ以上なら時間がかかりうることを知らせ、結果は描く (短い語は区切って集める)
+        await box.fill('m s 7')
+        await box.press('Enter')
+        await pollLayout(
+          tab,
+          'searched by short words',
+          (layout) =>
+            texts(layout).join() ===
+            [7, 17, 27, 37, 47, 57, 67].map((i) => `message ${i}`).join()
+        )
+        expectEqual(
+          await tab.page.locator('.query-slow').textContent(),
+          '短い言葉が多いので、検索に時間がかかることがあります',
+          'the warning of short words'
+        )
 
         // 読めない文字列は理由を出し、一覧を描かない
         await box.fill('#a (')

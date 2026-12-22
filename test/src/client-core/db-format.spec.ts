@@ -3,6 +3,7 @@ import {
   createTableDef,
   findNonCanonicalTables,
   raw,
+  fullTextIndexName,
   sqlTableName,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
@@ -872,6 +873,9 @@ describe('形式の違う DB を開かない', () => {
   })
 })
 
+/** FTS5 の external content の仮想表の影の表の、名前の終わり */
+const ftsShadowSuffixes = ['_config', '_data', '_docsize', '_idx']
+
 describe('DB の表と索引は記録のある持ち主のもの', () => {
   /** DB の記録にある持ち主が作る表と索引の名前 (名前の順)。記録にあって定義の無い持ち主があれば例外を投げる */
   async function namesOfRecordedOwners(
@@ -893,6 +897,11 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
             (columns) =>
               `${sqlTableName(def)}(${columns.map(({ name }) => name).join(',')})`
           ),
+          // 全文索引の仮想表と、FTS5 が作る影の表 (external content なので _content は無い)
+          ...def.fullTextIndexes.flatMap((column) => {
+            const fts = fullTextIndexName(column)
+            return [fts, ...ftsShadowSuffixes.map((suffix) => fts + suffix)]
+          }),
         ])
       }
       const internal = internalOwners[db].find(
