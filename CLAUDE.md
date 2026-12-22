@@ -49,6 +49,8 @@
   - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、ワークスペースの識別子の表 `workspace_identity` (`readWorkspaceId`・`saveWorkspaceId`)、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
     照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
+  - `search.ts`: 検索の実行器 (条件の木を 1 つの SELECT にする。`plugin-runtime.ts` の `search` が使う)
+  - `query-language.ts`: 検索の文字列の書き方 (URL に残る)。文字列 ↔ 条件 (`parseQuery`・`formatQuery`) と、条件 → 実行器の木 (`toSearchTree`)
   - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
   - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError`・`TerminalClosedError` (端末の層が閉じた後の要求)・
@@ -140,7 +142,7 @@
     どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
     `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。
     1 件ごとにテストの全体を走らせるので、ファイルの全体は数分〜十数分かかる (他のテストの実行と同時には走らせない)
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

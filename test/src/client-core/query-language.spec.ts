@@ -1,0 +1,414 @@
+import { describe, expect, test } from 'vitest'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import {
+  normalizeTagName,
+  toTagInput,
+} from '@nomie/client-core/plugin/builtin/tag/name.ts'
+import {
+  formatQuery,
+  isSameQuery,
+  maxQueryTerms,
+  parseQuery,
+  toSearchTree,
+  type Query,
+  type QueryErrorReason,
+} from '@nomie/client-core/query-language.ts'
+import { messagesQuery } from '@nomie/client-web/src/ui/chat/ui.ts'
+import { setupPlugins } from '../helper/client-core.ts'
+
+const tag = (name: string): Query => ({ kind: 'tag', name })
+const word = (text: string): Query => ({ kind: 'word', text })
+const type = (value: string): Query => ({
+  kind: 'prefix',
+  prefix: 'type',
+  value,
+})
+const and = (...children: Query[]): Query => ({ connection: 'and', children })
+const or = (...children: Query[]): Query => ({ connection: 'or', children })
+
+/** 解いた条件。読めなければ失敗 */
+function parse(text: string): Query {
+  const result = parseQuery(text)
+  if (!result.succeeded) {
+    throw new Error(`${result.error.reason}: ${text}`)
+  }
+  return result.query
+}
+
+/** 読めない理由と、その位置の文字 */
+function errorOf(text: string): [QueryErrorReason, string] | null {
+  const result = parseQuery(text)
+  return result.succeeded
+    ? null
+    : [result.error.reason, text.slice(result.error.start, result.error.end)]
+}
+
+describe('spec: 検索の文字列の条件', () => {
+  test.each<[string, Query]>([
+    ['#Foo', tag('foo')],
+    ['@type:messages', type('messages')],
+    ['会議', word('会議')],
+    ['"会議 資料"', word('会議 資料')],
+    ['#"foo(bar)"', tag('foo(bar)')],
+    ['#"Foo Bar"', tag('foo-bar')],
+    ['@type:"a b"', type('a b')],
+    // 記号を途中や末尾に含む値
+    ['#c#', tag('c#')],
+    ['#c##', tag('c##')],
+    ['@type:c#', type('c#')],
+    ['https://example.com/a#b', word('https://example.com/a#b')],
+    ['a@example.com', word('a@example.com')],
+    ['a-b', word('a-b')],
+    ['a\\b', word('a\\b')],
+    ['#node.js', tag('node.js')],
+    ['#c++', tag('c++')],
+    ['#a_b-c/d', tag('a_b-c/d')],
+    ['#コーヒー・紅茶', tag('コーヒー・紅茶')],
+    ['#ﾀﾞ', tag('ダ')],
+    ['#👍🏽', tag('👍🏽')],
+    ['#🇯🇵', tag('🇯🇵')],
+    ['#1️⃣', tag('1️⃣')],
+    ['#"a:b"', tag('a:b')],
+    ['#.net', tag('.net')],
+    ['#"a."', tag('a.')],
+    // 囲んだ値の中の記号
+    ['"#a or \\"b\\" \\\\ (c)"', word('#a or "b" \\ (c)')],
+    ['＂a b＂', word('a b')],
+    ['"a\\＂b"', word('a＂b')],
+    ['"“a”"', word('“a”')],
+    ['"-a"', word('-a')],
+    // 値の文字は変えない (タグの名前の規則を除く)
+    ['＃Ａ', tag('a')],
+    ['会議Ａ', word('会議Ａ')],
+    ['＠type：Ａ', type('A')],
+    ['＠type："Ａ"', type('Ａ')],
+  ])('%s', (text, expected) => {
+    expect(parse(text)).toStrictEqual(expected)
+  })
+
+  test('全角の記号と空白は、半角と同じに読む', () => {
+    expect(
+      parse('＃仕事　（＠ｔｙｐｅ：ｍｅｓｓａｇｅｓ　ｏｒ　＃個人）')
+    ).toStrictEqual(parse('#仕事 (@type:messages or #個人)'))
+  })
+})
+
+describe('spec: 条件の組み合わせ', () => {
+  test.each<[string, Query]>([
+    ['#a #b or #c', or(and(tag('a'), tag('b')), tag('c'))],
+    ['#a or #b #c', or(tag('a'), and(tag('b'), tag('c')))],
+    ['#a (#b or #c)', and(tag('a'), or(tag('b'), tag('c')))],
+    ['(#a or #b) (#c)', and(or(tag('a'), tag('b')), tag('c'))],
+    ['((#a))', tag('a')],
+    ['( #a )', tag('a')],
+    ['#a OR #b Or #c', or(tag('a'), tag('b'), tag('c'))],
+    ['#a "or"', and(tag('a'), word('or'))],
+    ['#a "and" "not"', and(tag('a'), word('and'), word('not'))],
+    ['order android note', and(word('order'), word('android'), word('note'))],
+    ['  #a\n#b\t', and(tag('a'), tag('b'))],
+    ['', and()],
+    ['　 ', and()],
+  ])('%j', (text, expected) => {
+    expect(parse(text)).toStrictEqual(expected)
+  })
+})
+
+describe('spec: 読めない文字列', () => {
+  test.each<[string, QueryErrorReason, string]>([
+    ['#a "b c', 'unclosedQuote', '"b c'],
+    ['"a\\"', 'unclosedQuote', '"a\\"'],
+    ['#b (#a', 'unpairedParenthesis', '('],
+    ['#a)', 'unpairedParenthesis', ')'],
+    ['#a) #b', 'unpairedParenthesis', ')'],
+    ['#a ()', 'missingCondition', ')'],
+    ['#a or', 'missingCondition', ''],
+    ['or #a', 'missingCondition', 'or'],
+    ['#a or or #b', 'missingCondition', 'or'],
+    ['(#a or) #b', 'missingCondition', ')'],
+    ['(', 'missingCondition', ''],
+    [')', 'missingCondition', ')'],
+    ['#a # #b', 'emptyValue', '#'],
+    ['#a @type: #b', 'emptyValue', '@type:'],
+    ['#a ""', 'emptyValue', '""'],
+    ['#""', 'emptyValue', '#""'],
+    ['#a ##', 'emptyValue', '##'],
+    ['#foo(bar)', 'needsQuote', '('],
+    ['会議（仮）', 'needsQuote', '（'],
+    ['#a"b"', 'needsQuote', '"'],
+    ['#仕事#個人', 'needsQuote', '#'],
+    ['#仕事、＃個人', 'needsQuote', '、'],
+    ['#仕事、 #個人', 'needsQuote', '、'],
+    ['#a, #b', 'needsQuote', ','],
+    ['#「会議 資料」', 'needsQuote', '「'],
+    ['#a|b', 'needsQuote', '|'],
+    ['#仕事・ #個人', 'needsQuote', '・'],
+    ['#a. #b', 'needsQuote', '.'],
+    ['#a/ #b', 'needsQuote', '/'],
+    ['#a.#', 'needsQuote', '.'],
+    ['#a:b', 'needsQuote', ':'],
+    ['@type:messages@type:tags', 'needsQuote', '@'],
+    ['#c#!', 'needsQuote', '#'],
+    ['##a', 'needsQuote', '#'],
+    ['@type:a#b', 'needsQuote', '#'],
+    ['#“a b”', 'needsQuote', '“'],
+    ['“a b”', 'needsQuote', '“'],
+    ['a”', 'needsQuote', '”'],
+    ['"a"b', 'needsSpace', 'b'],
+    ['(#a)#b', 'needsSpace', '#'],
+    ['(#a)(#b)', 'needsSpace', '('],
+    ['"a\\nb"', 'invalidEscape', '\\'],
+    ['"a\\', 'invalidEscape', '\\'],
+    ['#a @me', 'invalidPrefix', '@'],
+    ['@:a', 'invalidPrefix', '@'],
+    ['@Type:a', 'invalidPrefix', '@'],
+    ['@型:a', 'invalidPrefix', '@'],
+    ['#a -#b', 'reserved', '-'],
+    ['#a −#b', 'reserved', '−'],
+    ['－a', 'reserved', '－'],
+    ['—a', 'reserved', '—'],
+    ['#a and #b', 'reserved', 'and'],
+    ['not #a', 'reserved', 'not'],
+    ['#a ＡＮＤ #b', 'reserved', 'ＡＮＤ'],
+  ])('%j は %s', (text, reason, at) => {
+    expect(errorOf(text)).toStrictEqual([reason, at])
+  })
+
+  const join = (count: number) => Array(count).fill('#a').join(' or ')
+  const nest = (depth: number) => '('.repeat(depth) + '#a' + ')'.repeat(depth)
+
+  test('条件の数の上限を超えると、超えた条件を指して失敗する', () => {
+    expect(errorOf(join(maxQueryTerms))).toBeNull()
+    expect(parseQuery(`${join(maxQueryTerms)} or #b`)).toStrictEqual({
+      succeeded: false,
+      error: {
+        reason: 'tooComplex',
+        start: `${join(maxQueryTerms)} or `.length,
+        end: `${join(maxQueryTerms)} or #b`.length,
+      },
+    })
+  })
+
+  test('括弧の深さの上限を超えると失敗する (極端に深くても、呼び出しの深さで落ちない)', () => {
+    expect(errorOf(nest(maxQueryTerms))).toBeNull()
+    expect(errorOf(nest(maxQueryTerms + 1))).toStrictEqual(['tooComplex', '('])
+    expect(errorOf(nest(100000))).toStrictEqual(['tooComplex', '('])
+  })
+})
+
+describe('spec: 条件から文字列を作る', () => {
+  test.each<[Query, string]>([
+    [tag('仕事'), '#仕事'],
+    [tag('foo(bar)'), '#"foo(bar)"'],
+    [tag('c#'), '#c#'],
+    [tag('a#b'), '#"a#b"'],
+    [tag('a、b'), '#"a、b"'],
+    [tag('or'), '#or'],
+    [tag('-a'), '#-a'],
+    [tag('a・'), '#"a・"'],
+    [type('messages'), '@type:messages'],
+    [type('Ａ'), '@type:"Ａ"'],
+    [word('or'), '"or"'],
+    [word('ＡＮＤ'), '"ＡＮＤ"'],
+    [word('order'), 'order'],
+    [word('−1'), '"−1"'],
+    [word('#a'), '"#a"'],
+    [word('a#b'), 'a#b'],
+    [word('a"\\＂'), '"a\\"\\\\\\＂"'],
+    [and(), ''],
+    [or(and(tag('a'), tag('b')), tag('c')), '#a #b or #c'],
+    [and(tag('a'), or(tag('b'), tag('c'))), '#a (#b or #c)'],
+  ])('%j → %s', (query, text) => {
+    expect(formatQuery(query)).toBe(text)
+  })
+
+  test.each<[string, Query]>([
+    ['子の無い or', or()],
+    ['中に子の無い or', and(tag('a'), or())],
+    ['中に子の無い and', or(tag('a'), and())],
+    ['子が 1 つの and', and(tag('a'))],
+    ['規則の形でないタグの名前', tag('Foo')],
+    ['空の名前', tag('')],
+    ['空の値', type('')],
+    ['空の語', word('')],
+    ['@ に使えない名前', { kind: 'prefix', prefix: 'Type', value: 'a' }],
+    [
+      '多すぎる条件',
+      or(...Array.from({ length: maxQueryTerms + 1 }, () => tag('a'))),
+    ],
+  ])('文字列に書けない条件は例外になる: %s', (_, query) => {
+    expect(() => formatQuery(query)).toThrowError('cannot be written')
+  })
+
+  test('等しくない条件を見分ける', () => {
+    const queries: Query[] = [
+      and(),
+      or(),
+      and(tag('a'), tag('b')),
+      or(tag('a'), tag('b')),
+      and(tag('a'), tag('c')),
+      and(tag('a'), tag('b'), tag('c')),
+      tag('a'),
+      tag('b'),
+      word('a'),
+      word('b'),
+      type('a'),
+      type('b'),
+      { kind: 'prefix', prefix: 'a', value: 'a' },
+    ]
+    for (const [i, a] of queries.entries()) {
+      for (const [j, b] of queries.entries()) {
+        expect(isSameQuery(a, structuredClone(b)), `${i} ${j}`).toBe(i === j)
+      }
+    }
+  })
+
+  test('乱数の条件から作った文字列は、URL の query を通しても、解くと元の条件に等しい', () => {
+    // 種を固定した乱数 (mulberry32)。落ちたときに同じ条件で試せる
+    let state = 20261222
+    const random = (limit: number) => {
+      state = (state + 0x6d2b79f5) | 0
+      let t = Math.imul(state ^ (state >>> 15), 1 | state)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) % limit
+    }
+    const chars = [
+      ...'ab#@:、「｜()"\\-+&=%?/ 　＃＠：（）＂＼－“”−—.仕事🍣\n',
+      'or',
+      'AND',
+      'not',
+    ]
+    const text = () =>
+      Array.from(
+        { length: 1 + random(5) },
+        () => chars[random(chars.length)]!
+      ).join('')
+    const leaf = (): Query => {
+      switch (random(3)) {
+        case 0:
+          return tag(normalizeTagName(text()) || 'x')
+        case 1:
+          return { kind: 'prefix', prefix: 'a_1', value: text() }
+        default:
+          return word(text())
+      }
+    }
+    const tree = (depth: number): Query =>
+      depth === 0 || random(3) === 0
+        ? leaf()
+        : {
+            connection: random(2) === 0 ? 'and' : 'or',
+            children: Array.from({ length: 2 + random(2) }, () =>
+              tree(depth - 1)
+            ),
+          }
+    for (let i = 0; i < 20000; i++) {
+      const query = tree(3)
+      const search = new URLSearchParams({ q: formatQuery(query) }).toString()
+      const q = new URLSearchParams(search).get('q')!
+      const result = parseQuery(q)
+      // 1 件ずつの expect は遅いので、違うときだけ比べて表に出す
+      if (
+        !result.succeeded ||
+        JSON.stringify(result.query) !== JSON.stringify(query)
+      ) {
+        expect({ q, result }).toStrictEqual({
+          q,
+          result: { succeeded: true, query },
+        })
+      }
+    }
+  })
+})
+
+describe('spec: 検索の実行器の木にする', () => {
+  async function setup() {
+    const { pluginRuntime, plugins } = await setupPlugins({
+      message: messagePluginDef,
+      tag: tagPluginDef,
+    })
+    const { message } = pluginRuntime.expose(plugins)
+    const post = (text: string, ...tags: string[]) =>
+      message.operator.post(
+        text,
+        tags.map((t) => toTagInput(t)!)
+      )
+    await post('m1', 'a', 'b')
+    await post('m2', 'a')
+    await post('m3', 'c')
+    await post('m4')
+    const texts = new Map<string, string>(
+      (await message.core.getTimeline({ limit: 10 })).map(({ id, text }) => [
+        id,
+        text,
+      ])
+    )
+    return {
+      /** 一致した message の本文 (古い順) と、まだ使えない条件・実行器が解決できない葉 */
+      async search(text: string) {
+        const { tree, unusable } = toSearchTree(parse(text))
+        const { records, unresolved } = await pluginRuntime.search(tree, {
+          limit: 100,
+        })
+        expect(unresolved).toStrictEqual([])
+        return {
+          found: records
+            .map(({ id, type }) => texts.get(id) ?? type)
+            .toReversed(),
+          unusable,
+        }
+      },
+    }
+  }
+
+  test('文字列どおりに引ける', async () => {
+    const { search } = await setup()
+    const found = async (text: string) => (await search(text)).found
+    expect(await found('#a #b or #c')).toStrictEqual(['m1', 'm3'])
+    expect(await found('#a (#b or #c)')).toStrictEqual(['m1'])
+    expect(await found('＃Ａ')).toStrictEqual(['m1', 'm2'])
+    expect(await found('@type:messages')).toStrictEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+    ])
+    expect((await found('')).toSorted()).toStrictEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+      'tags',
+      'tags',
+      'tags',
+    ])
+  })
+
+  test('語と知らない @名前 は、何にも一致せず、まだ使えない条件として返る', async () => {
+    const { search } = await setup()
+    expect(await search('#a or 会議')).toStrictEqual({
+      found: ['m1', 'm2'],
+      unusable: [word('会議')],
+    })
+    expect(await search('#a @foo:1')).toStrictEqual({
+      found: [],
+      unusable: [{ kind: 'prefix', prefix: 'foo', value: '1' }],
+    })
+    expect((await search('#a')).unusable).toStrictEqual([])
+  })
+
+  test('上限の数の条件は、最も広い形でも最も深い形でも検索が失敗しない', async () => {
+    const { search } = await setup()
+    const wide = Array(maxQueryTerms).fill('#a').join(' or ')
+    let deep = '#a'
+    for (let i = 1; i < maxQueryTerms; i++) {
+      deep = i % 2 === 0 ? `#a or (${deep})` : `#a (${deep})`
+    }
+    expect((await search(wide)).found).toStrictEqual(['m1', 'm2'])
+    expect((await search(deep)).found).toStrictEqual(['m1', 'm2'])
+  })
+})
+
+test('今の URL の q (message の一覧) は、messages の type の条件として読める', () => {
+  expect(parse(messagesQuery)).toStrictEqual(type('messages'))
+})
