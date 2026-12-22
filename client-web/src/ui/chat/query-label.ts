@@ -8,16 +8,16 @@ import {
 /* 検索の画面が出す文言のうち、検索の文字列から決まるもの */
 
 const reasonLabels: { [reason in QueryErrorReason]: string } = {
-  unclosedQuote: '閉じる " がありません',
+  unclosedQuote: '閉じる引用符 (" か \') がありません',
   unpairedParenthesis: '括弧の組がそろっていません',
   missingCondition: '条件がありません',
   emptyValue: '# や : の後に名前がありません',
-  needsQuote: 'この文字を含む名前は " で囲んでください',
+  needsQuote: 'この文字を含む名前や言葉は " か \' で囲んでください',
   needsSpace: '条件の間を空白で区切ってください',
-  invalidEscape: '\\ の後に書けるのは " と \\ だけです',
+  invalidEscape: '\\ の後に書けるのは、囲んだ引用符と \\ だけです',
   invalidPrefix: '@ の条件は @名前:値 の形で書いてください',
   reserved:
-    '除外 (-) と and・not はまだ使えません。言葉として探すなら " で囲んでください',
+    '除外 (- と ー)・and・not・記号だけの言葉はまだ使えません。言葉として探すなら " か \' で囲んでください',
   tooComplex: '条件が多すぎます',
 }
 

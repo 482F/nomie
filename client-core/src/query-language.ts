@@ -4,7 +4,7 @@ import type { SearchLeaf, SearchTree } from './search.ts'
 /*
  * 検索の文字列 (URL の `q` とチャンネルの設定に残る) の書き方。規則の定義はこの 1 か所。
  *
- *   #タグ  @type:messages  語  "空白や括弧を含む語"
+ *   #タグ  @type:messages  語  "空白や括弧を含む語"  '同じく囲んだ語'
  *   空白 = かつ、or = または (かつを先に組む)、括弧で囲む。空の文字列はすべてのレコード
  *
  * 迷ったらエラーにする。エラーにしたものは後から意味を足せるが、一度通したものの意味を変えると、残っている URL の指すものが変わる。
@@ -25,23 +25,26 @@ export type Query = QueryTerm | { connection: 'and' | 'or'; children: Query[] }
 
 /** 読めない理由 */
 export type QueryErrorReason =
-  /** 閉じていない `"` */
+  /** 閉じていない `"` か `'` */
   | 'unclosedQuote'
   /** 対の無い `(` か `)` */
   | 'unpairedParenthesis'
   /** 条件があるはずの所に無い (中身の無い括弧、前か後に条件の無い `or`) */
   | 'missingCondition'
-  /** 値の無い `#`・`@名前:`・`""` と、タグの名前にすると空になる値 */
+  /** 値の無い `#`・`@名前:`・`""`・`''` と、タグの名前にすると空になる値 */
   | 'emptyValue'
   /** 囲まない値に、囲まずに書けない文字がある (`findUnquotable`)。値を `"` で囲む */
   | 'needsQuote'
-  /** 閉じる `"` か `)` のすぐ後ろに文字が続く (空白で区切る) */
+  /** 閉じる `"`・`'` か `)` のすぐ後ろに文字が続く (空白で区切る) */
   | 'needsSpace'
-  /** 囲んだ値の中の、`"` か `\` の前でない `\` */
+  /** 囲んだ値の中の、囲んだ引用符か `\` の前でない `\` */
   | 'invalidEscape'
   /** `@名前:値` の形でない */
   | 'invalidPrefix'
-  /** 先頭の `-` と、囲まない `and`・`not`。後で意味を足せるように空けてある */
+  /**
+   * 後で意味を足せるように空けてある書き方: 条件の先頭の `-`、囲まない `and`・`not`、
+   * 囲まない語の先頭の `ー`、文字も数字も含まない囲まない語 (`|`・`&` など)
+   */
   | 'reserved'
   /** 条件が多すぎるか、括弧が深すぎる */
   | 'tooComplex'
@@ -60,6 +63,23 @@ export type ParsedQuery =
 /** 条件の数と、括弧の深さの上限 (SQLite の式の深さの上限を超えて、検索が SQL のエラーで失敗しないように) */
 export const maxQueryTerms = 200
 
+/**
+ * 語の数がこれ以上なら、画面が検索に時間がかかりうることを知らせる (語の数そのものは `maxQueryTerms` のほかに上限を置かない)。
+ * 語は 1 つで 30〜137 ms かかりうる (backlog の [5]。10 万件、3 文字に満たない語の LIKE)
+ */
+export const queryWordWarningThreshold = 5
+
+/** 条件の中の語の数 (同じ語も 1 つずつ数える) */
+export function countQueryWords(query: Query): number {
+  if ('connection' in query) {
+    return query.children.reduce(
+      (sum, child) => sum + countQueryWords(child),
+      0
+    )
+  }
+  return query.kind === 'word' ? 1 : 0
+}
+
 class QuerySyntaxError extends Error {
   readonly error: QueryError
   constructor(reason: QueryErrorReason, start: number, end: number) {
@@ -71,6 +91,15 @@ class QuerySyntaxError extends Error {
 /** `-` と、それに見える文字 (ハイフン・ダッシュ・マイナス)。条件の先頭では、後の除外のために空けてある */
 const dash = /^[-\u2010-\u2015\u2212]/u
 
+/** 長音符 (全角と半角)。囲まない語の先頭では、全角で打った除外の `-` と見分けられないので空けてある */
+const prolongedSound = /^[\u30fc\uff70]/u
+
+/** 値を囲む引用符 (半角にした文字で比べる) */
+const quotes: ReadonlySet<string> = new Set(['"', "'"])
+
+/** 囲まない語に、文字・数字・多くの絵文字のどれかがあるか。無い語 (`|`・`&`・`...` など) は、後で組み合わせの記号に使えるように空けてある */
+const wordContent = /[\p{L}\p{M}\p{N}\p{So}]/u
+
 /**
  * `#`・`@` の条件の値に、囲まずに書ける文字の続き: 文字・数字・多くの絵文字 (肌の色・ZWJ を含む)・`_` `-` `+` と、
  * 後ろにそれらが続く `.` `/` `・`、末尾の `#`。
@@ -81,11 +110,13 @@ const plainValue =
 
 /**
  * 囲まない値の中の、囲まずに書けない文字の位置 (無ければ -1)。`half` は値を半角にしたもの、`marked` は `#`・`@` の条件か。
- * 語の側は、語が使えるようになるまで (本文の検索) 緩いままにしてある
+ * 語は、`(`・`"`・`“` `”`・かぎ括弧 (`「」『』｢｣`。後で囲む記号に使えるように空けてある) と、末尾の続きでない `#` を除くすべての文字を通す
+ * (`'` は値の先頭でだけ囲む記号で、途中では文字。`don't` は語)。
+ * 途中の `#` は、`会議#設計` を書いた人の意図と違う 1 つの語として黙って通さないため (タグの値と同じ。末尾の `C#` は通す)
  */
 function findUnquotable(half: string, marked: boolean): number {
   if (!marked) {
-    return half.search(/[("“”]/u)
+    return half.search(/[("“”「」『』｢｣]|#(?!#*$)/u)
   }
   const { length } = plainValue.exec(half)![0]
   return length < half.length ? length : -1
@@ -121,19 +152,21 @@ function tokenize(text: string): Token[] {
     }
   }
 
-  /** `"` で始まる値を、閉じる `"` まで読む */
+  /** `"` か `'` で始まる値を、同じ引用符で閉じるまで読む (もう一方の引用符は値の文字) */
   function readQuoted(): string {
     const start = position++
+    const quote = half.charAt(start)
     let value = ''
     while (position < text.length) {
       const c = half.charAt(position)
-      if (c === '"') {
+      if (c === quote) {
         position++
         assertBoundary()
         return value
       }
       if (text.charAt(position) === '\\') {
-        if (!/["\\]/u.test(half.charAt(position + 1))) {
+        const next = half.charAt(position + 1)
+        if (next !== quote && next !== '\\') {
           throw new QuerySyntaxError('invalidEscape', position, position + 1)
         }
         position++
@@ -161,7 +194,7 @@ function tokenize(text: string): Token[] {
     start: number,
     marked: boolean
   ): { value: string; quoted: boolean } {
-    const quoted = half.charAt(position) === '"'
+    const quoted = quotes.has(half.charAt(position))
     const value = quoted ? readQuoted() : readBare(marked)
     if (value === '') {
       throw new QuerySyntaxError('emptyValue', start, position)
@@ -213,9 +246,16 @@ function tokenize(text: string): Token[] {
         end: position,
       }
     }
+    if (prolongedSound.test(c)) {
+      throw new QuerySyntaxError('reserved', start, start + 1)
+    }
     const { value, quoted } = readValue(start, false)
     const keyword = quoted ? '' : toHalfWidth(value).toLowerCase()
-    if (keyword === 'and' || keyword === 'not') {
+    if (
+      keyword === 'and' ||
+      keyword === 'not' ||
+      (!quoted && !wordContent.test(value))
+    ) {
       throw new QuerySyntaxError('reserved', start, position)
     }
     return keyword === 'or'
@@ -321,11 +361,15 @@ export function parseQuery(text: string): ParsedQuery {
 function formatValue(value: string, kind: QueryTerm['kind']): string {
   const half = toHalfWidth(value)
   const marked = kind !== 'word'
-  // 囲まない語は、先頭の記号と組み合わせの語が別の意味になり、囲まない `@名前:` の値は半角になる
+  // 囲まない語は、先頭の記号・組み合わせの語・文字の無い語が別の意味になり、囲まない `@名前:` の値は半角になる。
+  // 先頭の `'` (と `"`) は、どの値でも囲む記号として読まれる
   const special =
-    kind === 'word'
-      ? dash.test(half) || /^[#@]|^(?:or|and|not)$/iu.test(half)
-      : kind === 'prefix' && half !== value
+    (kind === 'word'
+      ? dash.test(half) ||
+        prolongedSound.test(half) ||
+        /^[#@]|^(?:or|and|not)$/iu.test(half) ||
+        !wordContent.test(value)
+      : kind === 'prefix' && half !== value) || quotes.has(half.charAt(0))
   return special || /[\s)]/u.test(half) || 0 <= findUnquotable(half, marked)
     ? `"${value.replace(/["＂\\]/gu, (c) => `\\${c}`)}"`
     : value

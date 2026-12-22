@@ -8,6 +8,7 @@ import {
 import {
   formatQuery,
   isSameQuery,
+  countQueryWords,
   maxQueryTerms,
   parseQuery,
   toSearchTree,
@@ -57,8 +58,17 @@ describe('spec: 検索の文字列の条件', () => {
     ['#c#', tag('c#')],
     ['#c##', tag('c##')],
     ['@type:c#', type('c#')],
-    ['https://example.com/a#b', word('https://example.com/a#b')],
+    ['"https://example.com/a#b"', word('https://example.com/a#b')],
     ['a@example.com', word('a@example.com')],
+    ['C#', word('C#')],
+    ['F##', word('F##')],
+    ["don't", word("don't")],
+    ['会議、資料。', word('会議、資料。')],
+    ['10:30', word('10:30')],
+    ['a|b', word('a|b')],
+    ['+1', word('+1')],
+    ['👍', word('👍')],
+    ['ラーメン', word('ラーメン')],
     ['a-b', word('a-b')],
     ['a\\b', word('a\\b')],
     ['#node.js', tag('node.js')],
@@ -78,6 +88,17 @@ describe('spec: 検索の文字列の条件', () => {
     ['"a\\＂b"', word('a＂b')],
     ['"“a”"', word('“a”')],
     ['"-a"', word('-a')],
+    // ' でも囲める (もう一方の引用符は値の文字)
+    ["'会議 資料'", word('会議 資料')],
+    ["'a \"b\" \\'c\\' \\\\'", word('a "b" \'c\' \\')],
+    ['"a \'b\'"', word("a 'b'")],
+    ['＇a b＇', word('a b')],
+    ["#'Foo Bar'", tag('foo-bar')],
+    ["@type:'a b'", type('a b')],
+    ["'ー'", word('ー')],
+    ["'|'", word('|')],
+    ["'「会議」'", word('「会議」')],
+    ['"会議（仮）"', word('会議（仮）')],
     // 値の文字は変えない (タグの名前の規則を除く)
     ['＃Ａ', tag('a')],
     ['会議Ａ', word('会議Ａ')],
@@ -117,6 +138,8 @@ describe('spec: 条件の組み合わせ', () => {
 describe('spec: 読めない文字列', () => {
   test.each<[string, QueryErrorReason, string]>([
     ['#a "b c', 'unclosedQuote', '"b c'],
+    ["#a 'b c", 'unclosedQuote', "'b c"],
+    ['\'a"', 'unclosedQuote', '\'a"'],
     ['"a\\"', 'unclosedQuote', '"a\\"'],
     ['#b (#a', 'unpairedParenthesis', '('],
     ['#a)', 'unpairedParenthesis', ')'],
@@ -131,6 +154,7 @@ describe('spec: 読めない文字列', () => {
     ['#a # #b', 'emptyValue', '#'],
     ['#a @type: #b', 'emptyValue', '@type:'],
     ['#a ""', 'emptyValue', '""'],
+    ["#a ''", 'emptyValue', "''"],
     ['#""', 'emptyValue', '#""'],
     ['#a ##', 'emptyValue', '##'],
     ['#foo(bar)', 'needsQuote', '('],
@@ -154,11 +178,22 @@ describe('spec: 読めない文字列', () => {
     ['#“a b”', 'needsQuote', '“'],
     ['“a b”', 'needsQuote', '“'],
     ['a”', 'needsQuote', '”'],
+    // 語の中の、かぎ括弧と途中の #
+    ['「会議 資料」', 'needsQuote', '「'],
+    ['『会議』', 'needsQuote', '『'],
+    ['会議」', 'needsQuote', '」'],
+    ['｢会議｣', 'needsQuote', '｢'],
+    ['会議#設計', 'needsQuote', '#'],
+    ['https://example.com/a#b', 'needsQuote', '#'],
+    ['C#!#', 'needsQuote', '#'],
     ['"a"b', 'needsSpace', 'b'],
+    ["'a'b", 'needsSpace', 'b'],
     ['(#a)#b', 'needsSpace', '#'],
     ['(#a)(#b)', 'needsSpace', '('],
     ['"a\\nb"', 'invalidEscape', '\\'],
     ['"a\\', 'invalidEscape', '\\'],
+    ["'a\\\"'", 'invalidEscape', '\\'],
+    ['"a\\\'"', 'invalidEscape', '\\'],
     ['#a @me', 'invalidPrefix', '@'],
     ['@:a', 'invalidPrefix', '@'],
     ['@Type:a', 'invalidPrefix', '@'],
@@ -170,6 +205,14 @@ describe('spec: 読めない文字列', () => {
     ['#a and #b', 'reserved', 'and'],
     ['not #a', 'reserved', 'not'],
     ['#a ＡＮＤ #b', 'reserved', 'ＡＮＤ'],
+    // 囲まない語の先頭の長音符と、文字も数字も無い語
+    ['ーa', 'reserved', 'ー'],
+    ['#a ｰ', 'reserved', 'ｰ'],
+    ['|', 'reserved', '|'],
+    ['#a & #b', 'reserved', '&'],
+    ['#a || #b', 'reserved', '||'],
+    ['...', 'reserved', '...'],
+    ['、', 'reserved', '、'],
   ])('%j は %s', (text, reason, at) => {
     expect(errorOf(text)).toStrictEqual([reason, at])
   })
@@ -213,7 +256,14 @@ describe('spec: 条件から文字列を作る', () => {
     [word('order'), 'order'],
     [word('−1'), '"−1"'],
     [word('#a'), '"#a"'],
-    [word('a#b'), 'a#b'],
+    [word('a#b'), '"a#b"'],
+    [word('C#'), 'C#'],
+    [word("don't"), "don't"],
+    [word("'a"), '"\'a"'],
+    [word('ーa'), '"ーa"'],
+    [word('ラーメン'), 'ラーメン'],
+    [word('|'), '"|"'],
+    [word('「a」'), '"「a」"'],
     [word('a"\\＂'), '"a\\"\\\\\\＂"'],
     [and(), ''],
     [or(and(tag('a'), tag('b')), tag('c')), '#a #b or #c'],
@@ -273,7 +323,7 @@ describe('spec: 条件から文字列を作る', () => {
       return ((t ^ (t >>> 14)) >>> 0) % limit
     }
     const chars = [
-      ...'ab#@:、「｜()"\\-+&=%?/ 　＃＠：（）＂＼－“”−—.仕事🍣\n',
+      ...'ab#@:、「」『｜()"\'\\-+&=%?/ 　＃＠：（）＂＇＼－“”−—.仕事🍣ーｰ\n',
       'or',
       'AND',
       'not',
@@ -407,6 +457,12 @@ describe('spec: 検索の実行器の木にする', () => {
     expect((await search(wide)).found).toStrictEqual(['m1', 'm2'])
     expect((await search(deep)).found).toStrictEqual(['m1', 'm2'])
   })
+})
+
+test('語の数を数える (同じ語も 1 つずつ。タグと @名前 は数えない)', () => {
+  expect(countQueryWords(parse(''))).toBe(0)
+  expect(countQueryWords(parse('#a @type:messages'))).toBe(0)
+  expect(countQueryWords(parse('a #b (a or "c d")'))).toBe(3)
 })
 
 test('今の URL の q (message の一覧) は、messages の type の条件として読める', () => {

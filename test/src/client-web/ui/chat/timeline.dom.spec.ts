@@ -604,7 +604,7 @@ describe('検索の画面', () => {
     const { wrapper } = await open('#a -#b')
     await waitUntil(() => wrapper.find('.query-error').exists())
     expect(wrapper.find('.query-error').text()).toContain(
-      '除外 (-) と and・not はまだ使えません'
+      '除外 (- と ー)・and・not・記号だけの言葉はまだ使えません'
     )
     expect(wrapper.find('.query-error').text()).toContain('「-')
     expect(wrapper.find('.timeline').exists()).toBe(false)
