@@ -69,12 +69,18 @@
 
 - [x] 5.1 `client-web/scripts/browser-check.ts` に note の場面 (上へスクロールして止めた timeline の件から開き、戻ると移る前の位置で開くこと・編集して保存・同じ bases の 2 つの edit で作った競合をまとめる・未保存で一覧に移ろうとして dialog でやめる・入力してから `page.close({ runBeforeUnload: true })` で beforeunload の dialog が出ること・本文を変えたままアドレス欄で件 B の URL に直し、dialog でやめると URL が件 A に戻ること (happy-dom の hash の書き換えは popstate を出さないので、DOM のテストでは `router.push` の取りやめを確かめ、URL を直す経路はここで確かめる)) と、chat の `at` の場面 (200 件の 100 件目を `at` にして開き、その件が一覧の見える範囲にあること) を足す。
       確かめ: `PLAYWRIGHT_BROWSERS_PATH=... node client-web/scripts/browser-check.ts` がすべて通ること
-- [ ] 5.2 `pnpm run check` を通し、`node test/src/script/mutate.ts client-web/src/ui/note/merge.ts client-web/src/ui/note/use-note.ts` を走らせて、生き残りにテストを足すか理由を書く (client-web のファイルで動かなければ報告する)。`pnpm exec prettier --check` で変えたファイルを確かめる。
+- [x] 5.2 `pnpm run check` を通し、`node test/src/script/mutate.ts client-web/src/ui/note/merge.ts client-web/src/ui/note/use-note.ts` を走らせて、生き残りにテストを足すか理由を書く (client-web のファイルで動かなければ報告する)。`pnpm exec prettier --check` で変えたファイルを確かめる。
       確かめ: どちらも通ること
 - [x] 5.3 `document/architecture.md` (「1 件の開き方 (view) と thumbnail」「note の版」「ルーティングと URL」「UI 側のプラグインと描画用プラグイン」の状態と判断) と、
       `document/backlog.md` ([3] の 5 を済みにし、投稿の後のタグの付け外し・下書き・Markdown とリンク・複数の見せ方の表・`at` の URL を追従に戻ったら消すか・途中の版が届いていないときの見かけの競合・語の単位のマージを残す) を更新し、CLAUDE.md の構成 (`src/ui/chat`・`src/ui/note`) を直す。
       確かめ: `git diff` で、architecture.md の足した判断に前提・考え直す条件・守る仕組みがあること。「ルーティングと URL」の `?as=note` の例を `r/<type>/<id>` と外枠の表に直すこと
       結果: dialog の知らせは click の後に届くことがあるので数を待つ。beforeunload でやめたページをもう一度 close すると playwright が返らないので、コンテキストを閉じるときに閉じる
+      結果: mutate.ts の複製に vueutil の symlink が無く client-web のテストが解けなかったので足した。
+      `--since 5eb6aa9` (client-core) は 5 件のうち生き残り 1 件 (`fetchTimelineRange` の `return await` の await。async 関数の return なので結果が同じ)。
+      use-note.ts は 99 件のうち生き残り 9 件。8 件に守りの条件のテストを足し (保存と削除の失敗・変えていない本文・始め直した編集・編集の間の削除・競合していない件のまとめ)、手で入れ直して落ちることを確かめた。
+      残る 1 件 (`startMerge` の競合の条件) は、競合していなければ版を読まない (`versions` が null) ので同じ結果。
+      merge.ts は 110 件のうち、58 分の上限で `findMergeBase` の途中 (216 行目) まで進んで生き残りなし。残り (`findMergeBase` の後半・`hasMissingBases`・`proposeMerge`) は走らせていない
+      (無限ループになる変異が 60 秒ずつかかる)
 
 ## Workflow follow-up
 

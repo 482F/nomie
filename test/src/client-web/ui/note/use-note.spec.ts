@@ -111,6 +111,7 @@ describe('1 件の画面の振る舞い (useNote)', () => {
     await waitFor(() => missing.latest.value !== null)
     await waitFor(() => empty.latest.value !== null)
     expect(missing.latest.value).toEqual({ found: false })
+    expect(missing.view.value).toBeNull()
     expect(empty.latest.value).toEqual({ found: false })
 
     await message.operator.post('hello', [
@@ -163,6 +164,17 @@ describe('1 件の画面の振る舞い (useNote)', () => {
     expect(note.text.value).toBe('one')
     expect(note.canSave.value).toBe(false)
     expect(note.dirty.value).toBe(false)
+    // 始めた時点の heads と同じなので知らせない
+    expect(note.headsChanged.value).toBe(false)
+    // 変えていない本文は保存しない (版は増えない)
+    await note.save()
+    expect(note.draft.value?.kind).toBe('edit')
+    expect(await message.core.getVersions(view.id)).toHaveLength(1)
+    // 競合していない件はまとめられない
+    note.cancel()
+    note.startMerge()
+    expect(note.draft.value).toBeNull()
+    note.startEdit()
 
     note.text.value = 'two'
     expect(note.dirty.value).toBe(true)
@@ -172,6 +184,22 @@ describe('1 件の画面の振る舞い (useNote)', () => {
     await waitFor(() => note.view.value?.text === 'two')
     const versions = await message.core.getVersions(view.id)
     expect(versions.map((version) => version.bases)).toEqual([[], view.heads])
+  })
+
+  test('保存の間に始め直した編集は、保存が終わっても残す', async () => {
+    const { terminal, handle } = await openLocal()
+    const view = await post(handle, 'one')
+    const note = mountNote(terminal, handle.id, view.id)
+    await waitFor(() => note.canEdit.value)
+    note.startEdit()
+    note.text.value = 'two'
+    const saved = note.save()
+    note.cancel()
+    note.startEdit()
+    note.text.value = 'three'
+    await saved
+    expect(note.draft.value?.kind).toBe('edit')
+    expect(note.text.value).toBe('three')
   })
 
   test('保存が失敗したら理由を出し、編集欄を残す', async () => {
@@ -297,22 +325,42 @@ describe('1 件の画面の振る舞い (useNote)', () => {
   })
 
   test('削除は確かめてから出し、やめれば何も出さない', async () => {
-    const { terminal, handle } = await openLocal()
+    const { terminal, handle, message } = await openLocal()
     const view = await post(handle, 'one')
     const note = mountNote(terminal, handle.id, view.id)
-    await waitFor(() => note.canDelete.value)
+    await waitFor(() => note.canDelete.value && note.canEdit.value)
+
+    // 編集の間は削除を確かめない
+    note.startEdit()
+    note.requestDelete()
+    expect(note.confirmingDelete.value).toBe(false)
+    note.cancel()
 
     note.requestDelete()
     expect(note.confirmingDelete.value).toBe(true)
     note.cancelDelete()
     expect(note.confirmingDelete.value).toBe(false)
     await note.confirmDelete()
-    expect(note.view.value?.deleted).toBe(false)
+    expect((await message.core.getMessage(view.id))?.deleted).toBe(false)
 
     note.requestDelete()
     await note.confirmDelete()
     await waitFor(() => note.view.value?.deleted === true)
     expect(note.canEdit.value).toBe(false)
+  })
+
+  test('削除が失敗したら理由を出す', async () => {
+    const { terminal, handle } = await openLocal()
+    await handle.login('alice', 'Alice')
+    const view = await post(handle, 'one')
+    const note = mountNote(terminal, handle.id, view.id)
+    await waitFor(() => note.canDelete.value)
+    note.requestDelete()
+    // 出し分けを求め直す前に削除させ、本体の許可の判定で失敗させる
+    await handle.login('bob', 'Bob')
+    await note.confirmDelete()
+    expect(note.error.value).toBeInstanceOf(Error)
+    expect(note.view.value?.deleted).toBe(false)
   })
 
   test('後から届いた件を描く。途中の版が届いていなければ知らせ、届くと競合とともに消える', async () => {
