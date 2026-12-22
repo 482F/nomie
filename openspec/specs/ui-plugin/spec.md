@@ -10,12 +10,12 @@ UI プラグインの仕組み: 使う core のプラグインと画面・URL �
 
 client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグインの定義> }).screens({ <画面>: { params: [<引数の名前>] } }).define()` で UI プラグインを宣言でき SHALL る。
 宣言は、画面ごとの部品を `implement({ <画面>: <部品> })` で結びつけて、外枠に登録する値に SHALL する。宣言したすべての画面に部品が要り、宣言していない画面は渡せな SHALL い (型エラー)。
-宣言の `target(<画面>, <引数>)` は、その画面の行き先 (UI プラグインと画面の名前と query) を返 SHALL し、画面の名前と引数の名前は宣言したものに型で縛 SHALL る。
+宣言の `target(<画面>, <引数>)` は、その画面の行き先 (UI プラグインと画面の名前と query) を返 SHALL し、画面の名前と引数の名前は宣言したものに型で縛 SHALL る。値が空文字列の引数は query に入れな SHALL い (URL に無い引数は空文字列として読むので、意味は変わらない)。
 
 #### Scenario: 行き先
 
-- **WHEN** message の UI プラグインの宣言で `target('timeline', { q: '@type:messages' })` を呼ぶ
-- **THEN** UI プラグイン `message`、画面 `timeline`、query `{ q: '@type:messages' }` の行き先が返る
+- **WHEN** chat の UI プラグインの宣言で `target('timeline', { q: '@type:messages', at: '' })` を呼ぶ
+- **THEN** UI プラグイン `chat`、画面 `timeline`、query `{ q: '@type:messages' }` の行き先が返る
 
 #### Scenario: 宣言していない画面と引数
 
@@ -26,13 +26,19 @@ client-web は `defineUi().name(<名前>).plugins({ <キー>: <core のプラグ
 
 宣言は、その UI プラグインの画面の部品の setup で呼ぶ composable を持 SHALL つ:
 `usePlugins()` (今のワークスペースの、宣言した組の公開面。`.value` を読むたびに求める)、`useParams(<画面>)` (今の URL の、宣言した引数。URL に無い引数は空文字列)、
-`useCurrentUser()` (今のワークスペースのログイン中のユーザ。ログインしていなければ null)、`useWatch` (次の要件)。
+`useCurrentUser()` (今のワークスペースのログイン中のユーザ。ログインしていなければ null)、`useWatch` (「変化を追う読み取り」の要件)、
+`useLink()` (今の route のワークスペース (サーバの区間と名前) の中の行き先を作る。`screen(<行き先>)` は画面の、`record(<テーブル定義>, <ID>)` は 1 件へのリンク `r/<type>/<id>` の route を返す。部品はこれを `RouterLink` の `to` に渡す)。
 `useParams` は、今の route の UI プラグインと画面が宣言と合わなければ、例外を投げ SHALL る。
 
 #### Scenario: URL の引数
 
-- **WHEN** `#/w/<server>/<ws>/message/timeline` (q が無い) を開いた画面で `useParams('timeline')` を読む
-- **THEN** 値は `{ q: '' }` である
+- **WHEN** `#/w/<server>/<ws>/chat/timeline` (q も at も無い) を開いた画面で `useParams('timeline')` を読む
+- **THEN** 値は `{ q: '', at: '' }` である
+
+#### Scenario: 1 件へのリンク
+
+- **WHEN** `#/w/a:1/ws1/chat/timeline` の画面で `useLink().record(messages, 'm1')` の route に移る
+- **THEN** URL は `#/w/a:1/ws1/note/view?id=m1` になる
 
 ### Requirement: 今のワークスペースから引く
 
@@ -94,7 +100,7 @@ core のプラグインと同じ名前は許 SHALL す。既定の画面 (`#/w/<
 
 #### Scenario: 読み込んでいないワークスペース
 
-- **WHEN** プラグインの組を空にして開いたワークスペースの `message/timeline` を開く
+- **WHEN** プラグインの組を空にして開いたワークスペースの `chat/timeline` を開く
 - **THEN** 画面の場所に「この画面は、このワークスペースでは使えません」が描かれる
 
 #### Scenario: 別のワークスペースに移る
@@ -111,5 +117,5 @@ core のプラグインと同じ名前は許 SHALL す。既定の画面 (`#/w/<
 
 #### Scenario: 公開面の補完
 
-- **WHEN** message の UI プラグインの宣言で `usePlugins().value.` の位置の補完を求める
+- **WHEN** chat の UI プラグインの宣言で `usePlugins().value.` の位置の補完を求める
 - **THEN** 候補に `message` が含まれる
