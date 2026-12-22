@@ -147,7 +147,7 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 
 ## 開発環境と検証
 
-- `nix develop` で node 24 / pnpm / fd / openspec が入る
+- `nix develop` で node 24 / pnpm / osv-scanner / fd / openspec が入る
 - `pnpm install` で依存を入れる (兄弟ディレクトリの tsutil・pinipi・vueutil も、それぞれ `pnpm install` しておく)
 - `pnpm run check`: type-check → test → lint をすべて実行し、どれかが失敗すると非 0 で終わる。完了前に必ず通す
   - 個別には `pnpm run type-check` / `pnpm run test` / `pnpm run lint`
@@ -162,6 +162,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
     1 拍待つ条件では、待ち忘れと `exclusive` の列の外からの割り込みが失敗として出る。片方だけで落ちるテストは、テストを緩めずに原因 (待ち忘れか割り込み) を直す。
     テストの sqlite は `test/src/helper/sql-store.ts` の `initSqlStore` を使う (tsutil の node-sqlite を直接 import すると lint が落とす)
   - pinipi のライブラリを通さず、中継サーバへ生の WebSocket で送るテストでは `binaryType = 'arraybuffer'` にする
+- `pnpm run scan:deps`: lockfile にある版を OSV-Scanner で調べる (パッケージの名前と版を api.osv.dev に送る)。依存を足したり上げたりしたあとに走らせる。`check` には入っていない
+  - 悪意があると報告された版は `MAL-` で始まる ID で出る。脆弱性 (`GHSA-` など) も一緒に出て、どちらがあっても非 0 で終わる
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
 - 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる

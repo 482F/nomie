@@ -15,7 +15,7 @@
     devShells = forAllSystems (system: pkgs: {
       default = pkgs.mkShell {
         # fd: type-check スクリプトで生成された .d.ts を削除するのに使う
-        buildInputs = [pkgs.nodejs_24 pkgs.pnpm pkgs.fd openspec.packages.${system}.default];
+        buildInputs = [pkgs.nodejs_24 pkgs.pnpm pkgs.osv-scanner pkgs.fd openspec.packages.${system}.default];
         OPENSPEC_TELEMETRY = "0";
         # 画面の確認 (client-web/scripts/browser-console.ts) に使う playwright のブラウザ。
         # NixOS では playwright が落とすブラウザが動かないので nixpkgs のものを使う。

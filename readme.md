@@ -14,7 +14,7 @@ pinipi と tsutil を兄弟ディレクトリに置き、それぞれ依存を�
 ```
 
 ```sh
-nix develop  # node 24 / pnpm / fd / openspec
+nix develop  # node 24 / pnpm / osv-scanner / fd / openspec
 (cd ../tsutil && pnpm install)
 (cd ../pinipi && pnpm install)
 pnpm install
@@ -24,6 +24,7 @@ pnpm install
 
 ```sh
 pnpm run check  # type-check, test, lint
+pnpm run scan:deps  # look up the locked versions in OSV (malicious ones have a MAL- id)
 ```
 
 ### run client-web
