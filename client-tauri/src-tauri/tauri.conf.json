@@ -1,0 +1,42 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "nomie",
+  "version": "0.1.0",
+  "identifier": "net.f482.nomie",
+  "build": {
+    "frontendDist": "../../client-web/dist",
+    "devUrl": "http://localhost:35942",
+    "beforeDevCommand": "pnpm --filter @nomie/client-web run dev",
+    "beforeBuildCommand": "pnpm --filter @nomie/client-web run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "nomie",
+        "width": 1000,
+        "height": 750,
+        "resizable": true,
+        "fullscreen": false,
+        "useHttpsScheme": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "android": {
+      "debugApplicationIdSuffix": ".debug"
+    }
+  }
+}

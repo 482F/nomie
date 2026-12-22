@@ -10,7 +10,7 @@
     "test:yield": "SQL_YIELD=1 pnpm --filter @nomie/test run test",
     "lint": "eslint",
     "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run test:yield || r=1; pnpm run lint || r=1; exit $r",
-    "scan:deps": "osv-scanner scan source --lockfile=pnpm-lock.yaml"
+    "scan:deps": "osv-scanner scan source --lockfile=pnpm-lock.yaml --lockfile=client-tauri/src-tauri/Cargo.lock"
   },
   "devDependencies": {
     "@vue/eslint-config-prettier": "^10.2.0",

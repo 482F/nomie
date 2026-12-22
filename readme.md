@@ -56,6 +56,29 @@ LAN を流れる中継サーバとの通信は暗号化されない (サーバ�
 - `http://localhost` の画面から `ws://<LAN の IP>` につなげるか (ブラウザの mixed content と Local Network Access の扱い)。
   つながらないときは、ブラウザの開発者ツールのコンソールにその理由が出る
 
+### build native apps
+
+`client-tauri` は、client-web のビルドしたものを Tauri 2 のアプリにする (Windows と Android)。Rust と Android SDK は `nix develop` に入っていないので、別に入れる。
+
+- Rust (rustup)。Android は `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`
+- Android: Java 17 以上、Android SDK (platform-tools、platforms;android-36、build-tools;36.1.0、ndk;30.0.16248370 で確かめた。SDK のライセンスへの同意が要る)。
+  `ANDROID_HOME` と `NDK_HOME` (`$ANDROID_HOME/ndk/<版>`)、`JAVA_HOME` を設定する
+- Windows: Tauri の前提 (Microsoft C++ Build Tools と WebView2) を入れる
+
+```sh
+cd client-tauri
+pnpm tauri build                                  # Windows (Windows の上で)
+pnpm tauri android build --apk --target aarch64   # Android (署名していない release の APK)
+```
+
+- ビルドの前に client-web をビルドする (`beforeBuildCommand`)。兄弟の tsutil・pinipi・vueutil も `pnpm install` しておく
+- `nix develop` の node で Tauri の CLI を動かすと、CLI の native binding が `liblzma.so.5` を見つけられずに落ちることがある。
+  nixpkgs の xz の lib を `LD_LIBRARY_PATH` に足すと動く
+- Android の release の APK は、同じ鍵で署名しないと上書きのインストールができない。鍵を替えるとアンインストールが要り、アンインストールはアプリのデータ (登録とワークスペース DB) を消す。
+  versionCode (`tauri.conf.json` の `version` から作られる) も下げない
+- Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)
+- Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読むので、OPFS が使えない)
+
 ### add workspace
 
 1. `<workspace>/package.json` と `<workspace>/tsconfig.json` を既存のワークスペース (例: `client-core/`) からコピーし、name を変える

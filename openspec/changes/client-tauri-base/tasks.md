@@ -10,23 +10,23 @@
 
 ## 2. client-tauri のパッケージ
 
-- [ ] 2.1 `client-tauri` を pnpm workspace に足し、`@tauri-apps/cli` を devDependencies に入れる (確かめ: `pnpm install` と `pnpm run scan:deps` で `MAL-` が出ない)
-- [ ] 2.2 `tauri init` で `src-tauri/` を作り、識別子・`productName`・`useHttpsScheme: false`・`frontendDist`・`beforeBuildCommand`・1 つのウィンドウを設定し、`tauri-plugin-log` を外し、capability を置かず、Windows に `tauri-plugin-single-instance` を入れて 2 回目の起動で前のウィンドウを前に出す
+- [x] 2.1 `client-tauri` を pnpm workspace に足し、`@tauri-apps/cli` を devDependencies に入れる (確かめ: `pnpm install` と `pnpm run scan:deps` で `MAL-` が出ない)
+- [x] 2.2 `tauri init` で `src-tauri/` を作り、識別子・`productName`・`useHttpsScheme: false`・`frontendDist`・`beforeBuildCommand`・1 つのウィンドウを設定し、`tauri-plugin-log` を外し、capability を置かず、Windows に `tauri-plugin-single-instance` を入れて 2 回目の起動で前のウィンドウを前に出す
       (確かめ: Android のビルドが通る。Windows は 5.2)
-- [ ] 2.3 `tauri android init` で `gen/android` を作り、release でも平文を許し、`allowBackup="false"` とデータの取り出しの規則を書く (確かめ: `pnpm tauri android build --apk --target aarch64` が通り、`aapt dump xmltree` で manifest の値を見る)
+- [x] 2.3 `tauri android init` で `gen/android` を作り、release でも平文を許し、`allowBackup="false"` とデータの取り出しの規則を書く (確かめ: `pnpm tauri android build --apk --target aarch64` が通り、`aapt dump xmltree` で manifest の値を見る)
 - [ ] 2.4 Android の署名の設定を、ユーザーが決めた鍵の置き場所 (design の「ユーザーが判断する点」の 4) で作る (確かめ: release の APK を `apksigner verify --print-certs` で見て、決めた鍵の証明書である)
-- [ ] 2.5 `scan:deps` を `src-tauri/Cargo.lock` にも掛ける (確かめ: `pnpm run scan:deps` の出力に Cargo.lock の結果があり、`MAL-` が出ない)
-- [ ] 2.6 `src-tauri/target` と `gen/android` のビルドの成果物を .gitignore に入れる (確かめ: ビルドの後の `git status` に成果物が出ない)
+- [x] 2.5 `scan:deps` を `src-tauri/Cargo.lock` にも掛ける (確かめ: `pnpm run scan:deps` の出力に Cargo.lock の結果があり、`MAL-` が出ない)
+- [x] 2.6 `src-tauri/target` と `gen/android` のビルドの成果物を .gitignore に入れる (確かめ: ビルドの後の `git status` に成果物が出ない)
 
 ## 3. 固定のテスト
 
-- [ ] 3.1 test に、`tauri.conf.json` の識別子と `useHttpsScheme` と保存場所を変えるほかの設定が無いこと、`build.gradle.kts` の `applicationId`・`namespace`・`usesCleartextTraffic` (どの build type も上書きしない)、manifest の `allowBackup` とデータの取り出しの規則を確かめるテストを置く
+- [x] 3.1 test に、`tauri.conf.json` の識別子と `useHttpsScheme` と保存場所を変えるほかの設定が無いこと、`build.gradle.kts` の `applicationId`・`namespace`・`usesCleartextTraffic` (どの build type も上書きしない)、manifest の `allowBackup` とデータの取り出しの規則を確かめるテストを置く
       (確かめ: `pnpm run check` が通り、どれか 1 つを変えると落ちる)
 
 ## 4. ビルドの手順
 
-- [ ] 4.1 readme に、Android のビルド (rustup のターゲット、Android SDK・NDK の版、環境変数、nix の node での CLI の回避、署名、versionCode を下げないこと) と Windows のビルドを書く (確かめ: Claude の環境で手順のとおりに APK がビルドできる)
-- [ ] 4.2 CLAUDE.md の「構成」と「開発環境と検証」に client-tauri を足す (確かめ: 読み直し)
+- [x] 4.1 readme に、Android のビルド (rustup のターゲット、Android SDK・NDK の版、環境変数、nix の node での CLI の回避、署名、versionCode を下げないこと) と Windows のビルドを書く (確かめ: Claude の環境で手順のとおりに APK がビルドできる)
+- [x] 4.2 CLAUDE.md の「構成」と「開発環境と検証」に client-tauri を足す (確かめ: 読み直し)
 
 ## 5. 実機での確認
 

@@ -2,6 +2,11 @@
 
 ## ユーザーが判断する点
 
+2026-12-22 にユーザーが決めたこと: 1 は `net.f482.nomie` (`net.482f.nomie` は Tauri の CLI が数字で始まる区切りとして拒んだ。持っていないドメインでよいかを確かめたうえで選んだ)、`productName` は `nomie`。
+4 は (b) (GitHub Actions の secret。控えはユーザーの PC)。5 は (a) (ユーザーの PC。試作は bundle で渡す)。
+Actions は、ユーザーが用意する nomie 用のリポジトリで動かす。pnote では Actions を動かさず、workflow も置かない。
+2・3・6・7 は伝えたが、返事は無い (どれも戻せるか、勧める案のまま進めた)。
+
 1. **アプリの識別子** (戻せない)。Android のパッケージ名になり、Windows と Android で webview の保存場所 (= nomie の登録とワークスペース DB の置き場所) を決める。
    変えると別のアプリとして扱われ、前の識別子のデータは新しいアプリから見えない (その端末にしか無い operation は、前のアプリを開いて同期しない限り失う)。
    逆ドメインの形で、ユーザーが持つドメインを使うのが慣例 (例: `<持っているドメインの逆順>.nomie`)。Android のパッケージ名にもなるので、`.` で区切った各部分は英字で始め、`-` を使わない (Android の文書の記憶。未確認)。試作は `local.nomie.proto` を使ったが、これは採らない。
@@ -150,7 +155,9 @@ Android は build したものを入れて確かめる。Windows の `tauri dev`
 - [OPFS の容量の扱い] → webview の保存領域が容量の不足で消されるかは確かめていない。`navigator.storage.persist()` はページが今も求める
 - [Tauri の CLI が nix の node で落ちる] → readme に回避を書く
 - [Windows の `tauri dev` が、インストール済みのアプリに吸い込まれる] → 単一のインスタンスは識別子で区別する見込み (未確認) なので、インストール済みのアプリを閉じてから `tauri dev` する。readme に書く
-- [Rust の crate と Gradle の依存が、依存の検査の外にある] → 試作の `Cargo.lock` は 387 の crate。`scan:deps` を `src-tauri/Cargo.lock` にも掛ける (osv-scanner は Cargo.lock を読める)。
+- [ワークスペースを開くときに FTS5 の trigram が要る] → 本文の検索の change は FTS5 の trigram の索引を作るので、SQLite がそれを持たないとワークスペースを開けない。
+  この change は web 版と同じ sqlite-wasm を使うので、web 版で使えれば Tauri 版でも使える。後で sqlite を Rust の側 (sqlcipher など) に移すときは、そのビルドに FTS5 と trigram の tokenizer (SQLite 3.34 以上) があることを確かめる
+- [Rust の crate と Gradle の依存が、依存の検査の外にある] → 試作の `Cargo.lock` は 387 の crate。`scan:deps` を `src-tauri/Cargo.lock` にも掛ける (osv-scanner は Cargo.lock を読める。2026-12-22 の Cargo.lock は 412 の crate で、`MAL-` は無く、Linux でだけ使う zbus_names・zvariant・zvariant_derive に既知の脆弱性が 3 件)。
   Rust の crate には 7 日の待ちが無く、Gradle の依存 (androidx など) と `gradle-wrapper.jar` は lockfile が無いので検査できない (守る仕組みは無い)
 - [Windows を確かめられない] → 「ユーザーが判断する点」の 5 で決める場所で、tasks の 1 で試作を確かめる
 

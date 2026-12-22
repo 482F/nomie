@@ -376,5 +376,11 @@ export default defineConfig([
       ...domHelperPatterns,
     ]),
   },
-  globalIgnores(['**/*.d.ts', 'client-web/dist/']),
+  globalIgnores([
+    '**/*.d.ts',
+    'client-web/dist/',
+    // Tauri と Gradle のビルドの成果物 (client-tauri は JavaScript のコードを持たない)
+    'client-tauri/src-tauri/target/',
+    'client-tauri/src-tauri/gen/',
+  ]),
 ])

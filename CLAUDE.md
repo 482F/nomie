@@ -87,6 +87,10 @@
     `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
+- `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows と Android)。JavaScript のコードを持たない。
+  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドなし。Windows は単一のインスタンスのプラグインだけ)、`src-tauri/gen/android/` に Android の project。
+  識別子 (`net.f482.nomie`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
+  `test/src/client-tauri/config.spec.ts` が固定する (変えると、その端末のデータが見えなくなるか、actorId が複製されうる)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/vitest.config.ts` に project が 2 つある: `node` (`*.dom.spec.ts` を除くすべて。node の環境。setup の `helper/node-environment.ts` が、DOM の環境で動いたら例外を投げる) と
     `dom` (`*.dom.spec.ts`。happy-dom の環境)。どちらも `@vitejs/plugin-vue` で `.vue` を読む
@@ -172,6 +176,9 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - 悪意があると報告された版は `MAL-` で始まる ID で出る。脆弱性 (`GHSA-` など) も一緒に出て、どちらがあっても非 0 で終わる
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
+- client-tauri のビルドは readme の「build native apps」。Rust と Android SDK は nix の devShell に入っていない。
+  Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読み、secure context でないので OPFS が使えない)。build した APK を入れて確かめる
+- `pnpm run scan:deps` は `client-tauri/src-tauri/Cargo.lock` も調べる。Rust の crate には 7 日の待ちが効かず、Gradle の依存は lockfile が無いので調べられない
 - 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる
   (dev サーバを立て、headless の chromium で開いてコンソールの出力とページのエラーを書く。`--wait-for` の文字列が出たら成功、
   ページのエラーか console.error が出たら終了コード 1)
