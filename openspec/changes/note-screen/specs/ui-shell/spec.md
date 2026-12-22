@@ -87,4 +87,3 @@ client-web の URL は vue-router の hash history で、次の route を持 SHA
 
 - **WHEN** `#/w/localhost:25891/ws1/r/nope/x` に移る
 - **THEN** 「この画面はありません」が描かれる
-
