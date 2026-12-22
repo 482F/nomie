@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
-import UiChip from '@my/vue/components/chip/UiChip.vue'
 import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink } from 'vue-router'
 import { errorLabel } from '../../shell/labels.ts'
 import { formatAnchor } from '../chat/anchor.ts'
+import TagChip from '../chat/TagChip.vue'
 import { chatUi, messagesQuery } from '../chat/ui.ts'
 import { noteUi } from './ui.ts'
 import { useNote, versionLabel } from './use-note.ts'
@@ -31,7 +32,7 @@ const inConversation = computed(() =>
   link.screen(
     chatUi.target('timeline', {
       q: messagesQuery,
-      at: formatAnchor(props.id),
+      at: formatAnchor(messages.name, props.id),
     })
   )
 )
@@ -89,7 +90,7 @@ onBeforeUnmount(() =>
           class="tag"
           :data-tag-name="tag.name"
         >
-          <UiChip>#{{ tag.displayName }}</UiChip>
+          <TagChip :tag="tag" />
         </li>
       </ul>
       <p v-if="note.missingVersions.value" class="missing-versions">

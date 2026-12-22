@@ -266,4 +266,28 @@ describe('1 件の画面', () => {
     await waitUntil(() => wrapper.find('[data-highlighted]').exists())
     expect(wrapper.find('[data-highlighted] .text').text()).toBe('one')
   })
+  test('タグを押すと、そのタグの検索の timeline を開く。変えたままなら確かめ、やめれば残る', async () => {
+    const opened = await openWorkspace()
+    await opened.plugins.message.operator.post('tagged', [
+      { name: 'a', displayName: 'A' },
+    ])
+    await opened.plugins.message.operator.post('plain', [])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 2 })
+    const { wrapper } = await openNote(opened, view!.id)
+    await waitUntil(() => wrapper.find('.edit').exists())
+    await wrapper.find('.edit').trigger('click')
+    await textarea(wrapper).setValue('changed')
+    const path = currentPath()
+
+    confirmAnswer = false
+    await wrapper.find('.tag-link').trigger('click')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(currentPath()).toBe(path)
+
+    confirmAnswer = true
+    await wrapper.find('.tag-link').trigger('click')
+    await waitUntil(() => wrapper.findAll('.timeline-item').length === 1)
+    expect(wrapper.find('.timeline-item .text').text()).toBe('tagged')
+  })
 })

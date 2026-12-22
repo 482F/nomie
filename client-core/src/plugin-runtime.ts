@@ -19,7 +19,7 @@ import {
   type SearchTree,
 } from './search.ts'
 import { RebuildRequiredError, WaitingError } from './plugin/definer/index.ts'
-import { watchReads, type WatchReceivers } from './watch.ts'
+import { watchReads, type WatchReceivers, type WatchSearch } from './watch.ts'
 import type {
   ExposedFace,
   LoadedPlugin,
@@ -365,6 +365,45 @@ export const pluginRuntimeI = di.defineInjectable({
       )
     }
 
+    /**
+     * 条件の木 `tree` に一致する検索の対象のレコード (searchable に登録された行) を、(作成時刻, ID, source) の新しい順に `page` の分だけ返す
+     * (`client-core/src/search.ts`)。葉の query の関数の呼び出しと結果を読むことを 1 つの exclusive の中で行い、間に operation の適用を挟まない。
+     * 葉の名前のプラグインか提供者を読み込んでいないか、その `query` に関数が無ければ、その葉は何にも一致せず `unresolved` に入る。
+     * searchable の提供者を読み込んでいなければ失敗する
+     */
+    async function search(
+      tree: SearchTree,
+      page: SearchPage
+    ): Promise<SearchResult> {
+      return await exclusive(async () => {
+        if (
+          pluginManager.getIndexByName(searchableIndexDef.name)?.table !==
+          searchableIndexDef.table
+        ) {
+          throw new Error(
+            `cannot search: index ${searchableIndexDef.name} is not loaded`
+          )
+        }
+        return await runSearch(
+          {
+            sqlStore,
+            lookup({ kind, name }) {
+              const target =
+                kind === 'plugin'
+                  ? pluginManager.getPluginByName(name)
+                  : pluginManager.getIndexByName(name)
+              const readable = pluginManager.getQueryReadableTables(kind, name)
+              return target === undefined || readable === undefined
+                ? undefined
+                : { query: target.query, readable }
+            },
+          },
+          tree,
+          page
+        )
+      })
+    }
+
     return {
       addEventListener: events.addEventListener,
       /**
@@ -455,12 +494,13 @@ export const pluginRuntimeI = di.defineInjectable({
        * 止める関数を返す。実行し直しの振る舞いは `watch.ts` の `watchReads` (画面の側の `watch` と共通)。
        * - `fn` は追跡用の面 (`plugins` のキーごとに `core` だけを持つ) を受け取る。その core の関数は公開面の core と同じく、
        *   1 回の呼び出しごとに operation の記録・適用・判定と同じ列で順に読み、Promise を返す
+       * - 2 つ目の引数の `search` は、この `search` と同じ検索 (依存は読み込んだすべてのプラグイン)
        *
        * 読む関数全体を 1 つの exclusive に入れない (中で公開面の core を呼ぶと止まるため)。間に挟まる書き込みは `changed` を出すので、実行し直しで揃う
        */
       watch<const Plugins extends { [key in string]: LoadedPlugin<any> }, T>(
         plugins: Plugins,
-        fn: (p: TrackedFace<Plugins>) => Promisable<T>,
+        fn: (p: TrackedFace<Plugins>, search: WatchSearch) => Promisable<T>,
         receivers: WatchReceivers<T>
       ): () => void {
         const byName = new Map(
@@ -475,6 +515,8 @@ export const pluginRuntimeI = di.defineInjectable({
               return await exclusive(async () => await core[coreFn]!(...args))
             },
             getDependencies: (name) => pluginManager.getDependencies(name),
+            search,
+            getPluginNames: () => pluginManager.getPluginNames(),
             subscribeChanged(listener) {
               const { abort } = events.addEventListener(
                 'changed',
@@ -493,44 +535,7 @@ export const pluginRuntimeI = di.defineInjectable({
           receivers
         )
       },
-      /**
-       * 条件の木 `tree` に一致する検索の対象のレコード (searchable に登録された行) を、(作成時刻, ID, source) の新しい順に `page.limit` 件まで返す
-       * (`client-core/src/search.ts`)。葉の query の関数の呼び出しと結果を読むことを 1 つの exclusive の中で行い、間に operation の適用を挟まない。
-       * 葉の名前のプラグインか提供者を読み込んでいないか、その `query` に関数が無ければ、その葉は何にも一致せず `unresolved` に入る。
-       * searchable の提供者を読み込んでいなければ失敗する
-       */
-      async search(tree: SearchTree, page: SearchPage): Promise<SearchResult> {
-        return await exclusive(async () => {
-          if (
-            pluginManager.getIndexByName(searchableIndexDef.name)?.table !==
-            searchableIndexDef.table
-          ) {
-            throw new Error(
-              `cannot search: index ${searchableIndexDef.name} is not loaded`
-            )
-          }
-          return await runSearch(
-            {
-              sqlStore,
-              lookup({ kind, name }) {
-                const target =
-                  kind === 'plugin'
-                    ? pluginManager.getPluginByName(name)
-                    : pluginManager.getIndexByName(name)
-                const readable = pluginManager.getQueryReadableTables(
-                  kind,
-                  name
-                )
-                return target === undefined || readable === undefined
-                  ? undefined
-                  : { query: target.query, readable }
-              },
-            },
-            tree,
-            page
-          )
-        })
-      },
+      search,
     }
   },
 })

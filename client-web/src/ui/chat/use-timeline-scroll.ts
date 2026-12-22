@@ -6,7 +6,7 @@ import type { Timeline } from './use-timeline.ts'
  *
  * 配置の前提 (「ユーザーが判断する点」の 1。chromium でだけ確かめる):
  * - スクロールするのは渡した 1 つの要素
- * - 件は、その要素の中で上から古い順の通常の並び (`flex-direction: column-reverse` にしない)。各件は `data-message-id` を持つ
+ * - 件は、その要素の中で上から古い順の通常の並び (`flex-direction: column-reverse` にしない)。各件は `data-record-key` (件の識別) を持つ
  * - その要素は `overflow-anchor: none` (ブラウザの位置合わせに任せず、ここで位置を保つ)
  */
 
@@ -15,12 +15,12 @@ export const edgeSize = 24
 /** スクロールが止まったとみなすまでの時間 (ms)。止まったら読んでいる位置を URL に書く */
 export const settleDelay = 300
 
-/** 描き直しの前に見えていた最上の件と、それより新しい件の ID (古い順)、最上の件の要素の上端からの位置 */
-export type Anchor = { ids: string[]; offset: number }
+/** 描き直しの前に見えていた最上の件と、それより新しい件の識別 (古い順)、最上の件の要素の上端からの位置 */
+export type Anchor = { keys: string[]; offset: number }
 
 function itemElements(container: HTMLElement): HTMLElement[] {
   return Array.from(
-    container.querySelectorAll<HTMLElement>('[data-message-id]')
+    container.querySelectorAll<HTMLElement>('[data-record-key]')
   )
 }
 
@@ -39,7 +39,7 @@ export function findAnchor(container: HTMLElement, slack = 0): Anchor | null {
     return null
   }
   return {
-    ids: items.slice(index).flatMap((item) => item.dataset.messageId ?? []),
+    keys: items.slice(index).flatMap((item) => item.dataset.recordKey ?? []),
     offset: first.getBoundingClientRect().top - top,
   }
 }
@@ -48,9 +48,9 @@ export function findAnchor(container: HTMLElement, slack = 0): Anchor | null {
  * その件を要素の上端に置くようにスクロールする (`at` で開いたとき)。読んでいる位置として書くのも上端の件なので、
  * 書いた `at` で開き直すと同じ件が同じ所に来る (開き直すたびに位置がずれない)。件が無ければ何もしない
  */
-export function placeItem(container: HTMLElement, id: string) {
+export function placeItem(container: HTMLElement, key: string) {
   const target = itemElements(container).find(
-    (item) => item.dataset.messageId === id
+    (item) => item.dataset.recordKey === key
   )
   if (!target) {
     return
@@ -61,12 +61,12 @@ export function placeItem(container: HTMLElement, id: string) {
 
 /** 覚えた件 (消えていれば、その次に新しい件) を、覚えた位置に置くようにスクロールする */
 export function restoreAnchor(container: HTMLElement, anchor: Anchor) {
-  const byId = new Map(
-    itemElements(container).map((item) => [item.dataset.messageId, item])
+  const byKey = new Map(
+    itemElements(container).map((item) => [item.dataset.recordKey, item])
   )
   // 最上の件が消えていれば、その次に新しい件を同じ位置に置く
-  const target = anchor.ids
-    .map((id) => byId.get(id))
+  const target = anchor.keys
+    .map((key) => byKey.get(key))
     .find((item) => item !== undefined)
   if (!target) {
     return
@@ -153,9 +153,9 @@ export function useTimelineScroll(
     if (!element || timeline.following.value) {
       return
     }
-    const id = findAnchor(element, 1)?.ids[0]
-    if (id !== undefined) {
-      timeline.writeAnchor(id)
+    const key = findAnchor(element, 1)?.keys[0]
+    if (key !== undefined) {
+      timeline.writeAnchor(key)
     }
   }
 

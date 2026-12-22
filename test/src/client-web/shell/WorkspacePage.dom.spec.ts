@@ -48,10 +48,8 @@ describe('ワークスペースの画面の外枠', () => {
     expect(wrapper.find('.workspace-name').text()).toBe('ws1')
     expect(headerServer(wrapper)).toBe(host.relay!.url)
     expect(wrapper.find('.connection').text()).toBe('接続しました')
-    await waitUntil(() => wrapper.find('.unsupported-query').exists())
-    expect(wrapper.find('.unsupported-query').text()).toContain(
-      'この検索はまだ使えません'
-    )
+    // q の無い timeline は、すべての record の一覧 (record が無いので「一致するものはありません」)
+    await waitUntil(() => wrapper.find('.no-results').exists())
   })
 
   test('登録に無ければ、開いていないことと、サーバと名前を入れた開くフォームを出す', async () => {

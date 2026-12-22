@@ -4,7 +4,11 @@ import type {
 } from '@nomie/client-core/plugin/type.ts'
 import type {
   PluginDefs,
+  SearchPage,
+  SearchResult,
+  SearchTree,
   Selected,
+  WatchSearch,
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import {
   computed,
@@ -90,15 +94,20 @@ export type UiDefinition<
   usePlugins(): LiveValue<Selected<Defs>['plugins']>
   /**
    * 読む関数をすぐに実行し、依存に当たる変化で実行し直す (ハンドルの `watch`)。部品が外れたら止める。
+   * 読む関数の最後の引数の `search` で検索すれば、結果に関わる変化でも実行し直す。
    * ハンドルか `source` (Vue の getter) の値が変わるたびに止めて始め直す (前の結果は次の結果が来るまで残す)
    */
   useWatch<T>(
-    fn: (p: Tracked<Defs>) => Promise<T>
+    fn: (p: Tracked<Defs>, search: WatchSearch) => Promise<T>
   ): Readonly<ShallowRef<WatchState<T>>>
   useWatch<A, T>(
     source: () => A,
-    fn: (p: Tracked<Defs>, args: A) => Promise<T>
+    fn: (p: Tracked<Defs>, args: A, search: WatchSearch) => Promise<T>
   ): Readonly<ShallowRef<WatchState<T>>>
+  /** 今のワークスペースの検索 (ハンドルの `search`)。読んだ時点で読み込み済みでなければ例外。結果を追うなら `useWatch` の中で検索する */
+  useSearch(): LiveValue<
+    (tree: SearchTree, page: SearchPage) => Promise<SearchResult>
+  >
   /** 今の URL の、画面の引数。今の route がこの UI プラグインのこの画面でなければ例外 */
   useParams<S extends keyof Screens & string>(
     screen: S
@@ -165,14 +174,21 @@ function createDefinition<
 ): UiDefinition<Name, Defs, Screens> {
   function useWatch<A, T>(
     ...args:
-      | [fn: (p: Tracked<Defs>) => Promise<T>]
-      | [source: () => A, fn: (p: Tracked<Defs>, args: A) => Promise<T>]
+      | [fn: (p: Tracked<Defs>, search: WatchSearch) => Promise<T>]
+      | [
+          source: () => A,
+          fn: (p: Tracked<Defs>, args: A, search: WatchSearch) => Promise<T>,
+        ]
   ): Readonly<ShallowRef<WatchState<T>>> {
     const workspace = useWorkspace(plugins)
     const source: () => A | undefined =
       args.length === 1 ? () => undefined : args[0]
-    const read = (p: Tracked<Defs>, value: A | undefined) =>
-      args.length === 1 ? args[0](p) : args[1](p, value as A)
+    const read = (
+      p: Tracked<Defs>,
+      value: A | undefined,
+      search: WatchSearch
+    ) =>
+      args.length === 1 ? args[0](p, search) : args[1](p, value as A, search)
     const state = shallowRef<WatchState<T>>({ status: 'loading' })
     let stop: (() => void) | null = null
     const halt = () => {
@@ -191,7 +207,7 @@ function createDefinition<
           return
         }
         try {
-          stop = current.watch((p) => read(p, value), {
+          stop = current.watch((p, search) => read(p, value, search), {
             next: (result) => {
               state.value = { status: 'ready', value: result }
             },
@@ -210,6 +226,20 @@ function createDefinition<
     return shallowReadonly(state)
   }
 
+  /** 今のワークスペースの読み込み済みの状態。読んだ時点で読み込み済みでなければ例外 */
+  function useReady() {
+    const workspace = useWorkspace(plugins)
+    return {
+      get value() {
+        const current = workspace.value
+        if (current.status !== 'ready') {
+          throw new WorkspaceNotReadyError(name, current.status)
+        }
+        return current
+      },
+    }
+  }
+
   const definition: UiDefinition<Name, Defs, Screens> = {
     name,
     plugins,
@@ -225,14 +255,18 @@ function createDefinition<
       return { ui: name, screen, query }
     },
     usePlugins() {
-      const workspace = useWorkspace(plugins)
+      const ready = useReady()
       return {
         get value() {
-          const current = workspace.value
-          if (current.status !== 'ready') {
-            throw new WorkspaceNotReadyError(name, current.status)
-          }
-          return current.plugins
+          return ready.value.plugins
+        },
+      }
+    },
+    useSearch() {
+      const ready = useReady()
+      return {
+        get value() {
+          return ready.value.handle.search
         },
       }
     },

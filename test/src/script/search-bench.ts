@@ -38,6 +38,8 @@ const { values: args } = parseArgs({
     runs: { type: 'string', default: '5' },
     seed: { type: 'string', default: '1' },
     plans: { type: 'boolean', default: false },
+    /** 測る前に ANALYZE をする (本番はしない。統計で計画がどう変わるかを見るとき) */
+    analyze: { type: 'boolean', default: false },
     engine: { type: 'string', multiple: true },
     /** 名前にこの文字列を含む候補を飛ばす (時間のかかりすぎるもの) */
     skip: { type: 'string', multiple: true },
@@ -330,6 +332,30 @@ function tagLeaf(tagId: string): ResolvedTree {
     queries,
   }
 }
+/** searchable の `record` が返すのと同じ形の条件 */
+function recordLeaf(type: string, id: string): ResolvedTree {
+  const queries: Queries = [
+    {
+      idColumn: searchable.id,
+      condition: {
+        connection: 'and',
+        conditions: [
+          { column: searchable.type, operator: 'equal', value: type },
+          { column: searchable.id, operator: 'equal', value: id },
+        ],
+      },
+    },
+  ]
+  return {
+    leaf: {
+      kind: 'index',
+      name: 'searchable',
+      query: 'record',
+      args: [type, id],
+    },
+    queries,
+  }
+}
 const and = (...children: ResolvedTree[]): ResolvedTree => ({
   connection: 'and',
   children,
@@ -355,6 +381,11 @@ function cases(data: Data, fts: boolean): Case[] {
     limit: 50,
     before: { createdAt: deep.createdAt, id: deep.id, source: sourceOf(deep) },
   }
+  /** 同じ位置の、timeline の範囲と新着の読み方 (古い側から取る) */
+  const { before } = deepPage
+  const rangePage: SearchPage = { limit: 501, from: before, take: 'oldest' }
+  const newerPage: SearchPage = { limit: 100, after: before, take: 'oldest' }
+  const message = data.records.find((r) => r.type === 'messages')!
   const popularTag = data.tagIds[0]!
   const rareTag = data.tagIds[data.tagIds.length - 1]!
   const secondTag = data.tagIds[1]!
@@ -433,6 +464,14 @@ function cases(data: Data, fts: boolean): Case[] {
     executor('5,000 件目より前の 50 件', and(), deepPage),
     executor('type だけ', typeLeaf('messages')),
     executor('type だけ、5,000 件目より前', typeLeaf('messages'), deepPage),
+    executor('この件から新しい側の 501 件', and(), rangePage),
+    executor('この件より新しい 100 件', and(), newerPage),
+    executor('type だけ、この件から 501 件', typeLeaf('messages'), rangePage),
+    executor('type だけ、より新しい 100 件', typeLeaf('messages'), newerPage),
+    executor('多いタグ、この件から 501 件', tagLeaf(popularTag), rangePage),
+    executor('多いタグ、より新しい 100 件', tagLeaf(popularTag), newerPage),
+    executor('少ないタグ、この件から 501 件', tagLeaf(rareTag), rangePage),
+    executor('type と ID で 1 件', recordLeaf('messages', message.id)),
     executor('多いタグ', tagLeaf(popularTag)),
     executor('少ないタグ', tagLeaf(rareTag)),
     executor(
@@ -660,7 +699,8 @@ for (const engineName of engines) {
   } catch (e) {
     console.log(`FTS5: 使えない (${String(e).split('\n')[0]})`)
   }
-  engine.exec('ANALYZE')
+  // 本番は ANALYZE をしない。統計があると計画が変わるので、比べたいときだけ付ける
+  if (args.analyze) engine.exec('ANALYZE')
   console.log('')
   for (const c of cases(data, fts)) {
     const name = `${engine.name} ${c.name}`

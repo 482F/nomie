@@ -1,50 +1,59 @@
 <script setup lang="ts">
-import UiChip from '@my/vue/components/chip/UiChip.vue'
-import type { MessageView } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import type { Tag } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import TagChip from './TagChip.vue'
 import { chatUi } from './ui.ts'
+import type { TimelineEntry } from './use-timeline.ts'
 
 /*
- * timeline の 1 件の見た目。投稿者 (無ければ「名前なし」)・作成時刻・本文 (改行を保つ)・編集済みと競合の印と、
- * 付いているタグ (`#表示名`。表示名に空白が入りうるので、タグごとに要素を分けて細い枠で区切る。色は使わない仮の見た目)。
- * 作成時刻はその件へのリンク (`r/messages/<id>`。既定の見方の画面で開く)。`highlighted` の件 (`at` で開いた件) には印を付ける
+ * timeline の 1 件の見た目。message なら投稿者 (無ければ「名前なし」)・作成時刻・本文 (改行を保つ)・編集済みと競合の印と、
+ * 付いているタグ (`#表示名`。表示名に空白が入りうるので、タグごとに要素を分けて細い枠で区切る。色は使わない仮の見た目。押すとそのタグの検索を開く)。
+ * message 以外の件は、作成時刻と type だけを出す (type ごとの描き方は thumbnail で足す。それまでの仮の見た目)。
+ * message の作成時刻はその件へのリンク (`r/messages/<id>`。既定の見方の画面で開く)。`highlighted` の件 (`at` で開いた件) には印を付ける
  */
 
 const props = defineProps<{
-  message: MessageView
+  entry: TimelineEntry
   tags: readonly Tag[]
   highlighted?: boolean
 }>()
 const link = chatUi.useLink()
 
-const createdAt = computed(() =>
-  new Date(props.message.createdAt).toLocaleString()
-)
+const message = computed(() => props.entry.message)
+const createdAt = computed(() => new Date(props.entry.record.createdAt))
 </script>
 
 <template>
   <article
     class="timeline-item"
-    :data-message-id="props.message.id"
+    :data-record-key="props.entry.key"
     :data-highlighted="props.highlighted ? '' : undefined"
   >
-    <header>
-      <span class="author">{{ props.message.author ?? '名前なし' }}</span>
-      <RouterLink
-        class="record-link"
-        :to="link.record(messages, props.message.id)"
-      >
-        <time :datetime="new Date(props.message.createdAt).toISOString()">
-          {{ createdAt }}
+    <template v-if="message">
+      <header>
+        <span class="author">{{ message.author ?? '名前なし' }}</span>
+        <RouterLink class="record-link" :to="link.record(messages, message.id)">
+          <time :datetime="createdAt.toISOString()">
+            {{ createdAt.toLocaleString() }}
+          </time>
+        </RouterLink>
+        <span v-if="message.edited" class="edited">編集済み</span>
+        <span v-if="message.conflicted" class="conflicted">競合</span>
+      </header>
+      <p class="text">{{ message.text }}</p>
+    </template>
+    <template v-else>
+      <header>
+        <time :datetime="createdAt.toISOString()">
+          {{ createdAt.toLocaleString() }}
         </time>
-      </RouterLink>
-      <span v-if="props.message.edited" class="edited">編集済み</span>
-      <span v-if="props.message.conflicted" class="conflicted">競合</span>
-    </header>
-    <p class="text">{{ props.message.text }}</p>
+      </header>
+      <p class="unknown-record">
+        表示できない record ({{ props.entry.record.type }})
+      </p>
+    </template>
     <ul v-if="props.tags.length > 0" class="tags">
       <li
         v-for="tag in props.tags"
@@ -52,7 +61,7 @@ const createdAt = computed(() =>
         class="tag"
         :data-tag-name="tag.name"
       >
-        <UiChip>#{{ tag.displayName }}</UiChip>
+        <TagChip :tag="tag" />
       </li>
     </ul>
   </article>

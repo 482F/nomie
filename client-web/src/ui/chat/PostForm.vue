@@ -5,7 +5,7 @@ import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
 import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import {
-  isCommitTagKey,
+  isCommitKey,
   isSendKey,
   usePostForm,
   type FindTag,
@@ -43,7 +43,7 @@ function onTagKeydown(event: KeyboardEvent) {
   }
   if (event.key === 'Enter') {
     // 変換中でない Enter はタグを確定する。どちらも form の既定 (送る) は止め、変換中の Enter は止めない (変換の確定に使う)
-    if (isCommitTagKey(event)) {
+    if (isCommitKey(event)) {
       event.preventDefault()
       void form.commitTag()
     }

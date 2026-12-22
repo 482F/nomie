@@ -7,6 +7,8 @@ import type {
   StampedOperation,
   TrackedFace,
 } from '@nomie/client-core/plugin/type.ts'
+import type { SearchResult, SearchTree } from '@nomie/client-core/search.ts'
+import type { WatchSearch } from '@nomie/client-core/watch.ts'
 import { setupPlugins } from '../helper/client-core.ts'
 
 const timeline = { limit: 10 } as const
@@ -456,5 +458,122 @@ describe('受け取り手の例外', () => {
     await next.promise
 
     expect(values).toEqual([[], ['hello']])
+  })
+})
+
+describe('読む関数の中の検索', () => {
+  const hasTag: SearchTree = {
+    kind: 'plugin',
+    name: 'tag',
+    query: 'hasTag',
+    args: ['a'],
+  }
+  const all: SearchTree = { connection: 'and', children: [] }
+  const idsOf = ({ records }: SearchResult) => records.map(({ id }) => id)
+
+  /** `tree` の検索の ID の並びを追う watch を始める */
+  async function watchSearch(tree: SearchTree) {
+    const context = await setup()
+    const { pluginRuntime, plugins } = context
+    const receivers = recordReceivers<string[]>()
+    pluginRuntime.watch(
+      plugins,
+      async (_p, { search }) => idsOf(await search(tree, { limit: 10 })),
+      receivers
+    )
+    await receivers.until(1)
+    return { ...context, receivers }
+  }
+
+  test('既にある message にタグを付けると、タグの検索を実行し直し、その message を含む結果を渡す', async () => {
+    const context = await setup()
+    const { pluginRuntime, plugins, exposed } = context
+    await exposed.tag.operator.saveTag('a', 'red')
+    await exposed.message.operator.post('hello', [])
+    const [message] = await plugins.message.core.getTimeline(timeline)
+    const receivers = recordReceivers<string[]>()
+    pluginRuntime.watch(
+      plugins,
+      async (_p, { search }) => idsOf(await search(hasTag, { limit: 10 })),
+      receivers
+    )
+    await receivers.until(1)
+
+    const tag = (await plugins.tag.core.getTagByName('a'))!
+    await exposed.tag.operator.attach(tag.id, message!.id)
+    await receivers.until(2)
+
+    expect(receivers.received).toEqual([
+      { value: [] },
+      { value: [message!.id] },
+    ])
+  })
+
+  test('葉に出てこないプラグインの変化でも実行し直す', async () => {
+    const { receivers, exposed, plugins } = await watchSearch(all)
+
+    await exposed.message.operator.post('hello', [])
+    await receivers.until(2)
+
+    const [message] = await plugins.message.core.getTimeline(timeline)
+    expect(receivers.received).toEqual([
+      { value: [] },
+      { value: [message!.id] },
+    ])
+  })
+
+  test('検索の失敗を例外の受け取り手に渡し、その後の変化で実行し直す', async () => {
+    const { pluginRuntime, plugins, exposed } = await setup()
+    const receivers = recordReceivers<SearchResult>()
+    pluginRuntime.watch(
+      plugins,
+      // 日時として読めない文字列は、NaN になって文の値にできない
+      (_p, { search }) =>
+        search(
+          {
+            kind: 'index',
+            name: 'searchable',
+            query: 'createdAt',
+            args: ['not a date'],
+          },
+          { limit: 10 }
+        ),
+      receivers
+    )
+    await receivers.until(1)
+    expect(receivers.received).toEqual([{ error: expect.any(Error) }])
+
+    await exposed.message.operator.post('hello', [])
+    await receivers.until(2)
+  })
+
+  test('検索しなければ、読んだプラグインに当たらない変化では実行し直さない', async () => {
+    const { pluginRuntime, plugins, exposed } = await setup()
+    const receivers = recordReceivers<unknown>()
+    pluginRuntime.watch(plugins, (p) => p.tag.core.getTagByName('a'), receivers)
+    await receivers.until(1)
+
+    await exposed.message.operator.post('hello', [])
+    await settle()
+
+    expect(receivers.received).toHaveLength(1)
+  })
+
+  test('読む関数の実行が終わった後に、持ち出した search を呼ぶとエラーになる', async () => {
+    const { pluginRuntime, plugins } = await setup()
+    const receivers = recordReceivers<void>()
+    let leaked: WatchSearch | undefined
+    pluginRuntime.watch(
+      plugins,
+      (_p, search) => {
+        leaked = search
+      },
+      receivers
+    )
+    await receivers.until(1)
+
+    await expect(leaked!.search(all, { limit: 1 })).rejects.toThrowError(
+      'search was called after the read function of watch finished'
+    )
   })
 })

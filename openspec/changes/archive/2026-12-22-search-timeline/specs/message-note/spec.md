@@ -1,0 +1,31 @@
+# message-note
+
+## MODIFIED Requirements
+
+### Requirement: 閲覧
+
+note の画面は、message の投稿者 (null なら「名前なし」)・作成時刻・本文 (表示する版。改行を保つ)・編集済みと競合の印と、付いているタグ (名前の順に `#表示名`) を出 SHALL す。
+タグは、timeline の件と同じく、そのタグの検索 (`chat/timeline?q=#<名前>`) へのリンクに SHALL する (規則に合わない名前のタグはリンクにしない)。未保存の変更があるときに押せば、離れるときの確かめを出 SHALL す。
+本文は Markdown として描かず、文字のまま出 SHALL す。
+画面は「会話の中で見る」のリンクを持ち、chat の timeline を message の一覧の q (`@type:messages`。chat の既定の画面と同じ値) と `at` (`messages/<その message の ID>`) で開 SHALL く。
+削除済みの message は、本文に加えて「削除済み」を出し、編集・削除・競合をまとめる操作を出さな SHALL い。
+
+#### Scenario: 他の端末の編集を反映する
+
+- **WHEN** note の画面で message を描いた後に、別の端末でその message を編集して同期する
+- **THEN** 新しい本文と編集済みの印が描かれる
+
+#### Scenario: 削除済み
+
+- **WHEN** 削除済みの message の note の画面を開く
+- **THEN** 本文と「削除済み」が描かれ、編集・削除の操作は描かれない
+
+#### Scenario: タグを押す
+
+- **WHEN** タグ `a` の付いた message の note の画面で、そのタグを押す
+- **THEN** タグ `a` の検索の timeline が開く
+
+#### Scenario: 規則に合わない名前のタグ
+
+- **WHEN** 名前が `ToDo` のタグの付いた message を受信して、その note の画面を開く
+- **THEN** 本文と `#ToDo` が描かれ、タグはリンクを持たない

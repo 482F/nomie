@@ -711,12 +711,16 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     (2026-11-19: tsutil の sql-store の作り直しで、実装は文を呼び出しのたびに準備するようになり、キャッシュは無くなった。この理由の前提が変わったので、authorizer を考え直す余地がある)
     生 SQL の字面からテーブル名を拾う (サブクエリ・`WITH`・別名で漏れる)。書き込みは、書く側の store が既に定義の同一性で限っている
   - 仮想テーブル (FTS5 など) の読み取りは `VOpen` になり、テーブル名を引けないので見逃す。[5] で全文検索の提供者を作るときに扱う
-- 検索の結果の取り直しは [5] で決める (索引の提供者の query は追跡用の面に載せていない)。
-- timeline は表示中の範囲を読み直す。下端で追従している間は最新の件を読み、新着もそのまま描く。追従していない間は表示中の範囲をカーソルの区間 (`getTimelineRange`) で読み直し、
+- 検索の結果の取り直し: 読む関数は、追跡用の面の次に検索の口 (`{ search }`) を受け取り、検索した実行は、読み込んだすべてのプラグインを依存にする。
+  - 理由: 結果は、葉のプラグインに限らず、searchable に登録するどのプラグインの変化でも変わる。葉から正しい依存を集めても、今のビルトインで省けるのは user の変化だけで、集め漏れは「変わったのに読み直さない」見つけにくい間違いになる
+  - 考え直す条件: 検索の結果に関わらない変化をよく出すプラグイン (既読など) を足すとき
+- timeline は表示中の範囲を読み直す。下端で追従している間は最新の件を読み、新着もそのまま描く。追従していない間は表示中の範囲をカーソルの区間 (検索の区切りの `from`・`to`) で読み直し、
   新着は末尾に足さずに「新着 N 件」と数える (押すと最新に戻る)。範囲の途中に後から届いた件 (オフラインの投稿) は区間の中に入って描かれ、新着に数えない (「UI 側のプラグインと描画用プラグイン」)。
-  検索の結果は並びを動かさず「新しい結果 N 件」を出す (見せ方は [5])。
+  - どの検索の結果も同じに見せる (2026-12-22。それまでの「検索の結果は並びを動かさず『新しい結果 N 件』を出す」を改めた)。並びは作成時刻で、一致の度合いで入れ替わることが無い。
+    表示中の範囲に後から一致した件は間に入り、一致しなくなった件は消える (残すと、タグを外しても一覧から消えず、効いていないように見える)。読んでいる件の画面での位置は動かない
+    - 考え直す条件: 一致の度合いで並べる検索を作るとき
 - record 単位の購読 (`useRecord(table, id)`) と、結果の差分 (どの行が変わったか) は、遅くなってから最適化として足す。
-- 状態: client-core の部分は実装済み (change `change-notification`)。Vue の composable (`useWatch`) と timeline の見せ方は実装済み (change `message-timeline`)。
+- 状態: client-core の部分は実装済み (change `change-notification`)。Vue の composable (`useWatch`) と timeline の見せ方は実装済み (change `message-timeline`)。読む関数の中の検索は実装済み (change `search-timeline`)。
 
 ### 通知は consume の外で決める
 
@@ -831,7 +835,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### 検索の実行器
 
 - 検索は条件の木で表す。葉は、読み込んだプラグインか索引の提供者の `query` の関数を名前で指して引数を渡し、節は and / or でつなぐ。
-  実行器 (`pluginRuntime.search(tree, page)`) は木を `searchable_records` の 1 つの SELECT にし、(`createdAt`, `id`, `source`) の新しい順に、件数とカーソルで区切って返す。
+  実行器 (`pluginRuntime.search(tree, page)`) は木を `searchable_records` の 1 つの SELECT にし、(`createdAt`, `id`, `source`) の新しい順に、件数とカーソルで区切って返す
+  (カーソルの条件は `before`・`after`・`from`・`to`。`take` で古い側から取っても、返す順は新しい順)。
   検索の文字列 (`#tag` など) の解析は木を作る側に置く (「検索の文字列」)。
   - 理由: 条件の解析と実行を分けると、木はコードからも作れ、query の言語を後から決められる。`searchable_records` は (source, id) で一意なので、
     同じ `createdAt` の並びも一意に決まり、カーソルで漏れも重なりも無い
@@ -839,17 +844,19 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   ほかの表の要素は `sr.id IN (SELECT q.<idColumn> FROM <表> AS q WHERE …)` の ID の集合にする。条件の列は idColumn と同じ表の列に限り、
   idColumn の表は葉の読める範囲 (プラグインは自分と推移的な依存先の表、索引の提供者は自分の表) に限る (実行時に検査し、違えばエラー)。
   - 理由: 「CTE に固定する」(2026-12-16 にナンさんが承認) を、条件の表ごとに ID の集合を作る形として実装した。外側の表の条件 (`type` など) は集合にすると索引の順に読めなくなるので直接掛ける
-  - 比べた案: searchable を時刻の順に読み、条件を EXISTS で確かめる形。一致の多い条件では速い (0.2 ms と 55 ms) が、一致の少ない条件では遅い (9〜21 ms と 0.8 ms)。
+  - 比べた案: searchable を時刻の順に読み、条件を EXISTS で確かめる形。一致の多い条件では速い (0.2 ms と 55 ms) が、一致の少ない条件では遅い (9〜21 ms と 0.8 ms)
+    (どちらも `ANALYZE` をした DB の数。本番は `ANALYZE` をせず、一致の多い条件は 10〜19 ms。2026-12-22)。
     形を選ぶのは実行器の中だけで、プラグインの Queries は変えずに使い分けを足せる
   - 考え直す条件: 実運用で、一致の多い条件の検索が遅いと分かったとき (EXISTS との使い分けを実行器に足す)
 - 葉が解決できない (プラグインや関数が無い) ときは、その葉は何にも一致せず、結果の `unresolved` に返す。関数が投げた・配列を返さない・値が不正なときはエラーにする。
   - 理由: 読み込んでいないプラグインの葉は、共有した URL や古いチャンネルの設定で起きうる。全体を失敗させず、何が効いていないかを画面が出せる
+- 画面は、ハンドルの `search(tree, page)` で境の向こうから同じ検索をする。木は JSON の値で、文字列は画面の側で解いてから送る (読めない理由をすぐに出せ、本体は文字列を知らない)。
 - 検索は runtime の `exclusive` の中で、1 つの状態に対して行う (途中で consume や読み込みが挟まらない)。
 - 索引: `searchable_records` に (created_at, id, source) と (type, created_at, id, source)、`tag_records` に (tag_id, record_id)。表の定義が持つ (tsutil の `setIndexes`)。
   名前は `表(列,列)` で、形式の固定 (format.json) に入る。
 - 守る仕組み: テスト (`test/src/client-core/search.spec.ts`。並び・カーソル・解決できない葉・列の検査・1 つの状態)、format.json と収束の固定ファイル (索引と表の定義)。
   索引が効くことを守る仕組みは無い。形か索引を変えるときに `test/src/script/search-bench.ts --plans` を node:sqlite と sqlite-wasm の両方で回す (backlog の [5])
-- 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。本文の検索・結果の取り直しは未実装 ([5])。
+- 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。結果の取り直しと境は change `search-timeline`。本文の検索は未実装 ([5])。
 
 ### 検索の文字列
 
@@ -866,7 +873,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 語は、本文の検索ができるまで何にも一致せず、まだ使えない条件として返る。語の読み方の細部は、使えるようにする前に決める ([5])
 - 条件の数と括弧の深さは 200 まで (SQLite の式の深さの上限を超えて SQL のエラーにならないように)。上げることはできるが、下げると残っている文字列がエラーになる
 - 守る仕組み: `test/src/client-core/query-language.spec.ts` (書き方の例ごとに条件とエラーを固定し、乱数の条件で往復を確かめる)。`formatQuery` は作った文字列を解いて元と比べ、違えば例外を投げる
-- 状態: 実装済み (change `query-language`)。画面はまだ使っていない (次の change `search-timeline`)
+- 状態: 実装済み (change `query-language`)。chat の timeline が `q` に使う (change `search-timeline`)
 
 ### ワークスペースを横断する検索
 
@@ -885,7 +892,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - チャンネル = query + 投稿時に付けるタグ。設定の画面で、付けるタグの初期値を query の最初のタグにする。
   - 理由: query はタグ以外の条件 (特定のユーザの投稿など) も持ち、タグを含むとは限らない。
   - 比べた案: query の最上位の and の `#tag` から付けるタグを導く案は、query がタグの and でないとずれを防げず、`#a or #b` で #a を付ける指定も表せない。
-  - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (未実装。検索の文字列の解析ができてから)。
+  - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (未実装)。
+    それまで投稿欄は、message の一覧 (`@type:messages`) でだけ出す (絞り込んでいる間に投稿すると、付けたタグしだいで一覧に出ず、消えたように見える)。
   - 投稿とタグ付けは 1 回の operator で行う (「複数のプラグインにまたがる操作は operation として合成する」)。
 - チャンネルの一覧は同期するデータ (channel プラグイン)。パブリックとプライベート (ユーザ固有) がある。
 - タグの名前は、同じタグを見分ける形 (大文字と小文字を区別しない・NFKC・空白は `-`・`#` で始まらない・長さの上限なし。`client-core/src/plugin/builtin/tag/name.ts`) で、ID は `tag:` + 名前。
@@ -994,7 +1002,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 理由: DOM の環境は大域 (`URL` など) を差し替え、同じプロセスで動く本体の側を本番と違う形で動かす。本番も本体は Worker で動く。
   - 守る仕組み: eslint (`*.dom.spec.ts` と `helper/dom.ts` は許す import の一覧で縛る。`@vue/test-utils`・`happy-dom` はその外で使えない)、
     project `node` の setup ファイル (DOM の環境なら例外を投げる)。
-- UI プラグインの composable (`defineUi` の宣言の `usePlugins`・`useWatch`・`useParams`・`useCurrentUser`) も、setup の時点の値で固めず、今の状態に追従する
+- UI プラグインの composable (`defineUi` の宣言の `usePlugins`・`useWatch`・`useSearch`・`useParams`・`useCurrentUser`) も、setup の時点の値で固めず、今の状態に追従する
   (`usePlugins` は `.value` を読むたびに今の公開面を求め、`ready` でなければ例外。`useWatch` はハンドルが替われば購読し直す)。
   - 理由: 画面の中で識別子を上書きした部品の値が後から変わっても、前のワークスペースに書かないように。
     `usePlugins` と `useParams` を Vue の computed にしないのは、computed は getter が投げた後の読み直しで例外を投げずに undefined を返すため
@@ -1017,32 +1025,37 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 守る仕組み: 補完のテスト (`test/src/client-web/ui/define-ui.completion.spec.ts`)、型のテスト、実行時の例外 (`ready` でない、別の画面の引数を読む)、DOM のテスト (`screen-host.dom.spec.ts`)。
 - chat の timeline (`client-web/src/ui/chat/`): 振る舞いは composable (`use-timeline.ts`・`use-timeline-scroll.ts`・`use-post-form.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。
   見た目を作り直すときは部品だけを書き換える。
+  - 描くのは `q` の検索の結果。message は本文などを描き、ほかの type の件は作成時刻と「表示できない record (type)」だけを出す (thumbnail ができるまで)。
+    件は `<type>/<id>` で見分ける。検索 (`q`) が替わったら部品を作り直し、前の範囲と位置を持ち越さない
+  - 検索欄は Enter で `q` を替える (履歴に足し、`at` は外す)。読めない文字列は理由を出して一覧を描かず、まだ使えない条件は知らせた上で一覧を描く。
+    件のタグは、そのタグだけの検索へのリンク (今の検索には足さない)。名前が今の規則に合わないタグ (Unicode の版の違う端末や、規則を守らない端末から届いたもの) は、文字列で指すと別の名前になるので、リンクにしない
   - 読む形は 3 つ: 下端で追従している間は最新の 50 件 (要素が埋まらなければ 50 件ずつ増やす)、離れたら表示中の最初と最後の件で範囲を止め、その区間を読み直す、
     URL の `at` で開いたらその件の前後 25 件ずつ (最初の結果で止めた形に移る)。
     止めている間は、上端で古い件を、下端で新しい件を 50 件ずつ範囲に足す (下端で後の件が 50 件未満なら追従に戻る)。
     表示は 500 件までで、超えたら最後に読み足した側と反対の側を描かない (上端で読み足していれば新しい側を新着に数え、下端なら古い側を落とす。読んでいる端の件を消さない。決めるのは読み直しの 1 か所)。
     古い件があるかは読み直すたびに確かめ直す (同期で古い件が後から増えるので)
-  - 読んでいる位置 (2026-12-22 にナンさんと決めた): 止めている間はスクロールが止まるたび (300 ms) に、上端に見えている最上の件を URL の `at` (`messages/<id>`) に `replace` で書く (履歴を増やさない)。追従している間は `at` を外す。
+  - 読んでいる位置 (2026-12-22 にナンさんと決めた): 止めている間はスクロールが止まるたび (300 ms) に、上端に見えている最上の件を URL の `at` (`<type>/<id>`。message なら `messages/<id>`) に `replace` で書く (履歴を増やさない)。追従している間は `at` を外す。
     自分で書いた `at` では開き直さず、外から替わった `at` (戻る・進む・URL を直す) では開き直す。`at` で開いた件は一覧の上端に置いて印を付ける (書くのも上端の件なので、開き直してもずれない)。
     削除済みの件は作成時刻、まだ届いていない件は ID (UUIDv7) の時刻の位置で開き、「この件は timeline にありません」を出す。値の解析は `anchor.ts` の 1 か所
     - 理由: ページ番号は新しい投稿で指す内容が変わり、ページの区切りでは位置が 50 件単位でしか残らない。上端の件の ID なら 1 件単位で残り、どこまで読んだかを URL で手元に残せる
-    - 考え直す条件: timeline を検索の実行器に替えて type の混ざる一覧にするとき (`at` の type で件の表を選ぶ。カーソルに出どころが入るなら値の形を足す)
+    - 出どころ (source) は値に入れない: テーブル定義の名前はプラグインの間で重ならないので、type と ID で 1 件に決まる (searchable の query の `record`)。検索に一致しない件も、同じように位置で開いて知らせる
     - 守る仕組み: `anchor.spec.ts`、composable のテスト、DOM のテスト、browser-check の「timeline の at」 (chromium で、置いた直後の scroll で読み足し・追従・書き換えが起きないこと、読み込み直しと戻るで同じ件が上端に来ること)
   - 位置: 追従していない間は、描き直しのたびに、描き直しの前に見えていた最上の件 (消えていれば、その次に新しい件) を同じ位置に置く
     (読み足し・途中に届いた件・編集で高さの変わった件・削除・上限で落とした件のどれでも、読んでいる件が動かない)。ブラウザの scroll anchoring には任せない
   - 配置の前提 (見た目を作り直すときも守る。`TimelineView.vue` の先頭にも書いた): スクロールするのは 1 つの要素 (`.timeline-list`)、件はその中で上から古い順の通常の並び
-    (`flex-direction: column-reverse` にしない) で各件は `data-message-id` を持つ、その要素は `overflow-anchor: none`、その要素の中には件だけを置く
+    (`flex-direction: column-reverse` にしない) で各件は `data-record-key` (件の識別) を持つ、その要素は `overflow-anchor: none`、その要素の中には件だけを置く
     (読み足し中の表示のような出たり消えたりするものを中に置くと、その高さの分だけ件が飛ぶ。browser-check で見つけた)
   - 投稿欄は Ctrl/Cmd+Enter で送り、Enter は改行。変換中 (`isComposing`・`keyCode === 229`) は送らない。送ったら最新に戻る
   - 守る仕組み: composable のテスト (node)、DOM のテスト (要素の寸法を差し替える。happy-dom は配置を計算しない)、
     `client-web/scripts/browser-check.ts` の timeline の場面 (chromium の実際の配置。`check` には入らないので、見た目を変えたら手で走らせる)。
     Firefox・Safari・スマートフォンと実際の IME では確かめていない
-  - 読み直しの時間 (2026-12-15、headless chromium・sqlite-wasm・OPFS、1,000 件): 最新の 51 件が 7〜22 ms、500 件の範囲が 28〜53 ms (2 回走らせ、5 回ずつ読んだ値)
+  - 読み直しの時間 (2026-12-15、headless chromium・sqlite-wasm・OPFS、1,000 件): 最新の 51 件が 7〜22 ms、500 件の範囲が 28〜53 ms (2 回走らせ、5 回ずつ読んだ値)。
+    検索に替えた後 (2026-12-22、同じ条件。別の計算機なので前の数とは比べられない): 最新の 51 件が 16〜38 ms、500 件の範囲 (古い件の有無と新着の数も引く) が、message の一覧で 65〜71 ms、全件に付いたタグの検索で 75〜85 ms
 - 描画用プラグインは、まずビルド時に import する。plugin-dir / endpoint からの動的な読み込みは後回し
   (Vue と client-core を本体と共有させる仕組み (import map など) が要る)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
 - note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
   本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
-- 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`) は実装済み。
+- 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`) は実装済み。
   使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、描画用プラグインの動的な読み込み、付け外しの composable は未実装。

@@ -46,17 +46,6 @@ export type TimelineOption = { limit: number } & (
   | { after: MessageCursor; before?: never }
 )
 
-/**
- * timeline の範囲の読み方。(作成時刻, ID) が `from` 以上 `to` 以下の message から、`side` が `'oldest'` なら古い側の、`'newest'` なら新しい側の `limit` 件を読む。
- * `from` と `to` の位置の message は無くてもよい (削除されていても、範囲の端として使える)
- */
-export type TimelineRange = {
-  from: MessageCursor
-  to: MessageCursor
-  limit: number
-  side: 'oldest' | 'newest'
-}
-
 /** heads の 1 件 */
 type Head = Pick<table.MessageVersion, 'id' | 'messageId' | 'text'>
 
@@ -70,6 +59,14 @@ export const messagePluginDef = definePlugin()
       async fetchMessage(messageId: MessageId) {
         return await store.table(table.messages)
           .select`WHERE id = ${messageId}`.then((r) => r[0])
+      },
+      async fetchMessages(messageIds: MessageId[]) {
+        if (messageIds.length <= 0) {
+          return []
+        }
+        return await store.table(table.messages).select`
+          WHERE id IN ${messageIds}
+        `
       },
       /** 削除されていない message の 1 ページ。返す順は (作成時刻, ID) の古い順 */
       async fetchTimelinePage({ limit, before, after }: TimelineOption) {
@@ -93,28 +90,6 @@ export const messagePluginDef = definePlugin()
               ORDER BY created_at DESC, id DESC
               LIMIT ${limit}
             `
-        return rows.reverse()
-      },
-      /** 範囲の `side` の側の `limit` 件。返す順は (作成時刻, ID) の古い順 */
-      async fetchTimelineRange({ from, to, limit, side }: TimelineRange) {
-        const messages = store.table(table.messages)
-        if (side === 'oldest') {
-          return await messages.select`
-            WHERE deleted = 0
-              AND (created_at, id) >= (${from.createdAt}, ${from.id})
-              AND (created_at, id) <= (${to.createdAt}, ${to.id})
-            ORDER BY created_at, id
-            LIMIT ${limit}
-          `
-        }
-        // 新しい方から limit 件を読んで、古い順に並べ直す
-        const rows = await messages.select`
-          WHERE deleted = 0
-            AND (created_at, id) >= (${from.createdAt}, ${from.id})
-            AND (created_at, id) <= (${to.createdAt}, ${to.id})
-          ORDER BY created_at DESC, id DESC
-          LIMIT ${limit}
-        `
         return rows.reverse()
       },
       /** 投稿者 (post の operation の user)。message が無ければ undefined */
@@ -394,11 +369,13 @@ export const messagePluginDef = definePlugin()
         return await toViews(await repo.fetchTimelinePage(opt))
       },
       /**
-       * 表示中の範囲を読み直す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、`side` の側 (古い側か新しい側) の `limit` 件を古い順に返す。
-       * 件数でなく位置で区切るので、範囲の途中に後から届いた message が入っても、範囲の端は動かない
+       * 渡した ID の message を、渡した順に返す (一覧に出す件の本文をまとめて読む)。削除済みの message も返し、無い ID のものは含めない
        */
-      async getTimelineRange(range: TimelineRange) {
-        return await toViews(await repo.fetchTimelineRange(range))
+      async getMessages(messageIds: MessageId[]) {
+        const rows = new Map(
+          (await repo.fetchMessages(messageIds)).map((row) => [row.id, row])
+        )
+        return await toViews(messageIds.flatMap((id) => rows.get(id) ?? []))
       },
       /**
        * message のすべての版 ((lamport, id) の順)。各版は作った operation の user・作成時刻・lamport と bases を持つ。

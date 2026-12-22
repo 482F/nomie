@@ -24,6 +24,7 @@ import { initOperationSync, operationSyncI } from './operation-sync.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { initPluginManager, pluginManagerI } from './plugin-manager.ts'
 import { initPluginRuntime, pluginRuntimeI } from './plugin-runtime.ts'
+import type { SearchPage, SearchResult, SearchTree } from './search.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
 import { isJsonValue } from './terminal-channel/message.ts'
 import { login } from './plugin/builtin/user/login.ts'
@@ -590,6 +591,11 @@ export async function openWorkspace({
         [name in string]: (...args: unknown[]) => Promise<boolean>
       }
       return await fnOf(can, plugin, 'operator', type)(...args)
+    },
+    /** 検索する (`pluginRuntime.search`) */
+    async search(tree: SearchTree, page: SearchPage): Promise<SearchResult> {
+      assertOpen()
+      return await pluginRuntime.search(tree, page)
     },
     /**
      * handle でログインする (builtin-user のログイン)。`login` と `logout` は、呼んだ順に 1 つずつ行う

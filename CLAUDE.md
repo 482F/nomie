@@ -50,8 +50,8 @@
     照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
   - `search.ts`: 検索の実行器 (条件の木を 1 つの SELECT にする。`plugin-runtime.ts` の `search` が使う)
-  - `query-language.ts`: 検索の文字列の書き方 (URL に残る)。文字列 ↔ 条件 (`parseQuery`・`formatQuery`) と、条件 → 実行器の木 (`toSearchTree`)
-  - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・`changed` の購読を受け取る
+  - `query-language.ts`: 検索の文字列の書き方 (URL に残る)。文字列 ↔ 条件 (`parseQuery`・`formatQuery`) と、条件 → 実行器の木 (`toSearchTree`)。画面の側も使う
+  - `watch.ts`: `watch` の実行し直しの状態の機械 (`watchReads`)。core の呼び出し・依存先の引き方・検索・`changed` の購読を受け取る。読む関数は検索の口も受け取り、検索した実行は全プラグインを依存にする
   - `plugin-format.ts`: プラグインの形式 (type ごとの版と body のスキーマ、テーブル定義の直列化。`describePluginFormat`) と比較 (`isSamePluginFormat`)。境での定義の照合と形式の固定が使う
   - `errors.ts`: 画面と本体の両方が使うエラーのクラス (`NotAllowedError`・`NotJsonError`・`WorkspaceClosedError`・`TerminalClosedError` (端末の層が閉じた後の要求)・
     `ResultUnknownError` (境の本体の側が pinipi の `SessionEndedError` を写す) など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)。
@@ -62,7 +62,7 @@
     本体の側だけの `close` (登録を残して閉じる)。ハンドルは自分を閉じる口を持たない)、
     `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
   - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層の用意の promise を受け取り、通り道をすぐにつなぐ `serveTerminal`。用意の失敗・閉じた・終えた (`end`) を知らせる)、
-    `connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`。用意の失敗と閉じたで reject し、閉じた後の要求は `TerminalClosedError`)、
+    `connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`・`search`。用意の失敗と閉じたで reject し、閉じた後の要求は `TerminalClosedError`)、
     `type.ts` (通り道とメッセージの型)、`message.ts` (メッセージを JSON のテキストにし、JSON の値でなければ `NotJsonError`)
   - `operation-sync.ts`: 端末間の同期 (ally の検知時の取り寄せ、配布、欠番の検知、コアの形式の版の照合)。接続はアプリが行い、アプリが `allowSync()` で許すまで同期しない (ワークスペースの識別子を保存してから許す)
   - `operation-order.ts`: operation の順序の比較 (lamport → id)
@@ -79,7 +79,7 @@
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue`・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
     `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
-  - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (timeline。`at` の値は `anchor.ts`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
+  - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
     `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない

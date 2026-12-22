@@ -83,3 +83,12 @@ searchable は索引の提供者 (plugin-index を参照) で、operation を持
 
 - **WHEN** searchable の固定ファイルの `searchable_records` のテーブル定義を読む
 - **THEN** `created_at` の列は `NOT NULL` である
+
+### Requirement: 1 件を指す検索条件
+
+`query.record(typeName, id)` は、`type` が `typeName` で `id` が `id` のレコードを表す検索条件 (Queries) を返 SHALL す。
+
+#### Scenario: 別の type の同じ ID
+
+- **WHEN** タグ t と、t と同じ ID の message がある状態で、`record('tags', <その ID>)` で検索する
+- **THEN** タグの行だけが返る

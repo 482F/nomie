@@ -1,18 +1,61 @@
 <script setup lang="ts">
+import {
+  isSameQuery,
+  parseQuery,
+  toSearchTree,
+} from '@nomie/client-core/query-language.ts'
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { queryErrorLabel, unusableLabel } from './query-label.ts'
+import SearchBox from './SearchBox.vue'
 import TimelineView from './TimelineView.vue'
 import { chatUi, messagesQuery } from './ui.ts'
 
-/* 画面 timeline。q が message の一覧 (`@type:messages`) なら timeline を描き、それ以外の検索はまだ使えない。`at` はその件の位置で開く */
+/*
+ * 画面 timeline。検索欄と、`q` の検索の結果の一覧。`at` はその件の位置で開く。
+ * `q` が読めなければ理由を出して一覧を描かず、まだ使えない条件があれば知らせた上で描く。
+ * 一覧は `q` ごとに作り直す (前の検索の範囲と位置を持ち越さない)
+ */
 
 const params = chatUi.useParams('timeline')
-const isTimeline = computed(() => params.value.q.trim() === messagesQuery)
+const router = useRouter()
+const link = chatUi.useLink()
+
+const messageList = parseQuery(messagesQuery)
+
+const search = computed(() => {
+  const text = params.value.q
+  const parsed = parseQuery(text)
+  return parsed.succeeded
+    ? {
+        ...toSearchTree(parsed.query),
+        isMessageList:
+          messageList.succeeded && isSameQuery(parsed.query, messageList.query),
+      }
+    : { error: queryErrorLabel(text, parsed.error) }
+})
+
+function run(q: string) {
+  void router.push(link.screen(chatUi.target('timeline', { q, at: '' })))
+}
 </script>
 
 <template>
-  <TimelineView v-if="isTimeline" :at="params.value.at" />
-  <section v-else class="unsupported-query">
-    <p>この検索はまだ使えません</p>
-    <p class="query">{{ params.value.q }}</p>
+  <section class="timeline-screen">
+    <SearchBox :query="params.value.q" @search="run" />
+    <p v-if="'error' in search" class="query-error">{{ search.error }}</p>
+    <template v-else>
+      <p v-if="search.unusable.length > 0" class="query-unusable">
+        {{ unusableLabel(search.unusable) }}
+      </p>
+      <TimelineView
+        :key="params.value.q"
+        :query="params.value.q"
+        :tree="search.tree"
+        :is-message-list="search.isMessageList"
+        :has-unusable="search.unusable.length > 0"
+        :at="params.value.at"
+      />
+    </template>
   </section>
 </template>

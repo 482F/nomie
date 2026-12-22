@@ -288,6 +288,13 @@ export function serveTerminal(setup: Promise<Terminal>) {
             request.args
           ),
         }
+      case 'search':
+        return {
+          value: await handleOf(request.workspace).search(
+            request.tree,
+            request.page
+          ),
+        }
       case 'login':
         await handleOf(request.workspace).login(
           request.handle,

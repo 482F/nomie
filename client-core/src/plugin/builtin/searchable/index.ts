@@ -44,6 +44,23 @@ export const searchableIndexDef = defineIndex()
         },
       },
     ],
+    /** 名前が `typeName` のテーブル定義の、ID が `id` の 1 件 (source をまたいで名前は重ならないので、1 件に決まる) */
+    record: (typeName: string, id: string) => [
+      {
+        idColumn: table.records.columns.id,
+        condition: {
+          connection: 'and',
+          conditions: [
+            {
+              column: table.records.columns.type,
+              operator: 'equal',
+              value: typeName,
+            },
+            { column: table.records.columns.id, operator: 'equal', value: id },
+          ],
+        },
+      },
+    ],
     createdAt: (datetime: string) => [
       {
         idColumn: table.records.columns.id,

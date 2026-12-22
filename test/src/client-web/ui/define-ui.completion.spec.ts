@@ -65,7 +65,7 @@ describe('UI プラグインの宣言と composable の補完', () => {
       const fixture = (path: string) =>
         usingChatUi(`chatUi.useWatch((p) => p.message.${path})`)
       expect(completionsAt(fixture('core./*|*/'))).toEqual(
-        expect.arrayContaining(['getTimeline', 'getTimelineRange'])
+        expect.arrayContaining(['getTimeline', 'getMessages'])
       )
       expect(
         completionsAt(usingChatUi(`chatUi.useWatch((p) => p.tag.core./*|*/)`))

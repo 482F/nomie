@@ -4,17 +4,17 @@ import {
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
 import { records as searchableRecords } from './plugin/builtin/searchable/table.ts'
-import type { Column, Condition, Queries } from './plugin/type.ts'
+import type { Column, Condition, JsonValue, Queries } from './plugin/type.ts'
 
 /**
  * 条件の木の葉。読み込んだプラグイン (`plugin`) か索引の提供者 (`index`) の `query` の関数を名前で指し、引数を渡す。
- * 関数の返す Queries の一致を表す
+ * 関数の返す Queries の一致を表す。木は画面と本体の境を越えるので JSON の値だけで作る
  */
 export type SearchLeaf = {
   kind: 'plugin' | 'index'
   name: string
   query: string
-  args: unknown[]
+  args: JsonValue[]
 }
 
 /** 条件の木。子の無い `and` はすべてのレコードに、子の無い `or` はどのレコードにも一致する集合の単位元 */
@@ -22,14 +22,31 @@ export type SearchTree =
   | SearchLeaf
   | { connection: 'and' | 'or'; children: SearchTree[] }
 
-/** 検索の区切りの位置。前の結果の最後の要素の、並びの鍵 */
+/** 検索の区切りの位置。要素の並びの鍵 */
 export type SearchCursor = { createdAt: number; id: string; source: string }
 
+/** 検索の区切り。カーソルの条件をすべて満たす要素のうち、`take` の側の `limit` 件を返す */
 export type SearchPage = {
   limit: number
-  /** これより後 (古い側) の要素だけを返す */
+  /** これより古い要素だけを返す (これ自身を含まない) */
   before?: SearchCursor
+  /** これより新しい要素だけを返す (これ自身を含まない) */
+  after?: SearchCursor
+  /** これ自身と、これより新しい要素だけを返す */
+  from?: SearchCursor
+  /** これ自身と、これより古い要素だけを返す */
+  to?: SearchCursor
+  /** `limit` 件を取る側。既定は `'newest'`。返す順はどちらでも新しい順 */
+  take?: 'newest' | 'oldest'
 }
+
+/** 区切りのカーソルの条件ごとの、並びの鍵の比較 */
+const cursorOperators = {
+  before: '<',
+  after: '>',
+  from: '>=',
+  to: '<=',
+} as const
 
 /** 検索の結果の要素 (searchable に登録された行) */
 export type SearchRecord = {
@@ -103,7 +120,8 @@ const comparisonOperators = {
  * - Queries の要素のうち `idColumn` が searchable の `id` のものは、条件を `sr` に直接掛ける (searchable 自身の type・作成時刻)。
  *   それ以外は `sr.id IN (SELECT <idColumn> FROM <表> WHERE <条件>)` にする (ほかの表の条件は ID の集合で引く)
  * - 要素の和は OR、`and` は AND、`or` は OR。子の無い `and` は真、子の無い `or` と空の Queries は偽
- * - 並びは (created_at, id, source) の新しい順。`before` はその 3 つの row value の比較
+ * - 並びは (created_at, id, source) の新しい順。`take` が `'oldest'` なら古い順 (返す前に `runSearch` が並べ直す)。
+ *   区切りのカーソルは、その 3 つの row value の比較
  *
  * 列の検査 (`checkQueries`) は済んでいるものとする。値の変換が投げたら、葉の名前を含むエラーにする
  */
@@ -182,12 +200,16 @@ export function buildSearchSql(
   const key = [columns.createdAt, columns.id, columns.source].map((c) =>
     qualified(alias, c)
   )
-  if (page.before !== undefined) {
-    where.push(
-      `(${key.join(', ')}) < (${placeholder}, ${placeholder}, ${placeholder})`
-    )
-    values.push(page.before.createdAt, page.before.id, page.before.source)
+  for (const bound of ['before', 'after', 'from', 'to'] as const) {
+    const cursor = page[bound]
+    if (cursor !== undefined) {
+      where.push(
+        `(${key.join(', ')}) ${cursorOperators[bound]} (${placeholder}, ${placeholder}, ${placeholder})`
+      )
+      values.push(cursor.createdAt, cursor.id, cursor.source)
+    }
   }
+  const direction = page.take === 'oldest' ? 'ASC' : 'DESC'
   values.push(page.limit)
   const selected = [
     columns.source,
@@ -198,7 +220,7 @@ export function buildSearchSql(
   const sql =
     `SELECT ${selected.join(', ')} FROM ${quoteIdentifier(sqlTableName(searchableRecords))} AS ${alias}` +
     (where.length <= 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
-    ` ORDER BY ${key.map((k) => `${k} DESC`).join(', ')} LIMIT ${placeholder}`
+    ` ORDER BY ${key.map((k) => `${k} ${direction}`).join(', ')} LIMIT ${placeholder}`
   return { strings: sql.split(placeholder), values }
 }
 
@@ -311,20 +333,21 @@ export async function runSearch(
   const rows = await sqlStore
     .sql(strings, ...values)
     .fetch<{ [key in string]: unknown }>()
+  const records = rows.map(({ source, id, type, createdAt }) => {
+    if (
+      typeof source !== 'string' ||
+      typeof id !== 'string' ||
+      typeof type !== 'string' ||
+      typeof createdAt !== 'number'
+    ) {
+      throw new Error(
+        `unexpected row of ${sqlTableName(searchableRecords)} in a search result`
+      )
+    }
+    return { source, id, type, createdAt }
+  })
   return {
-    records: rows.map(({ source, id, type, createdAt }) => {
-      if (
-        typeof source !== 'string' ||
-        typeof id !== 'string' ||
-        typeof type !== 'string' ||
-        typeof createdAt !== 'number'
-      ) {
-        throw new Error(
-          `unexpected row of ${sqlTableName(searchableRecords)} in a search result`
-        )
-      }
-      return { source, id, type, createdAt }
-    }),
+    records: page.take === 'oldest' ? records.reverse() : records,
     unresolved: resolved.unresolved,
   }
 }

@@ -7,9 +7,12 @@
 import { openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
 import { tableFormatsTableDef } from '@nomie/client-core/internal-tables.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { parseQuery, toSearchTree } from '@nomie/client-core/query-language.ts'
 import type {
   ConnectedTerminal,
+  SearchRecord,
   WorkspaceHandle,
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import { openSqlStore } from '@nomie/client-core/workspace.ts'
@@ -57,6 +60,15 @@ function connected() {
     throw new Error('not connected')
   }
   return terminal
+}
+
+/** このページの `openSample`・`openOnRelay` が開いたハンドル */
+function openedHandle(id: string) {
+  const handle = openedHandles.get(id)
+  if (!handle) {
+    throw new Error(`the workspace ${id} was not opened on this page`)
+  }
+  return handle
 }
 
 /** 画面の側の端末の層の状態 */
@@ -207,44 +219,57 @@ const nomieCheck = {
     await message.operator.delete(view.id)
   },
   /**
-   * timeline の画面が読み直すのと同じ読み方の時間 (ミリ秒) を `rounds` 回ずつ測る: 最新の 51 件 (追従の 50 件と、より古い件があるかの 1 件) と、
-   * 読み足しで広げた 500 件の範囲 (上限を超えたかを見るための 1 件を足して 501 件まで)。
-   * 画面と同じく、読んだ件のタグも 1 回の呼び出しで読む (`tags` はそのタグの組の数)
+   * timeline の画面が、`q` の検索で読み直すのと同じ読み方の時間 (ミリ秒) を `rounds` 回ずつ測る:
+   * 最新の 51 件 (追従の 50 件と、より古い件があるかの 1 件) と、読み足しで広げた 500 件の範囲
+   * (上限を超えたかを見るための 1 件を足して 501 件までと、古い件の有無と、新着の数)。
+   * 画面と同じく、読んだ件の本文とタグもまとめて読む (`tags` はそのタグの組の数)
    */
-  async timeTimelineReads(id: string, rounds: number) {
+  async timeTimelineReads(id: string, q: string, rounds: number) {
     const { message, tag } = samplePlugins(id)
-    const all = await message.core.getTimeline({ limit: 100_000 })
-    const from = all[250]
-    const to = all[749]
+    const { search } = openedHandle(id)
+    const parsed = parseQuery(q)
+    if (!parsed.succeeded) {
+      throw new Error(`cannot parse ${q}`)
+    }
+    const { tree } = toSearchTree(parsed.query)
+    const { records: all } = await search(tree, { limit: 100_000 })
+    // 新しい順に並んでいる
+    const to = all.at(-750)
+    const from = all.at(-251)
     if (!from || !to) {
       throw new Error(`too few messages: ${all.length}`)
     }
-    const measure = async (read: () => Promise<{ id: string }[]>) => {
+    const measure = async (read: () => Promise<SearchRecord[]>) => {
       const ms: number[] = []
       let count = 0
       let tags = 0
       for (let i = 0; i < rounds; i++) {
         const start = performance.now()
-        const items = await read()
-        const found = await tag.core.getTagsByRecordIds(
-          items.map((item) => item.id)
-        )
+        const ids = (await read()).map((record) => record.id)
+        const [views, found] = await Promise.all([
+          message.core.getMessages(
+            ids.map((recordId) => messages.columns.id.as(recordId))
+          ),
+          tag.core.getTagsByRecordIds(ids),
+        ])
         ms.push(Math.round(performance.now() - start))
-        count = items.length
+        count = views.length
         tags = found.length
       }
       return { count, tags, ms }
     }
     return {
-      latest: await measure(() => message.core.getTimeline({ limit: 51 })),
-      range: await measure(() =>
-        message.core.getTimelineRange({
-          from: { createdAt: from.createdAt, id: from.id },
-          to: { createdAt: to.createdAt, id: to.id },
-          limit: 501,
-          side: 'oldest',
-        })
+      latest: await measure(
+        async () => (await search(tree, { limit: 51 })).records
       ),
+      range: await measure(async () => {
+        const [{ records }] = await Promise.all([
+          search(tree, { from, to, limit: 501, take: 'oldest' }),
+          search(tree, { before: from, limit: 1 }),
+          search(tree, { after: to, limit: 100, take: 'oldest' }),
+        ])
+        return records
+      }),
     }
   },
   /** 公開面の core で message の一覧を `limit` 件まで読み、件数と、呼んでから返るまでの時間 (ミリ秒) を返す */
@@ -264,11 +289,7 @@ const nomieCheck = {
   },
   /** このページの `openSample` が開いたハンドルが閉じたか */
   handleClosed(id: string) {
-    const handle = openedHandles.get(id)
-    if (!handle) {
-      throw new Error(`the workspace ${id} was not opened on this page`)
-    }
-    return handle.getConnection().status === 'closed'
+    return openedHandle(id).getConnection().status === 'closed'
   },
   remove: (id: string) => connected().remove(id),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */

@@ -430,3 +430,13 @@ export function toSearchTree(query: Query): {
   }
   return { tree: convert(query), unusable }
 }
+
+/** ID が `id` の、名前が `typeName` のテーブル定義のレコード 1 件の木 (URL の `<type>/<id>` が指す件を引く) */
+export function recordTree(typeName: string, id: string): SearchTree {
+  return {
+    kind: 'index',
+    name: 'searchable',
+    query: 'record',
+    args: [typeName, id],
+  }
+}

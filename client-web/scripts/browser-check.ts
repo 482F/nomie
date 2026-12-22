@@ -374,7 +374,7 @@ const layoutExpression = `(() => {
     scrollTop: list.scrollTop,
     scrollHeight: list.scrollHeight,
     clientHeight: list.clientHeight,
-    items: [...list.querySelectorAll('[data-message-id]')].map((item) => ({
+    items: [...list.querySelectorAll('[data-record-key]')].map((item) => ({
       text: item.querySelector('.text')?.textContent ?? '',
       top: item.getBoundingClientRect().top - top,
     })),
@@ -1008,7 +1008,7 @@ const scenarios: Scenario[] = [
         )
         // 件のタグは名前の順に #表示名 で出る
         const posted = tab.page
-          .locator('.timeline-list [data-message-id]')
+          .locator('.timeline-list [data-record-key]')
           .filter({ hasText: 'typed in the browser' })
         await posted
           .locator('.tag', { hasText: '#later' })
@@ -1047,6 +1047,113 @@ const scenarios: Scenario[] = [
           tab,
           'grown to all messages at the bottom',
           (layout) => texts(layout).join() === all.join() && atBottom(layout)
+        )
+      } finally {
+        await other.close()
+      }
+    },
+  },
+  {
+    name: '検索 (検索欄・タグを押す・戻る・再読み込み)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(context, server, relay.url, relay.pass)
+      const other = await openOtherTerminal(context, server, relay, name)
+      try {
+        // 60 件にタグ a、続く 5 件にはタグなし
+        await call(other.tab, 'postMessages', other.id, 0, 60, ['a'])
+        await call(other.tab, 'postMessages', other.id, 60, 5)
+        const tab = await openTab(
+          context,
+          new URL('/#/', server.url).toString(),
+          'app'
+        )
+        await submitForm(tab, 'open', {
+          serverUrl: relay.url,
+          serverPass: relay.pass,
+          name,
+        })
+        await waitConnected(tab, name)
+        const isMessageList = (layout: TimelineLayout) =>
+          texts(layout).join() === messageTexts(15, 64).join() &&
+          atBottom(layout)
+        const isTagged = (layout: TimelineLayout) =>
+          texts(layout).join() === messageTexts(10, 59).join() &&
+          atBottom(layout)
+        await pollLayout(tab, 'the message list', isMessageList)
+
+        // 検索欄に打って Enter を押すと、タグの付いた件だけの最新の 50 件を描く
+        const box = tab.page.locator('.search-box input')
+        expectEqual(await box.inputValue(), '@type:messages', 'initial query')
+        await box.fill('＃a')
+        await box.press('Enter')
+        await pollLayout(tab, 'searched by the box', isTagged)
+
+        // 上端で読み足し (上端にあった message 10 は動かない)、離れている間は一致する新着だけを数える
+        await scrollTimeline(tab, 0)
+        await pollLayout(
+          tab,
+          'older results',
+          (layout) => texts(layout).join() === messageTexts(0, 59).join()
+        )
+        await call(other.tab, 'postMessages', other.id, 65, 1)
+        await call(other.tab, 'postMessages', other.id, 66, 2, ['a'])
+        await tab.page
+          .locator('.new-messages', { hasText: '新着 2 件' })
+          .waitFor({ timeout: timeoutMs })
+
+        // 再読み込みしても同じ検索と読んでいる位置で開く
+        await poll(
+          'the reading position in the url',
+          () => Promise.resolve(tab.page.url()),
+          (url) => url.includes('at=messages/')
+        )
+        await tab.page.reload()
+        await waitConnected(tab, name)
+        const reopened = await pollLayout(
+          tab,
+          'the same position',
+          (layout) =>
+            texts(layout)[0] === 'message 0' &&
+            Math.abs(topOf(layout, 'message 10')) <= 1
+        )
+        if (texts(reopened).includes('message 60')) {
+          throw new Error('a message without the tag is shown')
+        }
+        expectEqual(await box.inputValue(), '＃a', 'query after reload')
+
+        // 戻ると message の一覧に戻る (読んでいる位置は履歴を増やさない)
+        await tab.page.goBack()
+        await pollLayout(
+          tab,
+          'back to the message list',
+          (layout) => texts(layout).at(-1) === 'message 67' && atBottom(layout)
+        )
+        expectEqual(
+          await box.inputValue(),
+          '@type:messages',
+          'query after back'
+        )
+
+        // 件のタグを押すと、そのタグの検索を開く
+        await tab.page.locator('.timeline-list .tag-link').last().click()
+        await pollLayout(
+          tab,
+          'searched by the tag',
+          (layout) =>
+            texts(layout).at(-1) === 'message 67' &&
+            !texts(layout).includes('message 65')
+        )
+        expectEqual(await box.inputValue(), '#a', 'query of the tag')
+
+        // 読めない文字列は理由を出し、一覧を描かない
+        await box.fill('#a (')
+        await box.press('Enter')
+        await tab.page.locator('.query-error').waitFor({ timeout: timeoutMs })
+        expectEqual(
+          await tab.page.locator('.timeline-list').count(),
+          0,
+          'lists while the query cannot be read'
         )
       } finally {
         await other.close()
@@ -1143,7 +1250,7 @@ const scenarios: Scenario[] = [
 
         // 作成時刻を押して note の画面に移り、戻ると移る前の位置で開く
         await tab.page
-          .locator('.timeline-list [data-message-id]')
+          .locator('.timeline-list [data-record-key]')
           .filter({ hasText: 'message 112' })
           .locator('.record-link')
           .click()
@@ -1362,24 +1469,28 @@ const scenarios: Scenario[] = [
       for (let from = 0; from < count; from += 100) {
         await call(tab, 'postMessages', id, from, 100, tagNames)
       }
-      const result = (await callWithin(
-        120_000,
-        tab,
-        'timeTimelineReads',
-        id,
-        rounds
-      )) as {
-        latest: { count: number; tags: number; ms: number[] }
-        range: { count: number; tags: number; ms: number[] }
+      // message の一覧と、すべての件に付いたタグの検索
+      for (const q of ['@type:messages', '#todo']) {
+        const result = (await callWithin(
+          120_000,
+          tab,
+          'timeTimelineReads',
+          id,
+          q,
+          rounds
+        )) as {
+          latest: { count: number; tags: number; ms: number[] }
+          range: { count: number; tags: number; ms: number[] }
+        }
+        expectEqual(result.latest.count, 51, 'latest count')
+        expectEqual(result.range.count, 500, 'range count')
+        expectEqual(result.latest.tags, 51 * tagNames.length, 'latest tags')
+        expectEqual(result.range.tags, 500 * tagNames.length, 'range tags')
+        console.log(
+          `    message ${count} 件 (タグ ${tagNames.length} つずつ、本文とタグも読む) の ${q}: 最新の 51 件 ${result.latest.ms.join(', ')} ms、` +
+            `500 件の範囲 ${result.range.ms.join(', ')} ms (${rounds} 回)`
+        )
       }
-      expectEqual(result.latest.count, 51, 'latest count')
-      expectEqual(result.range.count, 500, 'range count')
-      expectEqual(result.latest.tags, 51 * tagNames.length, 'latest tags')
-      expectEqual(result.range.tags, 500 * tagNames.length, 'range tags')
-      console.log(
-        `    message ${count} 件 (タグ ${tagNames.length} つずつ、タグも読む): 最新の 51 件 ${result.latest.ms.join(', ')} ms、` +
-          `500 件の範囲 ${result.range.ms.join(', ')} ms (${rounds} 回)`
-      )
     },
   },
   {

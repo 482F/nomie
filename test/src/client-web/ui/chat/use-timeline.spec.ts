@@ -1,11 +1,12 @@
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import type { MessageView } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { parseQuery, toSearchTree } from '@nomie/client-core/query-language.ts'
 import type {
   ConnectedTerminal,
   WorkspaceHandle,
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import { formatAnchor } from '@nomie/client-web/src/ui/chat/anchor.ts'
+import { messagesQuery } from '@nomie/client-web/src/ui/chat/ui.ts'
 import {
   aroundSize,
   maxItems,
@@ -55,18 +56,25 @@ async function setup() {
 
 /**
  * 端末の層の項目を開き、その識別子を provide した部品の子で `useTimeline()` を呼ぶ。
- * `at` は URL の `at` の代わり (書いた値は `writes` に残し、`at` に入れる。router.replace と同じ)
+ * `at` は URL の `at` の代わり (書いた値は `writes` に残し、`at` に入れる。router.replace と同じ)。`q` は検索の文字列
  */
 function mountTimeline(
   terminal: ConnectedTerminal,
   id: string,
   at: ShallowRef<string> = shallowRef(''),
-  writes: string[] = []
+  writes: string[] = [],
+  q = messagesQuery
 ) {
+  const parsed = parseQuery(q)
+  if (!parsed.succeeded) {
+    throw new Error(`cannot parse ${q}`)
+  }
+  const { tree } = toSearchTree(parsed.query)
   let timeline: Timeline | undefined
   const Child = defineComponent({
     setup() {
       timeline = useTimeline(
+        tree,
         () => at.value,
         (value) => {
           writes.push(value)
@@ -105,13 +113,20 @@ async function postMany(handle: WorkspaceHandle, count: number, prefix = 'm') {
 }
 
 function texts(timeline: Timeline) {
-  return (timeline.latest.value?.items ?? []).map((m: MessageView) => m.text)
+  return (timeline.latest.value?.items ?? []).map(
+    ({ message, record }) => message?.text ?? record.type
+  )
 }
 
 /** すべての件の本文を timeline の順 (作成時刻, ID) で返す (同じミリ秒の投稿の順は ID で決まり、投稿した順とは限らない) */
 async function allTexts(handle: WorkspaceHandle) {
   const views = await messageOf(handle).core.getTimeline({ limit: 10000 })
   return views.map((view) => view.text)
+}
+
+/** message の `at` の値 (件の識別) */
+function messageAnchor(id: string) {
+  return formatAnchor('messages', id)
 }
 
 /** 結果が条件を満たすまで待つ */
@@ -371,9 +386,9 @@ describe('timeline の各件のタグ (useTimeline)', () => {
   function tagsOf(timeline: Timeline) {
     const page = timeline.latest.value
     return Object.fromEntries(
-      (page?.items ?? []).map(({ id, text }) => [
-        text,
-        (page?.tags[id] ?? []).map(({ displayName }) => displayName),
+      (page?.items ?? []).map(({ record, message }) => [
+        message?.text ?? record.type,
+        (page?.tags[record.id] ?? []).map(({ displayName }) => displayName),
       ])
     )
   }
@@ -457,7 +472,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(id)),
+      shallowRef(messageAnchor(id)),
       writes
     )
     await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
@@ -467,9 +482,9 @@ describe('その件の位置で開く (at)', () => {
       hasOlder: true,
       newCount: 74,
     })
-    expect(timeline.highlighted.value).toBe(id)
+    expect(timeline.highlighted.value).toBe(messageAnchor(id))
     expect(timeline.missing.value).toBe(false)
-    expect(timeline.pendingPlace.value).toBe(id)
+    expect(timeline.pendingPlace.value).toBe(messageAnchor(id))
     expect(timeline.mode.value).toMatchObject({ grow: 'older' })
     // 開いただけでは at を書かない
     expect(writes).toEqual([])
@@ -485,7 +500,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(id))
+      shallowRef(messageAnchor(id))
     )
     await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
     await waitFor(timeline, () => texts(timeline).length === 50)
@@ -495,7 +510,7 @@ describe('その件の位置で開く (at)', () => {
     ])
     expect(timeline.missing.value).toBe(true)
     expect(timeline.highlighted.value).toBeNull()
-    expect(timeline.pendingPlace.value).toBe(next)
+    expect(timeline.pendingPlace.value).toBe(messageAnchor(next))
   })
 
   test('まだ届いていない件は、ID の時刻の位置で開いて「無い」を知らせる', async () => {
@@ -505,7 +520,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(future))
+      shallowRef(messageAnchor(future))
     )
     await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
     await waitFor(timeline, () => texts(timeline).length === aroundSize)
@@ -514,26 +529,29 @@ describe('その件の位置で開く (at)', () => {
     expect(timeline.latest.value?.newCount).toBe(0)
   })
 
-  test('位置の求められない at は、最新を描いて追従し、「無い」を知らせて at を外す', async () => {
-    const { terminal, handle, all } = await open(60)
-    const writes: string[] = []
-    const timeline = mountTimeline(
-      terminal,
-      handle.id,
-      shallowRef('tags/nope'),
-      writes
-    )
-    await waitFor(timeline, () => timeline.following.value)
-    await waitFor(timeline, () => texts(timeline).length === pageSize)
-    expect(texts(timeline)).toEqual(all.slice(10))
-    expect(timeline.missing.value).toBe(true)
-    expect(writes).toEqual([''])
-  })
+  test.each(['tags/nope', 'nope'])(
+    '位置の求められない at (%s) は、最新を描いて追従し、「無い」を知らせて at を外す',
+    async (value) => {
+      const { terminal, handle, all } = await open(60)
+      const writes: string[] = []
+      const timeline = mountTimeline(
+        terminal,
+        handle.id,
+        shallowRef(value),
+        writes
+      )
+      await waitFor(timeline, () => timeline.following.value)
+      await waitFor(timeline, () => texts(timeline).length === pageSize)
+      expect(texts(timeline)).toEqual(all.slice(10))
+      expect(timeline.missing.value).toBe(true)
+      expect(writes).toEqual([''])
+    }
+  )
 
   test('止めている間は読んでいる位置を at に書き、自分で書いた at では開き直さない。外から替わった at では開き直す', async () => {
     const { terminal, handle, all } = await open(200)
     const id = await idOf(handle, all[100]!)
-    const at = shallowRef(formatAnchor(id))
+    const at = shallowRef(messageAnchor(id))
     const writes: string[] = []
     const timeline = mountTimeline(terminal, handle.id, at, writes)
     await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
@@ -541,20 +559,20 @@ describe('その件の位置で開く (at)', () => {
     const mode = timeline.mode.value
 
     const reading = await idOf(handle, all[110]!)
-    timeline.writeAnchor(reading)
-    expect(writes).toEqual([formatAnchor(reading)])
-    expect(at.value).toBe(formatAnchor(reading))
+    timeline.writeAnchor(messageAnchor(reading))
+    expect(writes).toEqual([messageAnchor(reading)])
+    expect(at.value).toBe(messageAnchor(reading))
     // 同じ値は書かない
-    timeline.writeAnchor(reading)
+    timeline.writeAnchor(messageAnchor(reading))
     expect(writes).toHaveLength(1)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(timeline.mode.value).toBe(mode)
-    expect(timeline.highlighted.value).toBe(id)
+    expect(timeline.highlighted.value).toBe(messageAnchor(id))
 
     // 外から替わった at (戻る・URL を直す) では開き直す
     const other = await idOf(handle, all[150]!)
-    at.value = formatAnchor(other)
-    await waitFor(timeline, () => timeline.highlighted.value === other)
+    at.value = messageAnchor(other)
+    await waitFor(timeline, () => timeline.highlighted.value === at.value)
     await waitFor(timeline, () => texts(timeline)[0] === all[125])
     expect(texts(timeline)).toEqual(all.slice(125, 176))
     expect(writes).toHaveLength(1)
@@ -564,7 +582,7 @@ describe('その件の位置で開く (at)', () => {
     await waitFor(timeline, () => timeline.following.value)
     expect(timeline.highlighted.value).toBeNull()
     // 追従している間は書かない
-    timeline.writeAnchor(reading)
+    timeline.writeAnchor(messageAnchor(reading))
     expect(writes).toHaveLength(1)
   })
 
@@ -575,7 +593,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(id)),
+      shallowRef(messageAnchor(id)),
       writes
     )
     await waitFor(timeline, () => timeline.latest.value?.newCount === 74)
@@ -603,7 +621,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(id))
+      shallowRef(messageAnchor(id))
     )
     await waitFor(timeline, () => texts(timeline).length === aroundSize + 1)
     // 26 件から 50 件ずつ下端で読み足し、526 件で上限を超える
@@ -648,7 +666,7 @@ describe('その件の位置で開く (at)', () => {
     const timeline = mountTimeline(
       terminal,
       handle.id,
-      shallowRef(formatAnchor(await idOf(handle, all[0]!)))
+      shallowRef(messageAnchor(await idOf(handle, all[0]!)))
     )
     await waitFor(timeline, () => texts(timeline).length === aroundSize + 1)
     while (texts(timeline).length < maxItems) {
@@ -665,5 +683,151 @@ describe('その件の位置で開く (at)', () => {
     expect(texts(timeline)).toHaveLength(maxItems)
     expect(texts(timeline).at(-1)).toBe(all[end - 1])
     expect(texts(timeline)[0]).toBe(all[end - maxItems + 1])
+  })
+})
+
+describe('絞り込んだ検索', () => {
+  const tagA = [{ name: 'a', displayName: 'a' }]
+
+  /** 偶数番目にタグ a の付いた message を `count` 件投稿して、`q` の timeline を開く口を返す */
+  async function open(count: number) {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(
+      unreachableSettings(),
+      builtinPluginDefs
+    )
+    const { plugins } = handle.select(builtinPluginDefs)!
+    for (let i = 0; i < count; i++) {
+      await plugins.message.operator.post(`m-${i}`, i % 2 === 0 ? tagA : [])
+    }
+    const views = await plugins.message.core.getTimeline({ limit: 10000 })
+    const tagged = new Set(
+      (
+        await plugins.tag.core.getTagsByRecordIds(views.map(({ id }) => id))
+      ).map(({ recordId }) => recordId)
+    )
+    return {
+      handle,
+      plugins,
+      views,
+      /** タグの付いた件 (timeline の順) */
+      matched: views.filter(({ id }) => tagged.has(id)),
+      tagId: async () => (await plugins.tag.core.getTagByName('a'))!.id,
+      timeline: (q: string, at = '') =>
+        mountTimeline(terminal, handle.id, shallowRef(at), [], q),
+    }
+  }
+  const textsIn = (views: { text: string }[]) => views.map(({ text }) => text)
+
+  test('一致する件だけを、最新の 50 件から描き、上端で読み足す。新着も一致する件だけを数える', async () => {
+    const { plugins, matched, timeline: mount } = await open(120)
+    const timeline = mount('#a')
+    await waitFor(timeline, () => texts(timeline).length === pageSize)
+    expect(texts(timeline)).toEqual(textsIn(matched.slice(10)))
+    expect(timeline.latest.value?.hasOlder).toBe(true)
+
+    timeline.setFollowing(false)
+    await timeline.loadOlder()
+    await waitFor(timeline, () => texts(timeline).length === 60)
+    expect(texts(timeline)).toEqual(textsIn(matched))
+
+    await plugins.message.operator.post('plain', [])
+    await plugins.message.operator.post('new', tagA)
+    await waitFor(timeline, () => timeline.latest.value?.newCount === 1)
+    timeline.showLatest()
+    await waitFor(timeline, () => texts(timeline).at(-1) === 'new')
+    expect(texts(timeline)).not.toContain('plain')
+  })
+
+  test('止めている間に、範囲の途中の件にタグを付けると間に入り、外すと消える', async () => {
+    const context = await open(10)
+    const { plugins, views, matched } = context
+    const timeline = context.timeline('#a')
+    await waitFor(timeline, () => texts(timeline).length === 5)
+    timeline.setFollowing(false)
+    const tagId = await context.tagId()
+    const from = views.indexOf(matched[0]!)
+    const to = views.indexOf(matched[4]!)
+    const added = views.slice(from, to).find((view) => !matched.includes(view))!
+    await plugins.tag.operator.attach(tagId, added.id)
+    await plugins.tag.operator.detach(tagId, matched[1]!.id)
+    const expected = views.filter(
+      (view) =>
+        view === added || (matched.includes(view) && view !== matched[1])
+    )
+    await waitFor(
+      timeline,
+      () => texts(timeline).join() === textsIn(expected).join()
+    )
+    expect(timeline.latest.value?.newCount).toBe(0)
+  })
+
+  test('止めた範囲の件がすべて一致しなくなった後に下端とみなされたら、後の件が多くても最新に戻る', async () => {
+    const context = await open(4)
+    const { plugins, matched } = context
+    const timeline = context.timeline('#a')
+    await waitFor(timeline, () => texts(timeline).length === 2)
+    timeline.setFollowing(false)
+    for (let i = 0; i < pageSize; i++) {
+      await plugins.message.operator.post(`new-${i}`, tagA)
+    }
+    const tagId = await context.tagId()
+    for (const { id } of matched) {
+      await plugins.tag.operator.detach(tagId, id)
+    }
+    await waitFor(timeline, () => texts(timeline).length === 0)
+    expect(timeline.latest.value?.newCount).toBe(pageSize)
+
+    timeline.setFollowing(true)
+    expect(timeline.following.value).toBe(true)
+    await waitFor(timeline, () => texts(timeline).length === pageSize)
+  })
+
+  test('検索に一致しない件の at は、その位置で開いて「無い」を知らせる', async () => {
+    const context = await open(200)
+    const { views, matched } = context
+    const index = views.findIndex(
+      (view, i) => 100 <= i && !matched.includes(view)
+    )
+    const target = views[index]!
+    const before = matched.filter((view) => views.indexOf(view) < index)
+    const after = matched.filter((view) => index < views.indexOf(view))
+    const timeline = context.timeline('#a', messageAnchor(target.id))
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === aroundSize * 2)
+    expect(texts(timeline)).toEqual(
+      textsIn([...before.slice(-aroundSize), ...after.slice(0, aroundSize)])
+    )
+    expect(timeline.missing.value).toBe(true)
+    expect(timeline.pendingPlace.value).toBe(messageAnchor(after[0]!.id))
+  })
+
+  test('空の検索はすべての record の一覧で、message 以外の件は中身を持たない。その件の at でも開ける', async () => {
+    const context = await open(2)
+    const tagId = await context.tagId()
+    const at = formatAnchor('tags', tagId)
+    const timeline = context.timeline('', at)
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === 3)
+    expect(texts(timeline).toSorted()).toEqual(['m-0', 'm-1', 'tags'])
+    expect(timeline.highlighted.value).toBe(at)
+    expect(
+      timeline.latest.value?.items.find(({ key }) => key === at)
+    ).toMatchObject({ message: null, record: { type: 'tags', id: tagId } })
+  })
+  test('一致する件が 1 つも無い検索で at を開くと、何も描かずに追従し、「無い」を知らせる', async () => {
+    const context = await open(3)
+    const timeline = context.timeline(
+      '#nothing',
+      messageAnchor(context.views[1]!.id)
+    )
+    await waitFor(timeline, () => timeline.following.value)
+    expect(timeline.missing.value).toBe(true)
+    await waitFor(timeline, () => timeline.latest.value?.anchor === undefined)
+    expect(timeline.latest.value).toMatchObject({
+      items: [],
+      hasOlder: false,
+      newCount: 0,
+    })
   })
 })

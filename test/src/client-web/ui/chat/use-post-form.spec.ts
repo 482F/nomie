@@ -1,6 +1,6 @@
 import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import {
-  isCommitTagKey,
+  isCommitKey,
   isSendKey,
   usePostForm,
   type FindTag,
@@ -198,8 +198,8 @@ describe('送る鍵 (isSendKey)', () => {
   })
 })
 
-describe('タグを確定する鍵 (isCommitTagKey)', () => {
-  function key(init: Partial<Parameters<typeof isCommitTagKey>[0]>) {
+describe('タグを確定する鍵 (isCommitKey)', () => {
+  function key(init: Partial<Parameters<typeof isCommitKey>[0]>) {
     return {
       key: 'Enter',
       ctrlKey: false,
@@ -211,11 +211,11 @@ describe('タグを確定する鍵 (isCommitTagKey)', () => {
   }
 
   test('Enter だけで確定し、Ctrl か Cmd との組み合わせ (送る) と変換中は確定しない', () => {
-    expect(isCommitTagKey(key({}))).toBe(true)
-    expect(isCommitTagKey(key({ ctrlKey: true }))).toBe(false)
-    expect(isCommitTagKey(key({ metaKey: true }))).toBe(false)
-    expect(isCommitTagKey(key({ key: 'a' }))).toBe(false)
-    expect(isCommitTagKey(key({ isComposing: true }))).toBe(false)
-    expect(isCommitTagKey(key({ keyCode: 229 }))).toBe(false)
+    expect(isCommitKey(key({}))).toBe(true)
+    expect(isCommitKey(key({ ctrlKey: true }))).toBe(false)
+    expect(isCommitKey(key({ metaKey: true }))).toBe(false)
+    expect(isCommitKey(key({ key: 'a' }))).toBe(false)
+    expect(isCommitKey(key({ isComposing: true }))).toBe(false)
+    expect(isCommitKey(key({ keyCode: 229 }))).toBe(false)
   })
 })

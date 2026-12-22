@@ -15,7 +15,8 @@ import type {
   StampedOperation,
   TrackedFace,
 } from '../plugin/type.ts'
-import { watchReads, type WatchReceivers } from '../watch.ts'
+import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
+import { watchReads, type WatchReceivers, type WatchSearch } from '../watch.ts'
 import type { LoadedPluginInfo } from '../workspace.ts'
 import {
   assertJsonArgs,
@@ -49,11 +50,22 @@ export type Selected<Defs extends PluginDefs> = {
    */
   watch: <T>(
     fn: (
-      p: TrackedFace<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }>
+      p: TrackedFace<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }>,
+      search: WatchSearch
     ) => Promisable<T>,
     receivers: WatchReceivers<T>
   ) => () => void
 }
+
+/** 画面の側が使う、検索の型 (実行器の module は本体のものなので、ここから渡す) */
+export type {
+  SearchCursor,
+  SearchPage,
+  SearchRecord,
+  SearchResult,
+  SearchTree,
+} from '../search.ts'
+export type { WatchSearch } from '../watch.ts'
 
 /** 画面の側のハンドルの event */
 export type WorkspaceHandleEvents = {
@@ -114,6 +126,23 @@ function createHandle(state: HandleState, request: Requester) {
     assertOpen()
     assertJsonArgs(args)
     return await request({ type: 'core', workspace: id, plugin, fn, args })
+  }
+
+  /** 検索を、境の要求で行う */
+  async function search(
+    tree: SearchTree,
+    page: SearchPage
+  ): Promise<SearchResult> {
+    assertOpen()
+    const args: unknown[] = [tree, page]
+    assertJsonArgs(args)
+    // 応答は本体の検索の結果 (同じ版の本体が JSON の値にして送ったもの)
+    return (await request({
+      type: 'search',
+      workspace: id,
+      tree,
+      page,
+    })) as SearchResult
   }
 
   /** 定義の組が、読み込んだプラグインと名前と形式で等しいか */
@@ -183,6 +212,8 @@ function createHandle(state: HandleState, request: Requester) {
           {
             callCore,
             getDependencies: (name) => plugins.get(name)?.dependencies ?? [],
+            search,
+            getPluginNames: () => plugins.keys(),
             subscribeChanged(listener) {
               const { abort } = changes.addEventListener(
                 'changed',
@@ -216,6 +247,10 @@ function createHandle(state: HandleState, request: Requester) {
      * 1 つでも等しいものが無ければ null を返す。同期的に返し、プラグインを読み込まない
      */
     select,
+    /**
+     * 検索する (search-executor)。定義の組によらない: 木は葉を名前で指し、読み込んでいないものの葉は `unresolved` に返る
+     */
+    search,
     /** ログイン中のユーザ (写し) */
     getUser(): string | null {
       return user

@@ -77,7 +77,7 @@ const webPatterns: ImportPattern[] = [
 
 /** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・定義と型) */
 const uiCoreModules =
-  '(terminal-channel/(connect|type)|errors|workspace-key|handle|plugin/type)\\.ts$|plugin/(definer|builtin)/'
+  '(terminal-channel/(connect|type)|errors|workspace-key|handle|query-language|plugin/type)\\.ts$|plugin/(definer|builtin)/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {

@@ -8,11 +8,14 @@ import {
   tagsRecords,
 } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
-import type { Queries } from '@nomie/client-core/plugin/type.ts'
+import type { JsonValue, Queries } from '@nomie/client-core/plugin/type.ts'
 import { records as searchableRecords } from '@nomie/client-core/plugin/builtin/searchable/table.ts'
+import { recordTree } from '@nomie/client-core/query-language.ts'
 import {
   buildSearchSql,
+  type SearchCursor,
   type SearchLeaf,
+  type SearchPage,
   type SearchRecord,
   type SearchTree,
 } from '@nomie/client-core/search.ts'
@@ -188,7 +191,7 @@ const typeOf = (typeName: string): SearchLeaf => ({
   query: 'type',
   args: [typeName],
 })
-const entry = (query: string, ...args: unknown[]): SearchLeaf => ({
+const entry = (query: string, ...args: JsonValue[]): SearchLeaf => ({
   kind: 'plugin',
   name: 'entry',
   query,
@@ -462,6 +465,123 @@ describe('spec: 検索の区切り', () => {
     )
 
     expect(all.map(({ source }) => source)).toEqual(['tag', 'entry'])
+  })
+
+  const five = ['e1', 'e2', 'e3', 'e4', 'e5']
+
+  test('最も古い要素から、結果の最初の要素を after に渡して古い側から 2 件ずつ読むと、残りの 4 件が重ならず欠けず、それぞれの結果は新しい順に返る', async () => {
+    const { pluginRuntime, add } = await setup()
+    for (const [i, id] of five.entries()) {
+      await add(id, 1000 * (i + 1))
+    }
+    const tree = typeOf('searchEntries')
+    let after: SearchCursor = { createdAt: 1000, id: 'e1', source: 'entry' }
+    const pages: string[][] = []
+    for (;;) {
+      const { records } = await pluginRuntime.search(tree, {
+        limit: 2,
+        after,
+        take: 'oldest',
+      })
+      if (records.length <= 0) {
+        break
+      }
+      pages.push(idsOf(records))
+      after = records[0]!
+    }
+    expect(pages).toEqual([
+      ['e3', 'e2'],
+      ['e5', 'e4'],
+    ])
+  })
+
+  test('from と to は両端を含み、take の側の limit 件を新しい順に返す', async () => {
+    const { pluginRuntime, add } = await setup()
+    for (const [i, id] of five.entries()) {
+      await add(id, 1000 * (i + 1))
+    }
+    const range = {
+      limit: 2,
+      from: { createdAt: 2000, id: 'e2', source: 'entry' },
+      to: { createdAt: 4000, id: 'e4', source: 'entry' },
+    }
+    const read = async (take?: SearchPage['take']) =>
+      idsOf((await pluginRuntime.search(and(), { ...range, take })).records)
+
+    expect(await read('newest')).toEqual(['e4', 'e3'])
+    expect(await read()).toEqual(['e4', 'e3'])
+    expect(await read('oldest')).toEqual(['e3', 'e2'])
+  })
+
+  test('乱数の区切りの結果が、同じ条件で配列を絞り込んだものと等しい (作成時刻の重なりを含む)', async () => {
+    const { pluginRuntime, add } = await setup()
+    // 種を固定した線形合同法
+    let state = 7
+    const random = (n: number) => {
+      state = (state * 1103515245 + 12345) % 2 ** 31
+      return Math.floor((state / 2 ** 31) * n)
+    }
+    for (let i = 0; i < 30; i++) {
+      await add(`e${String(i).padStart(2, '0')}`, random(8))
+    }
+    const { records: all } = await pluginRuntime.search(and(), { limit: 100 })
+    expect(all).toHaveLength(30)
+    const compare = (a: SearchCursor, b: SearchCursor) =>
+      a.createdAt - b.createdAt ||
+      (a.id < b.id ? -1 : b.id < a.id ? 1 : 0) ||
+      (a.source < b.source ? -1 : b.source < a.source ? 1 : 0)
+    const satisfies = {
+      before: (c: number) => c < 0,
+      after: (c: number) => 0 < c,
+      from: (c: number) => 0 <= c,
+      to: (c: number) => c <= 0,
+    }
+    const bounds = ['before', 'after', 'from', 'to'] as const
+
+    for (let i = 0; i < 200; i++) {
+      const page: SearchPage = {
+        limit: 1 + random(12),
+        take: random(2) === 0 ? 'newest' : 'oldest',
+      }
+      for (const bound of bounds) {
+        if (random(2) === 0) {
+          // ある要素の位置か、どの要素も無い位置
+          page[bound] =
+            random(4) === 0
+              ? { createdAt: random(8), id: 'e14x', source: '' }
+              : all[random(all.length)]!
+        }
+      }
+      const matched = all.filter((record) =>
+        bounds.every((bound) => {
+          const cursor = page[bound]
+          return !cursor || satisfies[bound](compare(record, cursor))
+        })
+      )
+      const expected =
+        page.take === 'oldest'
+          ? matched.slice(-page.limit)
+          : matched.slice(0, page.limit)
+      const { records } = await pluginRuntime.search(and(), page)
+      expect(records, JSON.stringify(page)).toEqual(expected)
+    }
+  })
+})
+
+describe('spec: 1 件を指す検索条件 (builtin-searchable)', () => {
+  test('タグと同じ ID の entry がある状態で、record(tags, その ID) はタグの行だけを返し、無い ID には何も返さない', async () => {
+    const { pluginRuntime, exposed, add } = await setup()
+    await exposed.tag.operator.saveTag('t', 'red')
+    await exposed.tag.operator.saveTag('u', 'red')
+    await add('tag:t', 1000)
+
+    const search = async (type: string, id: string) =>
+      (await pluginRuntime.search(recordTree(type, id), { limit: 10 })).records
+    expect(await search('tags', 'tag:t')).toEqual([
+      expect.objectContaining({ source: 'tag', id: 'tag:t', type: 'tags' }),
+    ])
+    expect(idsOf(await search('searchEntries', 'tag:t'))).toEqual(['tag:t'])
+    expect(await search('tags', 'tag:none')).toEqual([])
   })
 })
 

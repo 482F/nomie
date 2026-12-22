@@ -1406,7 +1406,7 @@ describe('ハンドルを閉じる', () => {
     await closing
   })
 
-  test('閉じ始めてから DB を閉じ終えるまでに同じ通り道から呼んだ core・operator・can・login・logout は、本体で WorkspaceClosedError になる', async () => {
+  test('閉じ始めてから DB を閉じ終えるまでに同じ通り道から呼んだ core・検索・operator・can・login・logout は、本体で WorkspaceClosedError になる', async () => {
     const { storage, gate } = gatedCloseStorage()
     const { terminal } = await setup({ plugins: openable, storage })
     disposes.push(gate.release)
@@ -1418,6 +1418,7 @@ describe('ハンドルを閉じる', () => {
     const closing = terminal.remove(handle.id)
     const calls = [
       plugins.tag.core.getTagByName('todo'),
+      handle.search({ connection: 'and', children: [] }, { limit: 1 }),
       plugins.tag.operator.saveTag('todo', 'red'),
       plugins.tag.can.saveTag('todo', 'red'),
       handle.login('alice', 'Alice'),

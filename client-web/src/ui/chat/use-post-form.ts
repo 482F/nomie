@@ -114,7 +114,7 @@ export function isSendKey(
 }
 
 /** タグを確定する鍵か (Ctrl も Cmd も押さない Enter。文字の変換中は確定しない) */
-export function isCommitTagKey(
+export function isCommitKey(
   event: Pick<
     KeyboardEvent,
     'key' | 'ctrlKey' | 'metaKey' | 'isComposing' | 'keyCode'

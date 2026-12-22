@@ -399,8 +399,11 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   searchable の (created_at, id, source)・(type, created_at, id, source) と tag_records の (tag_id, record_id) の索引を足した (tsutil の change `table-indexes`)
   - 索引が効くことを守る仕組みは無い (テストは結果だけを確かめる。実行計画は SQLite の版と統計で変わる)。
     実行器の SQL の形 (`client-core/src/search.ts` の `buildSearchSql`) か索引を変えるときは、
-    `node test/src/script/search-bench.ts --plans --skip "cte " --skip exst --skip "in   "` を node:sqlite と sqlite-wasm の両方で回し、
+    `node test/src/script/search-bench.ts --plans --only exec` を node:sqlite と sqlite-wasm の両方で回し、
     下の数と計画 (type だけは `(type,created_at,id,source)` の COVERING INDEX、条件の無い一覧は `(created_at,id,source)`) から外れないことを確かめる
+  - 本番と同じ (`ANALYZE` をしない) 10 万件の数 (2026-12-22、SQLite 3.54.1、node:sqlite / sqlite-wasm、中央値): 条件の無い一覧と type だけは、古い側・新しい側・500 件の範囲のどれも 0.1〜2.7 ms、
+    多いタグ (全体の 2 割ほどに付く) は 10〜11 / 12〜19 ms、少ないタグは 0.6〜3 / 1.5〜4 ms、type と ID で 1 件は 4 / 6 ms (type の索引を全件読む)
+  - 下の数は、台が測る前に `ANALYZE` をしていたときのもの。統計があると計画が変わり、多いタグは 3 倍ほど遅い (2026-12-22 に分かり、台の既定を本番と同じにした。比べるときは `--analyze`)
   - 10 万件の数 (2026-12-16、1 ページ 50 件、node:sqlite 3.50.4 / sqlite-wasm 3.54.1、中央値): 条件の無い一覧と type だけは深いカーソルでも 0.1〜0.3 ms、
     少ないタグは 0.8〜0.9 ms、多いタグ (全体の 2 割ほどに付く) は単独でも and / or でも 37〜63 ms (一致した全件の集合を作って並べるため)、
     type or 少ないタグは 0.2〜0.5 ms、type (少ない方) or 多いタグは 10〜15 ms
@@ -410,7 +413,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   - 除外 (`-#a`)。文字列では先頭の `-` を空けてあり、実行器の木に否定が要る
   - `@created_at` のような `@名前` を足すこと。各プラグインが定義し、同じ名前を提供するプラグインすべての条件を or でつなぐ (file の `@size` と music の `@size` は実装が違う)。
     2 つ目の提供者が来たら、対応の表 (`client-core/src/query-language.ts`) をプラグインの宣言から集める形にする
-  - 知らないテーブル定義の名前 (`@type:message`) は、理由を出さずに 0 件になる。知らせるかを画面で決める
+  - 知らないテーブル定義の名前 (`@type:message`) は、「一致するものはありません」だけが出る。画面はどの名前が正しいかを知らない (境が type の一覧を渡していない)。
+    type の一覧を画面に渡すとき (thumbnail の「record の type の宣言」) に、知らない名前を知らせる
 - 本文の検索 (語で探す) と、その索引の提供者 (別の change)。
   語を使えるようにする前に、語の読み方の細部を決める (使えるようになると、残っている文字列の意味を変えられない。今は何にも一致しない):
   囲まずに書ける文字 (`会議（仮）` は今はエラー)・先頭の `ー` (除外のつもりの全角の `-`)・記号だけの語 (`|`・`&`)・かぎ括弧・語の途中の `#`・語の数の上限 (語は 1 つ 30〜137 ms かかりうる)。
@@ -430,16 +434,19 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     - 合成の文は語の種類が少ない。実際の本文 (長さ・語の散らばり) では測れていない
   - trigram と LIKE は空白も 1 つの文字として扱うので、1 文字ずつの形で起きた空白をまたぐ一致 (「設計 実装」に「計実」が一致する) は起きない。
     trigram は英字の大文字・小文字をそろえるが、全角と半角はそろえないので、本文と語を NFKC にしてから入れる (LIKE の側も同じにそろえる)
-- 結果の取り直し (watch) と「新しい結果 N 件」の見せ方 ([3] の 4 から移した。architecture.md の「変更の通知」)。本体と画面の境 (ワークスペースのハンドル) に検索を載せること
-- timeline を実行器に置き換える (今は message の `getTimeline` の仮置き)。各件を type で振り分けて描く
+- 検索を画面から使うことは済んだ (2026-12-22。change `search-timeline`。architecture.md の「変更の通知」「検索の実行器」「UI 側のプラグインと描画用プラグイン」): 結果の取り直し、境の検索、
+  `q` の検索の結果を描く timeline、検索欄、タグのリンク。message の `getTimeline` は画面では使わない (message だけを読む口として、テストとブラウザの確認用のページが使う)。残すこと:
+  - 入力の補完 (`#` の後のタグ、`@` の後の名前)
+  - 1 回の読み直しは検索 3 回 (表示する範囲・古い件の有無・新着の数) で、変化のたびに全体を読み直す。検索は読み込んだすべてのプラグインの変化で読み直す。遅くなったら減らす
 - ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)。各ワークスペースの結果を (createdAt, id, source) で k-way merge する。
   一覧の URL は `#/<UI プラグイン>/<画面>?ws=<server>/<ws>&ws=...&q=...` (形だけ決めた。[3] の「決めた未決事項 (2026-11-14)」)
 - thumbnail (architecture.md の「1 件の開き方 (view) と thumbnail」) を [3] の 4 から移した (2026-11-14。[3] の 4 の一覧は message だけで使い手が無いため)
   - record の type の宣言 (client-core)。searchable の `put` の引数をその宣言に限る (型と実行時。change `derived-index-writer` の design の Risks に残した、
     自分の別のテーブルを渡しても落ちない穴)。宣言の形は、searchable を type によらず読む口と一緒に決める
   - UI 側の thumbnail の登録 (`defineUi` で table の定義ごとに 1 つ) と、thumbnail の無い type の検出 (組み立ての型エラーと、開発時の起動時のエラー)
-  - message の timeline に、各件を type で振り分けて描く作りを入れ、そこに thumbnail を差し込む ([3] の 4 では振り分けを置かなかった。一覧が message だけのため)
-- 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (「チャンネルは query と投稿時のタグ」)
+  - timeline の type による振り分け (`TimelineItem.vue`。message 以外は「表示できない record」) に thumbnail を差し込む
+- 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (「チャンネルは query と投稿時のタグ」)。
+  今の投稿欄は message の一覧 (`@type:messages`) でだけ出す
 - 一致は ID で決めるので、source をまたいで同じ ID のレコードは、タグなどほかの表の条件にどれも一致する (`tag_records` が source を持たない)。
   1 つの文に渡せる値は 32766 個まで (tsutil) で、`hasTag` の子孫のタグが多いと超えうる
 - 合成データで試した結果 (2026-12-16、実行器を作る前。`test/src/script/search-bench.ts`、10 万件、node:sqlite 3.50 と sqlite-wasm 3.54、中央値。新しい方から 50 件)
@@ -467,7 +474,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - タグ ([3] の 4 の change `message-tags` から残したもの)
   - タグの表示名を変える画面 (core の `rename` はある)。タグの色を変える口と画面 (`saveTag` の色は先勝ちで、投稿欄で作ると空)
   - 投稿欄のタグの補完 (手元のタグを名前と表示名で探す)。表示名でタグを引く口 (今は名前でだけ引ける)
-  - タグで絞り込むこと (timeline の各件のタグを押すと、そのタグの query を開くなど。実行器はできたので、query の言語と検索の画面ができてから)
+  - タグで絞り込むことは済んだ (2026-12-22。change `search-timeline`)
   - 名前の変換 (NFKC と大文字・小文字) は JavaScript の実装 (Unicode の版) で結果が違いうる。違う端末が同じ入力から違う名前を作ると、その文字についてだけ 2 つのタグができる
     (収束は崩れない。node と chromium では網羅で同じ結果を確かめた。Firefox と Safari は確かめていない)
 

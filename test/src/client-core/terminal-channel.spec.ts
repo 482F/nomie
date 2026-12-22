@@ -13,13 +13,18 @@ import {
   NotJsonError,
   ResultUnknownError,
   TerminalClosedError,
+  WorkspaceClosedError,
 } from '@nomie/client-core/errors.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { userPluginDef } from '@nomie/client-core/plugin/builtin/user/index.ts'
 import { definePlugin } from '@nomie/client-core/plugin/definer/index.ts'
-import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
+import type {
+  ConnectedTerminal,
+  SearchResult,
+  SearchTree,
+} from '@nomie/client-core/terminal-channel/connect.ts'
 import {
   createWorkspace,
   type C2cHandlers,
@@ -538,5 +543,138 @@ describe('ally の値を載せる知らせ', () => {
     } finally {
       probe.disconnect()
     }
+  })
+})
+
+describe('ハンドルの検索', () => {
+  let server: RelayServer
+  beforeAll(async () => {
+    server = await startRelayServer(48711)
+  })
+  afterAll(() => server.close())
+
+  const hasTag: SearchTree = {
+    kind: 'plugin',
+    name: 'tag',
+    query: 'hasTag',
+    args: ['a'],
+  }
+  const defs = { message: messagePluginDef, tag: tagPluginDef }
+  const tagA = [{ name: 'a', displayName: 'a' }]
+
+  test('通り道の向こうから検索すると、一致した record が返り、読み込んでいないプラグインの葉は unresolved に入る', async () => {
+    const { terminal } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
+    await plugins.message.operator.post('tagged', tagA)
+    await plugins.message.operator.post('plain', [])
+    const [message] = await plugins.message.core.getTimeline({ limit: 10 })
+    const missing = { kind: 'plugin', name: 'none', query: 'x' } as const
+
+    const result = await handle.search(
+      { connection: 'or', children: [hasTag, { ...missing, args: [] }] },
+      { limit: 10 }
+    )
+
+    expect(result).toEqual({
+      records: [
+        {
+          source: 'message',
+          id: message!.id,
+          type: 'messages',
+          createdAt: message!.createdAt,
+        },
+      ],
+      unresolved: [missing],
+    } satisfies SearchResult)
+  })
+
+  test('失敗する検索は reject し、ハンドルの他の呼び出しはそのまま使える。JSON の値でない引数は本体に送らずに失敗する', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), defs)
+    const createdAt = (value: string): SearchTree => ({
+      kind: 'index',
+      name: 'searchable',
+      query: 'createdAt',
+      args: [value],
+    })
+
+    await expect(
+      handle.search(createdAt('not a date'), { limit: 10 })
+    ).rejects.toThrowError('index searchable query createdAt')
+    const notJson = handle.search(createdAt(new Date() as never), { limit: 10 })
+    await expect(notJson).rejects.toBeInstanceOf(NotJsonError)
+    // 位置は、検索の引数 (木、区切り) の中を指す
+    await expect(notJson).rejects.toMatchObject({ path: [0, 'args', 0] })
+    expect(await handle.search(hasTag, { limit: 10 })).toEqual({
+      records: [],
+      unresolved: [],
+    })
+  })
+
+  test('watch の中の検索は、葉に出てこないプラグインの変化でも読み直す', async () => {
+    const { terminal } = await setup()
+    const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
+    // 追跡用の面には何も入れない (依存は検索だけで決まる)
+    const counts: number[] = []
+    const stop = handle
+      .select({})!
+      .watch(
+        async (_p, { search }) =>
+          (await search({ connection: 'and', children: [] }, { limit: 10 }))
+            .records.length,
+        {
+          next: (count) => counts.push(count),
+          error: (error) => {
+            throw error
+          },
+        }
+      )
+    await vi.waitFor(() => expect(counts).toEqual([0]))
+    await plugins.message.operator.post('hello', [])
+    await vi.waitFor(() => expect(counts.at(-1)).toBe(1))
+    stop()
+  })
+
+  test('別の端末の投稿を受信すると、検索を読む watch がその message を含む結果を渡す', async () => {
+    const workspace = createWorkspace(server)
+    const other = await workspace.createClient(builtinPluginDefs)
+    disposes.push(async () => other.disconnect())
+    await other.connect()
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(workspace.settings, defs)
+    await vi.waitFor(() =>
+      expect(handle.getConnection().status).toBe('connected')
+    )
+    const results: string[][] = []
+    const stop = handle
+      .select(defs)!
+      .watch(
+        async (_p, { search }) =>
+          (await search(hasTag, { limit: 10 })).records.map(({ id }) => id),
+        {
+          next: (ids) => results.push(ids),
+          error: (error) => {
+            throw error
+          },
+        }
+      )
+    await vi.waitFor(() => expect(results).toEqual([[]]))
+
+    await other.exposed.message.operator.post('tagged', tagA)
+    const [message] = await other.exposed.message.core.getTimeline({ limit: 1 })
+
+    await vi.waitFor(() => expect(results.at(-1)).toEqual([message!.id]), {
+      timeout: 10000,
+    })
+    stop()
+  })
+
+  test('一覧から外したワークスペースのハンドルの検索は、WorkspaceClosedError で失敗する', async () => {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(unreachableSettings(), defs)
+    await terminal.remove(handle.id)
+    await expect(handle.search(hasTag, { limit: 1 })).rejects.toBeInstanceOf(
+      WorkspaceClosedError
+    )
   })
 })

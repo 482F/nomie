@@ -2,6 +2,7 @@ import type { FormatOwner } from '../db-format.ts'
 import type { Failure } from '../errors.ts'
 import type { PluginFormat } from '../plugin-format.ts'
 import type { JsonValue, StampedOperation } from '../plugin/type.ts'
+import type { SearchPage, SearchTree } from '../search.ts'
 import type {
   ConnectionSettings,
   ConnectionState,
@@ -79,6 +80,7 @@ export type Request =
       operation: string
       args: JsonValue[]
     }
+  | { type: 'search'; workspace: string; tree: SearchTree; page: SearchPage }
   | {
       type: 'login'
       workspace: string

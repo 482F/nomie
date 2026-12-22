@@ -3,8 +3,13 @@ import {
   findAnchor,
   restoreAnchor,
 } from '@nomie/client-web/src/ui/chat/use-timeline-scroll.ts'
+import TagChip from '@nomie/client-web/src/ui/chat/TagChip.vue'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import { tags } from '@nomie/client-core/plugin/builtin/tag/table.ts'
+import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { VueWrapper } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory } from 'vue-router'
 import {
   currentPath,
   mountShell,
@@ -25,7 +30,7 @@ function stubLayout(viewHeight = 100) {
   const isList = (element: Element) =>
     element.classList.contains('timeline-list')
   const itemsOf = (list: Element) =>
-    Array.from(list.querySelectorAll('[data-message-id]'))
+    Array.from(list.querySelectorAll('[data-record-key]'))
   const scrollHeightOf = (list: Element) => itemsOf(list).length * itemHeight
   const proto = HTMLElement.prototype
   vi.spyOn(proto, 'scrollHeight', 'get').mockImplementation(function (
@@ -105,20 +110,6 @@ async function scrollTo(wrapper: VueWrapper, top: number) {
 }
 
 describe('timeline の画面', () => {
-  test('q が @type:messages でなければ「この検索はまだ使えません」と q を出す', async () => {
-    const { host, base } = await openWorkspace()
-    const { wrapper } = await mountShell(
-      host.terminal,
-      `${base}/chat/timeline?q=hello`
-    )
-    await waitUntil(() => wrapper.find('.unsupported-query').exists())
-    expect(wrapper.find('.unsupported-query').text()).toContain(
-      'この検索はまだ使えません'
-    )
-    expect(wrapper.find('.query').text()).toBe('hello')
-    expect(wrapper.find('.timeline').exists()).toBe(false)
-  })
-
   test('各件に投稿者 (無ければ「名前なし」)・作成時刻・改行を保った本文・編集済みの印を出す', async () => {
     const { host, handle, plugins, base } = await openWorkspace()
     await plugins.message.operator.post('anonymous\nline 2', [])
@@ -413,7 +404,7 @@ describe('timeline の画面', () => {
 describe('見えていた最上の件の位置 (findAnchor・restoreAnchor)', () => {
   function item(id: string) {
     const element = document.createElement('article')
-    element.dataset.messageId = id
+    element.dataset.recordKey = id
     return element
   }
 
@@ -428,9 +419,9 @@ describe('見えていた最上の件の位置 (findAnchor・restoreAnchor)', ()
     // d を上端から 10px 上 (一部だけ見える) に置く
     container.scrollTop = 3 * itemHeight + 10
     const anchor = findAnchor(container)
-    expect(anchor).toEqual({ ids: [...'defghij'], offset: -10 })
+    expect(anchor).toEqual({ keys: [...'defghij'], offset: -10 })
 
-    container.querySelector('[data-message-id="d"]')!.remove()
+    container.querySelector('[data-record-key="d"]')!.remove()
     container.prepend(item('x'), item('y'), item('z'))
     restoreAnchor(container, anchor!)
 
@@ -550,4 +541,251 @@ describe('timeline の at (読んでいる位置)', () => {
     expect(wrapper.find('.new-messages').exists()).toBe(false)
     expect(wrapper.find('[data-highlighted] .text').text()).toBe(views[4]!.text)
   })
+})
+
+describe('検索の画面', () => {
+  const tagA = [{ name: 'a', displayName: 'A' }]
+  /** 今の URL の `q` (無ければ null) */
+  const queryOf = () =>
+    new URLSearchParams(currentPath().split('?')[1] ?? '').get('q')
+  const box = (wrapper: VueWrapper) => wrapper.find('.search-box input')
+  const boxValue = (wrapper: VueWrapper) =>
+    (box(wrapper).element as HTMLInputElement).value
+
+  /** タグ a の付いた件・`foo(bar)` の付いた件・タグの無い件のあるワークスペースで、`q` の timeline を開く */
+  async function open(q: string, extra = '') {
+    const opened = await openWorkspace()
+    const { post } = opened.plugins.message.operator
+    await post('with a', tagA)
+    await post('with foo', [{ name: 'foo(bar)', displayName: 'Foo(bar)' }])
+    await post('plain', [])
+    const mounted = await mountShell(
+      opened.host.terminal,
+      `${opened.base}/chat/timeline?q=${encodeURIComponent(q)}${extra}`
+    )
+    return { ...opened, ...mounted }
+  }
+
+  test('検索欄で Enter を押すと q を替えて (at は外す) 一致する件を描き、変換中の Enter では替えない。戻ると前の検索と検索欄に戻る', async () => {
+    const { wrapper, router, plugins } = await open('@type:messages')
+    await waitUntil(() => itemTexts(wrapper).length === 3)
+    expect(boxValue(wrapper)).toBe('@type:messages')
+    const views = await plugins.message.core.getTimeline({ limit: 10 })
+    await router.replace({
+      query: { q: '@type:messages', at: `messages/${views[0]!.id}` },
+    })
+
+    await box(wrapper).setValue('＃a')
+    await box(wrapper).trigger('keydown', { key: 'Enter', isComposing: true })
+    await box(wrapper).trigger('keydown', { key: 'Enter', keyCode: 229 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(queryOf()).toBe('@type:messages')
+
+    await box(wrapper).trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a')
+    expect(queryOf()).toBe('＃a')
+    expect(currentPath()).not.toContain('at=')
+    expect(boxValue(wrapper)).toBe('＃a')
+
+    router.back()
+    await waitUntil(() => itemTexts(wrapper).length === 3)
+    expect(boxValue(wrapper)).toBe('@type:messages')
+  })
+
+  test('「検索」のボタンでも検索する', async () => {
+    const { wrapper } = await open('@type:messages')
+    await waitUntil(() => itemTexts(wrapper).length === 3)
+    await box(wrapper).setValue('#a')
+    await wrapper.find('.search-box').trigger('submit')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a')
+  })
+
+  test('読めない文字列では理由と読めない所を出して件を描かず、検索欄で直せる', async () => {
+    const { wrapper } = await open('#a -#b')
+    await waitUntil(() => wrapper.find('.query-error').exists())
+    expect(wrapper.find('.query-error').text()).toContain(
+      '除外 (-) と and・not はまだ使えません'
+    )
+    expect(wrapper.find('.query-error').text()).toContain('「-')
+    expect(wrapper.find('.timeline').exists()).toBe(false)
+    expect(boxValue(wrapper)).toBe('#a -#b')
+
+    await box(wrapper).setValue('#a')
+    await box(wrapper).trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a')
+    expect(wrapper.find('.query-error').exists()).toBe(false)
+  })
+
+  test('まだ使えない語があれば知らせて、残りの条件の結果は描く。語だけの検索で「一致するものはありません」とは言わない', async () => {
+    const { wrapper, router } = await open('#a or 会議')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a')
+    expect(wrapper.find('.query-unusable').text()).toBe(
+      '「会議」での検索はまだ使えません'
+    )
+
+    await router.push({ query: { q: '会議' } })
+    await waitUntil(() => itemTexts(wrapper).length === 0)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(wrapper.find('.query-unusable').exists()).toBe(true)
+    expect(wrapper.find('.no-results').exists()).toBe(false)
+  })
+
+  test('一致する件が無ければ「一致するものはありません」を出し、一致する件が増えれば描く', async () => {
+    const { wrapper, plugins } = await open('#nothing')
+    await waitUntil(() => wrapper.find('.no-results').exists())
+    expect(wrapper.find('.no-results').text()).toBe('一致するものはありません')
+    expect(wrapper.find('.query-unusable').exists()).toBe(false)
+    expect(wrapper.find('.query-unresolved').exists()).toBe(false)
+
+    await plugins.message.operator.post('found', [
+      { name: 'nothing', displayName: 'nothing' },
+    ])
+    await waitUntil(() => itemTexts(wrapper).join() === 'found')
+    expect(wrapper.find('.no-results').exists()).toBe(false)
+  })
+
+  test('件のタグを押すと、今の検索に足さず、そのタグだけの検索を開く (書けない文字のある名前は囲む)', async () => {
+    const at = '&at=messages/x'
+    const { wrapper } = await open('@type:messages', at)
+    await waitUntil(() => wrapper.findAll('.tag-link').length === 2)
+    expect(wrapper.findAll('.tag-link').map((link) => link.text())).toEqual([
+      '#A',
+      '#Foo(bar)',
+    ])
+
+    await wrapper.findAll('.tag-link')[1]!.trigger('click')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with foo')
+    expect(queryOf()).toBe('#"foo(bar)"')
+    expect(currentPath()).not.toContain('at=')
+  })
+
+  test('空の検索はすべての record の一覧で、message 以外は「表示できない record」と type を出す', async () => {
+    const { wrapper } = await open('')
+    await waitUntil(() => wrapper.findAll('.timeline-item').length === 5)
+    expect(
+      wrapper.findAll('.unknown-record').map((record) => record.text())
+    ).toEqual(['表示できない record (tags)', '表示できない record (tags)'])
+    expect(itemTexts(wrapper)).toEqual(['with a', 'with foo', 'plain'])
+  })
+
+  test('絞り込んでいる間は投稿欄を出さず、message の一覧へのリンクを押すと一覧と投稿欄を出す。書き方の違う同じ検索は message の一覧として扱う', async () => {
+    const { wrapper, handle, router } = await open('#a')
+    await handle.login('alice', 'Alice')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a')
+    expect(wrapper.find('.post-form').exists()).toBe(false)
+    expect(wrapper.find('.login-to-post').exists()).toBe(false)
+
+    await wrapper.find('.to-message-list').trigger('click')
+    await waitUntil(() => wrapper.find('.post-form').exists())
+    expect(queryOf()).toBe('@type:messages')
+    await waitUntil(() => itemTexts(wrapper).length === 3)
+
+    await router.push({ query: { q: ' (@type:"messages") ' } })
+    await waitUntil(() => wrapper.find('.post-form').exists())
+    expect(wrapper.find('.to-message-list').exists()).toBe(false)
+  })
+
+  test('検索を替えると、前の検索で読んでいた位置を持ち越さない', async () => {
+    stubLayout()
+    const { host, plugins, base } = await openWorkspace()
+    for (let i = 0; i < 40; i++) {
+      await plugins.message.operator.post(`m-${i}`, tagA)
+    }
+    const { wrapper, router } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages`
+    )
+    await waitUntil(() => list(wrapper).scrollTop === 40 * itemHeight - 100)
+    await scrollTo(wrapper, 200)
+    await waitUntil(() => currentPath().includes('at=messages/'))
+
+    await router.push({ query: { q: '#a' } })
+    await waitUntil(
+      () =>
+        queryOf() === '#a' &&
+        itemTexts(wrapper).length === 40 &&
+        list(wrapper).scrollTop === 40 * itemHeight - 100
+    )
+    // 止めた位置を書くときも、今の検索をそのまま残す
+    await scrollTo(wrapper, 200)
+    await waitUntil(() => currentPath().includes('at=messages/'))
+    expect(queryOf()).toBe('#a')
+  })
+
+  test('読み込んでいないプラグインの条件があれば知らせる', async () => {
+    const host = await startHost()
+    const terminal = await host.terminal
+    // 画面の宣言は tag を使うので、ふつうは起きない。検索の結果の unresolved を差し替えて確かめる
+    const { handle } = await terminal.open(
+      {
+        server: { url: 'ws://localhost:1', pass: 'pass' },
+        workspace: { name: 'ws1', pass: 'pass' },
+      },
+      { ...appPluginDefs, message: messagePluginDef }
+    )
+    const select = handle.select.bind(handle)
+    vi.spyOn(handle, 'select').mockImplementation((defs) => {
+      const selected = select(defs)
+      return (
+        selected && {
+          ...selected,
+          watch: (fn, receivers) =>
+            selected.watch(
+              (p, { search }) =>
+                fn(p, {
+                  search: async (tree, page) => ({
+                    ...(await search(tree, page)),
+                    unresolved: [
+                      { kind: 'plugin', name: 'gone', query: 'x' } as const,
+                    ],
+                  }),
+                }),
+              receivers
+            ),
+        }
+      )
+    })
+    const { wrapper } = await mountShell(
+      host.terminal,
+      '/w/localhost:1/ws1/chat/timeline?q=%23a'
+    )
+    await waitUntil(() => wrapper.find('.query-unresolved').exists())
+    expect(wrapper.find('.query-unresolved').text()).toContain('gone')
+    expect(wrapper.find('.no-results').exists()).toBe(false)
+  })
+})
+
+describe('件のタグ (TagChip)', () => {
+  async function mountChip(name: string) {
+    const router = createShellRouter(createMemoryHistory())
+    await router.push('/w/localhost:1/ws1/chat/timeline?q=@type:messages')
+    return mount(TagChip, {
+      props: {
+        tag: {
+          id: tags.columns.id.as(`tag:${name}`),
+          name,
+          displayName: 'Shown',
+          color: '',
+        } as InstanceType<typeof TagChip>['$props']['tag'],
+      },
+      global: { plugins: [router] },
+    })
+  }
+
+  test('規則に合う名前のタグは、その検索へのリンクになる', async () => {
+    const chip = await mountChip('仕事-1')
+    expect(
+      decodeURIComponent(chip.find('a.tag-link').attributes('href')!)
+    ).toBe('/w/localhost:1/ws1/chat/timeline?q=#仕事-1')
+    expect(chip.text()).toBe('#Shown')
+  })
+
+  test.each(['ToDo', 'ＡＢＣ', '①', 'a\u200bb'])(
+    '規則に合わない名前 (%s) のタグは、リンクにせずに描く',
+    async (name) => {
+      const chip = await mountChip(name)
+      expect(chip.find('a').exists()).toBe(false)
+      expect(chip.text()).toBe('#Shown')
+    }
+  )
 })

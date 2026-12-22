@@ -183,6 +183,40 @@ describe('宣言の composable', () => {
     expect(read.mock.calls.length).toBe(calls)
   })
 
+  test('useWatch の中の検索は、宣言していないプラグインの変化でも読み直す。useSearch は今のワークスペースで検索し、読み込み済みでなければ読んだときに例外', async () => {
+    const { terminal } = await setup()
+    const defs = { tag: tagPluginDef, message: messagePluginDef }
+    const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
+    const id = shallowRef<string | null>(handle.id)
+    const tree = { connection: 'and' as const, children: [] }
+    const { result } = mountUsing(terminal, id, () => ({
+      search: testUi.useSearch(),
+      count: testUi.useWatch(
+        async (_p, { search }) =>
+          (await search(tree, { limit: 10 })).records.length
+      ),
+      withSource: testUi.useWatch(
+        () => 1,
+        async (_p, limit, { search }) =>
+          (await search(tree, { limit })).records.length
+      ),
+    }))
+    const ready = (value: number) => ({ status: 'ready', value })
+    await vi.waitFor(() => expect(result.count.value).toEqual(ready(0)))
+
+    await plugins.message.operator.post('one', [])
+    await plugins.message.operator.post('two', [])
+
+    await vi.waitFor(() => expect(result.count.value).toEqual(ready(2)))
+    await vi.waitFor(() => expect(result.withSource.value).toEqual(ready(1)))
+    const { records } = await result.search.value(tree, { limit: 10 })
+    expect(records.map(({ type }) => type)).toEqual(['messages', 'messages'])
+
+    id.value = null
+    await nextTick()
+    expect(() => result.search.value).toThrow(WorkspaceNotReadyError)
+  })
+
   test('useCurrentUser は今のワークスペースのログイン中のユーザに追従する', async () => {
     const { terminal } = await setup()
     const a = await terminal.open(unreachableSettings(), { tag: tagPluginDef })

@@ -1,0 +1,33 @@
+import {
+  formatQuery,
+  type QueryError,
+  type QueryErrorReason,
+  type QueryTerm,
+} from '@nomie/client-core/query-language.ts'
+
+/* 検索の画面が出す文言のうち、検索の文字列から決まるもの */
+
+const reasonLabels: { [reason in QueryErrorReason]: string } = {
+  unclosedQuote: '閉じる " がありません',
+  unpairedParenthesis: '括弧の組がそろっていません',
+  missingCondition: '条件がありません',
+  emptyValue: '# や : の後に名前がありません',
+  needsQuote: 'この文字を含む名前は " で囲んでください',
+  needsSpace: '条件の間を空白で区切ってください',
+  invalidEscape: '\\ の後に書けるのは " と \\ だけです',
+  invalidPrefix: '@ の条件は @名前:値 の形で書いてください',
+  reserved:
+    '除外 (-) と and・not はまだ使えません。言葉として探すなら " で囲んでください',
+  tooComplex: '条件が多すぎます',
+}
+
+/** 読めない理由と、読めない所の文字 (文字列の終わりなら文字は無い) */
+export function queryErrorLabel(text: string, error: QueryError): string {
+  const part = text.slice(error.start, error.end)
+  return `${reasonLabels[error.reason]}${part === '' ? '' : ` (「${part}」)`}`
+}
+
+/** まだ使えない条件の知らせ */
+export function unusableLabel(terms: readonly QueryTerm[]): string {
+  return `${terms.map((term) => `「${formatQuery(term)}」`).join('')}での検索はまだ使えません`
+}
