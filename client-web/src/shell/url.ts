@@ -1,5 +1,6 @@
 import { isSameWorkspaceName } from '@nomie/client-core/workspace-key.ts'
 import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
+import type { RecordType } from './record-types.ts'
 
 /*
  * 画面の URL (architecture.md の「ルーティングと URL」)。部品は URL を文字列で組み立てず、ここの関数が返す route の名前と params を使う
@@ -11,6 +12,7 @@ import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
 export const routeNames = {
   home: 'home',
   screen: 'screen',
+  record: 'record',
   notFound: 'notFound',
 } as const
 
@@ -50,6 +52,19 @@ export function screenLocation(
     params: { server, ws, ui: target.ui, screen: target.screen },
     query: target.query ?? {},
   }
+}
+
+/**
+ * サーバの区間とワークスペースの名前の、1 件へのリンク `r/<type>/<id>` の route (type は record のテーブル定義の名前)。
+ * 外枠の router が、type ごとの画面の表 (shell/ui-plugins.ts の `recordScreens`) の行き先に置き換える
+ */
+export function recordLocation(
+  server: string,
+  ws: string,
+  type: RecordType,
+  id: string
+): RouteLocationRaw {
+  return { name: routeNames.record, params: { server, ws, type, id } }
 }
 
 /** 項目の画面の route (既定の画面は shell/ui-plugins.ts の `defaultScreen`。url.ts は UI プラグインを import しない) */

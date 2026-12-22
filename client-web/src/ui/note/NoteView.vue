@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
+import UiChip from '@my/vue/components/chip/UiChip.vue'
+import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink } from 'vue-router'
+import { errorLabel } from '../../shell/labels.ts'
+import { formatAnchor } from '../chat/anchor.ts'
+import { chatUi, messagesQuery } from '../chat/ui.ts'
+import { noteUi } from './ui.ts'
+import { useNote, versionLabel } from './use-note.ts'
+
+/*
+ * 1 件の画面の見た目。振る舞いは useNote に置き、ここは描いて操作を呼び、確かめのダイアログを出すだけにする。
+ * 本文は Markdown として描かず、文字のまま出す (改行を保つ)。
+ * 確かめ: 削除は画面の中に出し、未保存の変更を捨てる確かめ (やめる・離れる) は window.confirm、ページを閉じるときは beforeunload
+ */
+
+const props = defineProps<{ id: string }>()
+const note = useNote(props.id)
+const link = noteUi.useLink()
+
+const view = computed(() => note.view.value)
+const tags = computed(() =>
+  note.latest.value?.found ? note.latest.value.tags : []
+)
+const createdAt = computed(() =>
+  view.value ? new Date(view.value.createdAt).toLocaleString() : ''
+)
+const inConversation = computed(() =>
+  link.screen(
+    chatUi.target('timeline', {
+      q: messagesQuery,
+      at: formatAnchor(props.id),
+    })
+  )
+)
+
+const discardQuestion = '保存していない変更があります。捨てますか'
+
+function cancel() {
+  if (!note.dirty.value || window.confirm(discardQuestion)) {
+    note.cancel()
+  }
+}
+
+/** 未保存の変更があれば、離れてよいか確かめる (やめれば移らない) */
+function confirmLeave() {
+  return !note.dirty.value || window.confirm(discardQuestion)
+}
+// 外枠の画面はどれも同じ route の記録なので、別の画面への移動も id の替わる移動も update の guard に来る
+onBeforeRouteUpdate(confirmLeave)
+onBeforeRouteLeave(confirmLeave)
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (note.dirty.value) {
+    event.preventDefault()
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() =>
+  window.removeEventListener('beforeunload', onBeforeUnload)
+)
+</script>
+
+<template>
+  <section class="note">
+    <p v-if="note.page.value.status === 'error'" class="note-error">
+      {{ errorLabel(note.page.value.error) }}
+    </p>
+    <p v-else-if="!note.latest.value" class="note-loading">読み込んでいます</p>
+    <p v-else-if="!view" class="note-missing">
+      この件はまだ届いていないか、ありません
+    </p>
+    <article v-if="view" class="note-message" :data-message-id="view.id">
+      <header>
+        <span class="author">{{ view.author ?? '名前なし' }}</span>
+        <time :datetime="new Date(view.createdAt).toISOString()">
+          {{ createdAt }}
+        </time>
+        <span v-if="view.edited" class="edited">編集済み</span>
+        <span v-if="view.conflicted" class="conflicted">競合</span>
+        <span v-if="view.deleted" class="deleted">削除済み</span>
+      </header>
+      <ul v-if="tags.length > 0" class="tags">
+        <li
+          v-for="tag in tags"
+          :key="tag.id"
+          class="tag"
+          :data-tag-name="tag.name"
+        >
+          <UiChip>#{{ tag.displayName }}</UiChip>
+        </li>
+      </ul>
+      <p v-if="note.missingVersions.value" class="missing-versions">
+        まだ届いていない版があります。届くと競合が消えることがあります
+      </p>
+
+      <template v-if="note.draft.value">
+        <p v-if="note.headsChanged.value" class="heads-changed">
+          他の端末で編集されました。保存すると競合になります
+        </p>
+        <p v-if="note.deletedWhileEditing.value" class="deleted-while-editing">
+          この件は削除されました。本文は保存できません
+        </p>
+        <p v-if="note.editForbidden.value" class="edit-forbidden">
+          今のユーザはこの件を編集できません
+        </p>
+        <p v-if="note.markersLeft.value" class="markers-left">
+          食い違いの印が残っています
+        </p>
+        <div class="note-editor">
+          <UiTextArea
+            v-model="note.text.value"
+            name="text"
+            label="本文"
+            :readonly="note.saving.value"
+            rows="12"
+          />
+          <aside v-if="note.draft.value.merge" class="merge-sources">
+            <section
+              v-for="head in note.draft.value.merge.heads"
+              :key="head.id"
+              class="merge-head"
+            >
+              <h3>{{ versionLabel(head) }}</h3>
+              <p class="text">{{ head.text }}</p>
+            </section>
+            <section
+              v-for="(ancestor, index) in note.draft.value.merge.ancestors"
+              :key="index"
+              class="merge-ancestor"
+            >
+              <h3>
+                共通の祖先{{
+                  ancestor ? ` (${versionLabel(ancestor)})` : ' (届いていない)'
+                }}
+              </h3>
+              <p class="text">{{ ancestor?.text ?? '' }}</p>
+            </section>
+          </aside>
+        </div>
+        <p v-if="note.error.value" class="note-error">
+          {{ errorLabel(note.error.value) }}
+        </p>
+        <div class="actions">
+          <UiButton
+            class="save"
+            :disabled="!note.canSave.value"
+            @click="note.save"
+          >
+            保存
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            class="cancel"
+            :disabled="note.saving.value"
+            @click="cancel"
+          >
+            やめる
+          </UiButton>
+        </div>
+      </template>
+
+      <template v-else>
+        <p class="text">{{ view.text }}</p>
+        <p v-if="note.error.value" class="note-error">
+          {{ errorLabel(note.error.value) }}
+        </p>
+        <div v-if="note.confirmingDelete.value" class="confirm-delete">
+          <p>削除しますか。取り消せません</p>
+          <UiButton class="delete-confirm" @click="note.confirmDelete">
+            削除
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            class="delete-cancel"
+            @click="note.cancelDelete"
+          >
+            やめる
+          </UiButton>
+        </div>
+        <div v-else-if="!view.deleted" class="actions">
+          <UiButton
+            v-if="note.canEdit.value && view.conflicted"
+            class="merge"
+            @click="note.startMerge"
+          >
+            競合をまとめる
+          </UiButton>
+          <UiButton
+            v-else-if="note.canEdit.value"
+            class="edit"
+            @click="note.startEdit"
+          >
+            編集
+          </UiButton>
+          <UiButton
+            v-if="note.canDelete.value"
+            variant="secondary"
+            class="delete"
+            @click="note.requestDelete"
+          >
+            削除
+          </UiButton>
+        </div>
+      </template>
+    </article>
+    <RouterLink class="in-conversation" :to="inConversation">
+      会話の中で見る
+    </RouterLink>
+  </section>
+</template>
+
+<style scoped>
+.text {
+  white-space: pre-wrap;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.note-editor {
+  display: flex;
+  gap: 1em;
+}
+.note-editor > :first-child {
+  flex: 1;
+}
+.merge-sources {
+  flex: 1;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+</style>

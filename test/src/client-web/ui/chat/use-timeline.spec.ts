@@ -4,13 +4,16 @@ import type {
   ConnectedTerminal,
   WorkspaceHandle,
 } from '@nomie/client-core/terminal-channel/connect.ts'
+import { uuidv7 } from '@my/util/id/uuidv7.ts'
+import { formatAnchor } from '@nomie/client-web/src/ui/chat/anchor.ts'
 import {
+  aroundSize,
   maxItems,
   newCountCap,
   pageSize,
   useTimeline,
   type Timeline,
-} from '@nomie/client-web/src/ui/message/use-timeline.ts'
+} from '@nomie/client-web/src/ui/chat/use-timeline.ts'
 import { provideWorkspaceId } from '@nomie/client-web/src/workspace/use-workspace.ts'
 import {
   afterAll,
@@ -21,7 +24,7 @@ import {
   test,
   vi,
 } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, shallowRef, type ShallowRef } from 'vue'
 import {
   createWorkspace,
   startRelayServer,
@@ -50,12 +53,26 @@ async function setup() {
   return setupped
 }
 
-/** 端末の層の項目を開き、その識別子を provide した部品の子で `useTimeline()` を呼ぶ */
-function mountTimeline(terminal: ConnectedTerminal, id: string) {
+/**
+ * 端末の層の項目を開き、その識別子を provide した部品の子で `useTimeline()` を呼ぶ。
+ * `at` は URL の `at` の代わり (書いた値は `writes` に残し、`at` に入れる。router.replace と同じ)
+ */
+function mountTimeline(
+  terminal: ConnectedTerminal,
+  id: string,
+  at: ShallowRef<string> = shallowRef(''),
+  writes: string[] = []
+) {
   let timeline: Timeline | undefined
   const Child = defineComponent({
     setup() {
-      timeline = useTimeline()
+      timeline = useTimeline(
+        () => at.value,
+        (value) => {
+          writes.push(value)
+          at.value = value
+        }
+      )
       return () => null
     },
   })
@@ -409,5 +426,244 @@ describe('timeline の各件のタグ (useTimeline)', () => {
     await other.exposed.tag.operator.detach(todoId, plain!.id)
     await waitFor(timeline, () => tagsOf(timeline)['plain-0']?.length === 0)
     expect(tagsOf(timeline)).toEqual({ 'tagged': ['A', 'ToDo'], 'plain-0': [] })
+  })
+})
+
+/** 本文が `text` の件の ID */
+async function idOf(handle: WorkspaceHandle, text: string) {
+  const views = await messageOf(handle).core.getTimeline({ limit: 10000 })
+  const view = views.find((entry) => entry.text === text)
+  if (!view) {
+    throw new Error(`no message '${text}'`)
+  }
+  return view.id
+}
+
+describe('その件の位置で開く (at)', () => {
+  async function open(count: number) {
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(
+      unreachableSettings(),
+      builtinPluginDefs
+    )
+    await postMany(handle, count)
+    return { terminal, handle, all: await allTexts(handle) }
+  }
+
+  test(`at の件と前後の ${aroundSize} 件ずつを描いて印を付け、止めた形に移る。描いた最後の件より後は新着に数える`, async () => {
+    const { terminal, handle, all } = await open(200)
+    const id = await idOf(handle, all[100]!)
+    const writes: string[] = []
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(id)),
+      writes
+    )
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === 51)
+    expect(texts(timeline)).toEqual(all.slice(75, 126))
+    expect(timeline.latest.value).toMatchObject({
+      hasOlder: true,
+      newCount: 74,
+    })
+    expect(timeline.highlighted.value).toBe(id)
+    expect(timeline.missing.value).toBe(false)
+    expect(timeline.pendingPlace.value).toBe(id)
+    expect(timeline.mode.value).toMatchObject({ grow: 'older' })
+    // 開いただけでは at を書かない
+    expect(writes).toEqual([])
+    timeline.placed()
+    expect(timeline.pendingPlace.value).toBeNull()
+  })
+
+  test('削除済みの件は、その位置で開いて「無い」を知らせ、その位置の次の件に合わせる', async () => {
+    const { terminal, handle, all } = await open(200)
+    const id = await idOf(handle, all[100]!)
+    const next = await idOf(handle, all[101]!)
+    await messageOf(handle).operator.delete(id)
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(id))
+    )
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === 50)
+    expect(texts(timeline)).toEqual([
+      ...all.slice(75, 100),
+      ...all.slice(101, 126),
+    ])
+    expect(timeline.missing.value).toBe(true)
+    expect(timeline.highlighted.value).toBeNull()
+    expect(timeline.pendingPlace.value).toBe(next)
+  })
+
+  test('まだ届いていない件は、ID の時刻の位置で開いて「無い」を知らせる', async () => {
+    const { terminal, handle, all } = await open(60)
+    // 今より後の時刻の ID (届いていない後の投稿)。その前の 25 件を描く
+    const future = uuidv7(Date.now() + 60_000)
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(future))
+    )
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === aroundSize)
+    expect(texts(timeline)).toEqual(all.slice(60 - aroundSize))
+    expect(timeline.missing.value).toBe(true)
+    expect(timeline.latest.value?.newCount).toBe(0)
+  })
+
+  test('位置の求められない at は、最新を描いて追従し、「無い」を知らせて at を外す', async () => {
+    const { terminal, handle, all } = await open(60)
+    const writes: string[] = []
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef('tags/nope'),
+      writes
+    )
+    await waitFor(timeline, () => timeline.following.value)
+    await waitFor(timeline, () => texts(timeline).length === pageSize)
+    expect(texts(timeline)).toEqual(all.slice(10))
+    expect(timeline.missing.value).toBe(true)
+    expect(writes).toEqual([''])
+  })
+
+  test('止めている間は読んでいる位置を at に書き、自分で書いた at では開き直さない。外から替わった at では開き直す', async () => {
+    const { terminal, handle, all } = await open(200)
+    const id = await idOf(handle, all[100]!)
+    const at = shallowRef(formatAnchor(id))
+    const writes: string[] = []
+    const timeline = mountTimeline(terminal, handle.id, at, writes)
+    await waitFor(timeline, () => timeline.mode.value.kind === 'frozen')
+    await waitFor(timeline, () => texts(timeline).length === 51)
+    const mode = timeline.mode.value
+
+    const reading = await idOf(handle, all[110]!)
+    timeline.writeAnchor(reading)
+    expect(writes).toEqual([formatAnchor(reading)])
+    expect(at.value).toBe(formatAnchor(reading))
+    // 同じ値は書かない
+    timeline.writeAnchor(reading)
+    expect(writes).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(timeline.mode.value).toBe(mode)
+    expect(timeline.highlighted.value).toBe(id)
+
+    // 外から替わった at (戻る・URL を直す) では開き直す
+    const other = await idOf(handle, all[150]!)
+    at.value = formatAnchor(other)
+    await waitFor(timeline, () => timeline.highlighted.value === other)
+    await waitFor(timeline, () => texts(timeline)[0] === all[125])
+    expect(texts(timeline)).toEqual(all.slice(125, 176))
+    expect(writes).toHaveLength(1)
+
+    // 空の at に替われば追従する
+    at.value = ''
+    await waitFor(timeline, () => timeline.following.value)
+    expect(timeline.highlighted.value).toBeNull()
+    // 追従している間は書かない
+    timeline.writeAnchor(reading)
+    expect(writes).toHaveLength(1)
+  })
+
+  test(`止めている間に下端に来たら、後の件が ${pageSize} 件以上なら読み足し、${pageSize} 件未満なら追従に戻って at を外す`, async () => {
+    const { terminal, handle, all } = await open(200)
+    const id = await idOf(handle, all[100]!)
+    const writes: string[] = []
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(id)),
+      writes
+    )
+    await waitFor(timeline, () => timeline.latest.value?.newCount === 74)
+
+    timeline.setFollowing(true)
+    await waitFor(timeline, () => texts(timeline).length === 101)
+    expect(texts(timeline)).toEqual(all.slice(75, 176))
+    expect(timeline.mode.value).toMatchObject({
+      kind: 'frozen',
+      grow: 'newer',
+    })
+    expect(timeline.latest.value?.newCount).toBe(24)
+
+    timeline.setFollowing(true)
+    expect(timeline.following.value).toBe(true)
+    await waitFor(timeline, () => texts(timeline)[0] === all[150])
+    expect(texts(timeline)).toEqual(all.slice(150))
+    expect(writes).toEqual([''])
+  })
+
+  test(`下端で読み足して ${maxItems} 件を超えたら、古い側を描かない (上端でまた読み足せる)`, async () => {
+    const total = maxItems + 100
+    const { terminal, handle, all } = await open(total)
+    const id = await idOf(handle, all[0]!)
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(id))
+    )
+    await waitFor(timeline, () => texts(timeline).length === aroundSize + 1)
+    // 26 件から 50 件ずつ下端で読み足し、526 件で上限を超える
+    for (let count = aroundSize + 1; count < maxItems; count += pageSize) {
+      timeline.setFollowing(true)
+      await waitFor(
+        timeline,
+        () =>
+          texts(timeline).at(-1) === all[Math.min(count + pageSize, total) - 1]
+      )
+    }
+    const last = aroundSize + 1 + pageSize * 10
+    expect(texts(timeline)).toEqual(all.slice(last - maxItems, last))
+    expect(timeline.latest.value).toMatchObject({
+      hasOlder: true,
+      newCount: total - last,
+    })
+  })
+
+  test(`下端で読み足した後に範囲の途中に件が届いて ${maxItems} 件を超えたら、古い側を落とし、読んでいる新しい側を残す`, async () => {
+    const workspace = createWorkspace(server)
+    const other = await workspace.createClient(builtinPluginDefs)
+    disposes.push(() => other.disconnect())
+    await other.connect()
+    other.disconnect()
+    const sleep = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+    const { terminal } = await setup()
+    const { handle } = await terminal.open(
+      workspace.settings,
+      builtinPluginDefs
+    )
+    await vi.waitFor(() =>
+      expect(handle.getConnection().status).toBe('connected')
+    )
+    await postMany(handle, 100, 'a')
+    await sleep()
+    await other.exposed.message.operator.post('offline-middle', [])
+    await sleep()
+    await postMany(handle, maxItems + 50, 'b')
+    const all = await allTexts(handle)
+    const timeline = mountTimeline(
+      terminal,
+      handle.id,
+      shallowRef(formatAnchor(await idOf(handle, all[0]!)))
+    )
+    await waitFor(timeline, () => texts(timeline).length === aroundSize + 1)
+    while (texts(timeline).length < maxItems) {
+      const last = texts(timeline).at(-1)
+      timeline.setFollowing(true)
+      await waitFor(timeline, () => texts(timeline).at(-1) !== last)
+    }
+    const end = aroundSize + 1 + pageSize * 10
+    expect(texts(timeline)).toEqual(all.slice(end - maxItems, end))
+
+    await other.connect()
+
+    await waitFor(timeline, () => texts(timeline).includes('offline-middle'))
+    expect(texts(timeline)).toHaveLength(maxItems)
+    expect(texts(timeline).at(-1)).toBe(all[end - 1])
+    expect(texts(timeline)[0]).toBe(all[end - maxItems + 1])
   })
 })

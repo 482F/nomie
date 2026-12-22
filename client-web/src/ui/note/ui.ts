@@ -2,9 +2,9 @@ import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/inde
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { defineUi } from '../define-ui.ts'
 
-/** message の UI プラグインの宣言 (使う core のプラグインと画面) */
-export const messageUi = defineUi()
-  .name('message')
+/** note の UI プラグインの宣言 (1 件の message を読み書きする画面。`id` は message の ID) */
+export const noteUi = defineUi()
+  .name('note')
   .plugins({ message: messagePluginDef, tag: tagPluginDef })
-  .screens({ timeline: { params: ['q'] } })
+  .screens({ view: { params: ['id'] } })
   .define()

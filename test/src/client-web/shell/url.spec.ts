@@ -1,8 +1,10 @@
 import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
 import { defaultScreen } from '@nomie/client-web/src/shell/ui-plugins.ts'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import {
   canLink,
   findWorkspace,
+  recordLocation,
   routeNames,
   serverSegment,
   workspaceLocation,
@@ -38,7 +40,7 @@ describe('URL の組み立てと解析', () => {
     expect(route.params).toEqual({
       server: 'relay.example.com:8443/nomie/a b',
       ws: name,
-      ui: 'message',
+      ui: 'chat',
       screen: 'timeline',
     })
     expect(route.query).toEqual({ q: '@type:messages' })
@@ -60,6 +62,27 @@ describe('URL の組み立てと解析', () => {
     )
 
     await router.push('/nope')
+    expect(router.currentRoute.value.name).toBe(routeNames.notFound)
+  })
+
+  test('1 件へのリンク r/<type>/<id> は、その type の既定の見方の画面に置き換える。知らない type は notFound', async () => {
+    const router = createShellRouter(createMemoryHistory())
+    const id = crypto.randomUUID()
+    await router.push(
+      recordLocation('localhost:25891', 'ws1', messages.name, id)
+    )
+    expect(router.currentRoute.value.name).toBe(routeNames.screen)
+    expect(router.currentRoute.value.params).toMatchObject({
+      server: 'localhost:25891',
+      ws: 'ws1',
+      ui: 'note',
+      screen: 'view',
+    })
+    expect(router.currentRoute.value.query).toEqual({ id })
+
+    // @ts-expect-error 知らない type は型で渡せない
+    recordLocation('localhost:25891', 'ws1', 'nope', id)
+    await router.push(`/w/localhost:25891/ws1/r/nope/${id}`)
     expect(router.currentRoute.value.name).toBe(routeNames.notFound)
   })
 

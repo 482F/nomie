@@ -1,6 +1,10 @@
 import type { UiPlugin } from '../ui/define-ui.ts'
-import { messageUiPlugin } from '../ui/message/index.ts'
-import { messageUi } from '../ui/message/ui.ts'
+import { chatUiPlugin } from '../ui/chat/index.ts'
+import { chatUi, messagesQuery } from '../ui/chat/ui.ts'
+import { noteUiPlugin } from '../ui/note/index.ts'
+import { noteUi } from '../ui/note/ui.ts'
+import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
+import type { RecordType } from './record-types.ts'
 import type { ScreenTarget } from './url.ts'
 
 /*
@@ -32,9 +36,28 @@ export function registerUiPlugins(
 }
 
 /** 外枠の UI プラグインの登録 */
-export const uiPlugins = registerUiPlugins([messageUiPlugin])
+export const uiPlugins = registerUiPlugins([chatUiPlugin, noteUiPlugin])
 
 /** 既定の画面 (`#/w/<server>/<ws>` はここに置き換える。一覧の項目の link もここに移る) */
-export const defaultScreen: ScreenTarget = messageUi.target('timeline', {
-  q: '@type:messages',
+export const defaultScreen: ScreenTarget = chatUi.target('timeline', {
+  q: messagesQuery,
+  at: '',
 })
+
+/** record の ID から、その 1 件を開く画面の行き先を作る関数 */
+export type RecordScreen = (id: string) => ScreenTarget
+
+/**
+ * 1 件へのリンク `r/<type>/<id>` の置き換え先の表。type は record-types.ts の一覧のテーブル定義の名前で、一覧をちょうど覆う (足りない・余る type は型エラー)
+ */
+export const recordScreens: { readonly [type in RecordType]: RecordScreen } = {
+  [messages.name]: (id) => noteUi.target('view', { id }),
+}
+
+/** type の 1 件の画面の行き先を作る関数 (表に無い type なら undefined。type は URL から来るので、Object の prototype の名前を拾わない) */
+export function findRecordScreen(type: string): RecordScreen | undefined {
+  return recordScreenMap.get(type)
+}
+const recordScreenMap: ReadonlyMap<string, RecordScreen> = new Map(
+  Object.entries(recordScreens)
+)

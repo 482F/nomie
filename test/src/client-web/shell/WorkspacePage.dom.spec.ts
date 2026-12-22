@@ -36,7 +36,7 @@ describe('ワークスペースの画面の外枠', () => {
     const server = host.relay!.url.replace('ws://', '')
     const { wrapper } = await mountShell(
       host.terminal,
-      `/w/${server}/ws1/message/timeline`
+      `/w/${server}/ws1/chat/timeline`
     )
     await waitUntil(() => wrapper.find('.workspace-header').exists())
     await waitUntil(
@@ -58,7 +58,7 @@ describe('ワークスペースの画面の外枠', () => {
     const host = await startHost()
     const { wrapper } = await mountShell(
       host.terminal,
-      '/w/a:1/ws9/message/timeline'
+      '/w/a:1/ws9/chat/timeline'
     )
     await waitUntil(() => wrapper.find('.workspace[data-found]').exists())
 
@@ -74,7 +74,7 @@ describe('ワークスペースの画面の外枠', () => {
 
   test('開いていない画面のフォームで開いても URL は変わらず、名前だけで見つかって外枠を出す', async () => {
     const host = await startHost()
-    const path = '/w/a:1/ws9/message/timeline?q=x'
+    const path = '/w/a:1/ws9/chat/timeline?q=x'
     const { wrapper } = await mountShell(host.terminal, path)
     await waitUntil(() => wrapper.find('form[data-form="open"]').exists())
 
@@ -96,7 +96,7 @@ describe('ワークスペースの画面の外枠', () => {
     })
     const { wrapper } = await mountShell(
       host.terminal,
-      '/w/a:1/ws1/message/timeline?q=x'
+      '/w/a:1/ws1/chat/timeline?q=x'
     )
     await waitUntil(() => wrapper.findAll('button.candidate').length === 2)
 
@@ -107,13 +107,13 @@ describe('ワークスペースの画面の外枠', () => {
     await c.trigger('click')
     await waitUntil(() => wrapper.find('.workspace-header').exists())
 
-    expect(currentPath()).toBe('/w/c:1/ws1/message/timeline?q=x')
+    expect(currentPath()).toBe('/w/c:1/ws1/chat/timeline?q=x')
     expect(headerServer(wrapper)).toBe('ws://c:1')
   })
 
   test('名前だけで 1 つに決まれば、URL を変えずに外枠を出す', async () => {
     const host = await startHost({ entries: [entry('ws://b:1', 'ws1')] })
-    const path = '/w/a:1/ws1/message/timeline'
+    const path = '/w/a:1/ws1/chat/timeline'
     const { wrapper } = await mountShell(host.terminal, path)
     await waitUntil(() => wrapper.find('.workspace-header').exists())
 
@@ -126,7 +126,7 @@ describe('ワークスペースの画面の外枠', () => {
     const terminal = await host.terminal
     const { wrapper } = await mountShell(
       host.terminal,
-      '/w/b:1/ws1/message/timeline'
+      '/w/b:1/ws1/chat/timeline'
     )
     await waitUntil(() => wrapper.find('.workspace-header').exists())
 
@@ -141,7 +141,7 @@ describe('ワークスペースの画面の外枠', () => {
 describe('ログインのダイアログ', () => {
   async function mountFound() {
     const host = await startHost({ entries: [entry('ws://b:1', 'ws1')] })
-    const path = '/w/b:1/ws1/message/timeline'
+    const path = '/w/b:1/ws1/chat/timeline'
     const mounted = await mountShell(host.terminal, path)
     await waitUntil(() => mounted.wrapper.find('.workspace-header').exists())
     return { ...mounted, path }

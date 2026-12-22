@@ -76,7 +76,9 @@
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue`・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
-    `LoginDialog.vue`、`NotFoundPage.vue`。
+    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
+  - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (timeline。`at` の値は `anchor.ts`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
+    振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
     `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ

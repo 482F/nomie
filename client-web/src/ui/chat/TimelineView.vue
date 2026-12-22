@@ -2,10 +2,11 @@
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import { computed, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { errorLabel } from '../../shell/labels.ts'
 import PostForm from './PostForm.vue'
 import TimelineItem from './TimelineItem.vue'
-import { messageUi } from './ui.ts'
+import { chatUi, messagesQuery } from './ui.ts'
 import { newCountCap, useTimeline } from './use-timeline.ts'
 import { useTimelineScroll } from './use-timeline-scroll.ts'
 
@@ -20,11 +21,20 @@ import { useTimelineScroll } from './use-timeline-scroll.ts'
  *   (読み足し中の表示は、一覧の外に重ねて出す)
  */
 
-const timeline = useTimeline()
+const props = defineProps<{ at: string }>()
+const router = useRouter()
+const link = chatUi.useLink()
+/** 読んでいる位置を URL の `at` に書く (履歴を増やさない) */
+function writeAt(at: string) {
+  void router.replace(
+    link.screen(chatUi.target('timeline', { q: messagesQuery, at }))
+  )
+}
+const timeline = useTimeline(() => props.at, writeAt)
 const list = useTemplateRef<HTMLElement>('list')
 const { onScroll } = useTimelineScroll(list, timeline)
-const plugins = messageUi.usePlugins()
-const user = messageUi.useCurrentUser()
+const plugins = chatUi.usePlugins()
+const user = chatUi.useCurrentUser()
 
 const latest = computed(() => timeline.latest.value)
 const newLabel = computed(() => {
@@ -51,6 +61,9 @@ function findTag(name: string) {
       {{ errorLabel(timeline.page.value.error) }}
     </p>
     <p v-else-if="!latest" class="timeline-loading">読み込んでいます</p>
+    <p v-if="timeline.missing.value" class="anchor-missing">
+      この件は timeline にありません
+    </p>
     <div class="timeline-body">
       <div ref="list" class="timeline-list" @scroll="onScroll">
         <TimelineItem
@@ -58,10 +71,14 @@ function findTag(name: string) {
           :key="message.id"
           :message="message"
           :tags="latest?.tags[message.id] ?? []"
+          :highlighted="message.id === timeline.highlighted.value"
         />
       </div>
       <p v-if="timeline.loadingOlder.value" class="loading-older">
         古い件を読んでいます
+      </p>
+      <p v-if="timeline.loadingNewer.value" class="loading-newer">
+        新しい件を読んでいます
       </p>
     </div>
     <UiButton
@@ -81,12 +98,18 @@ function findTag(name: string) {
 .timeline-body {
   position: relative;
 }
-.loading-older {
+.loading-older,
+.loading-newer {
   position: absolute;
-  top: 0;
   left: 0;
   margin: 0;
   background: Canvas;
+}
+.loading-older {
+  top: 0;
+}
+.loading-newer {
+  bottom: 0;
 }
 .timeline-list {
   height: 60vh;

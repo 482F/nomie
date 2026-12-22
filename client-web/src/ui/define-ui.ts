@@ -16,8 +16,13 @@ import {
   type ComputedRef,
   type ShallowRef,
 } from 'vue'
-import { useRoute } from 'vue-router'
-import type { ScreenTarget } from '../shell/url.ts'
+import { useRoute, type RouteLocationRaw } from 'vue-router'
+import type { RecordTable } from '../shell/record-types.ts'
+import {
+  recordLocation,
+  screenLocation,
+  type ScreenTarget,
+} from '../shell/url.ts'
 import { useHandleStatus, useWorkspace } from '../workspace/use-workspace.ts'
 
 /*
@@ -100,8 +105,21 @@ export type UiDefinition<
   ): LiveValue<ScreenParams<Screens[S]>>
   /** 今のワークスペースのログイン中のユーザ (ログインしていないか、開いていなければ null) */
   useCurrentUser(): ComputedRef<string | null>
+  /**
+   * 今の route のワークスペース (サーバの区間と名前) の中の行き先を作る口。部品は返した route を `RouterLink` の `to` に渡す。
+   * 識別子を上書きした部品 (横断検索の結果の 1 件など) の中では route のワークスペースと違いうるので使わない (考え直す条件: 横断検索の画面を作るとき)
+   */
+  useLink(): WorkspaceLink
   /** 画面ごとの部品を結びつけ、外枠に登録する UI プラグインにする */
   implement(components: { [key in keyof Screens]: Component }): UiPlugin
+}
+
+/** 今の route のワークスペースの中の行き先 */
+export type WorkspaceLink = {
+  /** 画面の route */
+  screen(target: ScreenTarget): RouteLocationRaw
+  /** 1 件へのリンク `r/<type>/<id>` の route */
+  record(table: RecordTable, id: string): RouteLocationRaw
 }
 
 /** 外枠に登録する UI プラグイン (宣言の型引数を消した形。外枠は名前・組・画面の部品だけを使う) */
@@ -197,7 +215,14 @@ function createDefinition<
     plugins,
     screens,
     target(screen, params) {
-      return { ui: name, screen, query: { ...params } }
+      // URL に無い引数は useParams が空文字列として読むので、空の引数は query に入れない
+      const query: { [key in string]: string } = {}
+      for (const [key, value] of Object.entries<string>(params)) {
+        if (value !== '') {
+          query[key] = value
+        }
+      }
+      return { ui: name, screen, query }
     },
     usePlugins() {
       const workspace = useWorkspace(plugins)
@@ -243,6 +268,23 @@ function createDefinition<
         'handle' in workspace.value ? workspace.value.handle : null
       )
       return computed(() => status.value.user)
+    },
+    useLink() {
+      const route = useRoute()
+      const address = () => ({
+        server: String(route.params['server']),
+        ws: String(route.params['ws']),
+      })
+      return {
+        screen(target) {
+          const { server, ws } = address()
+          return screenLocation(server, ws, target)
+        },
+        record(table, id) {
+          const { server, ws } = address()
+          return recordLocation(server, ws, table.name, id)
+        },
+      }
     },
     implement(components) {
       return { name, plugins, components }

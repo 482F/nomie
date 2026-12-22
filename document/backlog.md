@@ -218,7 +218,7 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
 
 ## [3] message の縦の一本
 
-5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。3 つ目まで済み。
+5 つの change に分けて、この順に作る (2026-11-12 の explore で決めた)。すべて済み (2026-12-22)。
 message の allow が使うのは operation の付帯情報の user (文字列か null) だけなので、message を user の一覧とログインより先に作った。
 
 1. ~~message プラグイン~~ (済み。change `builtin-message`: 投稿 `post(text, tagIds)` (message の ID は operation の関数で UUIDv7 にし、tag の `attach` を tagIds の数だけ続けて返す)、
@@ -263,8 +263,14 @@ message の allow が使うのは operation の付帯情報の user (文字列�
       表示名 (最初の表示名は先勝ち、変更は後勝ちで最初の表示名に勝つ)、tag の `saveTag` と表示名の allow、tag の core の `getTagsByRecordIds`、`attachTagByName` と message の `post(text, tags)`、
       timeline の各件のタグ (`#表示名`) と投稿欄のタグ (1 つずつ確定するチップ、× で外す)。前の形 (ランダムな ID) のタグは作り直しで捨てる。
       作らなかったもの (行き先は下の「タグ」): 表示名を変える画面・色の変更・タグの補完・タグで絞り込むこと・表示名でタグを引く口
-5. 1 件の画面: chat と note の開き方、競合のマージの画面 (共通の祖先は `getVersions` の版から求める)、
-   1 件へのリンク `r/<type>/<id>` を既定の view の画面に置き換えること
+5. ~~1 件の画面~~ (済み。change `note-screen`、2026-12-22): UI プラグインを chat (timeline) と note (1 件) の 2 つにした (`message/...` の URL は `chat/...` に)、
+   1 件へのリンク `r/<type>/<id>` (外枠の表で type の既定の見方の画面に置き換える。message は note)、timeline の各件の作成時刻を 1 件へのリンクに、
+   note の閲覧・編集・削除 (画面の中で確かめる)・競合のまとめ (行単位の 3-way の案、印が残る間は保存させない、heads と祖先の本文を横に出す、届いていない版の知らせ)、
+   未保存で離れるときの確かめ、timeline の読んでいる位置を URL の `at` に出すこと (上端の件の ID。下端での読み足し・500 件の上限で落とす側を最後に読み足した側で決める)、
+   message の core の `getTimelineRange` の `side`。
+   残したもの: 投稿の後のタグの付け外し (core に口が要る)、下書きの保存 (新しいタブで件を開くと元のタブが使えなくなり、未保存の本文も消える)、
+   Markdown の描画と note のリンク・バックリンク、type ごとの見せ方を選べる表、語の単位のマージ (改行の少ない文章で食い違いが多ければ)、
+   途中の版が届いていないときの見かけの競合 (今は知らせるだけ)、追従に戻ったら `at` を外す今の形でよいか (試用してから)
 
 - 決めた未決事項 (2026-11-12、explore でユーザーと確認)
   - ログイン前の操作や自動の取り込みで作る operation の user は null のまま (「人のユーザが居ない」を null で表す。予約の handle が要らない)

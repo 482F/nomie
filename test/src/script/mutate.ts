@@ -7,7 +7,7 @@
  *   node test/src/script/mutate.ts client-core/src/operation-log.ts  # ファイルの全体
  *   node test/src/script/mutate.ts --since main client-core/src/plugin-runtime.ts
  *
- * - 作業ツリーは変えない。nomie を一時ディレクトリに複製し (兄弟の tsutil と pinipi は symlink)、複製の上で変異させる
+ * - 作業ツリーは変えない。nomie を一時ディレクトリに複製し (兄弟の tsutil・pinipi・vueutil は symlink)、複製の上で変異させる
  * - 変異ごとにテストの全体を走らせる (最初の失敗で止める)。落ちなければ、1 拍待つ条件 (`SQL_YIELD=1`) でも走らせる
  * - 生き残りがあっても終了コードは 0 (等価な変異がありうる)。生き残りごとに、守るべき振る舞いならテストを足し、
  *   そうでなければ理由を言えるようにする (届かない防御、結果の変わらない変異、など)
@@ -165,7 +165,7 @@ if (files.length <= 0) {
   process.exit(2)
 }
 
-// 作業ツリーを変えないよう、複製の上で変異させる。兄弟の tsutil と pinipi は link: の相対パスで引かれるので、同じ並びに symlink を置く
+// 作業ツリーを変えないよう、複製の上で変異させる。兄弟の tsutil・pinipi・vueutil は link: の相対パスで引かれるので、同じ並びに symlink を置く
 const work = mkdtempSync(join(tmpdir(), 'nomie-mutate-'))
 const copy = join(work, basename(root))
 let survivedCount = 0
@@ -175,7 +175,7 @@ try {
     verbatimSymlinks: true,
     filter: (source) => !['.git', '.direnv'].includes(basename(source)),
   })
-  for (const sibling of ['tsutil', 'pinipi']) {
+  for (const sibling of ['tsutil', 'pinipi', 'vueutil']) {
     symlinkSync(resolve(root, '..', sibling), join(work, sibling))
   }
 

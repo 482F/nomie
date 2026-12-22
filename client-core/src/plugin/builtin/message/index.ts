@@ -47,13 +47,14 @@ export type TimelineOption = { limit: number } & (
 )
 
 /**
- * timeline の範囲の読み方。(作成時刻, ID) が `from` 以上 `to` 以下の message から、古い側の `limit` 件を読む。
+ * timeline の範囲の読み方。(作成時刻, ID) が `from` 以上 `to` 以下の message から、`side` が `'oldest'` なら古い側の、`'newest'` なら新しい側の `limit` 件を読む。
  * `from` と `to` の位置の message は無くてもよい (削除されていても、範囲の端として使える)
  */
 export type TimelineRange = {
   from: MessageCursor
   to: MessageCursor
   limit: number
+  side: 'oldest' | 'newest'
 }
 
 /** heads の 1 件 */
@@ -94,14 +95,27 @@ export const messagePluginDef = definePlugin()
             `
         return rows.reverse()
       },
-      async fetchTimelineRange({ from, to, limit }: TimelineRange) {
-        return await store.table(table.messages).select`
+      /** 範囲の `side` の側の `limit` 件。返す順は (作成時刻, ID) の古い順 */
+      async fetchTimelineRange({ from, to, limit, side }: TimelineRange) {
+        const messages = store.table(table.messages)
+        if (side === 'oldest') {
+          return await messages.select`
+            WHERE deleted = 0
+              AND (created_at, id) >= (${from.createdAt}, ${from.id})
+              AND (created_at, id) <= (${to.createdAt}, ${to.id})
+            ORDER BY created_at, id
+            LIMIT ${limit}
+          `
+        }
+        // 新しい方から limit 件を読んで、古い順に並べ直す
+        const rows = await messages.select`
           WHERE deleted = 0
             AND (created_at, id) >= (${from.createdAt}, ${from.id})
             AND (created_at, id) <= (${to.createdAt}, ${to.id})
-          ORDER BY created_at, id
+          ORDER BY created_at DESC, id DESC
           LIMIT ${limit}
         `
+        return rows.reverse()
       },
       /** 投稿者 (post の operation の user)。message が無ければ undefined */
       async fetchAuthor(messageId: MessageId) {
@@ -380,7 +394,7 @@ export const messagePluginDef = definePlugin()
         return await toViews(await repo.fetchTimelinePage(opt))
       },
       /**
-       * 表示中の範囲を読み直す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、古い側の `limit` 件を古い順に返す。
+       * 表示中の範囲を読み直す。削除されていない message のうち、(作成時刻, ID) が `from` 以上 `to` 以下のものから、`side` の側 (古い側か新しい側) の `limit` 件を古い順に返す。
        * 件数でなく位置で区切るので、範囲の途中に後から届いた message が入っても、範囲の端は動かない
        */
       async getTimelineRange(range: TimelineRange) {

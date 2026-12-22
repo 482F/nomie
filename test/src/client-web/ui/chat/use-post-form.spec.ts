@@ -4,7 +4,7 @@ import {
   isSendKey,
   usePostForm,
   type FindTag,
-} from '@nomie/client-web/src/ui/message/use-post-form.ts'
+} from '@nomie/client-web/src/ui/chat/use-post-form.ts'
 import { describe, expect, test, vi } from 'vitest'
 
 /** 手元にタグが無い */

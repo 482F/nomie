@@ -184,6 +184,22 @@ const nomieCheck = {
     const view = await findMessage(id, text)
     await message.operator.edit(view.id, view.heads, newText)
   },
+  /** 本文が `text` の削除されていない message の ID */
+  async messageId(id: string, text: string) {
+    return (await findMessage(id, text)).id
+  },
+  /** 本文が `text` の message を、表示している版を元にして `first` と `second` に 1 回ずつ編集する (同じ bases の 2 つの版で競合させる) */
+  async conflictMessage(
+    id: string,
+    text: string,
+    first: string,
+    second: string
+  ) {
+    const { message } = samplePlugins(id)
+    const view = await findMessage(id, text)
+    await message.operator.edit(view.id, view.heads, first)
+    await message.operator.edit(view.id, view.heads, second)
+  },
   /** 本文が `text` の message を削除する */
   async deleteMessage(id: string, text: string) {
     const { message } = samplePlugins(id)
@@ -226,6 +242,7 @@ const nomieCheck = {
           from: { createdAt: from.createdAt, id: from.id },
           to: { createdAt: to.createdAt, id: to.id },
           limit: 501,
+          side: 'oldest',
         })
       ),
     }

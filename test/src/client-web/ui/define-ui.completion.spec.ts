@@ -6,10 +6,10 @@ import { createCompletionService } from '../../helper/completion.ts'
 const { completionsAt } = createCompletionService()
 const timeout = 60_000
 
-/** message の UI プラグインの宣言を import し、`body` を書いた fixture */
-function usingMessageUi(body: string) {
+/** chat の UI プラグインの宣言を import し、`body` を書いた fixture */
+function usingChatUi(body: string) {
   return `
-import { messageUi } from '@nomie/client-web/src/ui/message/ui.ts'
+import { chatUi } from '@nomie/client-web/src/ui/chat/ui.ts'
 
 ${body}
 `
@@ -46,14 +46,14 @@ describe('UI プラグインの宣言と composable の補完', () => {
 
   test('公開面の、宣言したキー', { timeout }, () => {
     expect(
-      completionsAt(usingMessageUi(`messageUi.usePlugins().value./*|*/`))
+      completionsAt(usingChatUi(`chatUi.usePlugins().value./*|*/`))
     ).toEqual(expect.arrayContaining(['message', 'tag']))
   })
 
   test('公開面の operation の名前', { timeout }, () => {
     expect(
       completionsAt(
-        usingMessageUi(`messageUi.usePlugins().value.message.operator./*|*/`)
+        usingChatUi(`chatUi.usePlugins().value.message.operator./*|*/`)
       )
     ).toEqual(expect.arrayContaining(['post', 'edit', 'delete']))
   })
@@ -63,14 +63,12 @@ describe('UI プラグインの宣言と composable の補完', () => {
     { timeout },
     () => {
       const fixture = (path: string) =>
-        usingMessageUi(`messageUi.useWatch((p) => p.message.${path})`)
+        usingChatUi(`chatUi.useWatch((p) => p.message.${path})`)
       expect(completionsAt(fixture('core./*|*/'))).toEqual(
         expect.arrayContaining(['getTimeline', 'getTimelineRange'])
       )
       expect(
-        completionsAt(
-          usingMessageUi(`messageUi.useWatch((p) => p.tag.core./*|*/)`)
-        )
+        completionsAt(usingChatUi(`chatUi.useWatch((p) => p.tag.core./*|*/)`))
       ).toEqual(expect.arrayContaining(['getTagsByRecordIds']))
       const faces = completionsAt(fixture('/*|*/'))
       expect(faces).toContain('core')
@@ -81,14 +79,12 @@ describe('UI プラグインの宣言と composable の補完', () => {
 
   test('URL の引数の名前', { timeout }, () => {
     expect(
-      completionsAt(
-        usingMessageUi(`messageUi.useParams('timeline').value./*|*/`)
-      )
-    ).toEqual(['q'])
+      completionsAt(usingChatUi(`chatUi.useParams('timeline').value./*|*/`))
+    ).toEqual(['at', 'q'])
   })
 
   test('行き先の画面の名前', { timeout }, () => {
-    expect(completionsAt(usingMessageUi(`messageUi.target('/*|*/'`))).toEqual(
+    expect(completionsAt(usingChatUi(`chatUi.target('/*|*/'`))).toEqual(
       expect.arrayContaining(['timeline'])
     )
   })

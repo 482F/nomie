@@ -24,8 +24,8 @@ describe('画面の置き場所 (ScreenHost)', () => {
     const { base } = await openOffline(host.terminal, appPluginDefs)
     for (const path of [
       `${base}/nope/timeline`,
-      `${base}/message/nope`,
-      `${base}/message/constructor`,
+      `${base}/chat/nope`,
+      `${base}/chat/constructor`,
     ]) {
       const { wrapper } = await mountShell(host.terminal, path)
       await waitUntil(() => wrapper.find('.workspace-header').exists())
@@ -40,7 +40,7 @@ describe('画面の置き場所 (ScreenHost)', () => {
     const { base } = await openOffline(host.terminal, {})
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.find('.screen-unavailable').exists())
 
@@ -55,7 +55,7 @@ describe('画面の置き場所 (ScreenHost)', () => {
     const { base } = await openOffline(host.terminal, appPluginDefs)
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.find('.timeline').exists())
     expect(wrapper.find('.not-found').exists()).toBe(false)
@@ -67,7 +67,7 @@ describe('画面の置き場所 (ScreenHost)', () => {
     const ws2 = await openOffline(host.terminal, appPluginDefs, 'ws2')
     await ws1.plugins.message.operator.post('in ws1', [])
     await ws2.plugins.message.operator.post('in ws2', [])
-    const query = '/message/timeline?q=@type:messages'
+    const query = '/chat/timeline?q=@type:messages'
     const { wrapper, router } = await mountShell(
       host.terminal,
       `${ws1.base}${query}`

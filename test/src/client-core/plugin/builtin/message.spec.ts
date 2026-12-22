@@ -787,6 +787,7 @@ describe('message', () => {
         from: second,
         to: third,
         limit: 10,
+        side: 'oldest',
       })
 
       assertIsNotAny(range).is<MessageView[]>()
@@ -801,9 +802,24 @@ describe('message', () => {
         from: first,
         to: fourth,
         limit: 2,
+        side: 'oldest',
       })
 
       expect(range.map(({ text }) => text)).toEqual(['1', '2'])
+    })
+
+    test('side が newest なら、範囲の新しい側の limit 件が古い順に返る', async () => {
+      const context = await setup()
+      const [first, , , fourth] = await postFour(context)
+
+      const range = await context.plugins.message.core.getTimelineRange({
+        from: first,
+        to: fourth,
+        limit: 2,
+        side: 'newest',
+      })
+
+      expect(range.map(({ text }) => text)).toEqual(['3', '4'])
     })
 
     test('作成時刻が範囲の途中の message を受信すると、同じ範囲の読み直しに含まれる', async () => {
@@ -811,7 +827,12 @@ describe('message', () => {
       const b = await setup()
       const [first, , third] = await postFour(a)
       const { getTimelineRange } = a.plugins.message.core
-      const range = { from: first, to: third, limit: 10 }
+      const range = {
+        from: first,
+        to: third,
+        limit: 10,
+        side: 'oldest' as const,
+      }
       expect((await getTimelineRange(range)).map(({ text }) => text)).toEqual([
         '1',
         '2',
@@ -838,6 +859,7 @@ describe('message', () => {
         from: second,
         to: fourth,
         limit: 10,
+        side: 'oldest',
       })
 
       expect(range.map(({ text }) => text)).toEqual(['3', '4'])

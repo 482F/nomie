@@ -113,7 +113,7 @@ describe('開くと作る', () => {
     await waitUntil(() => wrapper.find('.workspace-header').exists())
 
     expect(currentPath()).toBe(
-      '/w/localhost:1/ws1/message/timeline?q=@type:messages'
+      '/w/localhost:1/ws1/chat/timeline?q=@type:messages'
     )
     expect(wrapper.find('.workspace-name').text()).toBe('ws1')
   })

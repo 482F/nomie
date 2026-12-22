@@ -1,3 +1,8 @@
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import {
+  messages,
+  messageVersions,
+} from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
@@ -70,6 +75,14 @@ describe('UI プラグインの宣言 (defineUi)', () => {
       ui: 'test',
       screen: 'list',
       query: { q: 'x', page: '2' },
+    })
+  })
+
+  test('画面の行き先は、空の引数を query に入れない', () => {
+    expect(testUi.target('list', { q: 'x', page: '' })).toEqual({
+      ui: 'test',
+      screen: 'list',
+      query: { q: 'x' },
     })
   })
 
@@ -216,5 +229,29 @@ describe('宣言の composable', () => {
     expect(() => params.value).toThrow(
       'the current route is not the screen list of the UI plugin test'
     )
+  })
+
+  test('useLink は今の route のワークスペースの中の画面と 1 件への route を作る。1 件にできない表は型で渡せない', async () => {
+    const { terminal } = await setup()
+    const router = createShellRouter(createMemoryHistory())
+    await router.push('/w/a:1/ws1/test/list?q=x')
+    const { result: link, errors } = mountUsing(
+      terminal,
+      shallowRef(null),
+      () => testUi.useLink(),
+      [router]
+    )
+    await router.isReady()
+    expect(errors).toEqual([])
+    expect(
+      router.resolve(link.screen(testUi.target('other', {}))).fullPath
+    ).toBe('/w/a:1/ws1/test/other')
+    expect(router.resolve(link.record(messages, 'm1')).fullPath).toBe(
+      '/w/a:1/ws1/r/messages/m1'
+    )
+    // @ts-expect-error プラグインの定義は表でない
+    link.record(messagePluginDef, 'x')
+    // @ts-expect-error 版の表は 1 件にできない
+    link.record(messageVersions, 'x')
   })
 })

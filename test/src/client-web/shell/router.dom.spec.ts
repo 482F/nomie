@@ -15,7 +15,7 @@ describe('URL の組み立てと解析 (hash history)', () => {
     await router.push('/w/localhost:25891/ws1')
 
     expect(currentPath()).toBe(
-      '/w/localhost:25891/ws1/message/timeline?q=@type:messages'
+      '/w/localhost:25891/ws1/chat/timeline?q=@type:messages'
     )
     expect(window.history.length).toBe(before + 1)
   })

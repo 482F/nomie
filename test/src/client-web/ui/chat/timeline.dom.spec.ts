@@ -2,10 +2,15 @@ import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
 import {
   findAnchor,
   restoreAnchor,
-} from '@nomie/client-web/src/ui/message/use-timeline-scroll.ts'
+} from '@nomie/client-web/src/ui/chat/use-timeline-scroll.ts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
-import { mountShell, startHost, waitUntil } from '../../../helper/dom.ts'
+import {
+  currentPath,
+  mountShell,
+  startHost,
+  waitUntil,
+} from '../../../helper/dom.ts'
 
 /*
  * timeline の画面。happy-dom は配置をしない (寸法がどれも 0) ので、スクロールの振る舞いは、
@@ -104,7 +109,7 @@ describe('timeline の画面', () => {
     const { host, base } = await openWorkspace()
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=hello`
+      `${base}/chat/timeline?q=hello`
     )
     await waitUntil(() => wrapper.find('.unsupported-query').exists())
     expect(wrapper.find('.unsupported-query').text()).toContain(
@@ -123,7 +128,7 @@ describe('timeline の画面', () => {
     await plugins.message.operator.edit(edited!.id, edited!.heads, 'edited')
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.findAll('.timeline-item').length === 2)
 
@@ -141,7 +146,7 @@ describe('timeline の画面', () => {
     const { host, handle, base } = await openWorkspace()
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.find('.login-to-post').exists())
     expect(wrapper.find('.login-to-post').text()).toBe('ログインして投稿')
@@ -185,7 +190,7 @@ describe('timeline の画面', () => {
     await handle.login('alice', 'Alice')
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.find('.post-form').exists())
     const textarea = wrapper.find('.post-form textarea')
@@ -235,7 +240,7 @@ describe('timeline の画面', () => {
     ])
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => wrapper.find('.post-form').exists())
     const textarea = wrapper.find('.post-form textarea')
@@ -279,7 +284,7 @@ describe('timeline の画面', () => {
     ])
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => itemTexts(wrapper).length === 2)
     const tagsOfItem = (index: number) =>
@@ -311,7 +316,7 @@ describe('timeline の画面', () => {
     )
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => itemTexts(wrapper).length === 100)
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -325,7 +330,7 @@ describe('timeline の画面', () => {
     await postMany(plugins.message, 3)
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => itemTexts(wrapper).length === 3)
     expect(list(wrapper).scrollTop).toBe(0)
@@ -340,7 +345,7 @@ describe('timeline の画面', () => {
     )
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => itemTexts(wrapper).length === 50)
     expect(itemTexts(wrapper)).toEqual(all.slice(70))
@@ -383,7 +388,7 @@ describe('timeline の画面', () => {
     const views = await plugins.message.core.getTimeline({ limit: 1000 })
     const { wrapper } = await mountShell(
       host.terminal,
-      `${base}/message/timeline?q=@type:messages`
+      `${base}/chat/timeline?q=@type:messages`
     )
     await waitUntil(() => itemTexts(wrapper).length === 50)
     await waitUntil(() => list(wrapper).scrollTop === 900)
@@ -432,5 +437,117 @@ describe('見えていた最上の件の位置 (findAnchor・restoreAnchor)', ()
     // e は x・y・z・a・b・c の後の 7 番目。上端から 10px 上に置く
     expect(container.scrollTop).toBe(6 * itemHeight + 10)
     container.remove()
+  })
+})
+
+describe('timeline の at (読んでいる位置)', () => {
+  async function openAround(count: number) {
+    stubLayout()
+    const { host, plugins, base } = await openWorkspace()
+    await postMany(plugins.message, count)
+    const views = await plugins.message.core.getTimeline({ limit: 1000 })
+    return { host, plugins, base, views, all: views.map((view) => view.text) }
+  }
+
+  function atOf(path: string) {
+    const query = path.split('?')[1] ?? ''
+    return new URLSearchParams(query).get('at')
+  }
+
+  test('at の件と前後の 25 件ずつを描き、その件を一覧の上端に置いて印を付ける (開いただけでは at を書き換えない)', async () => {
+    const { host, base, views, all } = await openAround(200)
+    const id = views[100]!.id
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages&at=messages/${id}`
+    )
+    await waitUntil(() => itemTexts(wrapper).length === 51)
+    expect(itemTexts(wrapper)).toEqual(all.slice(75, 126))
+    await waitUntil(() => list(wrapper).scrollTop === 25 * itemHeight)
+    const highlighted = wrapper.findAll('[data-highlighted]')
+    expect(highlighted.map((item) => item.find('.text').text())).toEqual([
+      all[100],
+    ])
+    expect(wrapper.find('.anchor-missing').exists()).toBe(false)
+    expect(wrapper.find('.new-messages').text()).toBe('新着 74 件')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(atOf(currentPath())).toBe(`messages/${id}`)
+  })
+
+  test('止めてスクロールが止まると、上端の件を at に書き (履歴を増やさない)、下端まで戻って追従すると at を外す', async () => {
+    const { host, base, views, all } = await openAround(200)
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages&at=messages/${views[100]!.id}`
+    )
+    await waitUntil(() => list(wrapper).scrollTop === 25 * itemHeight)
+    const historyLength = window.history.length
+
+    // 10 件と少し下へ: 上端に一部でも見えている最上の件は 110 件目
+    await scrollTo(wrapper, 35 * itemHeight + 5)
+    await waitUntil(() => atOf(currentPath()) === `messages/${views[110]!.id}`)
+    expect(window.history.length).toBe(historyLength)
+    expect(itemTexts(wrapper)).toEqual(all.slice(75, 126))
+
+    // 下端: 後の件が 74 件 (50 件以上) なので読み足す
+    await scrollTo(wrapper, 51 * itemHeight)
+    await waitUntil(() => itemTexts(wrapper).length === 101)
+    // 下端: 後の件が 24 件なので追従に戻り、at を外す
+    await scrollTo(wrapper, 101 * itemHeight)
+    await waitUntil(() => atOf(currentPath()) === null)
+    await waitUntil(() => itemTexts(wrapper).at(-1) === all.at(-1))
+    expect(itemTexts(wrapper)).toHaveLength(50)
+  }, 30000)
+
+  test('削除済みの件の at では、その位置で開いて「この件は timeline にありません」を出す', async () => {
+    const { host, plugins, base, views, all } = await openAround(200)
+    await plugins.message.operator.delete(views[100]!.id)
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages&at=messages/${views[100]!.id}`
+    )
+    await waitUntil(() => itemTexts(wrapper).length === 50)
+    expect(itemTexts(wrapper)).toEqual([
+      ...all.slice(75, 100),
+      ...all.slice(101, 126),
+    ])
+    expect(wrapper.find('.anchor-missing').text()).toBe(
+      'この件は timeline にありません'
+    )
+    expect(wrapper.findAll('[data-highlighted]')).toHaveLength(0)
+    await waitUntil(() => list(wrapper).scrollTop === 25 * itemHeight)
+  })
+
+  test('件の作成時刻は 1 件へのリンクで、押すと note の画面で開く', async () => {
+    const { host, base, views } = await openAround(3)
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages`
+    )
+    await waitUntil(() => itemTexts(wrapper).length === 3)
+    const link = wrapper.findAll('.record-link')[0]!
+    expect(link.attributes('href')).toBe(`#${base}/r/messages/${views[0]!.id}`)
+    await link.trigger('click')
+    await waitUntil(() => wrapper.find('.note-message').exists())
+    expect(currentPath()).toBe(`${base}/note/view?id=${views[0]!.id}`)
+  })
+
+  test('件の少ないワークスペースで位置を開くと、一覧が埋まらないので追従に戻り (印は残す)、同期された投稿を最後に描く', async () => {
+    stubLayout(1500)
+    const { host, plugins, base } = await openWorkspace()
+    await postMany(plugins.message, 10)
+    const views = await plugins.message.core.getTimeline({ limit: 100 })
+    const { wrapper } = await mountShell(
+      host.terminal,
+      `${base}/chat/timeline?q=@type:messages&at=messages/${views[4]!.id}`
+    )
+    await waitUntil(() => atOf(currentPath()) === null)
+    await waitUntil(() => itemTexts(wrapper).length === 10)
+    expect(wrapper.find('[data-highlighted] .text').text()).toBe(views[4]!.text)
+
+    await plugins.message.operator.post('synced', [])
+    await waitUntil(() => itemTexts(wrapper).at(-1) === 'synced')
+    expect(wrapper.find('.new-messages').exists()).toBe(false)
+    expect(wrapper.find('[data-highlighted] .text').text()).toBe(views[4]!.text)
   })
 })

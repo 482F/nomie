@@ -879,10 +879,16 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### 1 件の開き方 (view) と thumbnail
 
 - 「複数の view」は、1 件の開き方の層とする (message を chat か note (Obsidian のような編集・閲覧) で開く)。
+  UI プラグインは画面の話題ごとに 1 つで、core のプラグインと 1 対 1 にしない (message を見せるのは chat と note の 2 つ)。
 - 1 件の画面は開ける type を列挙し、type ごとに既定を決める。
+  1 件へのリンクは `r/<type>/<id>` で、外枠が type ごとの既定の見方の画面に置き換える (`replace`)。
+  リンクにできる type の一覧は `client-web/src/shell/record-types.ts`、type から画面への表は `client-web/src/shell/ui-plugins.ts` の `recordScreens` (一覧の type を欠くと型エラー)。
+  部品は宣言の `useLink().record(table, id)` でリンクを作る (一覧に無い表は型エラー)。
+  - 理由: 見せ方の選び方 (既定・利用者の好み) を外枠の 1 か所に置き、リンクを作る側は見せ方を知らない。URL に見せ方の名前を入れないので、既定を変えても共有した URL が残る
+  - 考え直す条件: 利用者が type ごとの見せ方を選べるようにするとき (表を設定から作る)。1 つの type を複数の見せ方で並べて開きたくなったとき
 - thumbnail は type ごとに 1 つで、timeline と検索の結果で使う。thumbnail は table の定義で引き、
   searchable の type は派生データの書き口が table の定義の名前から作る (実装済み。thumbnail の無い type を起動時に検出するのは [3])。
-- 状態: 未実装 ([3])。
+- 状態: 1 件へのリンクと message の既定 (note) は実装済み (change `note-screen`)。thumbnail は未実装 ([3])。
 
 ### note の版
 
@@ -901,7 +907,15 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   版の ID は版を作った operation の id、bases は別の表 `messageVersionBases`、heads は表に持たず読むときに SQL の `NOT EXISTS` で求める。
   表示する版は heads のうち (`lamport`, `id`) が最も後の版。heads が 0 件 (bases が循環した受信分) なら、版のうち最も後の版を heads とみなす。
   core の `getVersions` が版と bases を返す。
-  マージの画面と共通の祖先の計算は [3] の 5、下書き・note のリンクとバックリンクは未実装。
+  マージの画面と共通の祖先の計算は実装済み (change `note-screen`。`client-web/src/ui/note/`)。下書き・note のリンクとバックリンクは未実装。
+- マージの案 (`client-web/src/ui/note/merge.ts`): heads を表示する版から 1 つずつ、共通の祖先 (たどれる版の中の、ほかの共通の祖先の祖先でないもの。複数なら (lamport, id) が最も後) から行単位の 3-way で合わせる。
+  3 つの本文で同じ行を境に区切った所ごとに、片方だけの変更は採り、両方の違う変更は `<<<<<<< `・`======= `・`>>>>>>> ` とラベルの印の行で囲む
+  (隣り合う行の変更は 1 つの所になり印で囲まれる。git と同じ)。`=======` だけの行は Markdown の見出しの下線なので印にしない。
+  印の行が残る間は保存させない (印を保存したデータに残さない)。まとめる間は heads の版と祖先の本文を横に出す。
+  heads の祖先が届いていない版を元にしていれば「まだ届いていない版があります」を出す (届くと競合が消えることがある)。
+  - 理由: 改行の多いメモでは行単位で足りる。語の単位のマージは、改行の少ない文章で食い違いが多いと分かってから ([3] の残り)
+  - 守る仕組み: `test/src/client-web/ui/note/merge.spec.ts` (乱数の本文で差分が最長共通部分列と一致すること、片方が祖先のままなら他方に戻ること)
+- 編集中の保存しない変更は、やめる・別の画面に移る・`id` の替わる移動・ページを閉じるときに確かめる (`window.confirm` と beforeunload)。下書きの保存は未実装で、別のタブが使い始めて画面が閉じたときは確かめずに失う。
 
 ### 任意の record に使える汎用的な機能
 
@@ -919,14 +933,15 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - URL はメンバーの間で共有でき、同じものが見られる (要件)。
   - ワークスペースの識別子は「サーバ + ワークスペースの名前」(pinipi は名前でワークスペースを識別する)。
     開いた端末は登録済みのワークスペースから一致を探し、サーバの URL が端末で違うときのために名前だけでも探す。
-  - 形の例: `#/w/<server>/<ws>/r/<recordId>?as=note`。チャンネルは ID を URL に入れる。
+  - 1 件へのリンクは `#/w/<server>/<ws>/r/<type>/<id>` で、外枠の表で type の既定の見方の画面に置き換える (「1 件の開き方 (view) と thumbnail」)。チャンネルは ID を URL に入れる。
   - 横断検索の URL は対象のワークスペースの一覧を持つ。開いた人に見えるのは、自分も登録している分だけ。
   - 見る人で意味が変わる条件 (「自分」) は、入力の時点で絶対の値 (ユーザ ID) に置き換えて URL に入れる
     (「自分」で検索するボタンは、ユーザ ID の query を出す)。
 - route (`client-web/src/shell/router.ts`):
   - `#/` (一覧・開く・作る・外す)
-  - `#/w/<server>/<ws>` (既定の画面 `message/timeline?q=@type:messages` に `replace` で置き換える)
-  - `#/w/<server>/<ws>/<ui>/<screen>` (ワークスペースの外枠と画面)
+  - `#/w/<server>/<ws>` (既定の画面 `chat/timeline?q=@type:messages` に `replace` で置き換える)
+  - `#/w/<server>/<ws>/r/<type>/<id>` (type の既定の見方の画面に `replace` で置き換える。知らない type は「この画面はありません」)
+  - `#/w/<server>/<ws>/<ui>/<screen>` (ワークスペースの外枠と画面。どの画面の間の移動も同じ route の中なので、画面の離れるときの確かめは update の guard に来る)
   - それ以外 (「この画面はありません」)
 - `<server>` はサーバの URL から scheme を落としたもの。URL からサーバの URL に戻すときは `wss://` を付ける (開いていない画面のフォームに入れる値)。
   params の符号化は vue-router に任せる (`/` は `%2F` になり、`:` と `@` はそのまま。hash history と chromium で往復することを確かめた)。
@@ -937,7 +952,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 理由: `<server>` の符号化を自前にすると、vue-router の符号化と 2 重になる。共有した URL に残るので戻せない (考え直す条件: 往復しない文字が見つかったとき)。
 - 守る仕組み: テスト (`test/src/client-web/shell/url.spec.ts`・`router.dom.spec.ts`、`client-web/scripts/browser-check.ts` の「画面から開く」)、
   eslint (`client-web/src` のうち `shell/url.ts`・`shell/router.ts` の外で、`/w/` で始まる文字列と、`RouterLink`・`router-link` の静的な `to` を禁じる)。
-- 状態: 外枠の route と、URL から登録を探すことは実装済み (change `ui-shell`)。`r/<recordId>`・横断検索・チャンネルの URL は未実装 ([3] の各画面で決める)。
+- 画面の引数の空の値は URL に入れない (宣言の `target` が落とす)。
+- 状態: 外枠の route と、URL から登録を探すことは実装済み (change `ui-shell`)、`r/<type>/<id>` は実装済み (change `note-screen`)。横断検索・チャンネルの URL は未実装 ([3] の各画面で決める)。
+  2026-12-22 に UI プラグイン `message` を `chat` に改めた (`message/...` の URL は開けない)。
 
 ### DI と Vue
 
@@ -972,19 +989,28 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### UI 側のプラグインと描画用プラグイン
 
 - `defineUi` で使う core のプラグインを宣言させ、その型付きの公開面だけを渡す。読み込んでいないワークスペースでは無効にする。
-  - 宣言 (`client-web/src/ui/define-ui.ts`) は名前 → プラグインの組 → 画面と URL の引数の順の builder (`defineUi().name('message').plugins({ message }).screens({ timeline: { params: ['q'] } }).define()`)。
+  - 宣言 (`client-web/src/ui/define-ui.ts`) は名前 → プラグインの組 → 画面と URL の引数の順の builder (`defineUi().name('chat').plugins({ message, tag }).screens({ timeline: { params: ['q', 'at'] } }).define()`)。
     宣言のファイルは部品を import せず、部品が宣言を import する (import が循環しない)。
   - 宣言から: composable (「DI と Vue」)、型付きの行き先 `target(screen, params)` (画面と引数の名前を型で縛る。外枠の `url.ts` が route にする)、
+    今の route のワークスペースの中のリンク `useLink()` (`screen(target)`・`record(table, id)`)、
     画面ごとの部品を結ぶ `implement({ ... })` (足りない・余る画面は型エラー)。
   - 外枠の `client-web/src/shell/ui-plugins.ts` に登録する (名前が空・予約語 `r`・重なりは読み込み時に例外)。既定の画面 (`defaultScreen`) もそこに置き、宣言の `target` で書く。
   - 画面の置き場所 (`client-web/src/shell/ScreenHost.vue`) は、URL の UI プラグインと画面で登録から部品を選び、宣言した組で `useWorkspace` した状態で出し分ける
     (無い画面は「この画面はありません」、`unavailable` は「このワークスペースでは使えません」)。画面の部品はハンドルごとに付け直す (`key`。画面の状態をワークスペースをまたいで持ち越さない)。
   - 守る仕組み: 補完のテスト (`test/src/client-web/ui/define-ui.completion.spec.ts`)、型のテスト、実行時の例外 (`ready` でない、別の画面の引数を読む)、DOM のテスト (`screen-host.dom.spec.ts`)。
-- message の timeline (`client-web/src/ui/message/`): 振る舞いは composable (`use-timeline.ts`・`use-timeline-scroll.ts`・`use-post-form.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。
+- chat の timeline (`client-web/src/ui/chat/`): 振る舞いは composable (`use-timeline.ts`・`use-timeline-scroll.ts`・`use-post-form.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。
   見た目を作り直すときは部品だけを書き換える。
-  - 読む形は 2 つ: 下端で追従している間は最新の 50 件 (要素が埋まらなければ 50 件ずつ増やす)、離れたら表示中の最初と最後の件で範囲を止め、その区間を読み直す。
-    上端で古い件を 50 件ずつ範囲に足す。表示は 500 件までで、超えたら新しい側を描かずに新着に数える (読んでいる件とそれより古い件を消さない。決めるのは読み直しの 1 か所)。
+  - 読む形は 3 つ: 下端で追従している間は最新の 50 件 (要素が埋まらなければ 50 件ずつ増やす)、離れたら表示中の最初と最後の件で範囲を止め、その区間を読み直す、
+    URL の `at` で開いたらその件の前後 25 件ずつ (最初の結果で止めた形に移る)。
+    止めている間は、上端で古い件を、下端で新しい件を 50 件ずつ範囲に足す (下端で後の件が 50 件未満なら追従に戻る)。
+    表示は 500 件までで、超えたら最後に読み足した側と反対の側を描かない (上端で読み足していれば新しい側を新着に数え、下端なら古い側を落とす。読んでいる端の件を消さない。決めるのは読み直しの 1 か所)。
     古い件があるかは読み直すたびに確かめ直す (同期で古い件が後から増えるので)
+  - 読んでいる位置 (2026-12-22 にナンさんと決めた): 止めている間はスクロールが止まるたび (300 ms) に、上端に見えている最上の件を URL の `at` (`messages/<id>`) に `replace` で書く (履歴を増やさない)。追従している間は `at` を外す。
+    自分で書いた `at` では開き直さず、外から替わった `at` (戻る・進む・URL を直す) では開き直す。`at` で開いた件は一覧の上端に置いて印を付ける (書くのも上端の件なので、開き直してもずれない)。
+    削除済みの件は作成時刻、まだ届いていない件は ID (UUIDv7) の時刻の位置で開き、「この件は timeline にありません」を出す。値の解析は `anchor.ts` の 1 か所
+    - 理由: ページ番号は新しい投稿で指す内容が変わり、ページの区切りでは位置が 50 件単位でしか残らない。上端の件の ID なら 1 件単位で残り、どこまで読んだかを URL で手元に残せる
+    - 考え直す条件: timeline を検索の実行器に替えて type の混ざる一覧にするとき (`at` の type で件の表を選ぶ。カーソルに出どころが入るなら値の形を足す)
+    - 守る仕組み: `anchor.spec.ts`、composable のテスト、DOM のテスト、browser-check の「timeline の at」 (chromium で、置いた直後の scroll で読み足し・追従・書き換えが起きないこと、読み込み直しと戻るで同じ件が上端に来ること)
   - 位置: 追従していない間は、描き直しのたびに、描き直しの前に見えていた最上の件 (消えていれば、その次に新しい件) を同じ位置に置く
     (読み足し・途中に届いた件・編集で高さの変わった件・削除・上限で落とした件のどれでも、読んでいる件が動かない)。ブラウザの scroll anchoring には任せない
   - 配置の前提 (見た目を作り直すときも守る。`TimelineView.vue` の先頭にも書いた): スクロールするのは 1 つの要素 (`.timeline-list`)、件はその中で上から古い順の通常の並び
@@ -998,5 +1024,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 描画用プラグインは、まずビルド時に import する。plugin-dir / endpoint からの動的な読み込みは後回し
   (Vue と client-core を本体と共有させる仕組み (import map など) が要る)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
-- 状態: `defineUi`・登録と画面の置き場所・message の timeline と投稿欄は実装済み (change `message-timeline`)。
-  型付きの `link()` と使えないワークスペースでリンクを出さないこと、描画用プラグインの動的な読み込み、付け外しの composable は未実装。
+- note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
+  本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
+  - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
+- 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`) は実装済み。
+  使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、描画用プラグインの動的な読み込み、付け外しの composable は未実装。

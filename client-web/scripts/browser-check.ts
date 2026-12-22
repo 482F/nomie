@@ -11,7 +11,7 @@
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
 import { parseArgs } from 'node:util'
-import type { Browser, BrowserContext, Page } from 'playwright'
+import type { Browser, BrowserContext, Dialog, Page } from 'playwright'
 import {
   formatMessage,
   launchBrowser,
@@ -476,6 +476,45 @@ function messageTexts(from: number, to: number) {
   return Array.from({ length: to - from + 1 }, (_, i) => `message ${from + i}`)
 }
 
+/** 画面の URL (hash の route) の引数 `at` (無ければ null) */
+function atOf(url: string) {
+  const hash = new URL(url).hash
+  const index = hash.indexOf('?')
+  return index < 0 ? null : new URLSearchParams(hash.slice(index + 1)).get('at')
+}
+
+/** 画面の URL (hash の route) の引数 `at` を `at` にした URL */
+function withAt(url: string, at: string) {
+  const parsed = new URL(url)
+  const index = parsed.hash.indexOf('?')
+  const path = index < 0 ? parsed.hash : parsed.hash.slice(0, index)
+  const query = new URLSearchParams(
+    index < 0 ? '' : parsed.hash.slice(index + 1)
+  )
+  query.set('at', at)
+  parsed.hash = `${path}?${query.toString()}`
+  return parsed.toString()
+}
+
+/** 画面の URL (hash の route) の UI プラグインと画面を `screen` (`<ui>/<screen>`) に、引数を `query` にした URL */
+function withScreen(
+  url: string,
+  screen: string,
+  query: Record<string, string>
+) {
+  const parsed = new URL(url)
+  const path = parsed.hash.split('?')[0]!.split('/')
+  parsed.hash = `${[...path.slice(0, -2), screen].join('/')}?${new URLSearchParams(query).toString()}`
+  return parsed.toString()
+}
+
+/** 位置が `expected` から 1 px 以内であることを確かめる */
+function expectNear(actual: number, expected: number, what: string) {
+  if (Math.abs(actual - expected) > 1) {
+    throw new Error(`${what}: ${actual} is not near ${expected}`)
+  }
+}
+
 /**
  * 別のコンテキスト (別の保存場所、つまり別の端末) の確認用のページで、中継サーバのワークスペースを開く。
  * 画面の外から投稿・編集・削除を届けるのに使う
@@ -533,7 +572,7 @@ const scenarios: Scenario[] = [
       )
       const hash = currentHash(tab)
       const segment = serverUrl.replace(/^ws:\/\//, '').replaceAll('/', '%2F')
-      const prefix = `#/w/${segment}/${name}/message/timeline?q=`
+      const prefix = `#/w/${segment}/${name}/chat/timeline?q=`
       if (!hash.startsWith(prefix)) {
         throw new Error(
           `the URL after open: expected ${prefix}..., got ${hash}`
@@ -947,9 +986,7 @@ const scenarios: Scenario[] = [
         })
         await new Promise((resolve) => setTimeout(resolve, 300))
         expectEqual(
-          await tab.page
-            .locator('.post-form .post-tag > span')
-            .allTextContents(),
+          await tab.page.locator('.post-form .post-tag-name').allTextContents(),
           ['#Browser Tag'],
           'tags while composing'
         )
@@ -1011,6 +1048,302 @@ const scenarios: Scenario[] = [
           'grown to all messages at the bottom',
           (layout) => texts(layout).join() === all.join() && atBottom(layout)
         )
+      } finally {
+        await other.close()
+      }
+    },
+  },
+  {
+    name: 'timeline の at (その件の位置で開く・読んでいる位置を URL に書く)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(context, server, relay.url, relay.pass)
+      const other = await openOtherTerminal(context, server, relay, name)
+      try {
+        await call(other.tab, 'postMessages', other.id, 0, 200)
+        const idOf = (text: string) =>
+          callString(other.tab, 'messageId', other.id, text)
+        const tab = await openTab(
+          context,
+          new URL('/#/', server.url).toString(),
+          'app'
+        )
+        await submitForm(tab, 'open', {
+          serverUrl: relay.url,
+          serverPass: relay.pass,
+          name,
+        })
+        await waitConnected(tab, name)
+        await pollLayout(
+          tab,
+          'the latest 50',
+          (layout) => texts(layout).join() === messageTexts(150, 199).join()
+        )
+        const latestUrl = tab.page.url()
+        expectEqual(atOf(latestUrl), null, 'at while following')
+
+        // 100 件目を at にすると、その前後の 25 件を描き、その件を一覧の上端に置いて印を付ける (下端には合わさない)
+        const id100 = await idOf('message 100')
+        await tab.page.goto(withAt(latestUrl, `messages/${id100}`))
+        const around = await pollLayout(
+          tab,
+          'around message 100',
+          (layout) => texts(layout).join() === messageTexts(75, 125).join()
+        )
+        expectNear(topOf(around, 'message 100'), 0, 'top of message 100')
+        if (atBottom(around)) {
+          throw new Error('at: the list is at the bottom')
+        }
+        expectEqual(
+          await tab.page
+            .locator('.timeline-list [data-highlighted] .text')
+            .textContent(),
+          'message 100',
+          'highlighted'
+        )
+        await tab.page
+          .locator('.new-messages', { hasText: '新着 74 件' })
+          .waitFor({ timeout: timeoutMs })
+        // 置いた直後の scroll の知らせで、読み足しも追従も起きず、at も替わらない
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        const still = await timelineLayout(tab)
+        expectEqual(texts(still), messageTexts(75, 125), 'texts after placing')
+        expectNear(topOf(still, 'message 100'), 0, 'message 100 after placing')
+        expectEqual(atOf(tab.page.url()), `messages/${id100}`, 'at placed')
+
+        // 下へ少しスクロールして止めると、上端の件を at に書く (履歴は増やさない)
+        const historyLength = await tab.page.evaluate('history.length')
+        await scrollTimeline(
+          tab,
+          still.scrollTop + topOf(still, 'message 110') + 5
+        )
+        const id110 = await idOf('message 110')
+        await poll(
+          'at of message 110',
+          () => Promise.resolve(atOf(tab.page.url())),
+          (at) => at === `messages/${id110}`
+        )
+        expectEqual(
+          await tab.page.evaluate('history.length'),
+          historyLength,
+          'history length after writing at'
+        )
+
+        // 読み込み直すと、書いた at の件が上端に来る (開き直すたびにずれない)
+        await tab.page.reload()
+        await waitConnected(tab, name)
+        const reloaded = await pollLayout(
+          tab,
+          'reopened at message 110',
+          (layout) => texts(layout).join() === messageTexts(85, 135).join()
+        )
+        expectNear(topOf(reloaded, 'message 110'), 0, 'message 110 reloaded')
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        expectEqual(atOf(tab.page.url()), `messages/${id110}`, 'at reloaded')
+
+        // 作成時刻を押して note の画面に移り、戻ると移る前の位置で開く
+        await tab.page
+          .locator('.timeline-list [data-message-id]')
+          .filter({ hasText: 'message 112' })
+          .locator('.record-link')
+          .click()
+        await tab.page.locator('.note').waitFor({ timeout: timeoutMs })
+        await tab.page.goBack()
+        const back = await pollLayout(
+          tab,
+          'back at message 110',
+          (layout) => texts(layout).join() === messageTexts(85, 135).join()
+        )
+        expectNear(topOf(back, 'message 110'), 0, 'message 110 after back')
+
+        // 削除した件の at では、その位置で開いて知らせを出す
+        await call(other.tab, 'deleteMessage', other.id, 'message 110')
+        // 削除が届いてから開き直す (届く前に開くと、その件があるので知らせは出ない)
+        await pollLayout(
+          tab,
+          'the delete arrived',
+          (layout) => !texts(layout).includes('message 110')
+        )
+        await tab.page.reload()
+        await waitConnected(tab, name)
+        const deleted = await pollLayout(
+          tab,
+          'around deleted 110',
+          (layout) =>
+            texts(layout).join() ===
+            [...messageTexts(85, 109), ...messageTexts(111, 135)].join()
+        )
+        expectNear(topOf(deleted, 'message 111'), 0, 'message 111 at the top')
+        await tab.page
+          .locator('.anchor-missing')
+          .waitFor({ timeout: timeoutMs })
+
+        // 下端まで行くと、後の件が 50 件以上なら読み足し、50 件未満なら追従に戻って at を外す
+        for (let i = 0; i < 10 && atOf(tab.page.url()) !== null; i++) {
+          const layout = await timelineLayout(tab)
+          await scrollTimeline(tab, layout.scrollHeight)
+          await new Promise((resolve) => setTimeout(resolve, 500))
+        }
+        const followed = await pollLayout(
+          tab,
+          'following again',
+          (layout) => texts(layout).at(-1) === 'message 199' && atBottom(layout)
+        )
+        expectEqual(texts(followed).length, 50, 'items when following again')
+        expectEqual(atOf(tab.page.url()), null, 'at after following')
+
+        // 一覧が埋まらない高さで後の件の少ない件を開くと、追従に戻る
+        await tab.page.setViewportSize({ width: 1280, height: 8000 })
+        const id190 = await idOf('message 190')
+        await tab.page.goto(withAt(tab.page.url(), `messages/${id190}`))
+        await pollLayout(
+          tab,
+          'following from a short list',
+          (layout) => texts(layout).at(-1) === 'message 199' && atBottom(layout)
+        )
+        await poll(
+          'at removed',
+          () => Promise.resolve(atOf(tab.page.url())),
+          (at) => at === null
+        )
+      } finally {
+        await other.close()
+      }
+    },
+  },
+  {
+    name: 'note の画面 (編集・競合をまとめる・未保存で離れる)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(context, server, relay.url, relay.pass)
+      const other = await openOtherTerminal(context, server, relay, name)
+      try {
+        await call(other.tab, 'postMessages', other.id, 0, 3)
+        const idOf = (text: string) =>
+          callString(other.tab, 'messageId', other.id, text)
+        const tab = await openTab(
+          context,
+          new URL('/#/', server.url).toString(),
+          'app'
+        )
+        await submitForm(tab, 'open', {
+          serverUrl: relay.url,
+          serverPass: relay.pass,
+          name,
+        })
+        await waitConnected(tab, name)
+        await pollLayout(
+          tab,
+          'the timeline',
+          (layout) => layout.items.length === 3
+        )
+        const timelineUrl = tab.page.url()
+        const noteUrl = (id: string) =>
+          withScreen(timelineUrl, 'note/view', { id })
+        const shown = tab.page.locator('.note-message > .text')
+        const editor = tab.page.locator('.note-editor textarea')
+
+        // 編集して保存する
+        const idA = await idOf('message 0')
+        await tab.page.goto(noteUrl(idA))
+        await tab.page.locator('.note .edit').click()
+        await editor.fill('edited in the browser')
+        await tab.page.locator('.note .save').click()
+        await shown
+          .filter({ hasText: 'edited in the browser' })
+          .waitFor({ timeout: timeoutMs })
+        await tab.page.locator('.note .edited').waitFor({ timeout: timeoutMs })
+
+        // 同じ bases の 2 つの edit で作った競合を、印を消してまとめる
+        await call(
+          other.tab,
+          'conflictMessage',
+          other.id,
+          'message 1',
+          'left',
+          'right'
+        )
+        const idB = await idOf('left').catch(() => idOf('right'))
+        await tab.page.goto(noteUrl(idB))
+        await tab.page.locator('.note .merge').click({ timeout: timeoutMs })
+        expectEqual(
+          (await editor.inputValue()).split('\n').length,
+          5,
+          'lines of the proposal'
+        )
+        await tab.page.locator('.markers-left').waitFor({ timeout: timeoutMs })
+        expectEqual(
+          await tab.page.locator('.note .save').isDisabled(),
+          true,
+          'save with markers'
+        )
+        await editor.fill('right')
+        await tab.page.locator('.note .save').click()
+        await tab.page
+          .locator('.note .conflicted')
+          .waitFor({ state: 'detached', timeout: timeoutMs })
+        expectEqual(await shown.textContent(), 'right', 'merged text')
+
+        // 変えたまま別の画面に移ろうとすると確かめ、やめれば編集欄が残る
+        await tab.page.locator('.note .edit').click()
+        await editor.fill('unsaved')
+        const dismissed: string[] = []
+        const dismiss = (dialog: Dialog) => {
+          dismissed.push(dialog.type())
+          void dialog.dismiss()
+        }
+        tab.page.on('dialog', dismiss)
+        // dialog の知らせは click が返った後に届くことがあるので、数を待つ
+        const dialogsReach = (count: number) =>
+          poll(
+            `${count} dialogs`,
+            () => Promise.resolve(dismissed.length),
+            (length) => length >= count
+          )
+        await tab.page.locator('.in-conversation').click()
+        await dialogsReach(1)
+        await tab.page
+          .locator('.shell-nav a', { hasText: 'ワークスペースの一覧' })
+          .click()
+        await dialogsReach(2)
+        expectEqual(dismissed, ['confirm', 'confirm'], 'dialogs on leaving')
+        expectEqual(tab.page.url(), noteUrl(idB), 'url after staying')
+        expectEqual(await editor.inputValue(), 'unsaved', 'text after staying')
+
+        // URL を件 A に直し、確かめでやめると、URL は件 B に戻る
+        await tab.page.evaluate(
+          `location.hash = ${JSON.stringify(new URL(noteUrl(idA)).hash)}`
+        )
+        await poll(
+          'url back to B',
+          () => Promise.resolve(tab.page.url()),
+          (url) => url === noteUrl(idB)
+        )
+        await dialogsReach(3)
+        expectEqual(
+          await editor.inputValue(),
+          'unsaved',
+          'text after the address bar'
+        )
+        tab.page.off('dialog', dismiss)
+
+        // ページを閉じようとすると、beforeunload の確かめが出る
+        const beforeUnload = new Promise<string>((resolve) =>
+          tab.page.once('dialog', (dialog) => {
+            resolve(dialog.type())
+            void dialog.dismiss()
+          })
+        )
+        await tab.page.close({ runBeforeUnload: true })
+        expectEqual(
+          await Promise.race([
+            beforeUnload,
+            new Promise((resolve) => setTimeout(resolve, timeoutMs, 'none')),
+          ]),
+          'beforeunload',
+          'dialog on closing'
+        )
+        // やめたのでページは開いたまま。もう一度 close すると playwright が返らないので、コンテキストを閉じるときに閉じる
       } finally {
         await other.close()
       }
