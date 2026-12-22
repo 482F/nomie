@@ -29,6 +29,6 @@
 
 ## 3. 仕上げ
 
-- [ ] 3.1 変異テスト (`node test/src/script/mutate.ts --since <着手前のコミット>`)
+- [x] 3.1 変異テスト (`node test/src/script/mutate.ts --since <着手前のコミット>`)
 - [x] 3.2 `document/architecture.md` (検索の実行器・本文の索引) と `document/backlog.md` の [5]、`CLAUDE.md` の構成を直す
 - [x] 3.3 `pnpm run check` と、変えたファイルの `prettier --check` を通す

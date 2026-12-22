@@ -294,6 +294,27 @@ const notePluginDef = definePlugin()
         condition: { column: notes.count, operator: 'contains', value: '1' },
       },
     ],
+    /** connection の中の contains (遅い要素の判定と列の検査が、入れ子をたどることを試す) */
+    nestedContains: (column: 'plain' | 'count', value: string): Queries => [
+      {
+        idColumn: notes.id,
+        condition: {
+          connection: 'and',
+          conditions: [{ column: notes[column], operator: 'contains', value }],
+        },
+      },
+    ],
+    /** 文字列でない値の contains */
+    numberContains: (): Queries => [
+      {
+        idColumn: notes.id,
+        condition: {
+          column: notes.plain,
+          operator: 'contains',
+          value: 1 as unknown as string,
+        },
+      },
+    ],
   }))
   .define()
 
@@ -327,11 +348,30 @@ describe('spec: 部分一致の条件', () => {
     }
   })
 
-  test('文字列でない列の contains は、葉の名前を含むエラーで失敗する', async () => {
+  test('文字列でない列の contains は、葉の名前を含むエラーで失敗する (connection の中でも)', async () => {
     const { pluginRuntime } = await setupNotes()
     await expect(
       pluginRuntime.search(noteLeaf('countContains'), { limit: 10 })
     ).rejects.toThrow('plugin note query countContains')
+    await expect(
+      pluginRuntime.search(noteLeaf('nestedContains', 'count', '1'), {
+        limit: 10,
+      })
+    ).rejects.toThrow('plugin note query nestedContains')
+  })
+
+  test('文字列でない値の contains は、葉の名前を含むエラーで失敗する', async () => {
+    const { pluginRuntime, note } = await setupNotes()
+    await note.operator.addMany('a', '1', 1)
+    const searching = pluginRuntime.search(noteLeaf('numberContains'), {
+      limit: 10,
+    })
+    await expect(searching).rejects.toThrow('plugin note query numberContains')
+    await expect(searching).rejects.toSatisfy(
+      (e: Error) =>
+        e.cause instanceof Error &&
+        e.cause.message.includes('the value of contains for column plain')
+    )
   })
 
   test('全文索引のある列の 3 文字以上の値は、全文索引の仮想表を引く', async () => {
@@ -445,6 +485,62 @@ describe('遅い要素を区切って集める', () => {
     expect(
       await sqlStore.sql`SELECT name FROM temp.sqlite_schema`.fetch()
     ).toStrictEqual([])
+  })
+
+  test('connection の中の遅い contains も区切って集め、最後の文は集めた temp の表を引く', async () => {
+    const statements: string[] = []
+    const connection = openStatementGatedConnection(':memory:', async (sql) => {
+      statements.push(sql)
+    })
+    const { note, ids } = await setupNotes(connection)
+    await note.operator.addMany('old', 'ab', rows)
+    statements.length = 0
+    expect(await ids(noteLeaf('nestedContains', 'plain', 'ab'))).toHaveLength(
+      rows
+    )
+    expect(statements.filter(isCollectStatement)).toHaveLength(3)
+    const last = statements.findLast((sql) =>
+      sql.includes('FROM "searchable_records"')
+    )
+    expect(last).toMatch(/IN \(SELECT "id" FROM temp\./)
+    expect(last).not.toContain('LIKE')
+  })
+
+  test('区切りの間の変化が続くと 3 回まで集め直し、4 回目は区切らずに集める', async () => {
+    let creates = 0
+    let disturb: (() => void) | undefined
+    const connection = openStatementGatedConnection(':memory:', async (sql) => {
+      if (sql.startsWith('CREATE TEMP TABLE')) {
+        creates++
+      }
+      // 区切るたびに、次の区切りの前に入る operator を呼ぶ (待たない。区切りが列を放した後に走る)
+      if (isCollectStatement(sql)) {
+        disturb?.()
+      }
+    })
+    const { note, ids } = await setupNotes(connection)
+    await note.operator.addMany('old', 'ab', rows)
+    const added: Promise<void>[] = []
+    let count = 0
+    disturb = () => {
+      added.push(note.operator.addMany(`new${count++}`, 'ab', 1))
+    }
+    const found = await ids(noteLeaf('contains', 'plain', 'ab'))
+    disturb = undefined
+    await Promise.all(added)
+
+    expect(creates).toBe(4)
+    expect(found.length).toBeGreaterThanOrEqual(rows + 3)
+  })
+
+  test('中止済みの信号の検索は、遅い要素が無くても reject する', async () => {
+    const { note, ids } = await setupNotes()
+    await note.operator.addMany('old', 'abc', 1)
+    const abort = new AbortController()
+    abort.abort(new Error('aborted before'))
+    await expect(
+      ids(noteLeaf('contains', 'indexed', 'abc'), abort.signal)
+    ).rejects.toThrow('aborted before')
   })
 
   test('全文索引で引ける語だけの検索は区切らない', async () => {
