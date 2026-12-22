@@ -1,0 +1,71 @@
+# Tasks
+
+検証のコマンドは、リポジトリのルートで実行する。テストは `pnpm --filter @nomie/test exec vitest run <ファイル>`、全体は `pnpm run check`。
+新しい依存は足さない。足す必要が出たら、名前を挙げてナンさんの承認をもらってから入れる。
+部品は vueutil の部品を使い、素の `button`・`input`・`textarea` を書かない。vueutil に部品を足す必要が出たら、止めて報告する (vueutil の story・テスト・VRT が要る)。
+
+## 0. 前提の確認
+
+- [ ] 0.1 1 つの端末で、同じ bases から message の `edit` を 2 回出すと heads が 2 つになり、`getMessage` の `conflicted` が真になることを確かめる (DOM のテストと browser-check で競合を作る手段)。
+      確かめ: `test/src/client-core/plugin/builtin/message.spec.ts` の既存のテストか、試しのテスト (残すなら既存のファイルに足す)
+
+- [ ] 0.2 node のテストで、端末に、元にした版 (v2) の届いていない edit (v3) だけを受信させる手段を確かめる (spec message-note の「途中の版が届いていない」。DOM のテストの Worker には受信させる operation を選ぶ口が無い)。
+      候補は `test/src/helper/c2c.ts` の `joinProbe` で v3 の operation を送ること。
+      確かめ: 試しのテストで、受信した端末の `getMessage` が競合 (heads 2 つ) になり、後から v2 を送ると heads が 1 つに戻ること - 結果で 4.1 のこのシナリオを node と DOM のどちらに置くかを決め、ここに書く
+
+- [ ] 0.3 chromium (browser-check と同じ headless) で、件の要素を一覧の上から 3 分の 1 の位置に置く位置合わせと、置いた直後の scroll の知らせ (上端・下端の判定が誤って働かないこと) を、試しのページか今の timeline に `at` の最小の分岐を足して確かめる (design の「いちばん自信の無い点」)。
+      確かめ: 試しで件が見える範囲にあり、scroll の知らせで形が変わらないこと - 思ったとおりでなければ止めて報告する
+
+## 1. 外枠: 1 件へのリンクと行き先の口
+
+- [ ] 1.0 message の core の `getTimelineRange` に `side` (`'oldest'`・`'newest'`) を足す。
+      確かめ: `test/src/client-core/plugin/builtin/message.spec.ts` に spec builtin-message の「新しい側の limit 件」、既存の範囲のテストに `side: 'oldest'` を足す。`node test/src/script/mutate.ts --since 5eb6aa9` の生き残りを報告に書く
+- [ ] 1.1 `client-web/src/shell/record-types.ts` に 1 件へのリンクにできる type の一覧を置く。`client-web/src/ui/define-ui.ts` の `target` が空文字列の引数を落とすようにし (Decision 4)、`useLink()` を足す (Decision 3)。`client-web/src/shell/url.ts` に `recordLocation` を足す。
+      確かめ: `test/src/client-web/ui/define-ui.spec.ts` に spec ui-plugin の「行き先」(空の引数)、「1 件へのリンク」、`test/src/client-web/shell/url.spec.ts` に `recordLocation` の符号化の往復。
+      `record(messagePluginDef, 'x')` と `record(messageVersions, 'x')` が型エラーになること (`@ts-expect-error`)
+- [ ] 1.2 `client-web/src/shell/ui-plugins.ts` に `registerRecordScreens`・`recordScreen` と表 `recordScreens` を置き、`router.ts` に `r/:type/:id` の route を足す (Decision 2)。
+      確かめ: 表が一覧の type を欠くと型エラーになること (`@ts-expect-error`)、`test/src/client-web/shell/router.dom.spec.ts` に spec ui-shell の「message の 1 件」「表に無い type」
+
+## 2. chat: message の UI プラグインを移して改める
+
+- [ ] 2.1 `client-web/src/ui/message/` を `client-web/src/ui/chat/` に移し、宣言の名前を `chat`、画面 `timeline` の引数を `q`・`at` にする。message の一覧の q を宣言のファイルの定数にし (`messages.name` から作る)、timeline の判定と既定の画面がそれを使う。既定の画面・eslint の対象のパス・`test/src/client-web/ui/message/` (→ `chat/`)・browser-check の URL を合わせる (Decision 1)。
+      確かめ: `pnpm run check` が通ること (既存の timeline のテストが新しい URL で通る)。spec ui-shell の「既定の画面に置き換える」
+- [ ] 2.2 timeline の各件の作成時刻を `useLink().record(messages, id)` へのリンクにし、修飾キーなしの左ボタンで押したら先に今の URL の `at` をその件にして `replace` してから移る (Decision 5)。
+      確かめ: `test/src/client-web/ui/chat/timeline.dom.spec.ts` に spec message-timeline の「1 件を開く」(note の画面が無い間は URL と、戻ったときの URL の `at` を確かめ、4 の後で描画も確かめる)。Ctrl を押して押したときは `at` を置き換えないこと
+- [ ] 2.3 `use-timeline.ts` に `around` の読む形と下端での読み足し (`loadNewer`) を足し、`use-timeline-scroll.ts` と部品で位置合わせと印を付ける (Decision 5)。
+      確かめ: `test/src/client-web/ui/chat/use-timeline.spec.ts` に、`at` の件と前後 25 件を読むこと・最初の結果の後に止めた形に移ること・無い件と削除した件で追従の形になり `missing` が立つこと・`at` が替わると始め直すこと・「無い」の知らせが形の移った後も `at` が替わるまで残ること・下端で後の件が 50 件以上なら読み足して `to` が後ろへ広がり、50 件未満なら追従に戻ること・下端の読み足しで 500 件を超えると古い側が落ち、そのあと範囲の途中に件が届いても新しい側 (読んでいる端) が残ること・上端で読み足した後は今のとおり新しい側が落ちること。
+      `timeline.dom.spec.ts` に spec message-timeline の「件の少ないワークスペースの位置で開く」(埋まらないときの読み足しと追従への戻りは、要素の寸法を差し替えて確かめる)。
+      既存の spec message-timeline の「新着」の「離れていれば数える」(押さずに下端まで読み進める) を足す。
+      `timeline.dom.spec.ts` に spec message-timeline の「無い件の位置で開く」と、`at` の件に `data-highlighted` が付くこと、`at` が替わると新しい件に印が移ること (位置は 5.1 の browser-check で確かめる)
+
+## 3. マージの関数
+
+- [ ] 3.1 `client-web/src/ui/note/merge.ts` に、行の差分・`mergeLines`・`findMergeBase`・`hasMissingBases`・`hasConflictMarkers`・`proposeMerge` を置く (Decision 7)。
+      確かめ: `test/src/client-web/ui/note/merge.spec.ts` に、spec message-note の「別の行の編集は両方を採る」「印の形」と、
+      同じ変更を両方がしたとき 1 つになること、片方だけの変更、行の追加と削除、空の祖先、末尾の改行の有無を保つこと、
+      共通の祖先が複数のとき (lamport, id) が最も後のもの、届いていない版でたどりが止まること、bases が循環した版でも止まること、`hasMissingBases`、3 つの heads を畳むこと、
+      `hasConflictMarkers` が 3 種類の印の行のどれでも真で、`=======` だけの行では偽であること。
+      差分の結果を祖先に当てると相手の本文に戻ること (いくつかの seed の乱数の本文で)
+
+## 4. note の画面
+
+- [ ] 4.1 `client-web/src/ui/note/` に宣言 (`ui.ts`)・`use-note.ts`・部品 (`NoteScreen.vue` が `id` を key に `NoteView.vue` を描く)・`index.ts` を置き、登録と 1 件の表に足す (Decision 6・8)。削除の確かめは画面の中に出す。まとめている間は heads と祖先の本文を横に出す。
+      確かめ: `test/src/client-web/ui/note/use-note.spec.ts` (node) に、編集の bases と保存・変わっていなければ保存できない・編集中に heads が変わったら知らせて本文を書き換えない・自分の保存の間は知らせない・保存の失敗で編集欄を残す・
+      編集中に削除されたら保存できない・編集中にログインし直して `can.edit` が偽になったら保存できない・まとめの bases がすべての heads であること・印が残っている間は保存できないこと・届いていない版の知らせ・削除の確かめでやめれば何も出さないこと・`can` の出し分けがログインし直しで変わること
+- [ ] 4.2 DOM のテスト `test/src/client-web/ui/note/note.dom.spec.ts` に、spec message-note の「後から届く」「他の端末の編集を反映する」「削除済み」「他のユーザの message」「保存する」「編集中に他の端末の edit が届く」「編集中に削除される」「削除する」「同じ行の編集は印で残す」「3 つの heads」「途中の版が届いていない」(0.2 の結果で node に置くならそちら)「別の画面に移る」「会話の中で見るに移る」「変えたまま別の件に移る」(DOM のテストでは `router.push` で移る。URL を直す経路は 5.1)「別の件に移る」と、まとめている間に heads と祖先の本文が出ること。
+      2.2 の「1 件を開く」で note の画面が描かれることも足す。
+      確かめ: 上のテストが通ること。leave と update のガードの確かめを 1 つずつ外すと、それぞれ「別の画面に移る」と「会話の中で見るに移る」「変えたまま別の件に移る」が落ちることを確かめて戻す
+
+## 5. 確かめと記録
+
+- [ ] 5.1 `client-web/scripts/browser-check.ts` に note の場面 (timeline の件から開き、戻るとその件が見える位置にあること・編集して保存・同じ bases の 2 つの edit で作った競合をまとめる・未保存で一覧に移ろうとして dialog でやめる・入力してから `page.close({ runBeforeUnload: true })` で beforeunload の dialog が出ること・本文を変えたままアドレス欄で件 B の URL に直し、dialog でやめると URL が件 A に戻ること (happy-dom の hash の書き換えは popstate を出さないので、DOM のテストでは `router.push` の取りやめを確かめ、URL を直す経路はここで確かめる)) と、chat の `at` の場面 (200 件の 100 件目を `at` にして開き、その件が一覧の見える範囲にあること) を足す。
+      確かめ: `PLAYWRIGHT_BROWSERS_PATH=... node client-web/scripts/browser-check.ts` がすべて通ること
+- [ ] 5.2 `pnpm run check` を通し、`node test/src/script/mutate.ts client-web/src/ui/note/merge.ts client-web/src/ui/note/use-note.ts` を走らせて、生き残りにテストを足すか理由を書く (client-web のファイルで動かなければ報告する)。`pnpm exec prettier --check` で変えたファイルを確かめる。
+      確かめ: どちらも通ること
+- [ ] 5.3 `document/architecture.md` (「1 件の開き方 (view) と thumbnail」「note の版」「ルーティングと URL」「UI 側のプラグインと描画用プラグイン」の状態と判断) と、
+      `document/backlog.md` ([3] の 5 を済みにし、投稿の後のタグの付け外し・下書き・Markdown とリンク・複数の見せ方の表・`at` の URL を追従に戻ったら消すか・途中の版が届いていないときの見かけの競合・語の単位のマージを残す) を更新し、CLAUDE.md の構成 (`src/ui/chat`・`src/ui/note`) を直す。
+      確かめ: `git diff` で、architecture.md の足した判断に前提・考え直す条件・守る仕組みがあること。「ルーティングと URL」の `?as=note` の例を `r/<type>/<id>` と外枠の表に直すこと
+
+## Workflow follow-up
+
+- archive (`openspec-archive-change`) して specs に反映し、コミットする
