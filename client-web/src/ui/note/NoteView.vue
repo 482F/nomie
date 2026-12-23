@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
+import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink } from 'vue-router'
 import { errorLabel } from '../../shell/labels.ts'
 import { formatAnchor } from '../chat/anchor.ts'
+import { isCommitKey } from '../chat/use-post-form.ts'
 import TagChip from '../chat/TagChip.vue'
 import { chatUi, messagesQuery } from '../chat/ui.ts'
 import { noteUi } from './ui.ts'
 import { useNote, versionLabel } from './use-note.ts'
+import { useNoteTags } from './use-note-tags.ts'
 
 /*
  * 1 件の画面の見た目。振る舞いは useNote に置き、ここは描いて操作を呼び、確かめのダイアログを出すだけにする。
@@ -25,6 +28,22 @@ const view = computed(() => note.view.value)
 const tags = computed(() =>
   note.latest.value?.found ? note.latest.value.tags : []
 )
+const tagging = useNoteTags(
+  computed(() =>
+    view.value
+      ? { id: view.value.id, deleted: view.value.deleted, tags: tags.value }
+      : null
+  )
+)
+const { tagDraft } = tagging
+
+/** タグの入力欄の、変換中でない Enter でタグを付ける (form は無いが、既定の動きは止める) */
+function onTagKeydown(event: KeyboardEvent) {
+  if (isCommitKey(event)) {
+    event.preventDefault()
+    void tagging.add()
+  }
+}
 const createdAt = computed(() =>
   view.value ? new Date(view.value.createdAt).toLocaleString() : ''
 )
@@ -90,9 +109,27 @@ onBeforeUnmount(() =>
           class="tag"
           :data-tag-name="tag.name"
         >
-          <TagChip :tag="tag" />
+          <TagChip
+            :tag="tag"
+            :removable="tagging.canTag.value"
+            :disabled="tagging.busy.value"
+            @remove="tagging.remove(tag.id)"
+          />
         </li>
       </ul>
+      <div v-if="tagging.canTag.value" class="tag-adder">
+        <UiTextField
+          v-model="tagDraft"
+          name="tag"
+          placeholder="タグを付ける"
+          autocomplete="off"
+          :readonly="tagging.busy.value"
+          @keydown="onTagKeydown"
+        />
+        <p v-if="tagging.error.value" class="tag-error">
+          {{ errorLabel(tagging.error.value) }}
+        </p>
+      </div>
       <p v-if="note.missingVersions.value" class="missing-versions">
         まだ届いていない版があります。届くと競合が消えることがあります
       </p>

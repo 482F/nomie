@@ -2,7 +2,10 @@ import { describe, expect, test } from 'vitest'
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import { attachTagByName } from '@nomie/client-core/plugin/builtin/tag/attach-by-name.ts'
+import {
+  addTagByName,
+  attachTagByName,
+} from '@nomie/client-core/plugin/builtin/tag/attach-by-name.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
@@ -606,6 +609,106 @@ describe('名前でタグを付ける', () => {
         attachTagByName(plugins.tag, input, 'record-1')
       ).rejects.toThrow()
     }
+  })
+})
+
+describe('公開面から名前でタグを付ける', () => {
+  /** ログにある tag の operation の type (記録した順) */
+  async function loggedTypes(
+    context: Awaited<ReturnType<typeof setupPlugins>>
+  ) {
+    return (
+      await context.sqlStore.sql`
+        SELECT type FROM operations WHERE plugin = 'tag' ORDER BY lamport, id
+      `.fetch<{ type: string }>()
+    ).map(({ type }) => type)
+  }
+
+  test('手元に無いタグは、作って最初の表示名を付けてから record に付ける', async () => {
+    const context = await setupPlugins(builtinPluginDefs)
+    const exposed = context.pluginRuntime.expose(context.plugins)
+
+    await addTagByName(
+      exposed.tag,
+      { name: 'iphone', displayName: 'iPhone' },
+      'record-1'
+    )
+
+    expect(await loggedTypes(context)).toStrictEqual([
+      'saveTag',
+      'initDisplayName',
+      'attach',
+    ])
+    expect(
+      await context.plugins.tag.core.getTagsByRecordId('record-1')
+    ).toMatchObject([{ name: 'iphone', displayName: 'iPhone', color: '' }])
+  })
+
+  test('表示名が名前と同じなら、最初の表示名を出さない', async () => {
+    const context = await setupPlugins(builtinPluginDefs)
+    const exposed = context.pluginRuntime.expose(context.plugins)
+
+    await addTagByName(exposed.tag, { name: 'b', displayName: 'b' }, 'record-1')
+
+    expect(await loggedTypes(context)).toStrictEqual(['saveTag', 'attach'])
+  })
+
+  test('手元にあるタグは付けるだけで、表示名を変えない', async () => {
+    const context = await setupWithTag()
+
+    await addTagByName(
+      context.exposed.tag,
+      { name: 'todo', displayName: 'ToDo' },
+      'record-1'
+    )
+
+    expect(await loggedTypes(context)).toStrictEqual(['saveTag', 'attach'])
+    expect(
+      await context.plugins.tag.core.getTagsByRecordId('record-1')
+    ).toMatchObject([{ name: 'todo', displayName: 'todo', color: 'red' }])
+  })
+
+  test('作るか最初の表示名を出すのに失敗したら、そこで reject し、付けない', async () => {
+    for (const failing of ['saveTag', 'initDisplayName'] as const) {
+      const called: string[] = []
+      const record = (name: string) => async () => {
+        called.push(name)
+        if (name === failing) {
+          throw new Error(`${name} failed`)
+        }
+      }
+      const tag = {
+        core: { getTagByName: async () => null },
+        operator: {
+          saveTag: record('saveTag'),
+          initDisplayName: record('initDisplayName'),
+          attach: record('attach'),
+        },
+      }
+      await expect(
+        addTagByName(
+          tag as unknown as Parameters<typeof addTagByName>[0],
+          { name: 'b', displayName: 'B' },
+          'record-1'
+        )
+      ).rejects.toThrow(`${failing} failed`)
+      expect(called).not.toContain('attach')
+    }
+  })
+
+  test('名前か表示名が規則に合わなければ、何も記録せずに throw する', async () => {
+    const context = await setupPlugins(builtinPluginDefs)
+    const exposed = context.pluginRuntime.expose(context.plugins)
+
+    for (const input of [
+      { name: 'A B', displayName: 'A B' },
+      { name: 'todo', displayName: '' },
+    ]) {
+      await expect(
+        addTagByName(exposed.tag, input, 'record-1')
+      ).rejects.toThrow()
+    }
+    expect(await loggedTypes(context)).toStrictEqual([])
   })
 })
 

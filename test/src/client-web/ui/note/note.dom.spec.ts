@@ -290,4 +290,78 @@ describe('1 件の画面', () => {
     await waitUntil(() => wrapper.findAll('.timeline-item').length === 1)
     expect(wrapper.find('.timeline-item .text').text()).toBe('tagged')
   })
+
+  test('ログインしていれば、入力欄の Enter でタグを付け、外すボタンでタグを外す。変換中の Enter では付けない', async () => {
+    const opened = await openWorkspace()
+    await opened.handle.login('alice', 'Alice')
+    await opened.plugins.message.operator.post('tagged', [
+      { name: 'a', displayName: 'a' },
+    ])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
+    const { wrapper } = await openNote(opened, view!.id)
+    await waitUntil(() => wrapper.find('.tag-adder input').exists())
+    const input = wrapper.find('.tag-adder input')
+    const tagNames = () =>
+      wrapper.findAll('.tag').map((tag) => tag.attributes('data-tag-name'))
+
+    await input.setValue('B')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(tagNames()).toEqual(['a'])
+
+    await input.trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => tagNames().join() === 'a,b')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('[data-tag-name="b"]').text()).toContain('#B')
+
+    // 既に付いている名前は付け直さない (欄を空にするだけ)
+    await input.setValue('A')
+    await input.trigger('keydown', { key: 'Enter' })
+    await waitUntil(() => (input.element as HTMLInputElement).value === '')
+
+    await wrapper
+      .find('[data-tag-name="a"] button[aria-label="#a を外す"]')
+      .trigger('click')
+    await waitUntil(() => tagNames().join() === 'b')
+    expect(
+      (await opened.plugins.tag.core.getTagsByRecordId(view!.id)).map(
+        ({ name }) => name
+      )
+    ).toEqual(['b'])
+  })
+
+  test('付けられない名前は理由を出し、何も付けない', async () => {
+    const opened = await openWorkspace()
+    await opened.handle.login('alice', 'Alice')
+    const view = await post(opened.plugins, 'plain')
+    const { wrapper } = await openNote(opened, view.id)
+    await waitUntil(() => wrapper.find('.tag-adder input').exists())
+    const input = wrapper.find('.tag-adder input')
+
+    await input.setValue('#')
+    await input.trigger('keydown', { key: 'Enter' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(wrapper.findAll('.tag')).toHaveLength(0)
+  })
+
+  test('ログインしていない端末と削除済みの件では、タグの外すボタンと入力欄を出さない', async () => {
+    const opened = await openWorkspace()
+    await opened.plugins.message.operator.post('tagged', [
+      { name: 'a', displayName: 'a' },
+    ])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
+    const { wrapper } = await openNote(opened, view!.id)
+    await waitUntil(() => wrapper.find('.tag').exists())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(wrapper.find('.tag-adder').exists()).toBe(false)
+    expect(wrapper.find('.tag button').exists()).toBe(false)
+
+    // 投稿者 (名前なし) のまま削除してから、ログインしても出さない
+    await opened.plugins.message.operator.delete(view!.id)
+    await waitUntil(() => wrapper.find('.deleted').exists())
+    await opened.handle.login('alice', 'Alice')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(wrapper.find('.tag-adder').exists()).toBe(false)
+    expect(wrapper.find('.tag button').exists()).toBe(false)
+  })
 })

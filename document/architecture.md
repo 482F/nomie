@@ -603,6 +603,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   (operation の関数は記録の前に動くので、検査で失敗しても何も残らない)。
   例: message の `post(text, tags)` が、tag の `attachTagByName` で tag の operation (手元に無いタグの作成と付け外し) を混ぜて返す。
   依存先面の operation の関数は schema の type と 1 対 1 なので、いくつかの type を組み合わせる関数は operation の関数にせず、依存元が呼ぶ普通の関数にする (`client-core/src/plugin/builtin/tag/attach-by-name.ts`)。
+  依存元の operation の型に当たらない合成 (投稿の後に名前でタグを付けるなど) は、画面が公開面の operator を順に呼ぶ (`addTagByName`。別々のトランザクションになる。change `note-tags`)。
 - 複数の operator の呼び出しをまとめるトランザクションは作らない。公開面にトランザクションの口が無いので、作りで守られる。
   - 理由: 受け取る側は 1 件ずつ適用し、operation はプラグイン・actor ごとに別に届き、導入していないプラグインの operation は届かないので、
     どのみち不可分にできない。
@@ -1092,6 +1093,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
 - note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
   本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
+  - タグの付け外し (`use-note-tags.ts`): ログイン中で削除済みでない件だけ、各タグの外すボタン (tag の `detach`) と入力欄 (Enter で `addTagByName`) を出す。
+    本文の保存を待たずにその場で operator を呼び、呼んでいる間は重ねて呼ばない (連打をまとめる汎用の composable は未実装)。付けたタグは watch の読み直しで並ぶ (change `note-tags`)
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
-- 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`) は実装済み。
+- 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`)、note の画面のタグの付け外し (change `note-tags`) は実装済み。
   使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、描画用プラグインの動的な読み込み、付け外しの composable は未実装。

@@ -1345,7 +1345,7 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: 'note の画面 (編集・競合をまとめる・未保存で離れる)',
+    name: 'note の画面 (編集・競合をまとめる・未保存で離れる・タグの付け外し)',
     server: 'dev',
     async run(context, server, relay) {
       const name = await createOnRelay(context, server, relay.url, relay.pass)
@@ -1459,6 +1459,26 @@ const scenarios: Scenario[] = [
           'text after the address bar'
         )
         tab.page.off('dialog', dismiss)
+
+        // ログインすると、本文の編集の途中でもタグを付け外しできる (保存を待たない)
+        await tab.page.locator('.workspace-header .login').click()
+        const login = tab.page.locator('.login-dialog')
+        await login.locator('input[name="userHandle"]').fill('alice')
+        await login.locator('input[name="displayName"]').fill('Alice')
+        await login.locator('button[type="submit"]').click()
+        const tagInput = tab.page.locator('.note .tag-adder input')
+        await tagInput.fill('Later')
+        await tagInput.press('Enter')
+        const later = tab.page.locator('.note .tag[data-tag-name="later"]')
+        await later.waitFor({ timeout: timeoutMs })
+        expectEqual(
+          await later.locator('.tag-link').textContent(),
+          '#Later',
+          'added tag'
+        )
+        await later.getByRole('button', { name: '#Later を外す' }).click()
+        await later.waitFor({ state: 'detached', timeout: timeoutMs })
+        expectEqual(await editor.inputValue(), 'unsaved', 'text after tagging')
 
         // ページを閉じようとすると、beforeunload の確かめが出る
         const beforeUnload = new Promise<string>((resolve) =>
