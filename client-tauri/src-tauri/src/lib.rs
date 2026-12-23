@@ -2,7 +2,7 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let builder = tauri::Builder::default();
-  // Windows で 2 回目に起動したら、新しいウィンドウを開かずに前のウィンドウを前に出す (spec の「1 つのウィンドウ」)
+  // Windows と Linux で 2 回目に起動したら、新しいウィンドウを開かずに前のウィンドウを前に出す (spec の「1 つのウィンドウ」)
   #[cfg(desktop)]
   let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
     use tauri::Manager;
@@ -13,6 +13,54 @@ pub fn run() {
     }
   }));
   builder
+    .setup(|_app| {
+      #[cfg(target_os = "linux")]
+      {
+        use tauri::Manager;
+        if let Some(window) = _app.get_webview_window("main") {
+          linux::enable_storage_features(&window)?;
+        }
+      }
+      Ok(())
+    })
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+  use std::ffi::CStr;
+  use webkit2gtk::glib::translate::ToGlibPtr;
+  use webkit2gtk::WebViewExt;
+
+  /// WebKitGTK で既定では切られている機能のうち、本体の保存先 (OPFS の opfs-sahpool。同期の AccessHandle を使う) と `navigator.storage` に要るもの
+  const FEATURES: [&str; 3] = ["FileSystem", "AccessHandle", "StorageAPI"];
+
+  /// 機能を入れてからページを読み直す (設定は次に読むページから効く)。どれかが見つからなければ失敗にする
+  pub fn enable_storage_features(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+      let view = webview.inner();
+      let Some(settings) = WebViewExt::settings(&view) else {
+        panic!("WebKitGTK のウィンドウの設定を読めない");
+      };
+      let mut enabled = Vec::new();
+      unsafe {
+        let list = webkit2gtk_sys::webkit_settings_get_all_features();
+        for i in 0..webkit2gtk_sys::webkit_feature_list_get_length(list) {
+          let feature = webkit2gtk_sys::webkit_feature_list_get(list, i);
+          let id = CStr::from_ptr(webkit2gtk_sys::webkit_feature_get_identifier(feature));
+          let id = id.to_string_lossy();
+          if FEATURES.contains(&id.as_ref()) {
+            webkit2gtk_sys::webkit_settings_set_feature_enabled(settings.to_glib_none().0, feature, 1);
+            enabled.push(id.into_owned());
+          }
+        }
+        webkit2gtk_sys::webkit_feature_list_unref(list);
+      }
+      for f in FEATURES {
+        assert!(enabled.iter().any(|e| e == f), "WebKitGTK に機能 {f} が無い");
+      }
+      view.reload();
+    })
+  }
 }

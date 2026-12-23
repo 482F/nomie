@@ -18,3 +18,8 @@ tauri = { version = "2.13.1", features = [] }
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+
+# Linux の WebKitGTK は OPFS (File System API) と navigator.storage (Storage API) を既定で切っているので、ウィンドウの設定で入れる (lib.rs)
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1.0"
+webkit2gtk-sys = { version = "3.1.0", features = ["v2_42"] }
