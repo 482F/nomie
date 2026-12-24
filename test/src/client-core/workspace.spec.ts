@@ -1313,7 +1313,11 @@ describe('識別子を保存するまで同期しない', () => {
         }),
       { timeout: 10_000 }
     )
-    expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
+    // 並べて送る要求なので、届く順は決まらない
+    expect(received.toSorted()).toEqual([
+      'getOperationsAfter',
+      'getPluginNames',
+    ])
   })
 })
 

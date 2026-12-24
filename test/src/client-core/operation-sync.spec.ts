@@ -21,6 +21,9 @@ const server = await startRelayServer(48701)
 const pluginDefs = labelPluginDefs
 
 // 中継サーバを介するので、既定 (1 秒) より長く待つ
+/** 同期を始めた端末が ally に送る要求。並べて送るので、届く順は決まらない */
+const startOfSync = ['getOperationsAfter', 'getPluginNames']
+
 function waitFor<T>(callback: () => T | Promise<T>) {
   return vi.waitFor(callback, { timeout: 5000, interval: 20 })
 }
@@ -195,9 +198,7 @@ describe('アプリが許すまで同期しない', () => {
 
     b.operationSync.allowSync()
 
-    await waitFor(() =>
-      expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
-    )
+    await waitFor(() => expect(received.toSorted()).toEqual(startOfSync))
   })
 
   test('許す前に検知して、許す前に外れた ally には、許したあとも送らない。残った ally とは同期を始める', async () => {
@@ -229,9 +230,7 @@ describe('アプリが許すまで同期しない', () => {
 
     b.operationSync.allowSync()
 
-    await waitFor(() =>
-      expect(received).toEqual(['getPluginNames', 'getOperationsAfter'])
-    )
+    await waitFor(() => expect(received.toSorted()).toEqual(startOfSync))
     expect(failed).toEqual([])
   })
 
