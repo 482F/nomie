@@ -3,9 +3,12 @@
  * ブラウザは nix develop の PLAYWRIGHT_BROWSERS_PATH のものを使う
  */
 import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { createConnection, createServer as createNetServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium, type ConsoleMessage } from 'playwright'
+import { chromium, type BrowserContext, type ConsoleMessage } from 'playwright'
 import { build, createServer, preview } from 'vite'
 
 /** client-web のディレクトリ (vite の root) */
@@ -145,18 +148,36 @@ export async function startRelay(): Promise<RunningRelay> {
   }
 }
 
-/** headless の chromium を起動する */
-export function launchBrowser() {
+/** ブラウザに渡す環境変数 */
+function browserEnv() {
   // ホストの LD_LIBRARY_PATH (別の nixpkgs のライブラリ) がブラウザに混ざると glibc の版が合わずに落ちるので外す。
   // ブラウザが要るライブラリは nixpkgs の playwright-driver.browsers が自分で持つ
-  return chromium.launch({
-    env: Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] =>
-          entry[0] !== 'LD_LIBRARY_PATH' && entry[1] !== undefined
-      )
-    ),
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        entry[0] !== 'LD_LIBRARY_PATH' && entry[1] !== undefined
+    )
+  )
+}
+
+/** headless の chromium を起動する */
+export function launchBrowser() {
+  return chromium.launch({ env: browserEnv() })
+}
+
+/**
+ * 空のプロファイル (一時ディレクトリ) で headless の chromium を起動する。閉じるとプロファイルを消す。
+ * `browser.newContext()` は使わない: シークレットウィンドウと同じ扱いで、OPFS の書き込みが普通のプロファイルの約 50 倍遅い
+ */
+export async function launchProfile(): Promise<BrowserContext> {
+  const directory = await mkdtemp(join(tmpdir(), 'nomie-profile-'))
+  const context = await chromium.launchPersistentContext(directory, {
+    env: browserEnv(),
   })
+  context.on('close', () => {
+    void rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  })
+  return context
 }
 
 /** コンソールの出力の引数を、オブジェクトは JSON にして 1 行にする */

@@ -6,15 +6,15 @@
  * 使い方 (nomie のルートで):
  *   node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <回数>] [--verbose] [--screenshot <png のパス>]
  *
- * - シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使う
+ * - シナリオと端末ごとに、新しいプロファイル (空の保存場所) でブラウザを起動する
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
 import { parseArgs } from 'node:util'
-import type { Browser, BrowserContext, Dialog, Page } from 'playwright'
+import type { BrowserContext, Dialog, Page } from 'playwright'
 import {
   formatMessage,
-  launchBrowser,
+  launchProfile,
   startDevServer,
   startPreview,
   startRelay,
@@ -42,6 +42,16 @@ type Tab = { label: string; page: Page; lines: string[]; errors: string[] }
 
 /** シナリオの中で開いたタブ (終わりにエラーが出ていないことを確かめる) */
 let openedTabs: Tab[] = []
+
+/** シナリオの中で起動したプロファイル (シナリオが途中で落ちても、終わりにすべて閉じる) */
+let openedProfiles: BrowserContext[] = []
+
+/** 新しいプロファイル (別の保存場所、つまり別の端末) でブラウザを起動する */
+async function openProfile() {
+  const context = await launchProfile()
+  openedProfiles.push(context)
+  return context
+}
 
 async function openTab(
   context: BrowserContext,
@@ -314,20 +324,15 @@ function currentHash(tab: Tab) {
 }
 
 /**
- * 別のコンテキスト (別の保存場所) の画面で、作るフォームから中継サーバにワークスペースを作る。
+ * 別のプロファイル (別の保存場所) の画面で、作るフォームから中継サーバにワークスペースを作る。
  * 作った画面のタブも、シナリオの終わりにエラーが出ていないことを確かめる
  */
 async function createOnRelay(
-  context: BrowserContext,
   server: RunningServer,
   serverUrl: string,
   serverPass: string
 ) {
-  const browser = context.browser()
-  if (!browser) {
-    throw new Error('the context has no browser')
-  }
-  const creatorContext = await browser.newContext()
+  const creatorContext = await openProfile()
   try {
     const tab = await openTab(creatorContext, server.url, 'creator')
     const name = newWorkspaceName()
@@ -346,7 +351,7 @@ async function openFromForm(
   relay: RunningRelay,
   serverUrl = relay.url
 ) {
-  const name = await createOnRelay(context, server, serverUrl, relay.pass)
+  const name = await createOnRelay(server, serverUrl, relay.pass)
   const tab = await openTab(
     context,
     new URL('/#/', server.url).toString(),
@@ -516,20 +521,15 @@ function expectNear(actual: number, expected: number, what: string) {
 }
 
 /**
- * 別のコンテキスト (別の保存場所、つまり別の端末) の確認用のページで、中継サーバのワークスペースを開く。
+ * 別のプロファイル (別の保存場所、つまり別の端末) の確認用のページで、中継サーバのワークスペースを開く。
  * 画面の外から投稿・編集・削除を届けるのに使う
  */
 async function openOtherTerminal(
-  context: BrowserContext,
   server: RunningServer,
   relay: RunningRelay,
   name: string
 ) {
-  const browser = context.browser()
-  if (!browser) {
-    throw new Error('the context has no browser')
-  }
-  const otherContext = await browser.newContext()
+  const otherContext = await openProfile()
   const tab = await openCheckPage(otherContext, server, 'other')
   expectEqual(await connect(tab), connected, 'other: connect')
   const id = await callString(
@@ -858,8 +858,8 @@ const scenarios: Scenario[] = [
     name: 'timeline の画面 (スクロール・新着・投稿)',
     server: 'dev',
     async run(context, server, relay) {
-      const name = await createOnRelay(context, server, relay.url, relay.pass)
-      const other = await openOtherTerminal(context, server, relay, name)
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const other = await openOtherTerminal(server, relay, name)
       try {
         await call(other.tab, 'postMessages', other.id, 0, 60)
 
@@ -1057,8 +1057,8 @@ const scenarios: Scenario[] = [
     name: '検索 (検索欄・タグを押す・戻る・再読み込み・語)',
     server: 'dev',
     async run(context, server, relay) {
-      const name = await createOnRelay(context, server, relay.url, relay.pass)
-      const other = await openOtherTerminal(context, server, relay, name)
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const other = await openOtherTerminal(server, relay, name)
       try {
         // 60 件にタグ a、続く 5 件にはタグなし
         await call(other.tab, 'postMessages', other.id, 0, 60, ['a'])
@@ -1190,8 +1190,8 @@ const scenarios: Scenario[] = [
     name: 'timeline の at (その件の位置で開く・読んでいる位置を URL に書く)',
     server: 'dev',
     async run(context, server, relay) {
-      const name = await createOnRelay(context, server, relay.url, relay.pass)
-      const other = await openOtherTerminal(context, server, relay, name)
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const other = await openOtherTerminal(server, relay, name)
       try {
         await call(other.tab, 'postMessages', other.id, 0, 200)
         const idOf = (text: string) =>
@@ -1348,8 +1348,8 @@ const scenarios: Scenario[] = [
     name: 'note の画面 (編集・競合をまとめる・未保存で離れる・タグの付け外し)',
     server: 'dev',
     async run(context, server, relay) {
-      const name = await createOnRelay(context, server, relay.url, relay.pass)
-      const other = await openOtherTerminal(context, server, relay, name)
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const other = await openOtherTerminal(server, relay, name)
       try {
         await call(other.tab, 'postMessages', other.id, 0, 3)
         const idOf = (text: string) =>
@@ -1555,14 +1555,14 @@ const repeated = new Set([
 ])
 
 async function runScenario(
-  browser: Browser,
   server: RunningServer,
   relay: RunningRelay,
   scenario: Scenario,
   label: string
 ) {
-  const context = await browser.newContext()
   openedTabs = []
+  openedProfiles = []
+  const context = await openProfile()
   try {
     await scenario.run(context, server, relay)
     const errors = openedTabs.flatMap((tab) =>
@@ -1577,14 +1577,13 @@ async function runScenario(
     console.log(`FAIL ${label}\n  ${e instanceof Error ? e.message : e}`)
     return false
   } finally {
-    await context.close()
+    await Promise.all(openedProfiles.map((profile) => profile.close()))
   }
 }
 
 const selected = scenarios.filter(
   (scenario) => !values.only || scenario.name.includes(values.only)
 )
-const browser = await launchBrowser()
 const relay = await startRelay()
 let failures = 0
 try {
@@ -1600,7 +1599,7 @@ try {
         for (let i = 1; i <= times; i++) {
           const label =
             times > 1 ? `${scenario.name} (${i}/${times})` : scenario.name
-          if (!(await runScenario(browser, server, relay, scenario, label))) {
+          if (!(await runScenario(server, relay, scenario, label))) {
             failures++
           }
         }
@@ -1611,7 +1610,6 @@ try {
   }
 } finally {
   await relay.close()
-  await browser.close()
 }
 console.log(failures ? `${failures} failed` : 'all passed')
 process.exitCode = failures ? 1 : 0

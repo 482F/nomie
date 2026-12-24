@@ -194,7 +194,7 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - web 版の本体と外枠の確認 (openspec の web-host のシナリオ: 開くフォームから開く・URL の往復・再読み込み・並べた operator・外す・形式の変化・引き継ぎ・2 つのタブの競合・ビルドしたもの) は
   `node client-web/scripts/browser-check.ts [--only <シナリオの名前の一部>] [--repeat <競合の回数。既定 10>] [--verbose]` で行う。
   `pnpm run check` に入らないので、client-web の本体・保存先・境を変えたら走らせる (サンドボックスの外。サンドボックスの中では chromium が起動しない)。
-  シナリオごとに新しいブラウザのコンテキスト (空の保存場所) を使い、vite の dev サーバと、ビルドしたものの preview と、pinipi の中継サーバ (別のプロセス。データはメモリだけ) を空いている番号で立てる
+  シナリオと端末ごとに新しいプロファイル (空の保存場所) でブラウザを起動し (`browser.newContext()` はシークレットウィンドウと同じ扱いで OPFS が約 50 倍遅いので使わない)、vite の dev サーバと、ビルドしたものの preview と、pinipi の中継サーバ (別のプロセス。データはメモリだけ) を空いている番号で立てる
 - web 版の登録とワークスペース DB は、dev サーバの origin (`localhost:35942`) の OPFS に置く。dev サーバは 35942 でだけ起動し、使われていれば起動しない。
   preview (`vite preview`) や別の番号は別の保存場所になる。端末 DB の形式が変わったら、web 版はつなぐ処理の失敗で止まる (戻すにはサイトのデータを消す)
 
