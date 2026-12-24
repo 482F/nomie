@@ -1291,13 +1291,16 @@ const scenarios: Scenario[] = [
 
         // 削除した件の at では、その位置で開いて知らせを出す
         await call(other.tab, 'deleteMessage', other.id, 'message 110')
-        // 削除が届いてから開き直す (届く前に開くと、その件があるので知らせは出ない)
+        // 削除が届いてから開く (届く前に開くと、その件があるので知らせは出ない)
         await pollLayout(
           tab,
           'the delete arrived',
           (layout) => !texts(layout).includes('message 110')
         )
-        await tab.page.reload()
+        // 読み込み直しでは、画面が書いた at に頼ることになる。戻ったときのスクロールが止まったとみなされる前に削除が届くと、
+        // at は上端に来た次の件に替わる (仕様どおり) ので、削除した件の at の URL を渡して開く
+        await tab.page.goto('about:blank')
+        await tab.page.goto(withAt(latestUrl, `messages/${id110}`))
         await waitConnected(tab, name)
         const deleted = await pollLayout(
           tab,
