@@ -638,6 +638,15 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
     足りなければ、接続先の SSID ごとに、取ってよいかを手で記録する (2026-12-24 のユーザーの案)
   - 本当の空き容量も Tauri で取れるようにする (ブラウザの答える空きは、ディスクの空きと違うことがある)
 
+## 変異テスト
+
+- `@mizchi/mutator` を試す (2026-12-24 にユーザーが頼んだ。https://zenn.dev/mizchi/articles/mutation-test-quality)。
+  差分だけを対象にする・型検査に通らない変異を先に除く・結果をキャッシュする、変異テストの道具。
+  - 前提: Vitest 5 以上と Node 24 以上が要る (記事による)。nomie は Vitest 4 系なので、先に Vitest を 5 に上げる
+  - 見ること: 同じ変更に `test/src/script/mutate.ts` (2026-12-24 に、箇所を実行する spec だけを走らせる形に直した) と両方を走らせて、
+    掛かる時間と、見つかる変異の種類を比べる。1 拍待つ条件 (`SQL_YIELD=1`) と、`worker_threads` の Worker で動く本体の側の変異も扱えるか
+  - 採るなら `mutate.ts` を消す。同じ役目のものを 2 つ持たない
+
 ## 公開リポジトリへの切り替え
 
 tsutil と pinipi の public リポジトリができたら行う (tsutil は 482f-ts-utils の v3、pinipi は 482f/pinipi、nomie は 482f/nomie の想定)。

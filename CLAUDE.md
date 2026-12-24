@@ -162,7 +162,8 @@
   - `test/src/script/mutate.ts` で、変異テストができる (対象の行に、検査を外す・throw を消す・await を外すなどの変異を 1 つずつ入れてテストを走らせ、
     どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
     `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。
-    1 件ごとにテストの全体を走らせるので、ファイルの全体は数分〜十数分かかる (他のテストの実行と同時には走らせない)
+    型検査に通らない変異は先に除き (件数だけを出す)、残りは、その箇所を実行する spec だけを走らせる。
+    始めに全テストを 2 回走らせて、どの spec がどの箇所を実行するかを記録する (他のテストの実行と同時には走らせない)
 - `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
