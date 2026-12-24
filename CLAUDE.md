@@ -14,7 +14,7 @@
     `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
     `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store、
     読む側の store の文が読むテーブルを `EXPLAIN` で求める部品 (`createReadTableFinder`。読む範囲の検査に使う)。
-    `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable・本文の部分一致の text。本文と語のそろえ方は `text/normalize.ts`)。
+    `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable・中身の参照の blobRefs・本文の部分一致の text。本文と語のそろえ方は `text/normalize.ts`)。
     user のログインの関数 `login` (部品 `currentUser`・user の `getUser`・user を指定した `register` を受け取り、`register` を記録してからログイン中のユーザを変える) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
@@ -23,6 +23,12 @@
     pluginRuntime が依存し、公開面の operator と `can` を呼んだ時点の値を、手元の operation の user と許可の判定に使う (operationLog は読まず、記録に渡された user を同じ規則で検査する)。pluginRuntime より先に init する
   - `core-format.ts`: コアの形式 (operation の外枠と c2c のメッセージ) の版とスキーマ、外枠の検査。
     固定ファイルは `core-format.json` (版ごとのメッセージのスキーマ)
+  - `blob/`: 大きい中身 (添付ファイルなど) の保存と取り寄せ。組み合わせるのは `workspace-blobs.ts` (ワークスペース 1 つの中身の口)。
+    `blob-id.ts` (番号の書式と検証。書式はここにだけ書く)、`blob-db.ts` (中身の DB。どの文も 1 本の列を通す。ログの列の中から入ってよく、逆は待ち合って止まる)、
+    `blob-store.ts` (中身とかたまりの表を読み書きする唯一の場所)、`blob-sync.ts` (ally からの取り寄せと、渡すこと)、`blob-device.ts` (端末に 1 本の取り寄せの列・従量制・空き容量)、
+    `blob-references.ts` (使っている record を読む)、`device-parts.ts` と `device-values.ts` (プラグインの端末の部分と、端末固有の値)、
+    `blob-format.ts` (取り寄せの通信の版とスキーマ。固定ファイルは `blob-format.json`)。`plugin/device/keep-all.ts` は、すべて手元に置くプラグインが使う共通の端末の部分
+  - `queue.ts`: 1 つずつ順に行う列
   - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、
     DB に触らない読み込み (store と repository の用意、書き口の用意、各部分の関数の呼び出し) の後で、持ち主の組の全体の形式を照合してテーブルを作る (`db-format.ts`)。
     同じ名前の別のプラグインか提供者はエラー。同じ pluginManager の `getPlugins` の並行な呼び出しは入口でエラー。
@@ -125,6 +131,9 @@
     item を作った user と operation の user が同じときだけ許可する。`addUncheckedNote` は allow も確認も無く、item が無いと外部キーの違反で失敗する (broken)。
     consumer が `WaitingError` を投げる例は `test/src/client-core/plugin-runtime.spec.ts` の chain。
     ほかに、operation の actor を core で返す actor (actorId のテスト) と、テーブル名が tag と重なる clash (読み込みの失敗のテスト)
+  - `test/src/helper/blob-device.ts` の `createBlobDevice` で、中身 (blob) を使うテスト用のプラグイン (`helper/blob-plugin.ts` の、すべて置く file と、選んだものだけ置く repository) を入れた端末を作れる。
+    `blobSource` は、`joinProbe` に渡す、中身を持つ相手の役。空き容量と書き込みの失敗は `setup.storage.space` で変える。使い方の例は `test/src/client-core/blob/blob-sync.spec.ts`
+  - `test/src/script/slow-link.ts` は、遅い回線で中身を取り寄せている間に、切れないかと、投稿が待たされる時間を測る台。取り寄せの並べ方か、かたまりの大きさを変えるときに手で回す
   - `test/src/client-core/plugin/builtin/format-lock.spec.ts` が、ビルトインのプラグインと索引の提供者の形式 (body のスキーマとテーブル定義。提供者は body が空) を
     固定ファイルと比べる (m2。処理は `test/src/helper/format-lock.ts`)。固定ファイルの更新は `UPDATE_FORMAT=1 pnpm run test` で、
     固定されていない (type, 版) の追加とテーブル定義の上書きだけを書く。
@@ -154,7 +163,7 @@
     どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
     `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。
     1 件ごとにテストの全体を走らせるので、ファイルの全体は数分〜十数分かかる (他のテストの実行と同時には走らせない)
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

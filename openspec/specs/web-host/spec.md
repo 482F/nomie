@@ -3,7 +3,7 @@
 ## Purpose
 
 client-web の本体 (端末の層と、画面と本体の境の本体の側) の置き場所と保存先を決める。
-本体はページとは別の Worker に置き、端末 DB とワークスペース DB をブラウザの OPFS に保存する。origin の中で DB を開いて使う本体は 1 つだけで、後から開いたタブが引き継ぐ。
+本体はページとは別の Worker に置き、端末 DB・ワークスペース DB・中身の DB をブラウザの OPFS に保存する。origin の中で DB を開いて使う本体は 1 つだけで、後から開いたタブが引き継ぐ。
 画面は、本体の用意が失敗したことを、種類の分かる失敗として受け取る。
 この capability のシナリオはブラウザでしか確かめられず、`client-web/scripts/` のブラウザでの確認で確かめる (`pnpm run check` には入らない)。確かめるブラウザは PC の Chromium だけである。
 
@@ -11,9 +11,12 @@ client-web の本体 (端末の層と、画面と本体の境の本体の側) �
 
 ### Requirement: OPFS の保存先
 
-client-web の本体は、端末 DB を OPFS のディレクトリ `/nomie/terminal` に、ワークスペース DB を `/nomie/workspaces/<actorId>` に置 SHALL く。
+client-web の本体は、端末 DB を OPFS のディレクトリ `/nomie/terminal` に、ワークスペース DB を `/nomie/workspaces/<actorId>` に、中身の DB (blob-store) を `/nomie/workspaces/<actorId>/blobs` に置 SHALL く。
 端末 DB は、既存を開き、無ければ新しく作る。作るときに別の本体が先に作っていれば、それを開く。
 ワークスペース DB は、登録のときに新しく作り、用意のときに既存を開き (無ければ「ワークスペース DB が無い」)、外すときに消す。
+中身の DB は、ワークスペースを開いた後に、既存を開き、無ければ新しく作り、外すときに消す。
+ワークスペース DB が無く中身の DB だけが残ったディレクトリ (外す途中で落ちたもの) は、用意のときにディレクトリごと消す。
+中身を取り寄せるか入れる前に、予備の場所として 32 MiB のファイル `/nomie/reserve` を書き、書き込みが失敗したら放す。
 開くときに同じ DB が別の場所 (前の本体) で開かれていれば、閉じられるまで待つ。
 消すときは、そのディレクトリの DB の中身を消し、空になったディレクトリを消す。開いている DB は消さない。
 OPFS は origin ごとなので、保存した登録は同じ origin でだけ見える。開発サーバは決まった番号 (35942) でだけ配り、その番号が使えなければ起動しない。
@@ -48,10 +51,25 @@ OPFS は origin ごとなので、保存した登録は同じ origin でだけ�
 - **WHEN** ページを開き、本体を閉じてから、端末 DB の形式の記録を今の形式と違う値に書き換えて、ページを再読み込みする
 - **THEN** 再読み込みした画面の側のつなぐ処理は `TerminalSetupFailedError` で reject し、その原因は形式の変化である
 
+#### Scenario: 中身が残り、外すと消える
+
+- **WHEN** ページで中身を入れ、再読み込みして、その番号で中身を開き、続けてワークスペースを `remove` する
+- **THEN** 再読み込みした画面で同じ中身を読め、`remove` の後の OPFS には、`/nomie/workspaces` の下にその actorId のディレクトリは無い
+
+#### Scenario: 外す途中で残った中身の DB
+
+- **WHEN** `/nomie/workspaces/orphan` に中身の DB だけがある状態で、別のワークスペースを登録したページを開き直す
+- **THEN** `/nomie/workspaces` の下には、登録したワークスペースのディレクトリだけがあり、そのワークスペースは読める
+
+#### Scenario: 中身の DB を捨てている間に引き継ぐ
+
+- **WHEN** 中身の DB にプラグインの端末固有の値がある状態で、`blobs.discard()` を繰り返し呼んでいるページのほかに、同じ origin のページをもう 1 つ開き、両方を閉じる
+- **THEN** 後のページのつなぐ処理は成功し、中身の DB の端末固有の値は残っている
+
 ### Requirement: 本体は専用の Worker に置く
 
 client-web は、本体を、ページが作る専用の Worker に置き、画面の側の端末の層とは MessagePort でつな SHALL ぐ。
-ワークスペース DB と端末 DB の接続は、本体の Worker の中で、DB ごとの Worker に置く。
+ワークスペース DB・端末 DB・中身の DB の接続は、本体の Worker の中で、DB ごとの Worker に置く。
 client-web のファイルで本体の側 (client-core の本体の側の module、pinipi のクライアント、sql-store) を import するのは、本体の Worker の入口だけである。本体の Worker の入口はどこからも import されず、ページの module を import しない。
 画面の側のつなぐ処理が決着する前に本体の Worker が失敗 (module の読み込みの失敗など) を出したら、ページはつなぐ処理を `TerminalSetupFailedError` で失敗にし、本体の Worker を終える。
 

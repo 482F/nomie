@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { vi } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
 import type { Json } from '@my/util/json/index.ts'
+import type { SchemaNode } from '@my/util/json/schema.ts'
 import {
   serializeTableDef,
   sqlTableName,
@@ -12,6 +13,7 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import type { OperationStatus } from '@nomie/client-core/operation-log.ts'
 import { compareOperations } from '@nomie/client-core/operation-order.ts'
+import * as blobRefsTable from '@nomie/client-core/plugin/builtin/blobRefs/table.ts'
 import { collectDefinitions } from '@nomie/client-core/plugin-manager.ts'
 import type {
   ExposedFace,
@@ -19,6 +21,7 @@ import type {
   LoadedPluginOf,
   Operation,
   PluginDefinition,
+  PluginSchema,
   StampedOperation,
 } from '@nomie/client-core/plugin/type.ts'
 import { setupPlugins } from './client-core.ts'
@@ -110,6 +113,15 @@ export type ConvergenceViolation =
       table: string
       rows: Json[]
       expected: Json[]
+    }
+  | {
+      kind: 'missingBlobRef'
+      plugin: string
+      type: string
+      /** body の中の `lazy` の位置 (配列の要素は `[]`) */
+      path: string
+      /** fixture の operation に、その位置の値があったか */
+      hasValue: boolean
     }
   | { kind: 'missingSnapshot'; plugin: string }
   | { kind: 'outdatedSnapshot'; plugin: string }
@@ -791,7 +803,75 @@ export async function checkOrders(
       ])
     )
   }
-  return { violations, pluginObservations }
+  return { violations, pluginObservations, reference }
+}
+
+/** スキーマの中の `lazy` の位置と、値のその位置にある番号を並べる。配列は要素をまとめて 1 つの位置にする */
+function lazyPositions(
+  schema: SchemaNode,
+  values: readonly unknown[],
+  path = ''
+): { path: string; blobs: string[] }[] {
+  switch (schema.kind) {
+    case 'lazy':
+      return [{ path, blobs: values as string[] }]
+    case 'nullable':
+      return lazyPositions(
+        schema.of,
+        values.filter((value) => value !== null),
+        path
+      )
+    case 'array':
+      return lazyPositions(
+        schema.of,
+        (values as unknown[][]).flat(),
+        `${path}[]`
+      )
+    case 'object':
+      return Object.entries(schema.entries).flatMap(([key, entry]) =>
+        lazyPositions(
+          entry,
+          (values as { [key in string]: unknown }[]).map((value) => value[key]),
+          path === '' ? key : `${path}.${key}`
+        )
+      )
+    default:
+      return []
+  }
+}
+
+/**
+ * schema の `lazy` の位置ごとに、fixture の operation のその位置の値のうち少なくとも 1 つが、replay の端末の `blob_refs` にあるかを確かめる。
+ * 登録を忘れた中身は、使われていないものとして消されるため
+ */
+function checkBlobRefs(
+  def: PluginDefinition<any>,
+  operations: readonly StampedOperation[],
+  reference: Observation
+): ConvergenceViolation[] {
+  const rows = reference.tables.get(def.name)?.[
+    sqlTableName(blobRefsTable.refs)
+  ]
+  const registered = new Set(
+    (rows ?? []).map((row) => (row as { blob: string }).blob)
+  )
+  return Object.entries(def.schema as PluginSchema).flatMap(
+    ([type, { body }]) =>
+      lazyPositions(
+        body,
+        operations
+          .filter((o) => o.plugin === def.name && o.type === type)
+          .map((o) => o.body)
+      )
+        .filter(({ blobs }) => !blobs.some((blob) => registered.has(blob)))
+        .map(({ path, blobs }) => ({
+          kind: 'missingBlobRef' as const,
+          plugin: def.name,
+          type,
+          path,
+          hasValue: 0 < blobs.length,
+        }))
+  )
 }
 
 /**
@@ -801,6 +881,7 @@ export async function checkOrders(
  * - 新しい端末に、ログの順の replay (基準)、逆順、seed から作ったランダムな順で受信させ、fixture を実行した 2 つの端末と、基準の端末のプラグインをすべて作り直したものをあわせて基準と比べる
  * - ランダムに選んだ一部だけを受信した端末で、プラグインをすべて作り直し、作り直す前と比べる
  * - 現れるプラグインごとに、そのプラグインの operation だけを replay し、そのプラグインの分を基準と比べる
+ * - `name` のプラグインの schema の `lazy` の位置ごとに、中身の番号が索引の提供者 blobRefs に登録されたかを確かめる
  * - `snapshot` を渡すと、`name` のプラグインの収束の固定ファイル (`<dir>/<name>/convergence.json`) と比べ、`update` なら書き直す
  *   (収束の違反があるときと、版とテーブル定義が同じまま固定の operation の replay が変わったときは書かない)
  *
@@ -835,13 +916,14 @@ export async function checkConvergence(
     return [{ kind: 'nondeterministic', plugin: name }]
   }
   const { operations } = generated
-  const { violations, pluginObservations } = await checkOrders(
+  const { violations, pluginObservations, reference } = await checkOrders(
     pluginDefs,
     definitions,
     generated,
     seed,
     rounds
   )
+  violations.push(...checkBlobRefs(target, operations, reference))
   const targetObservation = pluginObservations.get(name)
 
   if (!options.snapshot) {
@@ -963,6 +1045,10 @@ export function describeViolation(violation: ConvergenceViolation): string {
       return `${violation.order}: ${operation(violation.operation)} の状態が ${violation.status}で、replay の ${violation.expected} と違う`
     case 'tableMismatch':
       return `${violation.order}: ${violation.plugin} の ${violation.table} が replay と違う。この順にだけある行: [${rowsOnlyIn(violation.rows, violation.expected).join(', ')}]、replay にだけある行: [${rowsOnlyIn(violation.expected, violation.rows).join(', ')}]`
+    case 'missingBlobRef':
+      return violation.hasValue
+        ? `${violation.plugin}.${violation.type} の ${violation.path} の中身が、どれも blobRefs に登録されていない (使われていないものとして消される)。consumer で derived.blobRefs.set に渡す`
+        : `${violation.plugin}.${violation.type} の ${violation.path} に値を持つ operation が fixture に無く、blobRefs への登録を確かめられない。fixture に足す`
     case 'missingSnapshot':
       return `${violation.plugin} の収束の固定ファイルが無い。${howToUpdate}`
     case 'outdatedSnapshot':

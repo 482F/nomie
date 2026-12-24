@@ -1,3 +1,9 @@
+import type {
+  BlobFilter,
+  BlobRecords,
+  BlobState,
+  BlobTarget,
+} from '../blob/type.ts'
 import type { FormatOwner } from '../db-format.ts'
 import type { Failure } from '../errors.ts'
 import type { PluginFormat } from '../plugin-format.ts'
@@ -7,19 +13,26 @@ import type {
   ConnectionChange,
   ConnectionSettings,
   ConnectionState,
-  ErrorSummary,
   LoadedPluginInfo,
 } from '../workspace.ts'
 
+export type { ConnectionChange, ConnectionSettings, ConnectionState }
 export type {
-  ConnectionChange,
-  ConnectionSettings,
-  ConnectionState,
-  ErrorSummary,
-}
+  BlobAmount,
+  BlobFilter,
+  BlobListItem,
+  BlobProgress,
+  BlobRecords,
+  BlobState,
+  BlobTarget,
+} from '../blob/type.ts'
+
+/** 失敗を、境を越える形 (名前と message) にしたもの */
+export type ErrorSummary = { name: string; message: string }
 
 /*
- * 画面と本体の間の通り道と、そこを通るメッセージの型。メッセージは JSON の値で、通り道には JSON のテキストにして送る
+ * 画面と本体の間の通り道と、そこを通るメッセージの型。メッセージは JSON の値で、通り道には JSON のテキストにして送る。
+ * 中身 (blob) のかたまりを運ぶ要求と応答だけは、JSON のテキストにバイト列を 1 つ添えて送る (`message.ts`)
  */
 
 /**
@@ -102,6 +115,17 @@ export type Request =
     }
   /** `searchId` の検索を打ち切る (検索は中止の理由で失敗する)。終わった検索と知らない ID には何もしない */
   | { type: 'cancelSearch'; workspace: string; searchId: string }
+  /** プラグインの端末の部分の関数を呼ぶ */
+  | {
+      type: 'device'
+      workspace: string
+      plugin: string
+      fn: string
+      args: JsonValue[]
+    }
+  | BlobRequest
+  /** この端末の回線が従量制かを知らせる */
+  | { type: 'setMetered'; metered: boolean }
   | {
       type: 'login'
       workspace: string
@@ -109,6 +133,35 @@ export type Request =
       displayName: string
     }
   | { type: 'logout'; workspace: string }
+
+/** 中身 (blob) の口の要求 */
+export type BlobRequest =
+  /** 入れ始める。応答は入れる口の ID */
+  | { type: 'beginBlobImport'; workspace: string; size: number }
+  /** 次のかたまりを入れる。かたまりは、メッセージに添えたバイト列 */
+  | { type: 'appendBlobImport'; workspace: string; importId: string }
+  /** 入れ終える。応答は番号と大きさ */
+  | { type: 'finishBlobImport'; workspace: string; importId: string }
+  | { type: 'abortBlobImport'; workspace: string; importId: string }
+  /** 手元にそろうまで待つ。応答は大きさ。同じ `openId` の `cancelOpenBlob` でやめられる */
+  | { type: 'openBlob'; workspace: string; blob: string; openId: string }
+  | { type: 'cancelOpenBlob'; workspace: string; openId: string }
+  /** 手元にそろっている中身のかたまりを読む。かたまりは、応答に添えたバイト列 */
+  | { type: 'readBlob'; workspace: string; blob: string; index: number }
+  | { type: 'blobStates'; workspace: string; blobs: string[] }
+  | {
+      type: 'listBlobs'
+      workspace: string
+      target: BlobRecords
+      filter: BlobFilter
+    }
+  | {
+      type: 'blobProgress'
+      workspace: string
+      target: BlobTarget
+      filter: BlobFilter
+    }
+  | { type: 'discardBlobs'; workspace: string }
 
 /** 要求の結果。値を返さない要求の成功は `value` を持たない */
 export type Result =
@@ -166,6 +219,12 @@ export type Notification =
       workspace: string
       allyId: string
       version: JsonValue
+    }
+  /** この端末での状態が変わった中身 */
+  | {
+      type: 'blobsChanged'
+      workspace: string
+      blobs: { blob: string; state: BlobState }[]
     }
 
 /** JSON の値に限る型 (メッセージの型に JSON の値でない型を足すと、型エラーになる) */

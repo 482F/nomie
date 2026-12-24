@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, test, vi } from 'vitest'
 import { createTableDef } from '@my/util/sql-store/interface.ts'
+import { blobRefsIndexDef } from '@nomie/client-core/plugin/builtin/blobRefs/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import {
   definePlugin,
@@ -701,5 +702,115 @@ describe('収束の固定ファイル', () => {
     expect(await checkSnapshotPlugins(['other'], dir)).toEqual([
       { kind: 'unknownSnapshot', plugin: 'score' },
     ])
+  })
+})
+
+describe('中身の参照の登録', () => {
+  const blob = (n: number) => `b1-${String(n).padStart(64, '0')}`
+  const use = (blob: string) => ({ blob, mediaType: 'image/png', size: 1 })
+
+  /** 中身を `icon` と `images` の 2 か所に持つプラグイン。`registered` は登録する位置 */
+  const defineAlbumPlugin = (registered: ('icon' | 'images')[]) =>
+    definePlugin()
+      .name('album')
+      .indexes({ blobRefs: blobRefsIndexDef })
+      .schema(({ string, nullable, array, object, lazy }) => ({
+        save: {
+          version: 1,
+          body: {
+            id: string(),
+            icon: nullable(lazy()),
+            images: array(object({ blob: lazy() })),
+          },
+        },
+        rename: { version: 1, body: { id: string(), name: string() } },
+      }))
+      .consumer(({ derived }) => ({
+        async save(_, { id, icon, images }) {
+          await derived.blobRefs.set(id, [
+            ...(registered.includes('icon') && icon !== null
+              ? [use(icon)]
+              : []),
+            ...(registered.includes('images')
+              ? images.map(({ blob }) => use(blob))
+              : []),
+          ])
+        },
+        async rename() {},
+      }))
+      .allow(() => ({ save: ({ user }) => user !== 'mallory' }))
+      .operation(() => ({
+        save: (id: string, icon: string | null, images: string[]) => [
+          { id, icon, images: images.map((blob) => ({ blob })) },
+        ],
+        rename: (id: string, name: string) => [{ id, name }],
+      }))
+      .define()
+
+  const check = (
+    registered: ('icon' | 'images')[],
+    icon: string | null,
+    images: string[]
+  ) => {
+    const def = defineAlbumPlugin(registered)
+    return checkConvergence(
+      'album',
+      defineFixture({ album: def }, async ({ a, b, sync, forge }) => {
+        await a.plugins.album.operator.save('x', icon, images)
+        await sync()
+        await b.plugins.album.operator.save('y', null, [])
+        await b.plugins.album.operator.rename('y', 'name')
+        // allow が拒否する operation の中身は、登録されなくてよい
+        await forge(
+          'mallory',
+          await b.operation.album.save('z', blob(8), [blob(9)])
+        )
+      }),
+      { rounds: 1 }
+    )
+  }
+
+  test('すべての位置の中身を登録すれば、違反は無い', async () => {
+    expect(
+      await check(['icon', 'images'], blob(1), [blob(2), blob(3)])
+    ).toEqual([])
+  })
+
+  test('片方の位置の登録を忘れると、その位置の違反になる', async () => {
+    const violations = await check(['images'], blob(1), [blob(2)])
+    expect(violations).toEqual([
+      {
+        kind: 'missingBlobRef',
+        plugin: 'album',
+        type: 'save',
+        path: 'icon',
+        hasValue: true,
+      },
+    ])
+    expect(describeViolation(violations[0]!)).toContain('album.save の icon')
+    expect(await check(['icon'], blob(1), [blob(2)])).toMatchObject([
+      { kind: 'missingBlobRef', path: 'images[].blob', hasValue: true },
+    ])
+  })
+
+  test('fixture にその位置の値を持つ operation が無いと、違反になる', async () => {
+    const def = defineAlbumPlugin(['icon', 'images'])
+    const violations = await checkConvergence(
+      'album',
+      defineFixture({ album: def }, async ({ a }) => {
+        await a.plugins.album.operator.save('x', blob(1), [])
+      }),
+      { rounds: 1 }
+    )
+    expect(violations).toEqual([
+      {
+        kind: 'missingBlobRef',
+        plugin: 'album',
+        type: 'save',
+        path: 'images[].blob',
+        hasValue: false,
+      },
+    ])
+    expect(describeViolation(violations[0]!)).toContain('fixture に足す')
   })
 })

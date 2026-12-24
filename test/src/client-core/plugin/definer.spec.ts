@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
-import { jsonObject } from '@my/util/json/schema.ts'
+import { bytes, jsonObject } from '@my/util/json/schema.ts'
 import {
   createTableDef,
   serializeTableDef,
@@ -254,6 +254,42 @@ describe('プラグインの構成', () => {
         .operation(() => ({ a: () => [{ name: '', nested: { items: null } }] }))
         .define()
     ).toThrowError('body of x.a cannot use jsonObject (at nested.items)')
+  })
+
+  test('body のスキーマに bytes を含む定義は define() がエラーになる', () => {
+    expect(() =>
+      definePlugin()
+        .name('x')
+        .schema(({ array }) => ({
+          a: { version: 1, body: { parts: array(bytes()) } },
+        }))
+        .consumer(() => ({ async a() {} }))
+        .operation(() => ({ a: () => [{ parts: [] }] }))
+        .define()
+    ).toThrowError('body of x.a cannot use bytes (at parts)')
+  })
+
+  test('lazy を使うのに blobRefs を宣言しない定義と、端末の部分だけを持つ定義は define() がエラーになる', () => {
+    const withLazy = definePlugin()
+      .name('x')
+      .schema(({ nullable, lazy }) => ({
+        a: { version: 1, body: { icon: nullable(lazy()) } },
+      }))
+      .consumer(() => ({ async a() {} }))
+      .operation(() => ({ a: () => [{ icon: null }] }))
+    expect(() => withLazy.define()).toThrowError(
+      'body of x.a uses lazy (at icon), but x plugin does not declare the index blobRefs'
+    )
+
+    const withDevice = definePlugin()
+      .name('x')
+      .schema(({ string }) => ({ a: { version: 1, body: { name: string() } } }))
+      .consumer(() => ({ async a() {} }))
+      .operation(() => ({ a: () => [{ name: '' }] }))
+      .device(() => ({ wants: async () => [], actions: {} }))
+    expect(() => withDevice.define()).toThrowError(
+      'device of x plugin requires the index blobRefs'
+    )
   })
 })
 

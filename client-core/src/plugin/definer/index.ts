@@ -14,6 +14,8 @@ import type {
   ConsumedOperation,
   ConsumeResult,
   DependencyFace,
+  DeviceContext,
+  DevicePart,
   IndexDefinition,
   JsonValue,
   OperationMeta,
@@ -31,6 +33,7 @@ export {
   isIndexDefinition,
 } from './define-index.ts'
 import { assertOwnReferences, isIndexDefinition } from './define-index.ts'
+import { blobRefsIndexDef } from '../builtin/blobRefs/index.ts'
 
 /** `.schema` の関数が引数で受け取る型の作り手 */
 type SchemaTypes = typeof schemaTypes
@@ -144,6 +147,8 @@ interface DefType {
   operationArgs?: PluginTypes['operationArgs']
   core?: PluginTypes['core']
   query?: PluginTypes['query']
+  /** 端末の部分の、画面から呼ぶ関数 */
+  device?: PluginTypes['device']
 }
 
 type DependenciesOf<Def extends DefType> = Def extends {
@@ -196,6 +201,16 @@ type OperationContext<Def extends DefType> = {
 type AllowContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def>
 }
+/** 端末の部分が受け取るものの `core`。画面向けの公開と同じく、どの関数も Promise を返す */
+type DeviceCore<Def extends DefType> = Def extends {
+  core: infer Core extends PluginTypes['core']
+}
+  ? {
+      [fn in keyof Core]: (
+        ...args: Parameters<Core[fn]>
+      ) => Promise<Awaited<ReturnType<Core[fn]>>>
+    }
+  : {}
 /** query が受け取るもの。自分のリポジトリの読む関数 */
 type QueryContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def>
@@ -249,6 +264,14 @@ interface DefinerBase<Def extends DefType> {
   query: <Query extends PluginTypes['query']>(
     query: (context: QueryContext<Def>) => Query
   ) => Definer<Def & { query: Query }>
+  /**
+   * 何をこの端末に置くかを決める、端末の部分 (`core` の後に書く)。索引の提供者 `blobRefs` を宣言したプラグインだけが書ける。
+   * 本体の側で動き、ワークスペース DB に書けず、operation も作らない。
+   * `actions` の関数の引数と戻り値は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
+   */
+  device: <Actions extends PluginTypes['device'] & CheckedCore<Actions>>(
+    device: (context: DeviceContext<DeviceCore<Def>>) => DevicePart<Actions>
+  ) => Definer<Def & { device: Actions }>
   define: () => [Def['name'], Def['consumer'], Def['operationArgs']] extends [
     infer N extends string,
     true,
@@ -262,6 +285,7 @@ interface DefinerBase<Def extends DefType> {
         operationArgs: Args
         core: Def['core'] extends {} ? Def['core'] : {}
         query: Def['query'] extends {} ? Def['query'] : {}
+        device: Def['device'] extends {} ? Def['device'] : {}
       }>
     : never
 }
@@ -329,6 +353,7 @@ type RuntimeDef = {
   operation?: PluginDefinition<any>['operation']
   core?: PluginDefinition<any>['core']
   query?: PluginDefinition<any>['query']
+  device?: PluginDefinition<any>['device']
 }
 
 function isSchemaNode(value: unknown): value is SchemaNode {
@@ -402,20 +427,22 @@ export class RebuildRequiredError extends Error {
   }
 }
 
-/** スキーマの中の `jsonObject` の位置。無ければ undefined */
-function findJsonObject(
+/** スキーマの中の、種類が `kinds` のどれかの最初の位置。無ければ undefined */
+function findKind(
   node: SchemaNode,
-  path: (string | number)[]
-): (string | number)[] | undefined {
+  kinds: readonly SchemaNode['kind'][],
+  path: (string | number)[] = []
+): { kind: SchemaNode['kind']; path: (string | number)[] } | undefined {
+  if (kinds.includes(node.kind)) {
+    return { kind: node.kind, path }
+  }
   switch (node.kind) {
-    case 'jsonObject':
-      return path
     case 'nullable':
     case 'array':
-      return findJsonObject(node.of, path)
+      return findKind(node.of, kinds, path)
     case 'object':
       for (const [key, entry] of Object.entries(node.entries)) {
-        const found = findJsonObject(entry, [...path, key])
+        const found = findKind(entry, kinds, [...path, key])
         if (found) {
           return found
         }
@@ -453,16 +480,44 @@ function normalizeSchema(
       if (bodySchema.kind !== 'object') {
         throw new Error(`body of ${pluginName}.${type} must be an object`)
       }
-      // jsonObject はコアの形式専用 (body の形を決めない型なので、形式の固定と m1 が効かなくなる)
-      const jsonObjectPath = findJsonObject(bodySchema, [])
-      if (jsonObjectPath) {
+      // どちらも通信の形式専用 (jsonObject は body の形を決めない型なので、形式の固定と m1 が効かなくなる。bytes は JSON の値でない)
+      const coreOnly = findKind(bodySchema, ['jsonObject', 'bytes'])
+      if (coreOnly) {
         throw new Error(
-          `body of ${pluginName}.${type} cannot use jsonObject (at ${formatSchemaPath(jsonObjectPath)})`
+          `body of ${pluginName}.${type} cannot use ${coreOnly.kind} (at ${formatSchemaPath(coreOnly.path)})`
         )
       }
       return [type, { version, body: bodySchema as ObjectSchema }]
     })
   )
+}
+
+/**
+ * 中身 (blob) を使うプラグインが、使う record を登録する索引の提供者 `blobRefs` を宣言していることを確かめる
+ * (登録されない中身は、取り寄せられず、使われていないものとして消える)
+ */
+function assertBlobRefs(
+  pluginName: string,
+  schema: PluginSchema,
+  indexes: PluginTypes['indexes'],
+  device: RuntimeDef['device']
+) {
+  if (Object.values(indexes).includes(blobRefsIndexDef)) {
+    return
+  }
+  for (const [type, { body }] of Object.entries(schema)) {
+    const lazy = findKind(body, ['lazy'])
+    if (lazy) {
+      throw new Error(
+        `body of ${pluginName}.${type} uses lazy (at ${formatSchemaPath(lazy.path)}), but ${pluginName} plugin does not declare the index ${blobRefsIndexDef.name}`
+      )
+    }
+  }
+  if (device) {
+    throw new Error(
+      `device of ${pluginName} plugin requires the index ${blobRefsIndexDef.name}`
+    )
+  }
 }
 
 /** allow の type が schema の type の一部であることを確かめる */
@@ -539,6 +594,8 @@ export function definePlugin(): Definer<{}> {
         _definePlugin({ ...def, operation }),
       core: (core: RuntimeDef['core']) => _definePlugin({ ...def, core }),
       query: (query: RuntimeDef['query']) => _definePlugin({ ...def, query }),
+      device: (device: RuntimeDef['device']) =>
+        _definePlugin({ ...def, device }),
       define(): PluginDefinition<any> {
         const { name, consumer, operation } = def
         if (typeof name !== 'string') {
@@ -571,6 +628,7 @@ export function definePlugin(): Definer<{}> {
         }
         assertOwnReferences(`${name} plugin`, def.table ?? {})
         const schema = normalizeSchema(name, def.schema)
+        assertBlobRefs(name, schema, indexes, def.device)
         const repo = createPlaceholder(`${name}.repo`)
         const plugins = createPlaceholder(`${name}.plugins`)
         const derived = createPlaceholder(`${name}.derived`)
@@ -593,6 +651,7 @@ export function definePlugin(): Definer<{}> {
           operation,
           core: def.core ?? (() => ({})),
           query: def.query ?? (() => ({})),
+          device: def.device ?? null,
         }
       },
     }

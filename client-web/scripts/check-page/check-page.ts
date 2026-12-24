@@ -5,7 +5,10 @@
  * 画面ではないので、eslint の例外で sql-store と本体の側の一部 (DB を store にする関数と形式の記録の表) を import する
  */
 import { openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
-import { tableFormatsTableDef } from '@nomie/client-core/internal-tables.ts'
+import {
+  deviceValuesTableDef,
+  tableFormatsTableDef,
+} from '@nomie/client-core/internal-tables.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
@@ -67,6 +70,15 @@ function openedHandle(id: string) {
   const handle = openedHandles.get(id)
   if (!handle) {
     throw new Error(`the workspace ${id} was not opened on this page`)
+  }
+  return handle
+}
+
+/** 開いているワークスペースのハンドル (再読み込みした後の、用意で開いた項目を含む) */
+function openedOrListed(id: string) {
+  const handle = connected().get(id)
+  if (!handle) {
+    throw new Error(`the workspace ${id} is not opened`)
   }
   return handle
 }
@@ -138,6 +150,53 @@ async function listOpfs(path: readonly string[]) {
   }
   return names.sort()
 }
+
+/** 本体を通さずに DB を開き (閉じられるまで待つ)、読み書きして閉じる */
+async function withDb<T>(
+  directory: string,
+  fn: (store: Awaited<ReturnType<typeof openSqlStore>>) => Promise<T>
+): Promise<T> {
+  const store = await openSqlStore(
+    await openSqliteWasm(
+      { type: 'opfs', directory, mode: 'open' },
+      { ifOpen: 'wait' }
+    )
+  )
+  try {
+    return await fn(store)
+  } finally {
+    await store.close()
+  }
+}
+
+/** OPFS にただ 1 つあるワークスペースのディレクトリ */
+async function onlyWorkspaceDirectory() {
+  const ids = (await listOpfs(['nomie', 'workspaces'])) ?? []
+  if (ids.length !== 1) {
+    throw new Error(`expected one workspace DB, found ${ids.length}`)
+  }
+  return `/nomie/workspaces/${ids[0]}`
+}
+
+/** `size` バイトの、`seed` で決まる中身 (256 KiB ごとに違うバイト列) */
+function sampleContent(size: number, seed: number) {
+  const blockSize = 256 * 1024
+  const blocks: Uint8Array<ArrayBuffer>[] = []
+  for (let offset = 0; offset < size; offset += blockSize) {
+    const block = new Uint8Array(Math.min(blockSize, size - offset)).fill(seed)
+    new DataView(block.buffer).setUint32(0, blocks.length)
+    blocks.push(block)
+  }
+  return new Blob(blocks)
+}
+
+/** 途中で保存領域を絞るために、終わりを待たずに始めた取り込み */
+let importing:
+  | { imported: () => number; outcome: Promise<string | null> }
+  | undefined
+
+/** `startDiscarding` が捨て終えた回数 */
+let discarded = 0
 
 /** 形式の記録に、今の形式に無い項目を足す (違う値にする) */
 function markChanged<Format extends {}>(format: Format) {
@@ -292,10 +351,78 @@ const nomieCheck = {
     return openedHandle(id).getConnection().status === 'closed'
   },
   remove: (id: string) => connected().remove(id),
+  /** `sampleContent` の中身を入れて、番号を返す */
+  async importContent(id: string, size: number, seed: number) {
+    const file = sampleContent(size, seed)
+    return (await openedOrListed(id).blobs.import(file)).blob
+  },
+  /** 番号で中身を開き (手元に無ければ取り寄せる)、`sampleContent` と同じかを返す */
+  async opensContent(id: string, blob: string, size: number, seed: number) {
+    const [actual, expected] = await Promise.all([
+      openedOrListed(id)
+        .blobs.open(blob)
+        .then((content) => content.arrayBuffer()),
+      sampleContent(size, seed).arrayBuffer(),
+    ])
+    const a = new Uint8Array(actual)
+    const b = new Uint8Array(expected)
+    return a.length === b.length && a.every((byte, i) => byte === b[i])
+  },
+  /** `sampleContent` を入れ始める。結果は `importOutcome` で待つ */
+  startImport(id: string, size: number, seed: number) {
+    let imported = 0
+    const outcome = errorName(() =>
+      openedOrListed(id).blobs.import(sampleContent(size, seed), {
+        onProgress: (bytes) => {
+          imported = bytes
+        },
+      })
+    )
+    importing = { imported: () => imported, outcome }
+  },
+  importedBytes: () => importing?.imported() ?? 0,
+  /** `startImport` の失敗の名前 (成功なら null) */
+  importOutcome: () => importing!.outcome,
+  /** この origin の保存領域の使用量 (バイト) */
+  storageUsage: async () => (await navigator.storage.estimate()).usage ?? 0,
+  /** OPFS の `/nomie` の子の名前 */
+  nomieDirectory: () => listOpfs(['nomie']),
+  /** 外す途中で止まった形 (中身の DB だけが残ったワークスペースのディレクトリ) を作る */
+  async leaveOrphanBlobs(name: string) {
+    const connection = await openSqliteWasm({
+      type: 'opfs',
+      directory: `/nomie/workspaces/${name}/blobs`,
+      mode: 'create',
+    })
+    await connection.close()
+  },
+  /** 中身の DB を捨て続ける (本体が閉じて失敗するまで)。`discarded` で終わった回数を読む */
+  startDiscarding(id: string) {
+    const { blobs } = openedOrListed(id)
+    const discard = async () => {
+      for (;;) {
+        await blobs.discard()
+        discarded++
+      }
+    }
+    discard().catch(() => {})
+  },
+  discarded: () => discarded,
+  /** 本体を通さずに、ただ 1 つのワークスペースの中身の DB に、プラグインの端末固有の値を書く */
+  writeDeviceValue: async (plugin: string, key: string, value: string) =>
+    withDb(`${await onlyWorkspaceDirectory()}/blobs`, (store) =>
+      store.table(deviceValuesTableDef).saveAll([{ plugin, key, value }])
+    ),
+  /** 本体を通さずに、ただ 1 つのワークスペースの中身の DB の、プラグインの端末固有の値を読む */
+  readDeviceValues: async () =>
+    withDb(
+      `${await onlyWorkspaceDirectory()}/blobs`,
+      (store) => store.table(deviceValuesTableDef).select``
+    ),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */
   workspaceDirectories: () => listOpfs(['nomie', 'workspaces']),
   /**
-   * 本体を通さずに DB を開き (閉じられるまで待つ)、持ち主の形式の記録を今の形式と違う値に書き換える。
+   * 本体を通さずに、持ち主の形式の記録を今の形式と違う値に書き換える。
    * ワークスペース DB は、OPFS にただ 1 つあるものを使う
    */
   async rewriteFormat(
@@ -303,21 +430,9 @@ const nomieCheck = {
     kind: string,
     name: string
   ) {
-    let directory = '/nomie/terminal'
-    if (db === 'workspace') {
-      const ids = (await listOpfs(['nomie', 'workspaces'])) ?? []
-      if (ids.length !== 1) {
-        throw new Error(`expected one workspace DB, found ${ids.length}`)
-      }
-      directory = `/nomie/workspaces/${ids[0]}`
-    }
-    const store = await openSqlStore(
-      await openSqliteWasm(
-        { type: 'opfs', directory, mode: 'open' },
-        { ifOpen: 'wait' }
-      )
-    )
-    try {
+    const directory =
+      db === 'terminal' ? '/nomie/terminal' : await onlyWorkspaceDirectory()
+    await withDb(directory, async (store) => {
       const table = store.table(tableFormatsTableDef)
       const [record] =
         await table.select`WHERE kind = ${kind} AND name = ${name}`
@@ -330,9 +445,7 @@ const nomieCheck = {
           format: markChanged(record.format),
         },
       ])
-    } finally {
-      await store.close()
-    }
+    })
   },
 }
 

@@ -7,6 +7,11 @@ import {
   type C2cConnection,
 } from './communicator/interface.ts'
 import {
+  defaultResponseTimeoutMs,
+  requestAlly,
+  type Sender,
+} from './communicator/request.ts'
+import {
   coreFormatVersion,
   findMessageMismatch,
   messageSchemas,
@@ -16,10 +21,6 @@ import {
 import { operationLogI, type Summary } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
 import { pluginRuntimeI } from './plugin-runtime.ts'
-
-export const defaultResponseTimeoutMs = 30_000
-
-type Sender = ReturnType<C2cConnection['getSender']>
 
 type Method = 'getPluginNames' | 'getOperationsAfter' | 'operate'
 
@@ -83,26 +84,6 @@ function assertRequest<S extends ObjectSchema>(
   }
 }
 
-/** 上限の時間内に決着しなければ reject する */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`timed out after ${timeoutMs}ms`)),
-      timeoutMs
-    )
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error: unknown) => {
-        clearTimeout(timer)
-        reject(error)
-      }
-    )
-  })
-}
-
 /**
  * 同じワークスペースの端末間で operation を同期する (composition root)。
  *
@@ -113,7 +94,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
  *
  * メッセージは最上位にコアの形式の版 `version` を持つ。受信したメッセージは、版、形の順に検査してから使う。
  * - 応答の版が違う ally とは、接続している間は同期せず、`incompatibleAlly` を 1 回だけ発行する
- * - 要求の版が違えば中身を使わずに返す (送り主は分からないので、相手は応答の版で気付く)
+ * - 要求の版が違えば中身を使わずに返す (相手は応答の版で気付く)
  * - 版が一致して形が合わなければ、要求なら失敗を応答し、応答ならそのやりとりの失敗 (`failed`) にする
  *
  * 接続・ログイン・再接続はアプリが行う。ally の検知を取りこぼさないよう、接続より前に作る。
@@ -170,9 +151,7 @@ export const operationSyncI = di.defineInjectable({
     }
 
     /**
-     * ally に 1 件の RPC を送り、その ally の結果を `check` に通して返す。
-     * 応答待ちは、ally が抜けたときと自身の接続が終わったときに pinipi が終える (relay のエラーと `SessionEndedError`)。
-     * ここでは、それでも決着しない場合 (接続を保ったまま応答しない ally やサーバ) のために、上限の時間だけを足す。
+     * ally に 1 件の RPC を送り (`requestAlly`)、その ally の結果を `check` に通して返す。
      * 失敗 (`check` の例外を含む) は `failed` で通知して reject する。外れた ally には送らずに reject する (`failed` は出さない)
      */
     async function request<T>(
@@ -192,21 +171,7 @@ export const operationSyncI = di.defineInjectable({
         throw new Error('the ally was removed')
       }
       try {
-        const { responses } = await withTimeout(
-          call(ally.connection.getSender([ally.id])),
-          responseTimeoutMs
-        )
-        const result = responses[ally.id] as
-          | { succeeded: true; value: unknown }
-          | { succeeded: false; error: string }
-          | undefined
-        if (!result) {
-          throw new Error('no response')
-        }
-        if (!result.succeeded) {
-          throw new Error(result.error)
-        }
-        return check(result.value)
+        return check(await requestAlly(ally, call, responseTimeoutMs))
       } catch (error) {
         events.dispatchEvent('failed', {
           detail: { allyId: ally.id, method, error },

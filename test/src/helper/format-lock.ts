@@ -72,6 +72,11 @@ export const coreFormatLockPath = fileURLToPath(
   new URL('../../../client-core/src/core-format.json', import.meta.url)
 )
 
+/** 中身の取り寄せの通信の形式の固定ファイル。中身と検査はコアの形式の固定ファイルと同じ */
+export const blobFormatLockPath = fileURLToPath(
+  new URL('../../../client-core/src/blob/blob-format.json', import.meta.url)
+)
+
 /** ビルトインのプラグインの定義があるディレクトリ。固定ファイルは `<プラグイン名>/format.json` に置く */
 export const builtinPluginDir = fileURLToPath(
   new URL('../../../client-core/src/plugin/builtin/', import.meta.url)

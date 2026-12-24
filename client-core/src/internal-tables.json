@@ -77,6 +77,71 @@
           }
         }
       }
+    ],
+    "blob": [
+      {
+        "kind": "formats",
+        "name": "table_formats",
+        "format": {
+          "names": ["table_formats"],
+          "table": {
+            "types": { "format": "json", "kind": "string", "name": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"format\" TEXT NOT NULL CHECK(\"format\" IS NULL OR CASE WHEN JSON_VALID(\"format\")THEN JSON_TYPE(\"format\")<> 'null' ELSE 0 END),\"kind\" TEXT NOT NULL,\"name\" TEXT NOT NULL,PRIMARY KEY(\"kind\",\"name\"))STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "blob",
+        "name": "blob_contents",
+        "format": {
+          "names": ["blob_contents"],
+          "table": {
+            "types": {
+              "blob": "string",
+              "id": "integer",
+              "manifest": "blob",
+              "size": "integer",
+              "state": "string",
+              "unreferenced_since": "integer"
+            },
+            "sql": [
+              "CREATE TABLE \"t\"(\"blob\" TEXT,\"id\" INTEGER PRIMARY KEY NOT NULL,\"manifest\" BLOB,\"size\" INTEGER,\"state\" TEXT NOT NULL,\"unreferenced_since\" INTEGER,UNIQUE(\"blob\"))STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "blob",
+        "name": "blob_chunks",
+        "format": {
+          "names": ["blob_chunks"],
+          "table": {
+            "types": {
+              "bytes": "blob",
+              "chunk_index": "integer",
+              "content_id": "integer"
+            },
+            "sql": [
+              "CREATE TABLE \"t\"(\"bytes\" BLOB NOT NULL,\"chunk_index\" INTEGER NOT NULL,\"content_id\" INTEGER NOT NULL,PRIMARY KEY(\"content_id\",\"chunk_index\"))STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "device",
+        "name": "device_values",
+        "format": {
+          "names": ["device_values"],
+          "table": {
+            "types": { "key": "string", "plugin": "string", "value": "json" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"key\" TEXT NOT NULL,\"plugin\" TEXT NOT NULL,\"value\" TEXT NOT NULL CHECK(\"value\" IS NULL OR CASE WHEN JSON_VALID(\"value\")THEN JSON_TYPE(\"value\")<> 'null' ELSE 0 END),PRIMARY KEY(\"plugin\",\"key\"))STRICT"
+            ]
+          }
+        }
+      }
     ]
   },
   "samples": {

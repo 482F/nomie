@@ -377,6 +377,7 @@ function instantiate(
       ])
     ),
     core: def.core({ repo: read, plugins }),
+    device: def.device,
     table,
   }
 }
@@ -398,11 +399,14 @@ export const pluginManagerI = di.defineInjectable({
     const named = new Map<string, NamedDefinition>()
     // 読み込んだプラグイン -> 自分と推移的な依存先の名前
     const dependencyNames = new WeakMap<AnyLoadedPlugin, ReadonlySet<string>>()
-    // SQL のテーブル名 -> 持ち主。ワークスペース DB の内部の表と索引 (形式の記録の表とログ) は初めから載せる
+    // SQL のテーブル名 -> 持ち主。内部の表と索引は、どの DB のものも初めから載せる
+    // (ほかの DB の内部の表の名前も、作り直しで捨てられない名前なので、プラグインの表に使わせない)
     const tableOwners = new Map<string, FormatOwner>(
-      internalOwners.workspace.flatMap(({ owner, names }) =>
-        names.map((name) => [name, owner] as const)
-      )
+      Object.values(internalOwners)
+        .flat()
+        .flatMap(({ owner, names }) =>
+          names.map((name) => [name, owner] as const)
+        )
     )
     // 実行中の getPlugins があるか
     let running = false
@@ -700,6 +704,13 @@ export const pluginManagerI = di.defineInjectable({
       /** getPlugins で読み込んだプラグインが宣言した索引の提供者を、名前から引く */
       getIndexByName(name: string): AnyLoadedIndex | undefined {
         return indexesByName.get(name)
+      },
+      /** getPlugins で読み込んだプラグインが宣言した索引の提供者の名前。読み込んでいない名前は空 */
+      getDeclaredIndexes(plugin: string): string[] {
+        const entry = named.get(plugin)
+        return entry?.kind === 'plugin'
+          ? Object.values(entry.def.indexes as Indexes).map(({ name }) => name)
+          : []
       },
       /** getPlugins で読み込んだプラグインの名前の一覧 (他のプラグインの依存として読み込んだものも含む。索引の提供者は含まない) */
       getPluginNames(): string[] {

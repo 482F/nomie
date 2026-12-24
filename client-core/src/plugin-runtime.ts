@@ -1,7 +1,9 @@
 import * as di from '@my/util/di/injectable.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
+import { collectLazy } from '@my/util/json/schema.ts'
 import { sqlStoreI } from '@my/util/sql-store/interface.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
+import { isBlobId } from './blob/blob-id.ts'
 import { checkStampedOperation } from './core-format.ts'
 import { currentUserI } from './current-user.ts'
 import { NotAllowedError } from './errors.ts'
@@ -213,12 +215,28 @@ export const pluginRuntimeI = di.defineInjectable({
     }
 
     /**
+     * 手元で生成した operation の body の、中身 (blob) の番号の書式を確かめる。受信した operation では確かめない
+     * (後の版の書式の番号を持つ operation を、中身が取れないだけで適用できるようにするため)
+     */
+    function assertBlobIds({ plugin, type, body }: Operation) {
+      const invalid = collectLazy(
+        getPlugin(plugin).schema[type]!.body,
+        body
+      ).find((blob) => !isBlobId(blob))
+      if (invalid !== undefined) {
+        throw new Error(
+          `the operation ${plugin}.${type} has an invalid blob ID: ${JSON.stringify(invalid)}`
+        )
+      }
+    }
+
+    /**
      * operation の関数 (`produce`) で operation を生成し、`user` を付けて記録して consume する。呼ばれた同じ tick で exclusive に入り、
      * operation の関数の呼び出しから記録と consume までを exclusive の 1 回の処理として行う
      * (他の処理のトランザクションの途中の状態を、operation の関数が読まないため)。
      * 失敗するか allow で拒否されたら、すべてロールバックして reject する
      * (拒否は `NotAllowedError`)。allow は各 operation の consume の直前に評価するので、同じ呼び出しの前の operation の結果を読める。
-     * 版を引けない operation があれば、何も記録せずに reject する
+     * 版を引けない operation か、中身の番号の書式に合わない operation があれば、何も記録せずに reject する
      */
     async function operate(
       produce: () => Promise<Operation[]>,
@@ -226,6 +244,7 @@ export const pluginRuntimeI = di.defineInjectable({
     ) {
       await exclusive(async (changed) => {
         const versioned = (await produce()).map(withVersion)
+        versioned.forEach(assertBlobIds)
         const stampedOperations = await writer.transaction(async () => {
           const stampedOperations = await writer.recordLocal(versioned, user)
           for (const operation of stampedOperations) {
@@ -622,6 +641,13 @@ export const pluginRuntimeI = di.defineInjectable({
         )
       },
       search,
+      /**
+       * 読むだけの処理を、operation の記録・適用・判定と同じ列で行う (公開面の core と同じ条件で、プラグインの表を直接読むため。中身の口が使う)。
+       * 待っている作り直しを先に片付けるので、作り直しの途中の表は見えない。片付けに失敗したら、処理を行わずに reject する
+       */
+      inSequence<T>(fn: () => Promise<T>): Promise<T> {
+        return exclusive(() => fn())
+      },
     }
   },
 })

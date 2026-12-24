@@ -121,6 +121,29 @@ function describeOpenFailure(reason: OpenFailure): string {
   }
 }
 
+/** 端末の空き容量が足りないので、中身 (blob) を取れなかったか、入れなかったことを表すエラー */
+export class StorageFullError extends Error {
+  override name = 'StorageFullError'
+
+  constructor() {
+    super('there is not enough free space on the device')
+  }
+}
+
+/**
+ * 中身の DB を開けなかったので、中身の口を使えないことを表すエラー。ワークスペースは開いたままで、
+ * 理由が形式の変化か破損なら、`blobs.discard` で中身の DB だけを捨てて作り直せる
+ */
+export class BlobsUnavailableError extends Error {
+  override name = 'BlobsUnavailableError'
+  readonly reason: OpenFailure
+
+  constructor({ reason }: { reason: OpenFailure }) {
+    super(`the blob DB is unavailable: ${describeOpenFailure(reason)}`)
+    this.reason = reason
+  }
+}
+
 /** 境を越える失敗の、種類ごとの項目 (JSON の値) */
 type ErrorFields = {
   notAllowed: { plugin: string; type: string }
@@ -131,6 +154,8 @@ type ErrorFields = {
   alreadyOpen: {}
   resultUnknown: {}
   terminalClosed: {}
+  storageFull: {}
+  blobsUnavailable: { reason: OpenFailure }
 }
 type ErrorKind = keyof ErrorFields
 
@@ -216,6 +241,18 @@ const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
     TerminalClosedError,
     () => ({}),
     () => new TerminalClosedError()
+  ),
+  storageFull: entry(
+    'storageFull',
+    StorageFullError,
+    () => ({}),
+    () => new StorageFullError()
+  ),
+  blobsUnavailable: entry(
+    'blobsUnavailable',
+    BlobsUnavailableError,
+    ({ reason }) => ({ reason }),
+    (fields) => new BlobsUnavailableError(fields)
   ),
 }
 

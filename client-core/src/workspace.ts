@@ -11,6 +11,14 @@ import {
   c2cCommunicatorI,
   type C2cConnection,
 } from './communicator/interface.ts'
+import type { BlobDevice } from './blob/blob-device.ts'
+import { defaultBlobOptions, type BlobOptions } from './blob/blob-options.ts'
+import { createBlobReferences } from './blob/blob-references.ts'
+import type { BlobState } from './blob/type.ts'
+import {
+  createWorkspaceBlobs,
+  type BlobStorage,
+} from './blob/workspace-blobs.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
@@ -18,13 +26,16 @@ import {
   WorkspaceClosedError,
   WorkspaceExistsError,
 } from './errors.ts'
+import { failureOf, toErrorSummary } from './open-failure.ts'
 import { readWorkspaceId, saveWorkspaceId } from './internal-tables.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'
 import { initOperationSync, operationSyncI } from './operation-sync.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { initPluginManager, pluginManagerI } from './plugin-manager.ts'
 import { initPluginRuntime, pluginRuntimeI } from './plugin-runtime.ts'
+import { createQueue } from './queue.ts'
 import type { SearchPage, SearchResult, SearchTree } from './search.ts'
+import type { ErrorSummary } from './terminal-channel/type.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
 import { isJsonValue } from './terminal-channel/message.ts'
 import { login } from './plugin/builtin/user/login.ts'
@@ -134,9 +145,6 @@ function waitAbort(signal: AbortSignal): Promise<void> {
   })
 }
 
-/** 失敗を、境を越える形 (名前と message) にしたもの */
-export type ErrorSummary = { name: string; message: string }
-
 /** 読み込んだプラグインの、画面の側で定義と照合し、追跡用の面を作るのに要るもの */
 export type LoadedPluginInfo = {
   name: string
@@ -145,6 +153,8 @@ export type LoadedPluginInfo = {
   dependencies: string[]
   /** core の関数の名前 */
   coreFns: string[]
+  /** 端末の部分の、画面から呼ぶ関数の名前 */
+  deviceFns: string[]
 }
 
 /** ハンドルの event。detail はどれも JSON の値 */
@@ -159,6 +169,8 @@ export type WorkspaceEvents = {
   broken: { operation: StampedOperation; error: ErrorSummary }
   /** ally とのやりとりに失敗した (operationSync の `failed`) */
   syncFailed: { allyId: string; method: string; error: ErrorSummary }
+  /** この端末での状態が変わった中身 (blob) */
+  blobsChanged: { blobs: { blob: string; state: BlobState }[] }
   /** コアの形式の版が合わない ally。`version` は ally の値が JSON の値でなければ null */
   incompatibleAlly: { allyId: string; version: JsonValue }
 }
@@ -166,13 +178,6 @@ export type WorkspaceEvents = {
 type C2cCommunicator = ExtractAnnotatedPropTypes<
   typeof c2cCommunicatorI
 >['instance']
-
-/** 例外を、境を越える形にする */
-export function toErrorSummary(error: unknown): ErrorSummary {
-  return error instanceof Error
-    ? { name: error.name, message: error.message }
-    : { name: 'Error', message: String(error) }
-}
 
 /** 開いた接続を sqlStoreI に登録する (tsutil の両方の実装の `initSqlStore` と同じ) */
 const initSqlStoreWithConnection = sqlStoreI.register({
@@ -215,21 +220,12 @@ function createCommunicator() {
   )
 }
 
-/** 1 つずつ順に行う列。前の処理が失敗しても、次の処理は行う */
-function createQueue() {
-  let tail: Promise<unknown> = Promise.resolve()
-  return function enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const result = tail.then(fn)
-    tail = result.catch(() => {})
-    return result
-  }
-}
-
 export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
 
 /**
  * ワークスペースを開く (本体の側)。DI のスコープを組み立て、渡した定義と user プラグインを読み込み、未適用の operation を再試行し、
  * 同期を用意してから接続を始めて、接続の終わりを待たずにハンドルを返す。operation は渡した actorId で記録する。
+ * 中身 (blob) の DB は、読み込みと再試行に成功した後で開き始め、待たない (開けなくても、`blobs` の口だけが失敗する)。
  * - 組み立てに失敗したら、`storage` が返した接続を閉じてから reject する
  * - 読み込みか再試行に失敗したら、ログと DB を閉じてから reject し、接続を始めない
  *
@@ -238,6 +234,7 @@ export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
  * @param options.actorId operation を記録する actorId。新しく作った DB には新しい actorId を渡す
  * @param options.user ログイン中のユーザの初期値。規則に合わなければ reject する
  * @param options.checkReadScope プラグインの読む範囲を検査するか
+ * @param options.blobs 中身の DB の保存先と、端末に 1 つの取り寄せの列
  */
 export async function openWorkspace({
   connection: initialSettings,
@@ -248,6 +245,7 @@ export async function openWorkspace({
   user: initialUser,
   checkReadScope,
   reconnect = defaultReconnectOptions,
+  blobs: { storage: blobStorage, device: blobDevice, options: blobOptions },
 }: {
   connection: ConnectionSettings
   plugins: readonly PluginDefinition<any>[]
@@ -258,6 +256,11 @@ export async function openWorkspace({
   checkReadScope: boolean
   /** 接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
+  blobs: {
+    storage: BlobStorage
+    device: BlobDevice
+    options?: BlobOptions
+  }
 }) {
   const connection = await storage()
   let injecteds: {
@@ -338,20 +341,43 @@ export async function openWorkspace({
   const exposed: { [name in string]: ExposedFace<LoadedPlugin<any>> } =
     pluginRuntime.expose(Object.fromEntries(loadedPlugins))
   const userFace = pluginRuntime.expose({ user }).user
+  const events = createTypedEventTarget<WorkspaceEvents>()
+  const blobs = createWorkspaceBlobs({
+    storage: blobStorage,
+    openSqlStore,
+    describeFailure: failureOf,
+    c2c,
+    device: blobDevice,
+    references: createBlobReferences({
+      sqlStore,
+      pluginManager,
+      pluginRuntime,
+      operationLog,
+    }),
+    plugins: [...loadedPlugins.values()],
+    getDependencies: (name) => pluginManager.getDependencies(name),
+    coreOf: ({ name }) => exposed[name]!.core,
+    search: pluginRuntime.search,
+    options: blobOptions ?? defaultBlobOptions,
+    onChanged(changes) {
+      events.dispatchEvent('blobsChanged', { detail: { blobs: changes } })
+    },
+  })
   const loadedPluginInfos: LoadedPluginInfo[] = [...loadedPlugins].map(
     ([name, plugin]) => ({
       name,
       format: describePluginFormat(plugin),
       dependencies: [...pluginManager.getDependencies(name)],
       coreFns: Object.keys(plugin.core),
+      deviceFns: blobs.deviceFnsOf(name),
     })
   )
 
-  const events = createTypedEventTarget<WorkspaceEvents>()
   // 閉じるときに明示的に外すリスナ
   const listenerAborts = [
     pluginRuntime.addEventListener('changed', ({ detail }) => {
       events.dispatchEvent('changed', { detail: { plugins: detail.plugins } })
+      blobs.onPluginsChanged(detail.plugins)
     }),
     pluginRuntime.addEventListener('broken', ({ detail }) => {
       events.dispatchEvent('broken', {
@@ -495,6 +521,7 @@ export async function openWorkspace({
         assertConnectionAlive()
       }
       operationSync.allowSync()
+      blobs.allowSync()
       report({ status: 'connected' })
       await waitAbort(connection.hac.signal)
       report({ status: 'disconnected' })
@@ -654,6 +681,20 @@ export async function openWorkspace({
         )
       )
     },
+    /** 中身 (blob) の口。端末の部分の関数も、ここから呼ぶ */
+    blobs: {
+      callDevice: blobs.callDevice,
+      beginImport: blobs.beginImport,
+      appendImport: blobs.appendImport,
+      finishImport: blobs.finishImport,
+      abortImport: blobs.abortImport,
+      open: blobs.open,
+      readChunk: blobs.readChunk,
+      states: blobs.states,
+      list: blobs.list,
+      progress: blobs.progress,
+      discard: blobs.discard,
+    },
     /** ログアウトする (ログイン中のユーザを null にする)。`login` と同じ列で行う */
     async logout(): Promise<void> {
       assertOpen()
@@ -661,7 +702,7 @@ export async function openWorkspace({
     },
     /**
      * 閉じる。閉じた印を立て (以後の `login` と `logout` は失敗する)、接続の状態を閉じたにして知らせ、接続を終え、
-     * それより前に受け付けた `login` と `logout` が終わってから (その変化は知らせる)、足したリスナを外し、
+     * それより前に受け付けた `login` と `logout` が終わってから (その変化は知らせる)、足したリスナを外し、中身の口と中身の DB を閉じ、
      * 実行中の operation の記録と適用が終わってから、ログと DB を閉じる。2 回目以降は 1 回目と同じ Promise を返す
      */
     close(): Promise<void> {
@@ -674,14 +715,21 @@ export async function openWorkspace({
       // 今の試行と再試行の待ちを打ち切る (試行の決着は待たない)
       currentAttempt?.abort(new WorkspaceClosedError())
       endWait?.()
+      // 待っている `open` と、入れている途中のものを、ここで決着させる
+      const blobsClosed = Promise.allSettled([blobs.close()])
       void (async () => {
         // 受け付けた login と logout の変化を知らせてから、リスナを外す (外してから終わると、成功した login が知らされない)
         await userQueue(async () => {})
         for (const abort of listenerAborts) {
           abort.abort()
         }
+        // 中身の口はログの列を使うので、ログより先に閉じる
+        const [blobsResult] = await blobsClosed
         await operationLog.close()
         await connection.close()
+        if (blobsResult.status === 'rejected') {
+          throw blobsResult.reason
+        }
       })().then(closed.resolve, closed.reject)
       return closed.promise
     },

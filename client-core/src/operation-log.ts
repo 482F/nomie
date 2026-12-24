@@ -426,6 +426,17 @@ export const operationLogI = di.defineInjectable({
         return rows.map(fromRow)
       },
       /**
+       * 適用していない operation (waiting・broken・ignored) のうち、`text` を含むものの body (JSON のテキスト) を返す。
+       * プラグインが知らない type や版のものも含む (形を見ずに、テキストのまま探すため)
+       */
+      async getUnappliedBodies(text: string): Promise<string[]> {
+        const rows = await sqlStore.sql`
+          SELECT body FROM operations
+          WHERE status <> 'applied' AND instr(body, ${text}) > 0
+        `.fetch<{ body: string }>()
+        return rows.map(({ body }) => body)
+      },
+      /**
        * プラグインのすべての operation (どの状態のものも) の id を、ログの順 (`lamport`, `id`) に返す。
        * 本体は `getOperations` で少しずつ読む (作り直しで、すべての本体を 1 度にメモリに載せない)
        */

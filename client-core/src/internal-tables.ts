@@ -173,8 +173,61 @@ export async function saveWorkspaceId(
   await store.table(workspaceIdentityTableDef).saveAll([{ workspaceId }])
 }
 
+/*
+ * 中身の DB (`blob/`) の表。名前は `blob_` か `device_` で始める
+ * (内部の表の名前は、どの DB のものも、プラグインの表の名前に使えなくなるため)
+ */
+
+/**
+ * 中身 (blob)。かたまりは、番号でなく、行を作るたびに新しくする `id` に結び付ける
+ * (番号は全部を読むまで決まらない。消した直後に同じ中身を入れても、古いかたまりを消す処理とぶつからない)
+ */
+export const blobContentsTableDef = createTableDef(
+  'blobContents',
+  ({ integer, string, blob }) => ({
+    id: { type: integer(), notNull: true },
+    /** 番号。入れている途中の行は null */
+    blob: { type: string() },
+    /** 大きさ (バイト)。入れている途中の行は null */
+    size: { type: integer() },
+    /** 入れている途中の行は null */
+    manifest: { type: blob() },
+    /** 入れている途中 (開くときに消す)・取っている途中・全部そろった */
+    state: {
+      type: string<'importing' | 'partial' | 'stored'>(),
+      notNull: true,
+    },
+    /** 使う record が無くなったと分かった時刻 (unix 時刻のミリ秒)。使われていれば null */
+    unreferencedSince: { type: integer() },
+  })
+)
+blobContentsTableDef.setUniques(blobContentsTableDef.columns.blob)
+
+/** 中身のかたまり。`contentId` は `blob_contents` の `id` (大きいかたまりを後から消すので、外部キーにしない) */
+export const blobChunksTableDef = createTableDef(
+  'blobChunks',
+  ({ integer, blob }) => ({
+    contentId: { type: integer(), notNull: true },
+    /** 先頭から何番目か (0 から) */
+    chunkIndex: { type: integer(), notNull: true },
+    bytes: { type: blob(), notNull: true },
+  }),
+  { primaryKey: ['contentId', 'chunkIndex'] }
+)
+
+/** プラグインの端末固有の値。プラグインの名前と鍵ごとに 1 行 */
+export const deviceValuesTableDef = createTableDef(
+  'deviceValues',
+  ({ string, json }) => ({
+    plugin: { type: string(), notNull: true },
+    key: { type: string(), notNull: true },
+    value: { type: json(), notNull: true },
+  }),
+  { primaryKey: ['plugin', 'key'] }
+)
+
 /** DB の種類 */
-export type DbKind = 'workspace' | 'terminal'
+export type DbKind = 'workspace' | 'terminal' | 'blob'
 
 /**
  * DB の種類ごとの内部の持ち主の一覧。どれも先頭は記録の表自身。
@@ -189,4 +242,10 @@ export const internalOwners: {
     tableOwner('identity', workspaceIdentityTableDef),
   ],
   terminal: [formatsOwner, tableOwner('terminal', registrationsTableDef)],
+  blob: [
+    formatsOwner,
+    tableOwner('blob', blobContentsTableDef),
+    tableOwner('blob', blobChunksTableDef),
+    tableOwner('device', deviceValuesTableDef),
+  ],
 }

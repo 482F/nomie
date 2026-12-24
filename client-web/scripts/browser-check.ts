@@ -79,6 +79,18 @@ async function openTab(
   return tab
 }
 
+/** 場面が起こした失敗のコンソールの出力を、エラーから除く。どれかが出ていなければ失敗にする */
+function takeExpectedErrors(tab: Tab, expected: string[]) {
+  for (const text of expected) {
+    if (!tab.errors.some((error) => error.includes(text))) {
+      throw new Error(`${tab.label}: no error '${text}'`)
+    }
+  }
+  tab.errors = tab.errors.filter(
+    (error) => !expected.some((text) => error.includes(text))
+  )
+}
+
 /** 確認用のページを開く (`connect` なら、読み込んだらすぐに本体の Worker を作ってつなぎ始める) */
 async function openCheckPage(
   context: BrowserContext,
@@ -701,6 +713,157 @@ const scenarios: Scenario[] = [
       await tab.page.waitForFunction('window.nomieCheck !== undefined')
       expectEqual(await connect(tab), connected, 'connect after reload')
       expectEqual((await state(tab)).list, [], 'list after reload')
+    },
+  },
+  {
+    name: '中身を入れる・別の端末が番号で取り寄せる・再読み込みして読む・外すと消える',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const open = async (tab: Tab) => {
+        expectEqual(await connect(tab), connected, `${tab.label}: connect`)
+        return callString(
+          tab,
+          'openOnRelay',
+          relay.url,
+          relay.pass,
+          name,
+          workspacePass
+        )
+      }
+      const a = await openCheckPage(context, server, 'A')
+      const id = await open(a)
+      const size = 3 * 1024 ** 2 + 5
+      const blob = await callString(a, 'importContent', id, size, 1)
+      const b = await openCheckPage(await openProfile(), server, 'B')
+      const idOfB = await open(b)
+      expectEqual(
+        await call(b, 'opensContent', idOfB, blob, size, 1),
+        true,
+        'B: the content fetched from A'
+      )
+      // B は、A が閉じていても、再読み込みしても、手元の分を読める
+      await closeTab(a)
+      await b.page.reload()
+      await b.page.waitForFunction('window.nomieCheck !== undefined')
+      expectEqual(await connect(b), connected, 'B: connect after reload')
+      expectEqual(
+        await call(b, 'opensContent', idOfB, blob, size, 1),
+        true,
+        'B: the content after reload'
+      )
+      await call(b, 'remove', idOfB)
+      expectEqual(
+        await call(b, 'workspaceDirectories'),
+        [],
+        'B: directories after remove'
+      )
+    },
+  },
+  {
+    name: '外す途中で残った中身の DB は、次の用意で消える',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['kept'])
+      const before = await call(tab, 'workspaceDirectories')
+      await closeTab(tab)
+      const leaver = await openCheckPage(context, server, 'leaver')
+      await call(leaver, 'leaveOrphanBlobs', 'orphan')
+      await closeTab(leaver)
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect')
+      expectEqual(
+        await call(reopened, 'workspaceDirectories'),
+        before,
+        'directories after the next setup'
+      )
+      expectEqual(
+        await call(reopened, 'readTags', id, ['kept']),
+        ['kept'],
+        'tags of the remaining workspace'
+      )
+    },
+  },
+  {
+    name: '中身の DB を捨てている間に引き継がれても、端末固有の値が残る',
+    server: 'dev',
+    async run(context, server) {
+      const first = await openCheckPage(context, server, 'first')
+      const id = await openSampleWithTags(first, [])
+      // 中身の DB が作られるのを待つ
+      await call(first, 'importContent', id, 4, 1)
+      await closeTab(first)
+      const writer = await openCheckPage(context, server, 'writer')
+      await call(writer, 'writeDeviceValue', 'file', 'policy', 'manual')
+      await closeTab(writer)
+      const a = await openCheckPage(context, server, 'A')
+      expectEqual(await connect(a), connected, 'A: connect')
+      await call(a, 'startDiscarding', id)
+      await poll(
+        'A discarded',
+        () => call(a, 'discarded'),
+        (count) => 3 <= Number(count)
+      )
+      const b = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(b), connected, 'B: connect')
+      await closeTab(a)
+      await closeTab(b)
+      const reader = await openCheckPage(context, server, 'reader')
+      expectEqual(
+        await call(reader, 'readDeviceValues'),
+        [{ plugin: 'file', key: 'policy', value: 'manual' }],
+        'device values after the takeover'
+      )
+    },
+  },
+  {
+    name: '保存領域が尽きても投稿できる',
+    server: 'dev',
+    async run(context, server) {
+      const mib = 1024 ** 2
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['before-full'])
+      const kept = await callString(tab, 'importContent', id, 2 * mib, 1)
+      const cdp = await context.newCDPSession(tab.page)
+      const setQuota = async (extra: number) => {
+        const usage = Number(await call(tab, 'storageUsage'))
+        await cdp.send('Storage.overrideQuotaForOrigin', {
+          origin: new URL(server.url).origin,
+          quotaSize: usage + extra,
+        })
+      }
+      // 空きより大きいものは、書き始める前に断る
+      await setQuota(10 * mib)
+      await call(tab, 'startImport', id, 20 * mib, 2)
+      expectEqual(
+        await call(tab, 'importOutcome'),
+        'StorageFullError',
+        'import larger than the free space'
+      )
+      // 入れている途中で、保存領域が尽きる
+      await setQuota(500 * mib)
+      await call(tab, 'startImport', id, 300 * mib, 3)
+      await tab.page.waitForFunction('8e6 < window.nomieCheck.importedBytes()')
+      await setQuota(0)
+      const outcome = await call(tab, 'importOutcome')
+      if (outcome === null) {
+        throw new Error('the import succeeded without the space')
+      }
+      // 予備の場所を放し、書きかけを消したので、投稿も、残っている中身を読むこともできる
+      await call(tab, 'postMessages', id, 0, 20)
+      expectEqual(
+        await call(tab, 'opensContent', id, kept, 2 * mib, 1),
+        true,
+        'the content imported before'
+      )
+      const children = await call(tab, 'nomieDirectory')
+      expectEqual(
+        children,
+        ['terminal', 'workspaces'],
+        'the reserve file is released'
+      )
+      takeExpectedErrors(tab, ['failed to write a blob', 'QuotaExceededError'])
     },
   },
   {

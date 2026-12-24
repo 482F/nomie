@@ -586,6 +586,29 @@ describe('テーブル名の重なりの禁止', () => {
     ).toStrictEqual(recordsBefore)
   })
 
+  test.each([
+    ['blob_contents', 'blobContents', "blob 'blob_contents'"],
+    ['device_values', 'deviceValues', "device 'device_values'"],
+    ['registrations', 'registrations', "terminal 'registrations'"],
+  ])(
+    'ほかの DB の内部の表 %s と重なると、getPlugins がエラーになる',
+    async (sqlName, name, owner) => {
+      const x = defineSimplePlugin('x', {
+        table: {
+          own: createTableDef(name, ({ string }) => ({
+            id: { type: string(), notNull: true },
+          })),
+        },
+      })
+      const { pluginManager, sqlStore } = await setupPlugins({})
+
+      await expect(pluginManager.getPlugins({ x })).rejects.toThrowError(
+        `table ${sqlName} of plugin 'x' is already owned by ${owner}`
+      )
+      expect(await fetchTableNames(sqlStore)).not.toContain(sqlName)
+    }
+  )
+
   test('ログの索引 operations_unapplied と重なると、getPlugins がエラーになる', async () => {
     const x = defineSimplePlugin('x', {
       table: {

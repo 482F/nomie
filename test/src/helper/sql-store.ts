@@ -114,13 +114,20 @@ export function openMemoryConnection(): SqlConnection {
 
 /** ファイルの sqlite を、DI のスコープの外で使う store として開く (テストが DB のファイルを直接読み書きする) */
 export function openStore(fileName: string): Promise<SqlStore> {
+  return openStoreWithConnection(openConnection(fileName))
+}
+
+/** 開いた接続を、DI のスコープの外で使う store にする */
+export function openStoreWithConnection(
+  connection: SqlConnection
+): Promise<SqlStore> {
   return new Promise((resolve, reject) =>
     di
       .main(
         {
           dependencies: { sqlStore: sqlStoreI },
           init(scope) {
-            scope.init(initSqlStore, fileName)
+            scope.init(initSqlStoreWithConnection, connection)
           },
         },
         ({ sqlStore }) => resolve(sqlStore)

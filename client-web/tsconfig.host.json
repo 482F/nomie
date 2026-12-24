@@ -7,7 +7,7 @@
     "types": ["vite/client"],
     // pinipi / tsutil のソースも型検査されるため、それらと同じ ES の機能を使えるようにする
     "target": "ESNext",
-    "lib": ["ESNext", "WebWorker"],
+    "lib": ["ESNext", "WebWorker", "WebWorker.AsyncIterable"],
 
     /* Linting */
     "strict": true,

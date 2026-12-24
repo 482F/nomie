@@ -8,12 +8,8 @@ import {
 } from '../errors.ts'
 import { isSamePluginFormat } from '../plugin-format.ts'
 import type { JsonValue } from '../plugin/type.ts'
-import {
-  failureOf,
-  type Terminal,
-  type TerminalEntry,
-  type TerminalHandle,
-} from '../terminal.ts'
+import { failureOf } from '../open-failure.ts'
+import type { Terminal, TerminalEntry, TerminalHandle } from '../terminal.ts'
 import { createWorkspaceOnServer } from '../workspace.ts'
 import { assertJsonValue, decodeMessage, encodeMessage } from './message.ts'
 import type {
@@ -56,6 +52,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
   let closed = false
   /** `searchId` を付けた、走っている検索の打ち切り (`cancelSearch` が引く) */
   const searches = new Map<string, AbortController>()
+  /** そろうのを待っている `openBlob` の打ち切り (`cancelOpenBlob` が引く) */
+  const openings = new Map<string, AbortController>()
   /** 受けて応答し終えていない要求 (`end` が待つ) */
   const inflight = new Set<Promise<void>>()
   /** `end` を呼んだ。立っていれば、新しい要求を受けない */
@@ -163,6 +161,9 @@ export function serveTerminal(setup: Promise<Terminal>) {
       handle.addEventListener('incompatibleAlly', ({ detail }) => {
         broadcast({ type: 'incompatibleAlly', workspace: id, ...detail })
       }),
+      handle.addEventListener('blobsChanged', ({ detail }) => {
+        broadcast({ type: 'blobsChanged', workspace: id, ...detail })
+      }),
     ]
     const forget = () => {
       handles.delete(id)
@@ -266,10 +267,11 @@ export function serveTerminal(setup: Promise<Terminal>) {
     return handle
   }
 
-  /** 要求を行い、値を返す要求ならその値を返す */
+  /** 要求を行い、値を返す要求ならその値を返す。`bytes` は、メッセージに添えたバイト列 */
   async function perform(
-    request: Request
-  ): Promise<{ value: unknown } | undefined> {
+    request: Request,
+    bytes: Uint8Array | undefined
+  ): Promise<{ value: unknown } | { bytes: Uint8Array } | undefined> {
     // 画面の側は状態を受け取ってから要求を送るので、ここでは用意が resolve している
     const terminal = await setup
     switch (request.type) {
@@ -357,6 +359,87 @@ export function serveTerminal(setup: Promise<Terminal>) {
       case 'logout':
         await handleOf(request.workspace).logout()
         return undefined
+      case 'setMetered':
+        terminal.setMetered(request.metered)
+        return undefined
+      case 'device':
+        return {
+          value: await handleOf(request.workspace).blobs.callDevice(
+            request.plugin,
+            request.fn,
+            request.args
+          ),
+        }
+      case 'beginBlobImport':
+        return {
+          value: await handleOf(request.workspace).blobs.beginImport(
+            request.size
+          ),
+        }
+      case 'appendBlobImport':
+        if (bytes === undefined) {
+          throw new Error('the chunk is missing')
+        }
+        await handleOf(request.workspace).blobs.appendImport(
+          request.importId,
+          bytes
+        )
+        return undefined
+      case 'finishBlobImport':
+        return {
+          value: await handleOf(request.workspace).blobs.finishImport(
+            request.importId
+          ),
+        }
+      case 'abortBlobImport':
+        await handleOf(request.workspace).blobs.abortImport(request.importId)
+        return undefined
+      case 'openBlob': {
+        const controller = new AbortController()
+        openings.set(request.openId, controller)
+        try {
+          return {
+            value: await handleOf(request.workspace).blobs.open(
+              request.blob,
+              controller.signal
+            ),
+          }
+        } finally {
+          openings.delete(request.openId)
+        }
+      }
+      case 'cancelOpenBlob':
+        openings
+          .get(request.openId)
+          ?.abort(new Error('opening the blob was cancelled'))
+        return undefined
+      case 'readBlob':
+        return {
+          bytes: await handleOf(request.workspace).blobs.readChunk(
+            request.blob,
+            request.index
+          ),
+        }
+      case 'blobStates':
+        return {
+          value: await handleOf(request.workspace).blobs.states(request.blobs),
+        }
+      case 'listBlobs':
+        return {
+          value: await handleOf(request.workspace).blobs.list(
+            request.target,
+            request.filter
+          ),
+        }
+      case 'blobProgress':
+        return {
+          value: await handleOf(request.workspace).blobs.progress(
+            request.target,
+            request.filter
+          ),
+        }
+      case 'discardBlobs':
+        return { value: await handleOf(request.workspace).blobs.discard() }
       default: {
         const neverRequest: never = request
         throw new Error(`invalid request: ${JSON.stringify(neverRequest)}`)
@@ -364,23 +447,29 @@ export function serveTerminal(setup: Promise<Terminal>) {
     }
   }
 
-  /** 要求の結果。値は応答に包む前に調べる (一番外の undefined を、値の無い成功と区別するため) */
-  async function resultOf(request: Request): Promise<Result> {
+  /** 要求の結果と、応答に添えるバイト列。値は応答に包む前に調べる (一番外の undefined を、値の無い成功と区別するため) */
+  async function resultOf(
+    request: Request,
+    bytes: Uint8Array | undefined
+  ): Promise<{ result: Result; bytes?: Uint8Array }> {
     try {
-      const outcome = await perform(request)
+      const outcome = await perform(request, bytes)
       if (outcome === undefined) {
-        return { succeeded: true }
+        return { result: { succeeded: true } }
+      }
+      if ('bytes' in outcome) {
+        return { result: { succeeded: true }, bytes: outcome.bytes }
       }
       const value: unknown = outcome.value
       assertJsonValue(value)
-      return { succeeded: true, value: value satisfies JsonValue }
+      return { result: { succeeded: true, value: value satisfies JsonValue } }
     } catch (error) {
-      return { succeeded: false, failure: toRequestFailure(error) }
+      return { result: { succeeded: false, failure: toRequestFailure(error) } }
     }
   }
 
-  function send(port: TerminalPort, message: HostMessage) {
-    port.postMessage(encodeMessage(message))
+  function send(port: TerminalPort, message: HostMessage, bytes?: Uint8Array) {
+    port.postMessage(encodeMessage(message, bytes))
   }
 
   /** 要求を受けて応答する。`end` の後に着いた要求は、実行も応答もしない (画面の側は最後の知らせで reject する) */
@@ -394,18 +483,19 @@ export function serveTerminal(setup: Promise<Terminal>) {
   }
 
   async function respond(port: TerminalPort, data: unknown) {
-    let message: RequestMessage
+    let received: ReturnType<typeof decodeMessage<RequestMessage>>
     try {
-      message = decodeMessage<RequestMessage>(data)
+      received = decodeMessage<RequestMessage>(data)
     } catch (error) {
       console.error('failed to read the message', error)
       return
     }
-    const result = await resultOf(message.request)
+    const { message } = received
+    const { result, bytes } = await resultOf(message.request, received.bytes)
     // 応答より前に起きた知らせを、応答より前に届ける
     flush(port)
     try {
-      send(port, { kind: 'response', id: message.id, result })
+      send(port, { kind: 'response', id: message.id, result }, bytes)
     } catch (error) {
       // 結果は検査済みなので、届くのは失敗の項目が JSON の値でないときだけ
       send(port, {

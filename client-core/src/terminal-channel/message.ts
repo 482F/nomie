@@ -9,8 +9,13 @@ import type { HostMessage, RequestMessage } from './type.ts'
 
 /*
  * 境の両側が通り道に送る形。メッセージはすべて JSON のテキストにして送り、受け手は読み戻す
- * (通り道が構造化複製で運べても、Date や Map を通さない。どの通り道でも同じ値が届き、検査を呼び忘れる経路が無い)
+ * (通り道が構造化複製で運べても、Date や Map を通さない。どの通り道でも同じ値が届き、検査を呼び忘れる経路が無い)。
+ * 中身 (blob) のかたまりを入れる要求と読む応答だけは、テキストに、バイト列を 1 つ添えて送る。
+ * テキストしか運べない通り道になったら、ここで base64 に替える
  */
+
+/** 通り道に送る形。JSON のテキストか、それにバイト列を 1 つ添えたもの */
+type Packet = string | { json: string; bytes: Uint8Array }
 
 /** オブジェクトのプロパティの値の undefined を落とした値 (JSON のテキストにしたときと同じく、受け手にはプロパティが無い)。配列の要素は落とさない */
 function dropUndefinedProperties(value: unknown): unknown {
@@ -53,18 +58,26 @@ export function assertJsonArgs(args: unknown[]): asserts args is JsonValue[] {
   assertJsonValue(args)
 }
 
-/** メッセージを通り道に送る形 (JSON のテキスト) にする。JSON の値でなければ `NotJsonError` */
-export function encodeMessage(message: RequestMessage | HostMessage): string {
+/** メッセージを通り道に送る形にする。JSON の値でなければ `NotJsonError` */
+export function encodeMessage(
+  message: RequestMessage | HostMessage,
+  bytes?: Uint8Array
+): Packet {
   assertJsonValue(message)
-  return JSON.stringify(message)
+  const json = JSON.stringify(message)
+  return bytes ? { json, bytes } : json
 }
 
 /** 通り道から受け取ったものを読み戻す。境の両側は同じ版のコードなので、形は検査しない */
 export function decodeMessage<M extends RequestMessage | HostMessage>(
   data: unknown
-): M {
-  if (typeof data !== 'string') {
+): { message: M; bytes?: Uint8Array } {
+  const packet = data as Packet | null
+  if (typeof packet === 'string') {
+    return { message: JSON.parse(packet) }
+  }
+  if (typeof packet?.json !== 'string') {
     throw new Error('the message is not a JSON text')
   }
-  return JSON.parse(data)
+  return { message: JSON.parse(packet.json), bytes: packet.bytes }
 }

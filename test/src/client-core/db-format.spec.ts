@@ -8,7 +8,10 @@ import {
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
 import { coreFormatVersion } from '@nomie/client-core/core-format.ts'
-import { internalOwners } from '@nomie/client-core/internal-tables.ts'
+import {
+  internalOwners,
+  type DbKind,
+} from '@nomie/client-core/internal-tables.ts'
 import { collectDefinitions } from '@nomie/client-core/plugin-manager.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
@@ -880,7 +883,7 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
   /** DB の記録にある持ち主が作る表と索引の名前 (名前の順)。記録にあって定義の無い持ち主があれば例外を投げる */
   async function namesOfRecordedOwners(
     store: SqlStore,
-    db: 'workspace' | 'terminal',
+    db: DbKind,
     plugins: readonly PluginDefinition<any>[]
   ) {
     const definitions = collectDefinitions([...plugins, userPluginDef])
@@ -916,7 +919,7 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
     return [...new Set(names)].sort()
   }
 
-  test('ビルトインとテスト用のプラグインで開いて operator を呼んでログインし、用意し直して閉じると、どちらの DB の表と索引も、記録にある持ち主が作るものに等しい', async () => {
+  test('ビルトインとテスト用のプラグインで開いて operator を呼んでログインし、用意し直して閉じると、ワークスペース DB・端末 DB・中身の DB の表と索引は、記録にある持ち主が作るものに等しい', async () => {
     const plugins = [...Object.values(builtinPluginDefs), itemPluginDef]
     const setup = await setupWithFile({ plugins })
     const { handle, plugins: opened } = await setup.terminal.open(
@@ -930,14 +933,14 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
     await setup.restart()
     await setup.host().close()
 
-    for (const target of [{ actorId }, 'terminal'] as const) {
+    for (const [db, target] of [
+      ['workspace', { actorId }],
+      ['terminal', 'terminal'],
+      ['blob', { blobsOf: actorId }],
+    ] as const) {
       await withDbFile(setup, target, async (store) => {
         expect(await fetchSchemaNames(store)).toEqual(
-          await namesOfRecordedOwners(
-            store,
-            target === 'terminal' ? 'terminal' : 'workspace',
-            plugins
-          )
+          await namesOfRecordedOwners(store, db, plugins)
         )
       })
     }
@@ -945,7 +948,7 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
 })
 
 describe('DB の表は正規の形', () => {
-  test('ビルトインのプラグインをすべて入れて開いて operator を呼んでログインし、閉じると、ワークスペース DB と端末 DB のどの表も、findNonCanonicalTables が報告しない', async () => {
+  test('ビルトインのプラグインをすべて入れて開いて operator を呼んでログインし、閉じると、ワークスペース DB・端末 DB・中身の DB のどの表も、findNonCanonicalTables が報告しない', async () => {
     const setup = await setupWithFile({
       plugins: Object.values(builtinPluginDefs),
     })
@@ -958,7 +961,11 @@ describe('DB の表は正規の形', () => {
     await handle.login('alice', 'Alice')
     await setup.host().close()
 
-    for (const target of [{ actorId }, 'terminal'] as const) {
+    for (const target of [
+      { actorId },
+      'terminal',
+      { blobsOf: actorId },
+    ] as const) {
       await withDbFile(setup, target, async (store) => {
         expect(await findNonCanonicalTables(store)).toEqual([])
       })

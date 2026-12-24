@@ -1,0 +1,20 @@
+{
+  "bodies": {},
+  "tables": {
+    "blob_refs": {
+      "types": {
+        "blob": "string",
+        "id": "string",
+        "media_type": "string",
+        "record_id": "string",
+        "size": "integer",
+        "source": "string"
+      },
+      "sql": [
+        "CREATE TABLE \"t\"(\"blob\" TEXT NOT NULL,\"id\" TEXT NOT NULL,\"media_type\" TEXT NOT NULL,\"record_id\" TEXT NOT NULL,\"size\" INTEGER NOT NULL,\"source\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT",
+        "CREATE INDEX \"t(blob)\" ON \"t\"(\"blob\")",
+        "CREATE INDEX \"t(record_id)\" ON \"t\"(\"record_id\")"
+      ]
+    }
+  }
+}

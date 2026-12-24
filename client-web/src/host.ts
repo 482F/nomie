@@ -1,5 +1,6 @@
 import {
   deleteSqliteWasmOpfs,
+  hasSqliteWasmOpfs,
   openSqliteWasm,
   SqliteWasmAlreadyExistsError,
   SqliteWasmNotFoundError,
@@ -34,43 +35,139 @@ const abort = new AbortController()
  * 名前は OPFS に残るので、変えると今の登録が見えなくなる
  */
 const terminalDirectory = '/nomie/terminal'
-const workspaceDirectory = (actorId: string) => `/nomie/workspaces/${actorId}`
+const workspacesDirectory = '/nomie/workspaces'
+const workspaceDirectory = (actorId: string) =>
+  `${workspacesDirectory}/${actorId}`
+/** 中身の DB は、ワークスペース DB のディレクトリの下に置く (1 ワークスペース = 1 ディレクトリ) */
+const blobsDirectory = (actorId: string) =>
+  `${workspaceDirectory(actorId)}/blobs`
+/** 予備の場所のファイル (端末に 1 つ。保存領域が尽きたときに消して、中身を消す文を書けるようにする) */
+const reserveFile = { directory: 'nomie', name: 'reserve' } as const
+const reserveBytes = 32 * 1024 ** 2
 
 /** 前の本体 (引き継ぐ前のタブ) が DB を閉じるまで待ち、引き継がれたら待ちを取り下げる */
 const waitUnlessTakenOver = { ifOpen: 'wait', signal: abort.signal } as const
 
 /**
- * 端末 DB を開き、無ければ作る。作るときに別の本体が先に作っていれば (2 つのタブがほぼ同時に開いた)、それを開く。
- * 3 回目の失敗はそのまま投げる (端末 DB はどこからも消さないので、作れなかった後の「開く」は「無い」にならない)
+ * DB を開き、無ければ作る。作るときに別の本体が先に作っていれば (2 つのタブがほぼ同時に開いた)、それを開く。
+ * 3 回目の失敗はそのまま投げる (端末 DB はどこからも消さず、中身の DB は開いていないときにだけ消すので、作れなかった後の「開く」は「無い」にならない)
  */
-async function openTerminalDb() {
-  const target = { type: 'opfs', directory: terminalDirectory } as const
+async function openOrCreate(
+  directory: string,
+  options: typeof waitUnlessTakenOver | { ifOpen: 'wait' }
+) {
+  const target = { type: 'opfs', directory } as const
   try {
-    return await openSqliteWasm(
-      { ...target, mode: 'open' },
-      waitUnlessTakenOver
-    )
+    return await openSqliteWasm({ ...target, mode: 'open' }, options)
   } catch (e) {
     if (!(e instanceof SqliteWasmNotFoundError)) {
       throw e
     }
   }
   try {
-    return await openSqliteWasm(
-      { ...target, mode: 'create' },
-      waitUnlessTakenOver
-    )
+    return await openSqliteWasm({ ...target, mode: 'create' }, options)
   } catch (e) {
     if (!(e instanceof SqliteWasmAlreadyExistsError)) {
       throw e
     }
   }
-  return openSqliteWasm({ ...target, mode: 'open' }, waitUnlessTakenOver)
+  return openSqliteWasm({ ...target, mode: 'open' }, options)
 }
+
+/** 予備の場所のファイルを置くディレクトリ */
+async function reserveDirectory() {
+  const root = await navigator.storage.getDirectory()
+  return root.getDirectoryHandle(reserveFile.directory, { create: true })
+}
+
+function isNotFound(e: unknown) {
+  return e instanceof DOMException && e.name === 'NotFoundError'
+}
+
+async function releaseReserve() {
+  await (await reserveDirectory())
+    .removeEntry(reserveFile.name)
+    .catch((e: unknown) => {
+      if (!isNotFound(e)) {
+        throw e
+      }
+    })
+}
+
+/** 予備の場所を取る。大きさだけを決めると場所を取らないことがあるので、中身を書く。途中で足りなくなったら、書いた分を消す */
+async function reserve() {
+  const directory = await reserveDirectory()
+  const file = await directory.getFileHandle(reserveFile.name, { create: true })
+  const access = await file.createSyncAccessHandle()
+  try {
+    const block = new Uint8Array(1024 ** 2)
+    for (let at = access.getSize(); at < reserveBytes; ) {
+      const written = access.write(
+        block.subarray(0, Math.min(block.length, reserveBytes - at)),
+        { at }
+      )
+      if (written <= 0) {
+        throw new Error('no space for the reserve file')
+      }
+      at += written
+    }
+    access.flush()
+  } catch (e) {
+    access.close()
+    await releaseReserve()
+    throw e
+  }
+  access.close()
+}
+
+/** 保存領域の空きの見込み。ブラウザの答える上限は実際のディスクの空きと違うことがある (そのときは書き込みの失敗で分かる) */
+async function freeBytes() {
+  const { quota, usage } = await navigator.storage.estimate()
+  return quota === undefined || usage === undefined ? null : quota - usage
+}
+
+/** ワークスペース DB の無いディレクトリに残った中身の DB を消す */
+async function deleteOrphanBlobDbs() {
+  let directory = await navigator.storage.getDirectory()
+  try {
+    for (const name of workspacesDirectory.split('/').slice(1)) {
+      directory = await directory.getDirectoryHandle(name)
+    }
+  } catch (e) {
+    if (isNotFound(e)) {
+      return
+    }
+    throw e
+  }
+  const actorIds: string[] = []
+  for await (const name of directory.keys()) {
+    actorIds.push(name)
+  }
+  for (const actorId of actorIds) {
+    if (
+      !(await hasSqliteWasmOpfs(workspaceDirectory(actorId))) &&
+      (await hasSqliteWasmOpfs(blobsDirectory(actorId)))
+    ) {
+      await deleteSqliteWasmOpfs(blobsDirectory(actorId), waitUnlessTakenOver)
+      // 空になったワークスペースのディレクトリも消す
+      await deleteSqliteWasmOpfs(
+        workspaceDirectory(actorId),
+        waitUnlessTakenOver
+      )
+    }
+  }
+}
+
+/*
+ * 消す処理は、閉じた直後に呼ばれる。接続を持つ DB の Worker が失われた後の close はロックが手放される前に解決するので、待ってから消す。
+ * 引き継がれても取り下げない: 登録だけが消えて、誰も指さない DB が残るため (この本体が持っていたロックなので、長くは待たない)
+ */
+const deleteBlobDb = (actorId: string) =>
+  deleteSqliteWasmOpfs(blobsDirectory(actorId), { ifOpen: 'wait' })
 
 /** 保存先の口 (OPFS の上の sqlite-wasm。DB ごとに、この Worker の中に入れ子の Worker を作る) */
 const opfsStorage: TerminalStorage = {
-  openTerminalDb,
+  openTerminalDb: () => openOrCreate(terminalDirectory, waitUnlessTakenOver),
   // 新しい actorId のディレクトリなので待つことは無い。中止の signal は渡さない
   // (ロックを取った後に中止が届くと、DB のファイルを作り終えてから失敗し、誰も指さない空の DB が残る)
   createWorkspaceDb: (actorId) =>
@@ -91,9 +188,17 @@ const opfsStorage: TerminalStorage = {
       throw e
     }
   },
-  // 閉じた直後に呼ばれる。接続を持つ DB の Worker が失われた後の close はロックが手放される前に解決するので、待ってから消す
   deleteWorkspaceDb: (actorId) =>
-    deleteSqliteWasmOpfs(workspaceDirectory(actorId), waitUnlessTakenOver),
+    deleteSqliteWasmOpfs(workspaceDirectory(actorId), { ifOpen: 'wait' }),
+  // 引き継がれても取り下げない: 捨てて作り直す途中なら、消した後に開けないと、プラグインの端末固有の値を書き戻せない
+  // (ワークスペース DB を開いた後に開くので、前の本体はもう持っていない。長くは待たない)
+  openBlobDb: (actorId) =>
+    openOrCreate(blobsDirectory(actorId), { ifOpen: 'wait' }),
+  deleteBlobDb,
+  deleteOrphanBlobDbs,
+  freeBytes,
+  reserve,
+  releaseReserve,
 }
 
 /** 失敗の知らせをコンソールに出す (接続の失敗は、開いたワークスペースが出す) */
@@ -116,6 +221,8 @@ async function setupHost() {
     storage: opfsStorage,
     // 開発時だけ、プラグインの読む範囲を検査する
     checkReadScope: import.meta.env.DEV,
+    // ブラウザには、従量制の回線かを確かに知る手段が無い
+    metering: 'unknown',
   })
   for (const entry of terminal.list()) {
     if (entry.status === 'opened') {

@@ -6,10 +6,16 @@ import {
   type Socket,
 } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { access, mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { SqlConnection, SqlStore } from '@my/util/sql-store/interface.ts'
+import type { Metering } from '@nomie/client-core/blob/blob-device.ts'
+import {
+  defaultBlobOptions,
+  type BlobOptions,
+} from '@nomie/client-core/blob/blob-options.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
 import {
@@ -254,15 +260,16 @@ export function createWorkspaceOnServerDirect(
 /** 保存先の口の呼び出しの名前 */
 type StorageCall = keyof TerminalStorage
 
-/** 門で止める箇所: 保存先の口の呼び出しか、口が返した接続の文 (端末 DB か、actorId を指定したワークスペース DB) */
+/** 接続の文の対象: 端末 DB か、actorId を指定したワークスペース DB か中身の DB */
+type StatementTarget = 'terminal' | { actorId: string } | { blobsOf: string }
+
+/** 門で止める箇所: 保存先の口の呼び出しか、口が返した接続の文 */
 export type GateTarget =
   | { call: StorageCall }
-  | { statementsOf: 'terminal' | { actorId: string } }
+  | { statementsOf: StatementTarget }
 
 /** 門を通る箇所 */
-type GatePoint =
-  | { call: StorageCall }
-  | { statementsOf: 'terminal' | { actorId: string } }
+type GatePoint = { call: StorageCall } | { statementsOf: StatementTarget }
 
 function matches(target: GateTarget, point: GatePoint): boolean {
   if ('call' in target) {
@@ -271,10 +278,7 @@ function matches(target: GateTarget, point: GatePoint): boolean {
   if (!('statementsOf' in point)) {
     return false
   }
-  const [a, b] = [target.statementsOf, point.statementsOf]
-  return a === 'terminal' || b === 'terminal'
-    ? a === b
-    : a.actorId === b.actorId
+  return isDeepStrictEqual(target.statementsOf, point.statementsOf)
 }
 
 /**
@@ -328,6 +332,22 @@ export type TestStorage = TerminalStorage & {
   closeCounts(): number[]
   /** 端末 DB の接続のうち、閉じ終わっていない数 */
   terminalOpenCount(): number
+  /** actorId の中身の DB の接続のうち、閉じ終わっていない数 */
+  blobOpenCount(actorId: string): number
+  /** 中身を置く場所の空き。テストが書き換える */
+  space: TestSpace
+}
+
+/** 中身を置く場所の空き (テストが書き換える値と、口の呼び出しの記録) */
+export type TestSpace = {
+  /** 保存先が答える空き */
+  freeBytes: number | null
+  /** 予備の場所があるか */
+  reserved: boolean
+  /** 予備の場所を取るのに失敗するか */
+  failsToReserve: boolean
+  /** 中身の DB の文のうち、失敗させるもの */
+  failsStatement: (sql: string) => boolean
 }
 
 /**
@@ -345,6 +365,12 @@ function createTestStorage(places: {
     before: () => Promise<void>
   ): Promise<SqlConnection | null>
   deleteWorkspaceDb(actorId: string): Promise<void>
+  openBlobDb(
+    actorId: string,
+    before: (sql: string) => Promise<void>
+  ): Promise<SqlConnection>
+  deleteBlobDb(actorId: string): Promise<void>
+  deleteOrphanBlobDbs(): Promise<void>
 }): TestStorage {
   const gate = createGate()
   const created: string[] = []
@@ -353,6 +379,19 @@ function createTestStorage(places: {
     closes: number
     closed: boolean
   }[] = []
+
+  /** 中身の DB の接続の close の数と閉じ終わり */
+  const blobConnections: {
+    actorId: string
+    closes: number
+    closed: boolean
+  }[] = []
+  const space: TestSpace = {
+    freeBytes: null,
+    reserved: false,
+    failsToReserve: false,
+    failsStatement: () => false,
+  }
 
   /** 端末 DB の接続の close の数と閉じ終わり */
   const terminalConnections: { closes: number; closed: boolean }[] = []
@@ -381,7 +420,7 @@ function createTestStorage(places: {
     }
     return connection
   }
-  const statementsOf = (target: 'terminal' | { actorId: string }) => () =>
+  const statementsOf = (target: StatementTarget) => () =>
     gate.pass({ statementsOf: target })
 
   return {
@@ -425,6 +464,47 @@ function createTestStorage(places: {
       }
       await places.deleteWorkspaceDb(actorId)
     },
+    blobOpenCount: (actorId) =>
+      blobConnections.filter((c) => c.actorId === actorId && !c.closed).length,
+    space,
+    async openBlobDb(actorId) {
+      await gate.pass({ call: 'openBlobDb' })
+      const record = { actorId, closes: 0, closed: false }
+      blobConnections.push(record)
+      const pass = statementsOf({ blobsOf: actorId })
+      return recordClose(
+        record,
+        await places.openBlobDb(actorId, async (sql) => {
+          await pass()
+          if (space.failsStatement(sql)) {
+            throw new Error('the disk is full')
+          }
+        })
+      )
+    },
+    async deleteBlobDb(actorId) {
+      await gate.pass({ call: 'deleteBlobDb' })
+      if (blobConnections.some((c) => c.actorId === actorId && !c.closed)) {
+        throw new Error(`the blob DB of ${actorId} is still open`)
+      }
+      await places.deleteBlobDb(actorId)
+    },
+    async deleteOrphanBlobDbs() {
+      await gate.pass({ call: 'deleteOrphanBlobDbs' })
+      await places.deleteOrphanBlobDbs()
+    },
+    async freeBytes() {
+      return space.freeBytes
+    },
+    async reserve() {
+      if (space.failsToReserve) {
+        throw new Error('the space cannot be reserved')
+      }
+      space.reserved = true
+    },
+    async releaseReserve() {
+      space.reserved = false
+    },
   }
 }
 
@@ -457,11 +537,16 @@ export function createMemoryStorage(
     async deleteWorkspaceDb(actorId) {
       actorIds.delete(actorId)
     },
+    async openBlobDb(_, before) {
+      return openStatementGatedConnection(':memory:', before)
+    },
+    async deleteBlobDb() {},
+    async deleteOrphanBlobDbs() {},
   })
 }
 
-/** DB のファイルを直接開く対象: 端末 DB か、actorId のワークスペース DB */
-export type DbFileTarget = 'terminal' | { actorId: string }
+/** DB のファイルを直接開く対象: 端末 DB か、actorId のワークスペース DB か中身の DB */
+export type DbFileTarget = StatementTarget
 
 /**
  * ファイルの保存先の口。一時ディレクトリの下に、端末 DB と、actorId ごとのワークスペース DB のファイルを置く (`SQL_YIELD` に合わせた node-sqlite)。
@@ -480,7 +565,9 @@ export async function createFileStorage(
       dir,
       target === 'terminal'
         ? 'terminal.sqlite'
-        : `workspace-${target.actorId}.sqlite`
+        : 'actorId' in target
+          ? `workspace-${target.actorId}.sqlite`
+          : `blobs-${target.blobsOf}.sqlite`
     )
   /** ワークスペース DB のファイルの接続を開く */
   function openWorkspaceFile(actorId: string, before: () => Promise<void>) {
@@ -499,6 +586,11 @@ export async function createFileStorage(
       () => false
     )
   }
+  async function deleteFile(target: DbFileTarget) {
+    const path = pathOf(target)
+    await rm(path, { force: true })
+    await rm(`${path}-journal`, { force: true })
+  }
   const storage = createTestStorage({
     async openTerminalDb(before) {
       return openConnection(pathOf('terminal'), before)
@@ -514,16 +606,26 @@ export async function createFileStorage(
       const path = pathOf({ actorId })
       return (await exists(path)) ? openWorkspaceFile(actorId, before) : null
     },
-    async deleteWorkspaceDb(actorId) {
-      const path = pathOf({ actorId })
-      await rm(path, { force: true })
-      await rm(`${path}-journal`, { force: true })
+    deleteWorkspaceDb: (actorId) => deleteFile({ actorId }),
+    async openBlobDb(actorId, before) {
+      return openStatementGatedConnection(pathOf({ blobsOf: actorId }), before)
+    },
+    deleteBlobDb: (blobsOf) => deleteFile({ blobsOf }),
+    async deleteOrphanBlobDbs() {
+      for (const name of await readdir(dir)) {
+        const actorId = /^blobs-(.*)\.sqlite$/.exec(name)?.[1]
+        if (actorId !== undefined && !(await exists(pathOf({ actorId })))) {
+          await deleteFile({ blobsOf: actorId })
+        }
+      }
     },
   })
   return {
     ...storage,
     /** ワークスペース DB のファイルがあるか */
     exists: (actorId: string) => exists(pathOf({ actorId })),
+    /** 中身の DB のファイルがあるか */
+    blobsExist: (actorId: string) => exists(pathOf({ blobsOf: actorId })),
     /**
      * DB のファイルを直接開く (門も検査も通らない)。テストが記録を書き換え・消し、ログに行を書き足し、表と索引を読む。
      * 使い終えたら閉じる
@@ -559,6 +661,8 @@ export function serveSetup(
     plugins?: readonly PluginDefinition<any>[]
     storage?: TerminalStorage
     reconnect?: ReconnectOptions
+    metering?: Metering
+    blobOptions?: Partial<BlobOptions>
   } = {}
 ) {
   const setup = createTerminal({
@@ -566,6 +670,8 @@ export function serveSetup(
     storage: options.storage ?? createMemoryStorage(),
     checkReadScope: true,
     reconnect: options.reconnect,
+    metering: options.metering ?? 'unknown',
+    blobOptions: { ...defaultBlobOptions, ...options.blobOptions },
   })
   const served = serveTerminal(setup)
   let ports: MessagePort[] = []
@@ -617,12 +723,15 @@ export async function setupTerminal(
     plugins?: readonly PluginDefinition<any>[]
     storage?: TestStorage
     reconnect?: ReconnectOptions
+    metering?: Metering
+    blobOptions?: Partial<BlobOptions>
   } = {}
 ) {
   const storage = options.storage ?? createMemoryStorage()
-  const { reconnect } = options
+  const { reconnect, metering, blobOptions } = options
+  const rest = { storage, reconnect, metering, blobOptions }
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
-  let served = serveSetup({ plugins, storage, reconnect })
+  let served = serveSetup({ plugins, ...rest })
   let host = await served.setup
 
   return {
@@ -643,7 +752,7 @@ export async function setupTerminal(
       await host.close()
       served.closePorts()
       plugins = restartOptions.plugins ?? plugins
-      served = serveSetup({ plugins, storage, reconnect })
+      served = serveSetup({ plugins, ...rest })
       host = await served.setup
       return await served.connect()
     },
@@ -665,6 +774,8 @@ export async function setupFileTerminal(
   options: {
     plugins?: readonly PluginDefinition<any>[]
     reconnect?: ReconnectOptions
+    metering?: Metering
+    blobOptions?: Partial<BlobOptions>
   } & Parameters<typeof createFileStorage>[0] = {}
 ) {
   const { beforeWorkspaceStatement, ...rest } = options

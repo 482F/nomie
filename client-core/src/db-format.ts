@@ -21,6 +21,8 @@ export type DbOpenMode = 'create' | 'open'
  * - `identity`: ワークスペースの識別子の表 (ワークスペース DB だけ)
  * - `plugin` / `index`: プラグインと索引の提供者
  * - `terminal`: 端末 DB の表
+ * - `blob`: 中身の DB の、中身とかたまりの表
+ * - `device`: 中身の DB の、プラグインの端末固有の値の表 (中身の表とは別の持ち主にして、置き場所を後で変えられるようにする)
  */
 export type FormatOwnerKind =
   | 'formats'
@@ -29,6 +31,8 @@ export type FormatOwnerKind =
   | 'plugin'
   | 'index'
   | 'terminal'
+  | 'blob'
+  | 'device'
 
 /** テーブルの持ち主。形式の記録の鍵 (種類と名前) */
 export type FormatOwner = { kind: FormatOwnerKind; name: string }
@@ -268,7 +272,7 @@ function isInternal(owner: FormatOwner) {
 /**
  * 照合の経路。
  * - `create` / `open`: DB の内部の持ち主の照合 (`DbOpenMode`)。内部の持ち主の表は `create` でだけ作る
- * - `createIfEmpty`: 表が 1 つも無ければ `create`、あれば `open` (端末 DB。初めての起動と端末 DB を失ったことを区別しない)
+ * - `createIfEmpty`: 表が 1 つも無ければ `create`、あれば `open` (端末 DB と中身の DB。初めての起動と DB を失ったことを区別しない)
  * - `loaded`: プラグインと索引の提供者の照合。同じ DB の内部の持ち主の照合が先に済んでいること (記録の表を作らず、無ければ例外を投げる)
  */
 export type ReconcileRoute = DbOpenMode | 'createIfEmpty' | 'loaded'

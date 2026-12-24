@@ -8,6 +8,7 @@ import {
 } from '../errors.ts'
 import { describePluginFormat, isSamePluginFormat } from '../plugin-format.ts'
 import type {
+  ExposedDevice,
   ExposedFace,
   JsonValue,
   LoadedPluginOf,
@@ -18,6 +19,11 @@ import type {
 import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
 import { watchReads, type WatchReceivers, type WatchSearch } from '../watch.ts'
 import type { LoadedPluginInfo } from '../workspace.ts'
+import {
+  createHandleBlobs,
+  type BlobRequester,
+  type BlobsEvents,
+} from './blobs.ts'
 import {
   assertJsonArgs,
   assertJsonValue,
@@ -43,8 +49,13 @@ export type PluginDefs = { readonly [key in string]: PluginDefinition<any> }
 
 /** 定義の組の公開面と、その組の追跡用の面で読む `watch` */
 export type Selected<Defs extends PluginDefs> = {
-  /** 定義の組のキーごとの公開面 (operator・can・core)。どの関数も Promise を返す */
-  plugins: { [key in keyof Defs]: ExposedFace<LoadedPluginOf<Defs[key]>> }
+  /** 定義の組のキーごとの公開面 (operator・can・core・device)。どの関数も Promise を返す */
+  plugins: {
+    [key in keyof Defs]: ExposedFace<LoadedPluginOf<Defs[key]>> & {
+      /** 端末の部分の関数。ワークスペースのデータは変えず、この端末だけに効く */
+      device: ExposedDevice<LoadedPluginOf<Defs[key]>>
+    }
+  }
   /**
    * 読む関数をすぐに実行し、依存に当たる変化で実行し直す (change-notification の `watch`)。止める関数を返す。
    * 閉じたワークスペースでは `WorkspaceClosedError` を投げる
@@ -67,6 +78,16 @@ export type {
   SearchTree,
 } from '../search.ts'
 export type { WatchSearch } from '../watch.ts'
+export type {
+  BlobAmount,
+  BlobFilter,
+  BlobListItem,
+  BlobProgress,
+  BlobRecords,
+  BlobState,
+  BlobTarget,
+} from '../blob/type.ts'
+export type { HandleBlobs } from './blobs.ts'
 
 /** 画面の側のハンドルの event */
 export type WorkspaceHandleEvents = {
@@ -90,8 +111,6 @@ export type WorkspaceEntry = {
 )
 export type ConnectedTerminal = Awaited<ReturnType<typeof connectTerminal>>
 
-type Requester = (request: Request) => Promise<JsonValue | undefined>
-
 /** 写しを更新した後に呼ぶ、event を出す処理 */
 type Dispatch = () => void
 
@@ -106,6 +125,7 @@ type HandleNotification = Extract<
       | 'broken'
       | 'syncFailed'
       | 'incompatibleAlly'
+      | 'blobsChanged'
   }
 >
 
@@ -114,8 +134,9 @@ type HandleNotification = Extract<
  * 更新する口は、写し (読み込んだプラグイン・ログイン中のユーザ・接続の状態) を更新し、event を出す処理を返す
  * (呼ぶ側が、1 つのメッセージの知らせをすべて写してから出す)
  */
-function createHandle(state: HandleState, request: Requester) {
+function createHandle(state: HandleState, requester: BlobRequester) {
   const { id } = state
+  const { request } = requester
   const plugins = new Map<string, LoadedPluginInfo>(
     state.plugins.map((info) => [info.name, info])
   )
@@ -124,6 +145,7 @@ function createHandle(state: HandleState, request: Requester) {
   const events = createTypedEventTarget<WorkspaceHandleEvents>()
   /** 本体の `changed` (watch が購読する) */
   const changes = createTypedEventTarget<{ changed: { plugins: string[] } }>()
+  const blobsEvents = createTypedEventTarget<BlobsEvents>()
   /** 動いている watch の止める関数 */
   const watches = new Set<() => void>()
 
@@ -228,6 +250,22 @@ function createHandle(state: HandleState, request: Requester) {
                 (...args: unknown[]) => callCore(def.name, fn, args),
               ])
           ),
+          device: Object.fromEntries(
+            plugins.get(def.name)!.deviceFns.map((fn) => [
+              fn,
+              async (...args: unknown[]) => {
+                assertOpen()
+                assertJsonArgs(args)
+                return await request({
+                  type: 'device',
+                  workspace: id,
+                  plugin: def.name,
+                  fn,
+                  args,
+                })
+              },
+            ])
+          ),
         },
       ])
     )
@@ -283,6 +321,13 @@ function createHandle(state: HandleState, request: Requester) {
      * 検索する (search-executor)。定義の組によらない: 木は葉を名前で指し、読み込んでいないものの葉は `unresolved` に返る
      */
     search,
+    /** 中身 (blob。添付ファイルなど) の口 */
+    blobs: createHandleBlobs(
+      id,
+      requester,
+      assertOpen,
+      blobsEvents.addEventListener
+    ),
     /** ログイン中のユーザ (写し) */
     getUser(): string | null {
       return user
@@ -348,6 +393,11 @@ function createHandle(state: HandleState, request: Requester) {
               detail: { allyId, version },
             })
         }
+        case 'blobsChanged': {
+          const { blobs } = notification
+          return () =>
+            blobsEvents.dispatchEvent('changed', { detail: { blobs } })
+        }
         default: {
           const neverNotification: never = notification
           throw new Error(
@@ -382,7 +432,10 @@ export async function connectTerminal(port: TerminalPort) {
   const pending = new Map<
     number,
     {
-      resolve: (value: JsonValue | undefined) => void
+      resolve: (response: {
+        value: JsonValue | undefined
+        bytes: Uint8Array | undefined
+      }) => void
       reject: (error: Error) => void
     }
   >()
@@ -410,29 +463,44 @@ export async function connectTerminal(port: TerminalPort) {
   /** 閉じた状態 */
   let closed = false
 
-  /** 要求を送り、結果を待つ。閉じた後は送らずに `TerminalClosedError` で、JSON の値でなければ送らずに `NotJsonError` で reject する */
-  function request(request: Request): Promise<JsonValue | undefined> {
+  /**
+   * 要求を送り、結果を待つ。閉じた後は送らずに `TerminalClosedError` で、JSON の値でなければ送らずに `NotJsonError` で reject する。
+   * `bytes` を渡せるのは、中身のかたまりを運ぶ要求だけ (`requester.requestChunk`)
+   */
+  function post(
+    request: Request,
+    bytes?: Uint8Array
+  ): Promise<{ value: JsonValue | undefined; bytes: Uint8Array | undefined }> {
     if (closed) {
       return Promise.reject(new TerminalClosedError())
     }
     const id = nextId++
-    let text: string
+    let packet: ReturnType<typeof encodeMessage>
     try {
-      text = encodeMessage({ kind: 'request', id, request })
+      packet = encodeMessage({ kind: 'request', id, request }, bytes)
     } catch (error) {
       return Promise.reject(error)
     }
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject })
-      port.postMessage(text)
+      port.postMessage(packet)
     })
+  }
+
+  async function request(request: Request): Promise<JsonValue | undefined> {
+    return (await post(request)).value
+  }
+
+  const requester: BlobRequester = {
+    request,
+    requestChunk: async (request, bytes) => (await post(request, bytes)).bytes,
   }
 
   function addOpened(state: HandleState) {
     entries.set(state.id, {
       status: 'opened',
       serverUrl: state.serverUrl,
-      replica: createHandle(state, request),
+      replica: createHandle(state, requester),
     })
   }
 
@@ -531,7 +599,8 @@ export async function connectTerminal(port: TerminalPort) {
       case 'connectionChanged':
       case 'broken':
       case 'syncFailed':
-      case 'incompatibleAlly': {
+      case 'incompatibleAlly':
+      case 'blobsChanged': {
         const entry = entries.get(notification.workspace)
         if (entry?.status === 'opened') {
           later(entry.replica.notify(notification))
@@ -551,7 +620,7 @@ export async function connectTerminal(port: TerminalPort) {
     if (failed) {
       return
     }
-    const message = decodeMessage<HostMessage>(event.data)
+    const { message, bytes } = decodeMessage<HostMessage>(event.data)
     if (message.kind === 'notifications') {
       // すべて写してから event を出す (どのリスナにも、本体のある処理が終わった時点の写しが見える)
       const dispatches: Dispatch[] = []
@@ -572,7 +641,7 @@ export async function connectTerminal(port: TerminalPort) {
       return
     }
     if (message.result.succeeded) {
-      waiting.resolve(message.result.value)
+      waiting.resolve({ value: message.result.value, bytes })
     } else {
       waiting.reject(fromFailure(message.result.failure))
     }
@@ -657,7 +726,14 @@ export async function connectTerminal(port: TerminalPort) {
       await request({ type: 'changeConnection', workspace: id, change })
     },
     /**
-     * 識別子の項目を外す: 本体で、一覧から除き、開いた項目ならハンドルを閉じ、登録とワークスペース DB を消してから resolve する
+     * この端末の回線が従量制かを、本体に知らせる (中身の取り寄せが使う)。変わるたびに呼ぶ。
+     * 知る手段があるとした本体は、最初に知らされるまで従量制とみなす
+     */
+    async setMetered(metered: boolean): Promise<void> {
+      await request({ type: 'setMetered', metered })
+    },
+    /**
+     * 識別子の項目を外す: 本体で、一覧から除き、開いた項目ならハンドルを閉じ、登録とワークスペース DB と中身の DB を消してから resolve する
      * (同期していない operation は失われる)。一覧に無い識別子は何もしない
      */
     async remove(id: string): Promise<void> {

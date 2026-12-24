@@ -100,6 +100,54 @@ export type Queries = {
   condition: Condition
 }[]
 
+/** この端末に要る中身。`allowMetered` は、従量制の回線でも取ってよいか */
+export type BlobWant = { blob: string; allowMetered: boolean }
+
+/** record が使っている中身 (索引の提供者 `blobRefs` に登録したもの) */
+export type BlobRef = {
+  recordId: string
+  blob: string
+  mediaType: string
+  size: number
+}
+
+/** 端末固有の値。null は持てない (値が無いことは、鍵が無いことで表す) */
+export type DeviceValue = NonNullable<Json>
+
+/**
+ * プラグイン 1 つの、端末固有の値の口。鍵ごとに JSON の値を 1 つ持つ。ほかの端末には送らない。
+ * どこに置いているかは、この口からは見えない
+ */
+export type DeviceValues = {
+  /** 鍵の値。無ければ undefined */
+  get(key: string): Promise<DeviceValue | undefined>
+  /** 鍵が `prefix` で始まるものすべて (鍵 → 値) */
+  entries(prefix: string): Promise<Map<string, DeviceValue>>
+  /** 渡した鍵の値を、まとめて書き換える。undefined は消す */
+  set(values: ReadonlyMap<string, DeviceValue | undefined>): Promise<void>
+}
+
+/** 端末の部分が受け取るもの。`Core` は、画面向けの公開と同じく 1 回の呼び出しごとに順に読む、自分の core */
+export type DeviceContext<Core = {}> = {
+  core: Core
+  /** 自分の record が使っている中身をすべて読む */
+  refs: () => Promise<BlobRef[]>
+  values: DeviceValues
+  /**
+   * 中身をこの端末から消す。ほかの端末には聞かない (どこにも無くなることがある)。
+   * ほかのプラグインが要ると言っている中身は消さずに、番号を `kept` で返す
+   */
+  drop: (blobs: readonly string[]) => Promise<{ kept: string[] }>
+}
+
+/** 端末の部分。何をこの端末に置くかを決める */
+export type DevicePart<Actions = PluginTypes['device']> = {
+  /** この端末に要る中身を、取る順に返す。プラグインか依存先が変わるたびと、端末固有の値が変わるたびに、本体が呼ぶ */
+  wants: () => Promise<BlobWant[]>
+  /** 画面から呼ぶ関数 */
+  actions: Actions
+}
+
 /** `define()` が返す定義の型の情報 */
 export type PluginTypes = {
   name: string
@@ -112,6 +160,8 @@ export type PluginTypes = {
   operationArgs: { [type in string]: any[] }
   core: { [name in string]: (...args: any[]) => unknown }
   query: { [name in string]: (...args: any[]) => Promisable<Queries> }
+  /** 端末の部分の、画面から呼ぶ関数 */
+  device: { [name in string]: (...args: any[]) => unknown }
 }
 
 /** operation の関数が返すもの。先頭がその type の body で、他のプラグインの operation が続く */
@@ -151,6 +201,10 @@ export interface PluginDefinition<T extends PluginTypes> {
   }
   readonly core: (context: { repo: any; plugins: any }) => T['core']
   readonly query: (context: { repo: any }) => T['query']
+  /** 端末の部分。書かないプラグインは null */
+  readonly device:
+    | ((context: DeviceContext<any>) => DevicePart<T['device']>)
+    | null
 }
 
 /** 定義から生成する operation の関数。テーブルを変えずに operation の配列を返す */
@@ -185,6 +239,8 @@ export interface LoadedPlugin<T extends PluginTypes> {
   operation: Operations<T['operationArgs']>
   core: T['core']
   table: T['table']
+  /** 端末の部分を作る関数 (本体が、中身の口とともに組み立てる) */
+  device: PluginDefinition<T>['device']
 }
 
 /** 定義から、読み込んだプラグインの型を導く */
@@ -206,6 +262,16 @@ export type ExposedCore<Plugin extends LoadedPlugin<any>> = {
     ...args: Parameters<Plugin['core'][fn]>
   ) => Promise<Awaited<ReturnType<Plugin['core'][fn]>>>
 }
+
+/** 画面の側の公開面の `device`。端末の部分の `actions` を、境を越えて呼ぶもの */
+export type ExposedDevice<Plugin extends LoadedPlugin<any>> =
+  Plugin extends LoadedPlugin<infer T>
+    ? {
+        [fn in keyof T['device']]: (
+          ...args: Parameters<T['device'][fn]>
+        ) => Promise<Awaited<ReturnType<T['device'][fn]>>>
+      }
+    : never
 
 /**
  * 公開面 (`pluginRuntime.expose` の結果)。operator は operation を記録して consume する。

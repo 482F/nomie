@@ -141,6 +141,7 @@ describe('ログを書く手段', () => {
       'getStatus',
       'getSummary',
       'getUnapplied',
+      'getUnappliedBodies',
       'takeWriter',
     ])
   })

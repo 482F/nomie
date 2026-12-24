@@ -1,0 +1,68 @@
+{
+  "1": {
+    "getHeldBlobs": {
+      "request": {
+        "kind": "object",
+        "entries": {
+          "allowMetered": { "kind": "boolean" },
+          "blobs": { "kind": "array", "of": { "kind": "string" } },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      },
+      "response": {
+        "kind": "object",
+        "entries": {
+          "blobs": { "kind": "array", "of": { "kind": "string" } },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    },
+    "getBlobManifest": {
+      "request": {
+        "kind": "object",
+        "entries": {
+          "allowMetered": { "kind": "boolean" },
+          "blob": { "kind": "string" },
+          "offset": { "kind": "integer" },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      },
+      "response": {
+        "kind": "object",
+        "entries": {
+          "bytes": { "kind": "nullable", "of": { "kind": "bytes" } },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    },
+    "getBlobChunk": {
+      "request": {
+        "kind": "object",
+        "entries": {
+          "allowMetered": { "kind": "boolean" },
+          "blob": { "kind": "string" },
+          "index": { "kind": "integer" },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      },
+      "response": {
+        "kind": "object",
+        "entries": {
+          "bytes": { "kind": "nullable", "of": { "kind": "bytes" } },
+          "version": { "kind": "literal", "values": [1] }
+        }
+      }
+    },
+    "blobsMayBeAvailable": {
+      "request": {
+        "kind": "object",
+        "entries": { "version": { "kind": "literal", "values": [1] } }
+      },
+      "response": {
+        "kind": "object",
+        "entries": { "version": { "kind": "literal", "values": [1] } }
+      }
+    },
+    "limits": { "heldBlobs": 1000, "manifestPart": 262144 }
+  }
+}

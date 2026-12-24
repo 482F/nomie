@@ -1,3 +1,4 @@
+import { blobRefsIndexDef } from './blobRefs/index.ts'
 import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
 import { tagPluginDef } from './tag/index.ts'
@@ -22,4 +23,5 @@ export const builtinPluginDefs = {
 export const builtinIndexDefs = {
   searchable: searchableIndexDef,
   text: textIndexDef,
+  blobRefs: blobRefsIndexDef,
 }

@@ -10,12 +10,15 @@ import {
   TerminalClosedError,
   WorkspaceClosedError,
 } from './errors.ts'
+import { reconcileFormats } from './db-format.ts'
 import {
-  DbMissingError,
-  FormatChangedError,
-  reconcileFormats,
-} from './db-format.ts'
+  createBlobDevice,
+  type BlobSpace,
+  type Metering,
+} from './blob/blob-device.ts'
+import { defaultBlobOptions, type BlobOptions } from './blob/blob-options.ts'
 import { internalOwners, registrationsTableDef } from './internal-tables.ts'
+import { failureOf } from './open-failure.ts'
 import type { OpenFailure } from './terminal-channel/type.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
@@ -24,7 +27,6 @@ import type { PluginDefinition } from './plugin/type.ts'
 import {
   openSqlStore,
   openWorkspace,
-  toErrorSummary,
   type ConnectionChange,
   type ConnectionSettings,
   type OpenedWorkspace,
@@ -36,7 +38,7 @@ import { workspaceKey } from './workspace-key.ts'
  * 端末の層が受け取る保存先の口。場所の決め方 (ディレクトリやファイルのパス) と保存先の種類は口の実装が決め、
  * 端末の層は actorId だけを渡す
  */
-export type TerminalStorage = {
+export type TerminalStorage = BlobSpace & {
   /** 端末 DB を開く。無ければ作る */
   openTerminalDb(): Promise<SqlConnection>
   /** actorId の場所にワークスペース DB を作る。既にあれば reject */
@@ -45,6 +47,12 @@ export type TerminalStorage = {
   openWorkspaceDb(actorId: string): Promise<SqlConnection | null>
   /** actorId の場所のワークスペース DB を消す。無ければ何もしない。開いている間は呼ばない */
   deleteWorkspaceDb(actorId: string): Promise<void>
+  /** actorId の場所の中身の DB を開く。無ければ作る */
+  openBlobDb(actorId: string): Promise<SqlConnection>
+  /** actorId の場所の中身の DB を消す。無ければ何もしない。開いている間は呼ばない */
+  deleteBlobDb(actorId: string): Promise<void>
+  /** ワークスペース DB の無い場所に残った中身の DB をすべて消す (外す途中で落ちたか、消すのに失敗した残り) */
+  deleteOrphanBlobDbs(): Promise<void>
 }
 
 /** 本体の側の端末の層が返すハンドル。自分を閉じる口と、接続の設定を替える口を持たない
@@ -122,18 +130,24 @@ async function prepareTerminalDb(
  * @param options.plugins 開けるプラグインの定義の一覧
  * @param options.storage 保存先の口
  * @param options.checkReadScope プラグインの読む範囲を検査するか
+ * @param options.metering 従量制の回線かを、どう知るか (`setMetered` で知らせるか、知る手段が無いか)
  */
 export async function createTerminal({
   plugins,
   storage,
   checkReadScope,
+  metering,
   reconnect,
+  blobOptions = defaultBlobOptions,
 }: {
   plugins: readonly PluginDefinition<any>[]
   storage: TerminalStorage
   checkReadScope: boolean
+  metering: Metering
   /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
+  /** 中身 (blob) の口の時計と間隔。省略すると既定 */
+  blobOptions?: BlobOptions
 }) {
   // 依存先と宣言した索引の提供者までたどり、同じ名前の別の定義があれば失敗する
   const definitions = new Map(
@@ -184,6 +198,18 @@ export async function createTerminal({
     await terminalConnection.close()
     throw error
   }
+
+  /** 中身の取り寄せの列 (端末に 1 本) */
+  const blobDevice = createBlobDevice(storage, metering, blobOptions)
+  /** ワークスペースの中身の口に渡すもの */
+  const blobsOf = (actorId: string) => ({
+    storage: {
+      open: () => storage.openBlobDb(actorId),
+      delete: () => storage.deleteBlobDb(actorId),
+    },
+    device: blobDevice,
+    options: blobOptions,
+  })
 
   /** 次に登録する行の、登録した順の整数 */
   let nextPosition = Math.max(0, ...rows.map(({ position }) => position)) + 1
@@ -271,12 +297,18 @@ export async function createTerminal({
         user: row.user,
         checkReadScope,
         reconnect,
+        blobs: blobsOf(row.actorId),
       })
       return { handle }
     } catch (error) {
       return { reason: failureOf(error) }
     }
   }
+
+  // 残っても使う側に影響は無いので、失敗しても用意は続ける (次の用意でまた消す)
+  await storage.deleteOrphanBlobDbs().catch((error: unknown) => {
+    console.error('failed to delete the remaining blob DBs', error)
+  })
 
   // 登録をすべて並行に開き、どれも決着してから登録した順に一覧に加える (加えた event は出さない)
   const results = await Promise.all(
@@ -334,6 +366,7 @@ export async function createTerminal({
           user: null,
           checkReadScope,
           reconnect,
+          blobs: blobsOf(actorId),
         })
       } catch (error) {
         await discard(actorId)
@@ -375,15 +408,23 @@ export async function createTerminal({
     }
   }
 
-  /** 開くのに失敗したワークスペース DB を消す。消すのに失敗したら、DB はゴミとして残る (actorId は使い回さない) */
+  /**
+   * 開くか登録に失敗したワークスペースの、中身の DB とワークスペース DB を消す (この順。中身の DB だけが残らないように)。
+   * 消すのに失敗したら、DB はゴミとして残る (actorId は使い回さない)
+   */
   async function discard(actorId: string) {
-    try {
-      await storage.deleteWorkspaceDb(actorId)
-    } catch (error) {
-      console.error(
-        'failed to delete the workspace DB that failed to open',
-        error
-      )
+    for (const remove of [
+      () => storage.deleteBlobDb(actorId),
+      () => storage.deleteWorkspaceDb(actorId),
+    ]) {
+      try {
+        await remove()
+      } catch (error) {
+        console.error(
+          'failed to delete the DB of the workspace that failed to open',
+          error
+        )
+      }
     }
   }
 
@@ -447,7 +488,10 @@ export async function createTerminal({
     }
   }
 
-  /** 項目を外す (`remove` の中身)。一覧から除いて知らせる → ハンドルを閉じる → 登録を消す → DB を消す */
+  /**
+   * 項目を外す (`remove` の中身)。一覧から除いて知らせる → ハンドルを閉じる → 中身の DB を消す → 登録を消す → ワークスペース DB を消す。
+   * 中身の DB を消せなくても、残りを消してから、その失敗で reject する (残った中身の DB は、次の用意で消す)
+   */
   function unregister(entry: Entry): Promise<void> {
     const { id, key } = entry
     entries.delete(id)
@@ -456,8 +500,14 @@ export async function createTerminal({
       entry.status === 'opened' ? entry.handle.close() : Promise.resolve()
     const removed = (async () => {
       await closed
+      const [blobs] = await Promise.allSettled([
+        storage.deleteBlobDb(entry.actorId),
+      ])
       await registrations.delete`WHERE ${raw(registrationColumns.id.name)} = ${id}`
       await storage.deleteWorkspaceDb(entry.actorId)
+      if (blobs.status === 'rejected') {
+        throw blobs.reason
+      }
     })()
     removingByKey.set(key, closed)
     removingById.set(id, removed)
@@ -537,7 +587,7 @@ export async function createTerminal({
     },
     /**
      * 識別子の項目を外す: 一覧から除いて `removed` を出し (外し始めた時点)、開いた項目ならハンドルを閉じ、登録を端末 DB から消し、
-     * ワークスペース DB を消してから resolve する。外している途中の識別子なら、その外し終わりで resolve する。
+     * 中身の DB とワークスペース DB を消してから resolve する。外している途中の識別子なら、その外し終わりで resolve する。
      * 一覧に無い識別子は何もしない。閉じた後は `TerminalClosedError` で失敗する
      */
     async remove(id: string): Promise<void> {
@@ -549,9 +599,13 @@ export async function createTerminal({
       }
       await trackPending(unregister(entry))
     },
+    /** この端末の回線が従量制かを知らせる。変わるたびに呼ぶ */
+    setMetered(metered: boolean): void {
+      blobDevice.setMetered(metered)
+    },
     /**
      * 閉じる (本体の側だけの口)。閉じた印を立て、途中の `open`・`remove`・`changeConnection` が決着するのを待ってから (止めない)、
-     * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録とワークスペース DB は消さない。
+     * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録・ワークスペース DB・中身の DB は消さない。
      * 2 回目以降は 1 回目と同じ Promise を返す
      */
     close(): Promise<void> {
@@ -568,6 +622,7 @@ export async function createTerminal({
             entry.status === 'opened' ? entry.handle.close() : undefined
           )
         )
+        blobDevice.close()
         // ハンドルが閉じ終わってから閉じる (閉じる途中に終わった login の保存の文も、閉じる前に終わる)
         await terminalConnection.close()
         for (const result of closed) {
@@ -579,28 +634,4 @@ export async function createTerminal({
       return closing
     },
   }
-}
-
-/**
- * 開けなかった理由を、例外から決める。例外とその `cause` の連鎖 (DI の用意の失敗は `cause` に包まれる) から、
- * `FormatChangedError` を探して形式の変化 (違った持ち主) に、`DbMissingError` をワークスペース DB が無いことにする。
- * どちらも無ければ、その他の失敗 (渡した例外の名前と message)。境の本体の側が、用意の失敗の原因を決めるのにも使う
- */
-export function failureOf(error: unknown): OpenFailure {
-  const seen = new Set<unknown>()
-  for (
-    let current: unknown = error;
-    current instanceof Error && !seen.has(current);
-    current = current.cause
-  ) {
-    seen.add(current)
-    if (current instanceof FormatChangedError) {
-      const { kind, name } = current.owner
-      return { kind: 'formatChanged', owner: { kind, name } }
-    }
-    if (current instanceof DbMissingError) {
-      return { kind: 'missing' }
-    }
-  }
-  return { kind: 'error', error: toErrorSummary(error) }
 }
