@@ -8,7 +8,6 @@ import { NotAllowedError } from './errors.ts'
 import {
   operationLogI,
   type Atomically,
-  type OperationStatus,
   type UnappliedStatus,
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
@@ -32,8 +31,8 @@ import type {
 /**
  * operation の実行と適用。
  * - 手元の operator: ログへの記録と consume を 1 つのトランザクションで行い、コミットしたら `applied` (`origin: 'local'`) を発行する
- * - 受信した operation: 外枠を検査してログに記録し、1 件ずつ consume して状態 (applied / ignored / waiting / broken) を決める。
- *   applied なら 1 件ずつのコミットの後に `applied` (`origin: 'received'`)、broken なら `broken` を発行する
+ * - 受信した operation: 外枠を検査してログに記録し、1 件ずつ consume して状態 (applied / ignored / waiting / broken) を決め、1 周をまとめてコミットする。
+ *   コミットの後に、applied なら 1 件ずつ `applied` (`origin: 'received'`)、broken なら `broken` を発行する
  * - 適用して変える処理の 1 回の呼び出しごとに、applied になった operation のプラグインの名前を `changed` で 1 回出す
  * - 公開面の core と、`watch` の読む関数の core の呼び出しは、operation の記録・適用・判定と同じ列 (exclusive) で順に読む
  * - 作り直しを待つプラグイン (plugin-manager が積む) は、列 (exclusive) に入った処理の始めに、その処理より先に作り直す (table-rebuild)
@@ -63,7 +62,7 @@ export const pluginRuntimeI = di.defineInjectable({
     const events = createTypedEventTarget<{
       /**
        * operation を適用 (applied) してコミットした。手元の operator は 1 回の呼び出しの全部を `origin: 'local'` で 1 回、
-       * 受信した operation (再試行を含む) は 1 件ずつ `origin: 'received'` で出す。ignored と失敗したものでは出さない
+       * 受信した operation (再試行を含む) は、まとめてコミットした後に、1 件ずつ `origin: 'received'` で出す。ignored と失敗したものでは出さない
        */
       applied: { operations: StampedOperation[]; origin: 'local' | 'received' }
       /** 受信した (または再試行した) operation の consume が、`WaitingError` 以外の例外で失敗した (broken) */
@@ -142,7 +141,7 @@ export const pluginRuntimeI = di.defineInjectable({
      * 2. ログにあるそのプラグインの operation をすべて、ログの順に、受信した operation と同じ規則で consume し直す (`applied` は出さない)
      * 3. waiting が残れば、applied になるものが無くなるまで、そのプラグインの waiting の周を繰り返す
      * 4. 終わり
-     * 2〜4 は 1 つのトランザクションで行い、operation ごとに SAVEPOINT で包む (OPFS では、確定ごとの書き込みが時間のほとんどを占めるため)。
+     * 2〜4 は 1 つのトランザクションで行い、operation ごとに SAVEPOINT で包む (OPFS では、確定ごとの flush と書き込みが時間のほとんどを占めるため)。
      * 始めを同じトランザクションに入れない (表を捨てるために遅らせた外部キーの検査が、consume の失敗を operation ごとに分けられなくする)。
      * 途中で失敗したら、始めの直後の状態に戻り、そのプラグインを始めからやり直すものとして積み直して、例外を投げる
      */
@@ -266,62 +265,99 @@ export const pluginRuntimeI = di.defineInjectable({
     }
 
     /**
-     * 受信した (か再試行する) operation を 1 件ずつのトランザクションで適用し、結果の状態を返す。exclusive の中で呼ぶ。
-     * - applied ではコミットの後に `applied` を発行してプラグインの名前を `changed` に足し、broken では `broken` を発行する
-     * - consumer が `RebuildRequiredError` を投げたら、ロールバックしてそのプラグインを作り直し、`'rebuilt'` を返す
-     *   (その operation の状態は作り直しで決まる)
+     * operation を順に consume して状態を書き、まとめて 1 つのトランザクションで確定してから、起きた順に知らせる
+     * (applied は 1 件ずつ `applied` を出してプラグインの名前を `changed` に足し、broken は `broken` を出す)。applied になった件数を返す。exclusive の中で呼ぶ。
+     * - operation ごとに SAVEPOINT で包む (OPFS では、確定ごとの flush と書き込みが時間のほとんどを占めるため)
+     * - consumer が `RebuildRequiredError` を投げたら、状態を変えずにプラグインの名前を `toRebuild` に足し、そのプラグインの残りの operation は適用しない
+     * - 1 件の失敗でない理由 (容量の不足など) で確定できなければ、1 件ずつ確定し直す。1 件でも確定できなければ、その operation を broken にする
      */
-    async function apply(
-      operation: StampedOperation,
+    async function applyTogether(
+      operations: readonly StampedOperation[],
+      toRebuild: Set<string>,
       changed: Set<string>
-    ): Promise<OperationStatus | 'rebuilt'> {
-      const result = await tryConsume(operation, (fn) =>
-        writer.transaction(() => fn())
-      )
-      if (typeof result === 'string') {
-        if (result === 'applied') {
+    ): Promise<number> {
+      let results: (
+        | { status: 'applied'; operation: StampedOperation }
+        | ConsumeFailure
+      )[] = []
+      const requested = new Set<string>()
+      try {
+        await writer.transaction(async (savepoint) => {
+          for (const operation of operations) {
+            if (requested.has(operation.plugin)) {
+              continue
+            }
+            const result = await tryConsume(operation, savepoint)
+            if (result === 'applied') {
+              results.push({ status: result, operation })
+            } else if (result !== 'ignored') {
+              if (result.error instanceof RebuildRequiredError) {
+                requested.add(operation.plugin)
+                continue
+              }
+              await writer.setStatus(operation.id, result.status)
+              results.push(result)
+            }
+          }
+        })
+      } catch (error) {
+        const [operation, ...rest] = operations
+        if (0 < rest.length) {
+          let appliedCount = 0
+          for (const operation of operations) {
+            if (!toRebuild.has(operation.plugin)) {
+              appliedCount += await applyTogether(
+                [operation],
+                toRebuild,
+                changed
+              )
+            }
+          }
+          return appliedCount
+        }
+        await writer.transaction(() =>
+          writer.setStatus(operation!.id, 'broken')
+        )
+        results = [{ status: 'broken', operation: operation!, error }]
+      }
+      for (const name of requested) {
+        toRebuild.add(name)
+      }
+      let appliedCount = 0
+      for (const result of results) {
+        const { status, operation } = result
+        if (status === 'applied') {
+          appliedCount++
           changed.add(operation.plugin)
           events.dispatchEvent('applied', {
             detail: { operations: [operation], origin: 'received' },
           })
+        } else if (status === 'broken') {
+          events.dispatchEvent('broken', {
+            detail: { operation, error: result.error },
+          })
         }
-        return result
       }
-      const { status, error } = result
-      if (error instanceof RebuildRequiredError) {
-        await rebuild(operation.plugin, false, changed)
-        return 'rebuilt'
-      }
-      await writer.transaction(() => writer.setStatus(operation.id, status))
-      if (status === 'broken') {
-        events.dispatchEvent('broken', { detail: { operation, error } })
-      }
-      return status
+      return appliedCount
     }
 
     /**
-     * operation を順に適用し、applied になった件数 (作り直しも 1 件と数える) を返す。exclusive の中で呼ぶ。
-     * 作り直したプラグインの残りの operation は、作り直しで状態が決まったので適用しない
+     * 受信した (か再試行する) operation を順に適用し、consumer が求めたプラグインの作り直しを行う。
+     * applied になった件数 (作り直しも 1 件と数える) を返す。exclusive の中で呼ぶ
      */
     async function applyAll(
       operations: readonly StampedOperation[],
       changed: Set<string>
     ) {
-      let appliedCount = 0
-      const rebuilt = new Set<string>()
-      for (const operation of operations) {
-        if (rebuilt.has(operation.plugin)) {
-          continue
-        }
-        const status = await apply(operation, changed)
-        if (status === 'rebuilt') {
-          rebuilt.add(operation.plugin)
-        }
-        if (status === 'applied' || status === 'rebuilt') {
-          appliedCount++
-        }
+      if (operations.length <= 0) {
+        return 0
       }
-      return appliedCount
+      const toRebuild = new Set<string>()
+      const appliedCount = await applyTogether(operations, toRebuild, changed)
+      for (const name of toRebuild) {
+        await rebuild(name, false, changed)
+      }
+      return appliedCount + toRebuild.size
     }
 
     /**
@@ -520,7 +556,7 @@ export const pluginRuntimeI = di.defineInjectable({
             })
           }
         }
-        // 途中で失敗しても、それより前に 1 件ずつコミットした分を知らせる (exclusive が知らせる)
+        // 途中で失敗しても、それより前にコミットした周の分を知らせる (exclusive が知らせる)
         return await exclusive(async (changed) => {
           const loadedPlugins = new Set(pluginManager.getPluginNames())
           const { recorded, conflicts } = await writer.transaction(() =>

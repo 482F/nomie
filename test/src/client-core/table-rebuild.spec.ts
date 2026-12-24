@@ -433,6 +433,49 @@ describe('実行時の作り直し', () => {
     expect(actual).toEqual(expected)
   })
 
+  test('作り直しを求める operation を、ほかのプラグインの operation と 1 回で受信すると、ほかのプラグインの分も applied になり、message は 1 回だけ作り直され、changed は 1 回だけ出る', async () => {
+    const messageId = messages.columns.id.as(uuidv7())
+    const { plugins, pluginRuntime, operationLog, pluginManager } =
+      await setupPlugins(messageDefs)
+    await pluginRuntime.applyReceived([
+      messagePost(messageId, 'forged', 'mallory', 5),
+    ])
+    const beginRebuild = vi.spyOn(pluginManager, 'beginRebuild')
+    const applied: string[] = []
+    const changed: string[][] = []
+    pluginRuntime.addEventListener('applied', ({ detail }) => {
+      applied.push(...detail.operations.map(({ id }) => id))
+    })
+    pluginRuntime.addEventListener('changed', ({ detail }) => {
+      changed.push(detail.plugins)
+    })
+    const [first] = await plugins.tag.operation.saveTag('first', 'red')
+    const [second] = await plugins.tag.operation.saveTag('second', 'blue')
+    const tag = (operation: typeof first, seq: number): StampedOperation => ({
+      ...operation!,
+      id: uuidv7(),
+      actor: 'Z',
+      seq,
+      lamport: 10 + seq,
+      version: 1,
+      user: 'bob',
+    })
+    const operations = [
+      tag(first, 1),
+      messagePost(messageId, 'from bob', 'bob', 2),
+      tag(second, 2),
+    ]
+
+    await pluginRuntime.applyReceived(operations)
+
+    expect(
+      await Promise.all(operations.map(({ id }) => operationLog.getStatus(id)))
+    ).toEqual(['applied', 'applied', 'applied'])
+    expect(applied).toEqual([operations[0]!.id, operations[2]!.id])
+    expect(beginRebuild).toHaveBeenCalledTimes(1)
+    expect(changed).toEqual([['tag', 'message']])
+  })
+
   test('bob の post を受信した後で、同じ messageId でログの順で後の mallory の post を受信すると、mallory の post は applied で、投稿者は bob、版は bob の post の版だけ', async () => {
     const messageId = messages.columns.id.as(uuidv7())
     const bobPost = messagePost(messageId, 'from bob', 'bob', 1)
@@ -462,18 +505,26 @@ describe('実行時の作り直し', () => {
     const malloryPost = messagePost(messageId, 'forged', 'mallory', 5)
     const bobPost = messagePost(messageId, 'from bob', 'bob', 2)
     const bobEdit = messageEdit(messageId, [bobPost.id], 'edited', 'bob', 7)
+    // 作り直す前の表でも適用できる (consume すれば applied が出る)
+    const otherPost = messagePost(
+      messages.columns.id.as(uuidv7()),
+      'other',
+      'bob',
+      8
+    )
+    const operations = [malloryPost, bobPost, bobEdit, otherPost]
     const { plugins, pluginRuntime, operationLog } =
       await setupPlugins(messageDefs)
     const events = recordEvents(pluginRuntime)
 
-    await pluginRuntime.applyReceived([malloryPost, bobPost, bobEdit])
+    await pluginRuntime.applyReceived(operations)
 
     expect(events.applied.map((ops) => ops.map(({ id }) => id))).toEqual([
       [malloryPost.id],
     ])
     expect(events.changed).toEqual([['message']])
     expect(events.broken).toEqual([])
-    for (const { id } of [malloryPost, bobPost, bobEdit]) {
+    for (const { id } of operations) {
       expect(await operationLog.getStatus(id)).toBe('applied')
     }
     expect(

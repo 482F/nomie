@@ -19,7 +19,11 @@ import {
 import { NotAllowedError } from '@nomie/client-core/errors.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
-import { setupPlugins, type PluginRuntime } from '../helper/client-core.ts'
+import {
+  setupPlugins,
+  type OperationLog,
+  type PluginRuntime,
+} from '../helper/client-core.ts'
 import { itemPluginDefs, labelPluginDefs } from '../helper/plugin.ts'
 import { openStatementGatedConnection } from '../helper/sql-store.ts'
 
@@ -1934,4 +1938,191 @@ describe('作り直しの replay', () => {
       await sqlStore.close()
     }
   )
+})
+
+describe('受信した operation をまとめて確定する', () => {
+  /** 文を見られる接続で item のプラグインを用意し、`COMMIT` の回数を数える。`fail` に文を渡すと、その文を 1 回失敗させる */
+  async function setupGated() {
+    const gate = { commits: 0, fail: undefined as string | undefined }
+    const setup = await setupPlugins(itemPluginDefs, {
+      connection: openStatementGatedConnection(':memory:', async (sql) => {
+        if (gate.fail !== undefined && sql.startsWith(gate.fail)) {
+          gate.fail = undefined
+          throw new Error('statement failed')
+        }
+        gate.commits += sql.startsWith('COMMIT') ? 1 : 0
+      }),
+    })
+    return { ...setup, gate }
+  }
+  const items = (types: ('addItem' | 'addBrokenItem')[]) =>
+    types.map((type, i) =>
+      remoteItemOperation({
+        type,
+        body: { id: uuidv7(), name: `item-${i}` },
+        seq: i + 1,
+        lamport: i + 1,
+      })
+    )
+  const statusesOf = (
+    operationLog: OperationLog,
+    operations: StampedOperation[]
+  ) => Promise.all(operations.map(({ id }) => operationLog.getStatus(id)))
+
+  test('受信した operation は、件数によらず、記録と、適用の 1 周ごとに 1 回だけ確定する', async () => {
+    let commits = 0
+    const { pluginRuntime, operationLog } = await setupPlugins(
+      { chain: chainPluginDef },
+      {
+        connection: openStatementGatedConnection(':memory:', async (sql) => {
+          commits += sql.startsWith('COMMIT') ? 1 : 0
+        }),
+      }
+    )
+    const operations = [
+      chainOperation('a', 'b', 1),
+      chainOperation('b', 'c', 2),
+      ...Array.from({ length: 30 }, (_, i) =>
+        chainOperation(i === 0 ? 'c' : `key-${i}`, null, i + 3)
+      ),
+    ]
+    commits = 0
+
+    await pluginRuntime.applyReceived(operations)
+
+    expect(await operationLog.getUnapplied()).toEqual([])
+    // 記録、受信した順の 1 周、b が applied になる周、a が applied になる周
+    expect(commits).toBe(4)
+  })
+
+  test('applied と broken は、その周を確定した後に、起きた順に 1 件ずつ通知する', async () => {
+    const { pluginRuntime, gate } = await setupGated()
+    const operations = items(['addItem', 'addBrokenItem', 'addItem'])
+    const events: unknown[] = []
+    pluginRuntime.addEventListener('applied', ({ detail }) => {
+      events.push(['applied', detail.operations, gate.commits])
+    })
+    pluginRuntime.addEventListener('broken', ({ detail }) => {
+      events.push(['broken', [detail.operation], gate.commits])
+    })
+    gate.commits = 0
+
+    await pluginRuntime.applyReceived(operations)
+
+    expect(events).toEqual([
+      ['applied', [operations[0]], 2],
+      ['broken', [operations[1]], 2],
+      ['applied', [operations[2]], 2],
+    ])
+  })
+
+  test('まとめた確定が失敗すると、1 件ずつ確定し直し、同じ結果になる', async () => {
+    const { pluginRuntime, plugins, operationLog, gate } = await setupGated()
+    const operations = items(['addItem', 'addBrokenItem', 'addItem'])
+    const { applied, broken } = recordEvents(pluginRuntime)
+    // 適用の確定を失敗させる ((plugin, actor, seq) の重なりの通知は、記録の確定と適用の間に出る)
+    pluginRuntime.addEventListener('seqConflict', () => {
+      gate.fail = 'COMMIT'
+    })
+
+    await pluginRuntime.applyReceived([
+      ...operations,
+      { ...operations[0]!, id: uuidv7() },
+    ])
+
+    expect(gate.fail).toBeUndefined()
+    expect(await plugins.item.core.getItemNames()).toEqual(['item-0', 'item-2'])
+    expect(await statusesOf(operationLog, operations)).toEqual([
+      'applied',
+      'broken',
+      'applied',
+    ])
+    expect(applied.map((detail) => detail.operations)).toEqual([
+      [operations[0]],
+      [operations[2]],
+    ])
+    expect(broken.map(({ operation }) => operation)).toEqual([operations[1]])
+  })
+
+  test('1 件ずつの確定し直しでも確定できない operation は、broken にして知らせ、続く operation と、それを待つ operation は適用する', async () => {
+    /** 失敗させる `COMMIT` (数え始めてからの番号) */
+    const failing = new Set<number>()
+    let commits = 0
+    const { pluginRuntime, operationLog, plugins } = await setupPlugins(
+      { chain: chainPluginDef },
+      {
+        connection: openStatementGatedConnection(':memory:', async (sql) => {
+          if (sql.startsWith('COMMIT') && failing.has(++commits)) {
+            throw new Error(`commit ${commits} failed`)
+          }
+        }),
+      }
+    )
+    const operations = [
+      chainOperation('waits', 'c', 1),
+      chainOperation('b', null, 2),
+      chainOperation('c', null, 3),
+    ]
+    const { applied, broken } = recordEvents(pluginRuntime)
+    commits = 0
+    // 1: 記録、2: まとめた確定、3 と 4: 待つ operation の確定と b の確定
+    failing.add(2).add(4)
+
+    await pluginRuntime.applyReceived(operations)
+
+    expect(await statusesOf(operationLog, operations)).toEqual([
+      'applied',
+      'broken',
+      'applied',
+    ])
+    expect(await plugins.chain.core.getKeys()).toEqual(['c', 'waits'])
+    expect(applied.map((detail) => detail.operations)).toEqual([
+      [operations[2]],
+      [operations[0]],
+    ])
+    expect(broken.map(({ operation }) => operation)).toEqual([operations[1]])
+    expect((broken[0]?.error as Error).message).toContain('commit 4 failed')
+  })
+
+  test('1 件の変更を取り消せないと、その変更を残さずに、1 件ずつ確定し直す', async () => {
+    const { pluginRuntime, plugins, operationLog, gate } = await setupGated()
+    const operations = items(['addItem', 'addBrokenItem', 'addItem'])
+    gate.fail = 'ROLLBACK TO'
+
+    await pluginRuntime.applyReceived(operations)
+
+    expect(gate.fail).toBeUndefined()
+    expect(await plugins.item.core.getItemNames()).toEqual(['item-0', 'item-2'])
+    expect(await statusesOf(operationLog, operations)).toEqual([
+      'applied',
+      'broken',
+      'applied',
+    ])
+  })
+
+  test('容量が足りずに文が失敗すると、入る分だけを適用し、残りは broken にして失敗せず、空きができた後の再試行ですべて applied になる', async () => {
+    const { pluginRuntime, operationLog, sqlStore } = await setupGated()
+    const operations = items(Array.from({ length: 200 }, () => 'addItem'))
+    await pluginRuntime.applyReceived(operations)
+    // 記録だけが済んだ状態にする
+    await sqlStore.sql`DELETE FROM items`.execute()
+    await sqlStore.sql`UPDATE operations SET status = ${'waiting'}`.execute()
+    await sqlStore.sql`VACUUM`.execute()
+    const [{ pageCount } = { pageCount: 0 }] =
+      await sqlStore.sql`PRAGMA page_count`.fetch<{ pageCount: number }>()
+    await sqlStore
+      .sql([
+        `PRAGMA max_page_count = ${pageCount + 2}`,
+      ] as unknown as TemplateStringsArray)
+      .fetch()
+
+    await pluginRuntime.retryUnapplied()
+
+    const statuses = await statusesOf(operationLog, operations)
+    expect(new Set(statuses)).toEqual(new Set(['applied', 'broken']))
+
+    await sqlStore.sql`PRAGMA max_page_count = 100000`.fetch()
+    await pluginRuntime.retryUnapplied()
+    expect(await operationLog.getUnapplied()).toEqual([])
+  })
 })
