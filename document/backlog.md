@@ -143,17 +143,8 @@ architecture.md の判断と CLAUDE.md の規約について、守る仕組み (
    - 確かめ方: pinipi の公開している型を 1 つ壊して pinipi の `pnpm run check` を走らせると、nomie の型エラーで落ちる
 3. ~~同じ ID を作る operation が 2 つ届いても、結果が届く順によらない~~ (済み。2026-12-15。change `table-rebuild`。
    message と tag の fixture に偽造した重なりを足し、ログの順で前のものを残す形にした。user の `register` は元から先勝ち)
-4. **収束のテストの入力を広げる** (下の「許可 (allow) の規則と収束のテスト」の最後の項目)。今の fixture は手書きの 1 本で、fixture に無い入力は確かめられない。
-   - 形の案: プラグインごとに「今の状態を読んで、ランダムな操作を 1 つ行う」関数の一覧 (commands) を書く
-     (message なら、投稿・既存の message を今の heads で編集・削除・他人の message の編集を `forge`。tag なら、作成・ランダムな組の付け外し)。
-     実行する側は、3 つ以上の端末を作り、seed から決まる順で「ランダムな端末で command を 1 つ」「ランダムな 2 端末の間の片方向の同期」「user の切り替え」を
-     決まった回数だけ行い、最後に全端末を同期して、できた operation の集合を今の `checkConvergence` の届ける順 (replay・逆順・ランダム・プラグインごと) にかける。
-     `NotAllowedError` で拒否された command は飛ばす
-   - 固定ファイルは作らない (seed を増やすたびに変わるため)。既定の seed の一覧は固定して `pnpm run check` を決定的にし、環境変数で seed と回数を変えて探せるようにする。
-     落ちたら seed と operation の列を出し、その手順を手書きの fixture に写して回帰のテストにする
-   - 今の `a` / `b` と `sync()` は、端末の配列と片方向の同期の上に作り直す (fixture の書き方は変えない)
-   - 落ちる入力が見つかったら、テストを緩めずに止めて報告する (3 のような、プラグインの側の問題のはず)
-   - 確かめ方: helper のテスト用のプラグイン (`test/src/helper/plugin.ts`) に、届く順で結果の変わる consumer を 1 つ足し、手書きの fixture では通って commands では落ちることを示す
+4. ~~収束のテストの入力を広げる~~ (済み。2026-12-24。change `convergence-commands`。プラグインごとの commands から、3 つの端末の操作の列を seed ごとに作って確かめる。
+   作り直した端末も比べる。architecture.md の「収束のテスト」)
 5. **テストのポートを spec ファイルごとに手で分ける** (CLAUDE.md の「開発環境と検証」)。守る仕組みは無い (重なると、並列の実行でときどき落ちる)。
    `startRelayServer` がポート 0 で OS に選ばせて、決まったポートを返す形にすれば、規約が要らなくなる (pinipi のサーバがポート 0 と、決まったポートの取得に対応しているかは未確認)。
    - 確かめ方: 2 つの spec ファイルが同じ呼び方で中継サーバを立てても、並列の実行で通る。CLAUDE.md からポートの規約を消す
@@ -210,7 +201,7 @@ change `operation-body-schema` と `operation-core-format` で作った (archite
    届ける順はログの順の replay (基準)・逆順・固定の seed のランダムな順列と区切り (`CONVERGENCE_SEED` / `CONVERGENCE_ROUNDS`)・fixture の 2 端末・プラグインごとの replay、
    `retryUnapplied` を呼ばずに waiting と broken が残ることを違反にする (waiting の誤用の検出)、
    ビルトインのプラグインは `builtin/<名前>/convergence.json` に固定し、版とテーブル定義が同じまま固定の operation の replay が変わると更新用の実行でも書かずに失敗する。
-   tag の fixture を作り、tag.spec.ts の手書きの収束のテストを消した。3 つ以上の端末と片方向の同期は、必要になったら足す)
+   tag の fixture を作り、tag.spec.ts の手書きの収束のテストを消した。3 つ以上の端末と片方向の同期は、change `convergence-commands` の自動生成で足した)
 
 - tag の要件: 各プラグインから tag に依存し、検索できる (note なら上部に一覧表示) 程度で良さそう。folder との関係は未決
 - SQLite の authorizer で consume の間に書けるテーブルを限ること (テーブル名に持ち主の接頭辞が要る) は authorizer を前提にした話で、
@@ -499,7 +490,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   2026-12-15 に、message と tag に同じ ID を作る operation の偽造も足した)
 - ~~同じ ID を作る operation が 2 つ届いたときの決め方~~ (済み。2026-12-15。change `table-rebuild`。message の `post` と tag の `saveTag` は (`lamport`, `id`) の小さい方を残す。
   限界: 小さい `lamport` を付けた `post` を作れる不正な ally は、既存の message の投稿者になれる。どの端末でも同じ結果になる)
-- 収束のテストを広げる: 3 つ以上の端末と、操作の列の自動生成 (fixture に無い入力は確かめられない、という限界を狭める)
+- ~~収束のテストを広げる~~ (済み。change `convergence-commands`。3 つの端末と、操作の列の自動生成)
 
 ## チャンネル
 

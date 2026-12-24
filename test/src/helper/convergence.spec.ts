@@ -162,6 +162,37 @@ const randomConsumePluginDef = definePlugin()
   .operation(() => ({ addNote: (text: string) => [{ text }] }))
   .define()
 
+/** consumer が、適用した operation を DB の外に覚えて、2 度目は何もしない (誤用)。表を作り直すと、行が戻らない */
+const rememberingPluginDef = definePlugin()
+  .name('remembering')
+  .table(noteTable)
+  .repository({
+    write: ({ store }) => ({
+      async saveNote(id: string, text: string) {
+        await store
+          .table(noteTable.notes)
+          .saveAll([{ id: noteTable.notes.columns.id.as(id), text }])
+      },
+    }),
+  })
+  .schema(({ string }) => ({
+    addNote: { version: 1, body: { text: string() } },
+  }))
+  .consumer(({ repo }) => {
+    const consumed = new Set<string>()
+    return {
+      async addNote({ id }, { text }) {
+        if (consumed.has(id)) {
+          return
+        }
+        consumed.add(id)
+        await repo.saveNote(id, text)
+      },
+    }
+  })
+  .operation(() => ({ addNote: (text: string) => [{ text }] }))
+  .define()
+
 const copyTable = {
   copies: createTableDef('tagCopies', ({ string }) => ({
     id: { type: string(), notNull: true },
@@ -346,6 +377,31 @@ describe('checkConvergence', () => {
       )
     }
     expect(violations.some(({ kind }) => kind === 'unapplied')).toBe(false)
+  })
+
+  test('consumer が DB の外に状態を持つと、プラグインを作り直した端末だけテーブルが食い違う', async () => {
+    const fixture = defineFixture(
+      { remembering: rememberingPluginDef },
+      async ({ a }) => {
+        await a.plugins.remembering.operator.addNote('hello')
+      }
+    )
+
+    const violations = await checkConvergence('remembering', fixture)
+
+    expect(violations).toContainEqual(
+      expect.objectContaining({
+        kind: 'tableMismatch',
+        order: 'rebuild',
+        plugin: 'remembering',
+        table: 'notes',
+        rows: [],
+      })
+    )
+    // 作り直さない端末では起きない
+    expect(violations.map(orderOf)).toEqual(
+      violations.map(() => expect.stringMatching(/^rebuild/))
+    )
   })
 
   test('seed を指定しなければ、毎回同じ順で受信させる', async () => {

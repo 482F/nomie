@@ -135,7 +135,7 @@
   - `test/src/helper/completion.ts` で、fixture のカーソルの印の位置の補完の候補を確かめられる (LanguageService)。
     使い方の例は `test/src/client-core/plugin/definer.completion.spec.ts`
   - `test/src/helper/convergence.ts` で、収束のテストができる。プラグインの fixture (`defineFixture`。2 つの端末 a, b の公開面・`setUser`・`sync()` で operator を呼ぶ手順) から operation を作り、
-    ログの順の replay・逆順・seed から作ったランダムな順・fixture の 2 端末・プラグインごとの replay で、同じ状態とテーブルになり、waiting と broken が残らないことを確かめる (`checkConvergence`)。
+    ログの順の replay・逆順・seed から作ったランダムな順・fixture の 2 端末・プラグインを作り直した端末・プラグインごとの replay で、同じ状態とテーブルになり、waiting と broken が残らないことを確かめる (`checkConvergence`)。
     fixture の実行中は乱数と時刻を差し替えるので、同じ fixture からは毎回同じ operation ができる。届ける順の seed と回数は `CONVERGENCE_SEED` / `CONVERGENCE_ROUNDS` で変えられる
     fixture は `forge(user, operations)` で、a でも b でもない端末が作ったことにした operation を受信させられる (allow を通らないので、
     拒否されて ignored になる operation や、不正な ally が作る operation を含む収束を確かめられる。operation は端末の `operation.<プラグイン>.<type>(...)` で作る)。
@@ -144,6 +144,12 @@
       `test/src/client-core/plugin/builtin/convergence.spec.ts` が、結果を `client-core/src/plugin/builtin/<名前>/convergence.json` と比べる。
       固定ファイルの更新は形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test`。版とテーブル定義を変えずに consume の結果を変えると、更新でも書かずに失敗する
     - helper 自体のテスト (誤用の検出、固定の規則、テスト用のプラグイン) は `test/src/helper/convergence.spec.ts`
+  - `test/src/helper/generated-convergence.ts` で、操作の列を自動で作って収束を確かめられる (fixture に無い入力のため)。プラグインごとの commands (`defineCommands`。
+    今の状態を読んで、ランダムな操作を 1 つ行う関数の一覧) を、3 つの端末で seed から決まる順に、片方向の同期・user の切り替え・プラグインの作り直しと混ぜて行う (`checkGeneratedConvergence`)
+    - ビルトインの commands は `test/src/client-core/plugin/builtin/commands/` に置く (一覧の名前ごとに要り、無いと型エラー。type を足したら、その operation を作る command も足す。無いとテストが落ちる)。
+      検査は `test/src/client-core/plugin/builtin/generated-convergence.spec.ts`。固定ファイルは無い
+    - 広げて探すときは `CONVERGENCE_SEQUENCE_SEED=1000 CONVERGENCE_SEQUENCES=200 CONVERGENCE_STEPS=200 pnpm --filter @nomie/test exec vitest run builtin/generated-convergence` のように、最初の seed・列の数・手順の数を渡す
+    - 落ちたら、同じ違反を出す環境変数と、縮めた手順と operation の一覧が出る。テストを緩めずに原因を調べ、手順を手書きの fixture に写して回帰のテストにする
   - `test/src/script/mutate.ts` で、変異テストができる (対象の行に、検査を外す・throw を消す・await を外すなどの変異を 1 つずつ入れてテストを走らせ、
     どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
     `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。

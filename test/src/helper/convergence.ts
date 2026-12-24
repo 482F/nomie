@@ -31,7 +31,7 @@ import { writeJson } from './format-lock.ts'
  * 違反は値の一覧で返し、`describeViolation` で文にする (形式の固定と同じ形)。
  */
 
-type AnyPluginDefs = { [key in string]: PluginDefinition<any> }
+export type AnyPluginDefs = { [key in string]: PluginDefinition<any> }
 
 /** fixture の端末の公開面 (operator / can / core / table)。キーは fixture の定義のキー */
 export type FixturePlugins<Defs extends AnyPluginDefs> = {
@@ -201,7 +201,9 @@ function stubRandomness(seed: number) {
 }
 
 /** 収束のテストの端末。`setupPlugins` の scope と、broken になった operation のエラー */
-interface Terminal {
+export interface Terminal {
+  /** 違反の順の名前に出る端末の名前 */
+  readonly name: string
   readonly context: Awaited<ReturnType<typeof setupPlugins<AnyPluginDefs>>>
   /** broken になった operation の id -> エラー (最後のもの) */
   readonly errors: Map<string, unknown>
@@ -210,10 +212,10 @@ interface Terminal {
 
 async function createTerminal(
   pluginDefs: AnyPluginDefs,
-  actorId?: string
+  name: string
 ): Promise<Terminal> {
   const context = await setupPlugins(pluginDefs, {
-    actorId,
+    actorId: `actor-${name}`,
     diffLimit: maxOperations,
   })
   const errors = new Map<string, unknown>()
@@ -222,6 +224,7 @@ async function createTerminal(
     errors.set(detail.operation.id, detail.error)
   })
   return {
+    name,
     context,
     errors,
     setUser(value) {
@@ -279,64 +282,133 @@ function toFixtureTerminal(
 /** `forge` の operation を作ったことにする端末の actor */
 const forgedActor = 'actor-forged'
 
-/** fixture を、乱数と時刻を差し替えて実行する。最後に同期し、2 つの端末と operation の集合 (ログの順) を返す */
-async function runFixture(fixture: Fixture) {
+/** 手順を実行する端末の組 (fixture と、操作の列の自動生成が使う) */
+export interface Session {
+  /** 端末。`runSession` に渡した名前の順 */
+  readonly terminals: readonly Terminal[]
+  /** 端末の公開面。operator は、呼ぶたびに時計を 1 ms 進めてから記録する */
+  expose(terminal: Terminal): FixtureTerminal<AnyPluginDefs>
+  /**
+   * `from` のログの operation を、ログの順に `to` に受信させる (片方向の同期)。`select` を渡すと、選んだものだけを送る。
+   * `to` に新しく記録されたものを返す
+   */
+  send(
+    from: Terminal,
+    to: Terminal,
+    select?: (operation: StampedOperation) => boolean
+  ): Promise<StampedOperation[]>
+  /**
+   * どの端末でもない端末 (`actor`) が `user` として作ったことにした operation を作る (受信はさせない)。
+   * seq は actor とプラグインごとに 1 から、lamport は `lamport` から 1 つずつ増える
+   */
+  stampForged(
+    operations: readonly Operation[],
+    meta: { actor: string; user: string | null; lamport: number }
+  ): StampedOperation[]
+}
+
+/** 端末のログの lamport の最大値。空なら 0 */
+export async function maxLamport(terminal: Terminal): Promise<number> {
+  return (await readLog(terminal)).at(-1)?.lamport ?? 0
+}
+
+/**
+ * 端末を作って手順 `run` を、乱数と時刻を差し替えて実行する。最後にすべての端末を同期し、端末と operation の集合 (ログの順) を返す。
+ *
+ * @param names 端末の名前。actor は `actor-<名前>`
+ */
+export async function runSession(
+  pluginDefs: AnyPluginDefs,
+  names: readonly string[],
+  run: (session: Session) => Promise<void>
+): Promise<{ operations: StampedOperation[]; terminals: Terminal[] }> {
   const stub = stubRandomness(generationSeed)
   try {
-    const a = await createTerminal(fixture.pluginDefs, 'actor-a')
-    const b = await createTerminal(fixture.pluginDefs, 'actor-b')
-    const sync = async () => {
-      await b.context.pluginRuntime.applyReceived(await readLog(a))
-      await a.context.pluginRuntime.applyReceived(await readLog(b))
+    const terminals: Terminal[] = []
+    for (const name of names) {
+      terminals.push(await createTerminal(pluginDefs, name))
     }
     const forgedSeqs = new Map<string, number>()
-    const forge = async (
-      user: string | null,
-      operations: readonly Operation[]
-    ) => {
-      stub.tick()
-      let lamport = Math.max(0, ...(await readLog(a)).map((o) => o.lamport))
-      const stamped = operations.map((operation): StampedOperation => {
-        const plugin = a.context.pluginManager.getPluginByName(operation.plugin)
-        const entry =
-          plugin && Object.hasOwn(plugin.schema, operation.type)
-            ? plugin.schema[operation.type]
-            : undefined
-        if (!entry) {
-          throw new Error(
-            `cannot forge ${operation.plugin}.${operation.type}: the type is not loaded`
-          )
-        }
-        const seq = (forgedSeqs.get(operation.plugin) ?? 0) + 1
-        forgedSeqs.set(operation.plugin, seq)
-        lamport++
-        return {
-          id: uuidv7(),
-          plugin: operation.plugin,
-          actor: forgedActor,
-          seq,
-          lamport,
-          type: operation.type,
-          version: entry.version,
-          user,
-          // ログを介す場合と同じく、JSON で往復させた body にする
-          body: JSON.parse(JSON.stringify(operation.body)) as Operation['body'],
-        }
-      })
-      await a.context.pluginRuntime.applyReceived(stamped)
-      await b.context.pluginRuntime.applyReceived(stamped)
+    const session: Session = {
+      terminals,
+      expose: (terminal) => toFixtureTerminal(terminal, stub.tick),
+      async send(from, to, select = () => true) {
+        return await to.context.pluginRuntime.applyReceived(
+          (await readLog(from)).filter(select)
+        )
+      },
+      stampForged(operations, { actor, user, lamport }) {
+        stub.tick()
+        const { pluginManager } = terminals[0]!.context
+        return operations.map((operation, index): StampedOperation => {
+          const plugin = pluginManager.getPluginByName(operation.plugin)
+          const entry =
+            plugin && Object.hasOwn(plugin.schema, operation.type)
+              ? plugin.schema[operation.type]
+              : undefined
+          if (!entry) {
+            throw new Error(
+              `cannot forge ${operation.plugin}.${operation.type}: the type is not loaded`
+            )
+          }
+          const seqKey = `${actor} ${operation.plugin}`
+          const seq = (forgedSeqs.get(seqKey) ?? 0) + 1
+          forgedSeqs.set(seqKey, seq)
+          return {
+            id: uuidv7(),
+            plugin: operation.plugin,
+            actor,
+            seq,
+            lamport: lamport + index,
+            type: operation.type,
+            version: entry.version,
+            user,
+            // ログを介す場合と同じく、JSON で往復させた body にする
+            body: JSON.parse(
+              JSON.stringify(operation.body)
+            ) as Operation['body'],
+          }
+        })
+      },
     }
-    await fixture.run({
-      a: toFixtureTerminal(a, stub.tick),
-      b: toFixtureTerminal(b, stub.tick),
-      sync,
-      forge,
-    })
-    await sync()
-    return { operations: await readLog(a), a, b }
+    await run(session)
+    await syncAll(session)
+    return { operations: await readLog(terminals[0]!), terminals }
   } finally {
     stub.restore()
   }
+}
+
+/** すべての端末が互いに持っていない operation を受信させる。呼んだあとは、どの端末も同じ operation を持つ */
+async function syncAll({ terminals, send }: Session) {
+  // 後ろの端末へ順に集め、最後の端末が全件を持ってから、前の端末へ戻す
+  for (let i = 1; i < terminals.length; i++) {
+    await send(terminals[i - 1]!, terminals[i]!)
+  }
+  for (let i = terminals.length - 2; 0 <= i; i--) {
+    await send(terminals.at(-1)!, terminals[i]!)
+  }
+}
+
+/** fixture を、乱数と時刻を差し替えて実行する。最後に同期し、2 つの端末と operation の集合 (ログの順) を返す */
+async function runFixture(fixture: Fixture) {
+  return await runSession(fixture.pluginDefs, ['a', 'b'], async (session) => {
+    const [a, b] = session.terminals as [Terminal, Terminal]
+    await fixture.run({
+      a: session.expose(a),
+      b: session.expose(b),
+      sync: () => syncAll(session),
+      async forge(user, operations) {
+        const stamped = session.stampForged(operations, {
+          actor: forgedActor,
+          user,
+          lamport: (await maxLamport(a)) + 1,
+        })
+        await a.context.pluginRuntime.applyReceived(stamped)
+        await b.context.pluginRuntime.applyReceived(stamped)
+      },
+    })
+  })
 }
 
 /** fixture を実行し、確かめる operation の集合 (ログの順) を返す */
@@ -381,7 +453,7 @@ async function deliver(
   pluginDefs: AnyPluginDefs,
   batches: readonly StampedOperation[][]
 ) {
-  const terminal = await createTerminal(pluginDefs)
+  const terminal = await createTerminal(pluginDefs, 'receiver')
   for (const batch of batches) {
     await terminal.context.pluginRuntime.applyReceived(batch)
   }
@@ -389,7 +461,7 @@ async function deliver(
 }
 
 /** 定義と、その依存先の定義をたどり、名前 -> 定義にする (索引の提供者は除く) */
-function pluginDefinitionsByName(
+export function pluginDefinitionsByName(
   pluginDefs: AnyPluginDefs
 ): Map<string, PluginDefinition<any>> {
   return new Map(
@@ -493,20 +565,22 @@ function describeError(error: unknown) {
 
 /**
  * 端末の状態とテーブルを、ログの順の replay の端末と比べる。
- * `operations` の各 operation が applied か ignored で、状態が replay と同じであることと、`plugins` のテーブルが replay と同じであることを求める
+ * `operations` の各 operation が applied か ignored で、状態が replay と同じであることと、`plugins` のテーブルが replay と同じであることを求める。
+ * `complete` が偽なら、`operations` は参照先の欠けた一部なので、replay と同じなら waiting のままでもよい
  */
 function compareObservation(
   order: string,
   observation: Observation,
   reference: Observation,
   operations: readonly StampedOperation[],
-  plugins: readonly string[]
+  plugins: readonly string[],
+  { complete = true }: { complete?: boolean } = {}
 ): ConvergenceViolation[] {
   const violations: ConvergenceViolation[] = []
   for (const operation of operations) {
     const status = observation.statuses.get(operation.id) ?? null
     const expected = reference.statuses.get(operation.id) ?? null
-    if (status !== 'applied' && status !== 'ignored') {
+    if (complete && status !== 'applied' && status !== 'ignored') {
       const error = observation.errors.get(operation.id)
       violations.push({
         kind: 'unapplied',
@@ -549,7 +623,7 @@ function compareObservation(
   return violations
 }
 
-function envInteger(name: string, fallback: number) {
+export function envInteger(name: string, fallback: number) {
   const value = process.env[name]
   if (value === undefined || value === '') {
     return fallback
@@ -617,11 +691,115 @@ async function readSnapshot(
     : (JSON.parse(text) as ConvergenceSnapshot)
 }
 
+/** 端末の読み込んだプラグインをすべて作り直す (table-rebuild。形式の違うプラグインを開いたときと同じ処理) */
+async function rebuildAll(terminal: Terminal) {
+  for (const name of terminal.context.pluginManager.getPluginNames()) {
+    await rebuildPlugin(terminal, name)
+  }
+}
+
+/** 端末のプラグインを 1 つ作り直す。待つ組に積み、排他に入る処理 (空の受信) に作り直させる */
+export async function rebuildPlugin({ context }: Terminal, plugin: string) {
+  context.pluginManager.requireRebuild(plugin)
+  await context.pluginRuntime.applyReceived([])
+}
+
+/**
+ * operation の集合 (ログの順) と、それを作った端末から、届く順・作り直し・プラグインごとの replay で同じ状態と同じテーブルになるかを確かめる。
+ * 違反と、プラグインごとの replay の端末を観察したもの (固定ファイルの元) を返す
+ */
+export async function checkOrders(
+  pluginDefs: AnyPluginDefs,
+  definitions: ReadonlyMap<string, PluginDefinition<any>>,
+  { operations, terminals }: Awaited<ReturnType<typeof runSession>>,
+  seed: number,
+  rounds: number
+) {
+  const allPlugins = [...definitions.keys()]
+  const replayed = await deliver(pluginDefs, [operations])
+  const reference = await observe(replayed, operations, definitions)
+  const violations = compareObservation(
+    'replay',
+    reference,
+    reference,
+    operations,
+    allPlugins
+  )
+  // 端末は 1 つずつ作って受信させる
+  const orders: [string, () => Promise<Terminal>][] = [
+    ...terminals.map((terminal): [string, () => Promise<Terminal>] => [
+      terminal.name,
+      async () => terminal,
+    ]),
+    [
+      'rebuild',
+      async () => {
+        await rebuildAll(replayed)
+        return replayed
+      },
+    ],
+    ...createDeliveries(operations, seed, rounds).map(
+      ({ name, batches }): [string, () => Promise<Terminal>] => [
+        name,
+        () => deliver(pluginDefs, batches),
+      ]
+    ),
+  ]
+  for (const [order, prepare] of orders) {
+    violations.push(
+      ...compareObservation(
+        order,
+        await observe(await prepare(), operations, definitions),
+        reference,
+        operations,
+        allPlugins
+      )
+    )
+  }
+
+  // 参照先の欠けた端末 (waiting を持つ) の作り直し。全件の同期を待つと、受信の再試行が作り直しの誤りを直してしまうので、その場で比べる
+  const random = createRandom(seed)
+  for (let round = 1; round <= rounds; round++) {
+    const part = operations.filter(() => random() < 0.5)
+    const partial = await deliver(pluginDefs, [part])
+    const partialReference = await observe(partial, part, definitions)
+    await rebuildAll(partial)
+    violations.push(
+      ...compareObservation(
+        `rebuild:partial(seed=${seed})#${round}`,
+        await observe(partial, part, definitions),
+        partialReference,
+        part,
+        allPlugins,
+        { complete: false }
+      )
+    )
+  }
+
+  const pluginObservations = new Map<string, Observation>()
+  for (const plugin of new Set(operations.map((o) => o.plugin))) {
+    const own = operations.filter((o) => o.plugin === plugin)
+    const observation = await observe(
+      await deliver(pluginDefs, [own]),
+      own,
+      definitions
+    )
+    pluginObservations.set(plugin, observation)
+    violations.push(
+      ...compareObservation(`replay:${plugin}`, observation, reference, own, [
+        plugin,
+      ])
+    )
+  }
+  return { violations, pluginObservations }
+}
+
 /**
  * fixture から作った operation が、届く順・waiting からの再試行・replay によらず、同じ状態と同じテーブルになるかを確かめ、違反を返す。
  *
  * - fixture を 2 回実行し、operation が違えば `nondeterministic` だけを返す
- * - 新しい端末に、ログの順の replay (基準)、逆順、seed から作ったランダムな順で受信させ、fixture を実行した 2 つの端末とあわせて基準と比べる
+ * - 新しい端末に、ログの順の replay (基準)、逆順、seed から作ったランダムな順で受信させ、fixture を実行した 2 つの端末と、基準の端末のプラグインをすべて作り直したものをあわせて基準と比べる
+ * - ランダムに選んだ一部だけを受信した端末で、プラグインをすべて作り直し、作り直す前と比べる
  * - 現れるプラグインごとに、そのプラグインの operation だけを replay し、そのプラグインの分を基準と比べる
  * - `snapshot` を渡すと、`name` のプラグインの収束の固定ファイル (`<dir>/<name>/convergence.json`) と比べ、`update` なら書き直す
  *   (収束の違反があるときと、版とテーブル定義が同じまま固定の operation の replay が変わったときは書かない)
@@ -657,60 +835,14 @@ export async function checkConvergence(
     return [{ kind: 'nondeterministic', plugin: name }]
   }
   const { operations } = generated
-  const allPlugins = [...definitions.keys()]
-
-  const reference = await observe(
-    await deliver(pluginDefs, [operations]),
-    operations,
-    definitions
+  const { violations, pluginObservations } = await checkOrders(
+    pluginDefs,
+    definitions,
+    generated,
+    seed,
+    rounds
   )
-  const violations = compareObservation(
-    'replay',
-    reference,
-    reference,
-    operations,
-    allPlugins
-  )
-  // 端末は 1 つずつ作って受信させる
-  const terminals: [string, () => Promise<Terminal>][] = [
-    ['a', async () => generated.a],
-    ['b', async () => generated.b],
-    ...createDeliveries(operations, seed, rounds).map(
-      ({ name, batches }): [string, () => Promise<Terminal>] => [
-        name,
-        () => deliver(pluginDefs, batches),
-      ]
-    ),
-  ]
-  for (const [order, createTerminal] of terminals) {
-    violations.push(
-      ...compareObservation(
-        order,
-        await observe(await createTerminal(), operations, definitions),
-        reference,
-        operations,
-        allPlugins
-      )
-    )
-  }
-
-  let targetObservation: Observation | undefined
-  for (const plugin of new Set(operations.map((o) => o.plugin))) {
-    const own = operations.filter((o) => o.plugin === plugin)
-    const observation = await observe(
-      await deliver(pluginDefs, [own]),
-      own,
-      definitions
-    )
-    if (plugin === name) {
-      targetObservation = observation
-    }
-    violations.push(
-      ...compareObservation(`replay:${plugin}`, observation, reference, own, [
-        plugin,
-      ])
-    )
-  }
+  const targetObservation = pluginObservations.get(name)
 
   if (!options.snapshot) {
     return violations

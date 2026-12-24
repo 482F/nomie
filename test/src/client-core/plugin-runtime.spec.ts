@@ -1496,3 +1496,55 @@ describe('変化の知らせ', () => {
     })
   })
 })
+
+describe('作り直しの replay', () => {
+  /** chain を作り直す (作り直しを待つ組に積み、排他に入る処理に作り直させる) */
+  async function rebuildChain({
+    pluginManager,
+    pluginRuntime,
+  }: Pick<
+    Awaited<ReturnType<typeof setupPlugins>>,
+    'pluginManager' | 'pluginRuntime'
+  >) {
+    pluginManager.requireRebuild('chain')
+    // 1 件も受信しないので、受信の側の再試行は走らない
+    await pluginRuntime.applyReceived([])
+  }
+
+  test('ログの順で前のものが後のものを待つ連なりは、作り直しの中で、applied になるものが無くなるまで waiting を再試行してすべて applied になる', async () => {
+    const setup = await setupPlugins({ chain: chainPluginDef })
+    // ログの順の 1 周では d だけ、続く 1 周ごとに c、b、a の順に 1 件ずつ applied になる
+    const operations = [
+      chainOperation('a', 'b', 1),
+      chainOperation('b', 'c', 2),
+      chainOperation('c', 'd', 3),
+      chainOperation('d', null, 4),
+    ]
+    await setup.pluginRuntime.applyReceived(operations)
+
+    await rebuildChain(setup)
+
+    expect(await setup.plugins.chain.core.getKeys()).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+    ])
+    for (const { id } of operations) {
+      expect(await setup.operationLog.getStatus(id)).toBe('applied')
+    }
+  })
+
+  test('operation を区切って読む件数をまたぐ数の operation も、1 件も欠けずに作り直す', async () => {
+    const setup = await setupPlugins({ chain: chainPluginDef })
+    // plugin-runtime の rebuildBatchSize (200) の 2 倍を超える数。件数を変えたら、またぐ数にする
+    const keys = Array.from({ length: 450 }, (_, i) => `key-${1000 + i}`)
+    await setup.pluginRuntime.applyReceived(
+      keys.map((key, i) => chainOperation(key, null, i + 1))
+    )
+
+    await rebuildChain(setup)
+
+    expect(await setup.plugins.chain.core.getKeys()).toEqual(keys)
+  })
+})

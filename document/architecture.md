@@ -640,14 +640,23 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - スナップショットは、そのプラグインの operation と、そのプラグインだけの replay の状態とそのプラグインの分の行、固定したときの版とテーブル定義
   (宣言した索引の提供者のものを含む) の記録を持つ。版とテーブル定義が同じまま、固定の operation の replay が固定と違えば、更新用の実行でも書かずに失敗する。
   fixture の変更など他の差は、更新用の実行で書き直す。
-- 限界: fixture に無い入力での意味の変化は検出できない。consume の変更と同時に無関係な列を足すと、版を上げなくても通る (テーブル定義が変わるので作り直しは走る)。
+- 手書きの fixture に無い操作の重なりは、操作の列を自動で作って確かめる。プラグインごとの commands (今の状態を読んで、ランダムな操作を 1 つ行う関数の一覧) を、
+  3 つの端末で seed から決まる順に、片方向の同期 (ログの一部だけのこともある)・user の切り替え・プラグインの作り直しと混ぜて行い、できた operation を同じ届ける順にかける。
+  - 固定ファイルは作らない (seed を増やすたびに変わるため)。既定の seed は固定で、環境変数で広げて探す。落ちたら、手順を縮めて seed・手順・operation を出す
+  - 前提: commands が作る操作だけを確かめる。既定の列がすべての type の applied と ignored を含むことはテストが守るが、値の選び方の偏りは守れない
+  - 考え直す条件: 手書きの fixture か実際の利用で見つかった食い違いを、列を増やしても見つけられないとき (commands か手順の割合を変える)
+- 作り直し (「テーブルは作り直す」) も比べる: ログの順の replay の後にすべてのプラグインを作り直した端末と、一部だけを受信した端末 (waiting を持つ) を作り直した前後。
+  `replay` の順は受信の処理で適用し、作り直しの処理を通らないため。作り直しが operation を区切って読む境と、waiting の周の繰り返しは `plugin-runtime.spec.ts` が見る
+- 限界: 固定ファイルは、fixture に無い入力での意味の変化 (どの端末でも同じように変わるもの) は検出できない。consume の変更と同時に無関係な列を足すと、版を上げなくても通る (テーブル定義が変わるので作り直しは走る)。
   索引の提供者の書き口の処理だけを変えると、元のプラグインの違反になる (提供者は版を持たないので、提供者のテーブル定義を変える)。
 - fixture は、allow が ignored にする operation (他のユーザの編集と削除、tag の ID と名前の合わない `saveTag` と規則に合わない表示名) と、既にある ID を作る operation の偽造 (message の `post`) を含む。
   逆順やランダムな順では、偽造したものが先に届き、ログの順で前のものが後から届いたところで作り直す (`RebuildRequiredError`)。
 - 状態: 実装済み (change `convergence-test`)。helper は `test/src/helper/convergence.ts` (`defineFixture` / `checkConvergence`)、
   ビルトインの fixture は `test/src/client-core/plugin/builtin/fixture/`、検査は `test/src/client-core/plugin/builtin/convergence.spec.ts`、
   スナップショットは `client-core/src/plugin/builtin/<名前>/convergence.json` (形式の固定と同じ `UPDATE_FORMAT=1 pnpm run test` で更新)。
-  3 つ以上の端末と片方向の同期は、[3] の版のマージなどで要るとわかったら足す。
+  操作の列の自動生成は実装済み (change `convergence-commands`。`test/src/helper/generated-convergence.ts` の `defineCommands` / `checkGeneratedConvergence`、
+  ビルトインの commands は `test/src/client-core/plugin/builtin/commands/`、検査は同じディレクトリの隣の `generated-convergence.spec.ts`)。
+  手書きの fixture は 2 端末のままで、3 つ以上の端末は自動生成だけが使う。
 
 ### 補完が効き、同じ内容を 2 度書かない
 
