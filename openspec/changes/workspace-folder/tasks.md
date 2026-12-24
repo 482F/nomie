@@ -5,13 +5,16 @@
 - [ ] 0.1 web 版で、端末固有の DB を足したときのメモリを測る (ワークスペース 1・5 個、Chromium の本体の Worker と入れ子の Worker の合計)。確かめ方: 数値を design のユーザーが判断する点の 4 に書く。許容できなければ、実装の前にユーザーと案 (a)・(b) を決める
 - [ ] 0.2 前の版の端末 DB の照合 (今の `registrationsTableDef` と記録の表) を、前の版の固定ファイルの記録で通ることを確かめる (移行の口が前の版の形だけを読むこと)。確かめ方: 前の版の `internal-tables.json` の `terminal` の記録を固定のテストに残し、それと照合して通る
 
+- [ ] 0.3 spec の delta を、意味の変わる既存の要件 (terminal の「ワークスペースを開いて一覧に加える」「本体の端末の層を閉じる」「用意の結果を通り道の向こうに知らせる」「保存した接続の設定を変える」、db-format の「形式の違う DB を開かない」) まで広げ、design-critic に読ませ直す
+
 ## 1. 本体
 
 - [ ] 1.1 `internal-tables.ts`: DB の種類 `local` (形式の記録の表・登録の表・`device_values`)。中身の DB の持ち主から `device_values` を外す。前の版の端末 DB の持ち主は、移行のためだけに残す。`internal-tables.json` を手で直す。確かめ方: `internal-tables.spec.ts` と `db-format.spec.ts` の「DB の表は正規の形」「開いた DB の表と索引」
 - [ ] 1.2 `terminal.ts` の `TerminalStorage` をフォルダの ID で引く形にし、test の helper (`createMemoryStorage`・`createFileStorage`) を合わせる。門 (`storage.gate`) にフォルダの口を足す。確かめ方: 型検査
+- [ ] 1.2b 端末固有の DB の列の部品 (`LocalDb`。Decision 8)。確かめ方: `device_values` のトランザクションの途中に登録の書き込みを挟むテストが、`test` と `test:yield` で通る
 - [ ] 1.3 `terminal.ts`: 用意 (フォルダの一覧・Decision 4 の表)、`open` の順、`remove` の順、`changeConnection` とログイン中のユーザの保存を、項目の端末固有の DB に書く。確かめ方: terminal の spec の「作る順と、作りかけと消しかけの残りを片付ける」「登録を読めないフォルダ」と、変えたシナリオが `test` と `test:yield` で通る
 - [ ] 1.4 `blob/device-values.ts`・`workspace-blobs.ts`: 端末固有の値を端末固有の DB に置き、`discard()` の書き戻しをやめて `Promise<void>` にする。確かめ方: blob-store と db-format の変えたシナリオ、`blob-sync` の既存のシナリオ
-- [ ] 1.5 移行 (terminal の「前の版の登録を移す」)。確かめ方: 前の版の形で端末 DB とワークスペース DB を作ったファイルの保存先から用意するテスト
+- [ ] 1.5 移行 (terminal の「前の版の登録を移す」)。確かめ方: 前の版の形で端末 DB とワークスペース DB を作ったファイルの保存先から用意するテスト。1 行を写した後に止める・写した登録を外してから用意し直す (外した登録が戻らない)
 - [ ] 1.6 `terminal-channel/`: 開けなかった項目の `serverUrl`・`workspaceName` を `string | null` に、理由に「端末固有の DB が無い」を足す。確かめ方: 型検査と境のテスト
 
 ## 2. 画面
@@ -22,7 +25,7 @@
 ## 3. web 版
 
 - [ ] 3.1 `client-web/src/host.ts`: OPFS の置き場所 (web-host の「OPFS の保存先」)、フォルダの一覧、フォルダを消す口、前の版の端末 DB の口。確かめ方: `browser-check.ts` の web-host のシナリオ
-- [ ] 3.2 `scripts/check-page/` と `browser-check.ts`: 前の版の登録が残る (前の版の形の端末 DB を OPFS に書いてから開く)、端末固有の DB の形式の違い、残ったフォルダ。確かめ方: `node client-web/scripts/browser-check.ts`
+- [ ] 3.2 `scripts/check-page/` と `browser-check.ts`: 前の版の登録が残る (前の版 `ee9100d` をビルドした画面で登録してから、新しい版で開く)、端末固有の DB の形式の違い、残ったフォルダ。確かめ方: `node client-web/scripts/browser-check.ts`
 
 ## 4. 確かめる
 
