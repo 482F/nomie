@@ -28,7 +28,12 @@
 ## 4. 確かめる
 
 - [x] 4.1 `pnpm run check` (4 コアでは `--maxWorkers=2`)
-- [ ] 4.2 `node test/src/script/mutate.ts --since <着手したときのコミット>` の生き残りを見る
+- [x] 4.2 `node test/src/script/mutate.ts --since <着手したときのコミット>` の生き残りを見る
+      (2026-12-24、`--since ee9100d`: 生き残り 17 件 (実行するテストが無い 2 件を含む)。7 件はテストを足して埋めた (空のフォルダを消し終わってから resolve する、表の無いワークスペース DB は無いと同じ、
+      作る途中の印を先に書く・書けなければ作らない、外す印を書けなければ何も消さない、残りやフォルダを消せないときの `console.error`)。
+      残りは結果の変わらない変異: async の関数の `return` の前の `await` (`noRegistration`・`openSession`・`createWorkspaceDb`)、
+      node:sqlite の同期的に閉じる接続の `close` の `await` (`local-db.ts`・`hasWorkspaceDb`・`readFolder`・外すときと作る失敗の後始末)、
+      項目の無いキーの後始末の条件 (`removingByKey`)、閉じた後の `valuesOf` の検査 (画面の側からは、閉じたハンドルが先に失敗するので届かない防御))
 
 ## 5. 仕上げ
 

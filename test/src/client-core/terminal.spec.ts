@@ -291,7 +291,66 @@ describe('ワークスペースを開いて一覧に加える', () => {
   })
 })
 
+describe('作る順', () => {
+  test('ワークスペース DB を作る前に、端末固有の DB に作る途中の印の登録の行が書かれている', async () => {
+    const setup = await setupWithFile()
+    const stopped = setup.storage.gate.stop({ call: 'createWorkspaceDb' })
+    const opening = setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await stopped.reached
+    const [folder] = await setup.storage.listFolders()
+
+    const store = await setup.storage.openDbFile({ localOf: folder! })
+    try {
+      expect(
+        await store.sql`SELECT state FROM registration`.fetch()
+      ).toStrictEqual([{ state: 'creating' }])
+    } finally {
+      await store.close()
+    }
+    stopped.release()
+    await opening
+  })
+
+  test('開くのに失敗し、フォルダも消せないと、console.error に出し、open は開く失敗で reject する', async () => {
+    const setup = await setupWithFile({
+      plugins: [tagPluginDef, clashPluginDef],
+    })
+    setup.storage.failsToDelete = (call) => call === 'deleteWorkspaceDb'
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    disposes.push(() => consoleError.mockRestore())
+
+    await expect(
+      setup.terminal.open(unreachableSettings(), {
+        tag: tagPluginDef,
+        clash: clashPluginDef,
+      })
+    ).rejects.toThrow('is already owned by')
+    expect(consoleError).toHaveBeenCalledWith(
+      'failed to delete the folder of the workspace that failed to open',
+      expect.objectContaining({
+        message: expect.stringContaining('failed to delete the workspace DB'),
+      })
+    )
+  })
+})
+
 describe('登録の行を書くのに失敗したとき', () => {
+  test('作る途中の印の登録の行を書くのに失敗すると、ワークスペース DB を作らずに reject し、フォルダを消し、一覧は変わらない', async () => {
+    const setup = await setupWithFile()
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && /^INSERT INTO "?registration/.test(sql.trimStart())
+
+    await expect(
+      setup.host().open(unreachableSettings(), [tagPluginDef.name])
+    ).rejects.toThrowError('the statement failed')
+
+    expect(setup.storage.createdFolders()).toEqual([])
+    expect(await setup.storage.listFolders()).toEqual([])
+    expect(setup.host().list()).toEqual([])
+  })
+
   test('登録の行を使える状態にするのに失敗すると reject し、開いたハンドルを閉じ、作ったフォルダを消し、一覧は変わらない', async () => {
     const setup = await setupWithFile()
     // 登録の行の状態を書く文を失敗させる
@@ -911,6 +970,40 @@ describe('フォルダの読み分け', () => {
     }
   })
 
+  test('端末固有の DB が無く、ワークスペース DB が表の無い空の DB のフォルダは、ワークスペース DB が無いのと同じで、用意で消える', async () => {
+    const { setup, folder } = await openAndRewriteLocal()
+    await setup.storage.deleteDbFile({ localOf: folder })
+    await setup.storage.deleteDbFile({ workspaceOf: folder })
+    await (await setup.storage.openDbFile({ workspaceOf: folder })).close()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.folderExists(folder)).toBe(false)
+  })
+
+  test('作る途中の印のフォルダを消せなくても、用意は続き、console.error に出し、次の用意で消える', async () => {
+    const { setup, folder } = await openAndRewriteLocal(async (store) => {
+      await store.sql`UPDATE registration SET state = 'creating'`.execute()
+    })
+    setup.storage.failsToDelete = (call) => call === 'deleteWorkspaceDb'
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    disposes.push(() => consoleError.mockRestore())
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(consoleError).toHaveBeenCalledWith(
+      'failed to delete a half-made folder',
+      expect.objectContaining({
+        message: expect.stringContaining('failed to delete the workspace DB'),
+      })
+    )
+    setup.storage.failsToDelete = () => false
+    await setup.restart()
+    expect(await setup.storage.folderExists(folder)).toBe(false)
+  })
+
   test('端末固有の DB もワークスペース DB も無いフォルダは、用意で消える', async () => {
     const { setup, folder } = await openAndRewriteLocal()
     await setup.storage.deleteDbFile({ localOf: folder })
@@ -961,7 +1054,50 @@ describe('フォルダの読み分け', () => {
   })
 })
 
+describe('外し終わり', () => {
+  test('remove は、空のフォルダを消し終わってから resolve する', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const stopped = setup.storage.gate.stop({ call: 'deleteFolderIfEmpty' })
+    let removed = false
+    const removing = setup.terminal.remove(handle.id).then(() => {
+      removed = true
+    })
+    await stopped.reached
+    await roundTrip(setup.terminal)
+    expect(removed).toBe(false)
+
+    stopped.release()
+    await removing
+    expect(await setup.storage.folderExists(handle.id)).toBe(false)
+  })
+})
+
 describe('外すのに失敗したとき', () => {
+  test('外す途中の印を書くのに失敗すると reject し、何も消さず、用意し直すとまた開く', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && sql.trimStart().startsWith('UPDATE')
+
+    await expect(setup.terminal.remove(handle.id)).rejects.toThrow(
+      'the statement failed'
+    )
+    expect(setup.terminal.list()).toEqual([])
+    expect(await setup.storage.exists(handle.id)).toBe(true)
+    expect(setup.storage.localOpenCount(handle.id)).toBe(0)
+
+    setup.storage.failsStatementIn = () => false
+    const restarted = await setup.restart()
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'opened' },
+    ])
+  })
+
   test('ワークスペース DB を消せないと reject するが、一覧からは消え、外す途中の印の残ったフォルダは次の用意で消える', async () => {
     const setup = await setupWithFile()
     const { handle } = await setup.terminal.open(unreachableSettings(), {
