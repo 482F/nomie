@@ -3,12 +3,13 @@ import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { WorkspaceEntry } from '@nomie/client-core/terminal-channel/connect.ts'
 import { shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
+import ConnectionForm from './ConnectionForm.vue'
 import { useHandleStatus, useTerminal } from '../workspace/use-workspace.ts'
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
 import { defaultScreen } from './ui-plugins.ts'
 import { canLink, workspaceLocation } from './url.ts'
 
-/* 一覧の 1 項目: 名前・サーバの URL・状態と、外す操作 (失うものを書いた確認を経る) */
+/* 一覧の 1 項目: 名前・サーバの URL・状態と、接続の設定を変えるフォーム、外す操作 (失うものを書いた確認を経る) */
 
 const props = defineProps<{ entry: WorkspaceEntry }>()
 
@@ -16,6 +17,7 @@ const terminal = useTerminal()
 const status = useHandleStatus(() =>
   props.entry.status === 'opened' ? props.entry.handle : null
 )
+const editing = shallowRef(false)
 const confirming = shallowRef(false)
 const removing = shallowRef(false)
 const error = shallowRef<string | null>(null)
@@ -59,6 +61,17 @@ async function remove() {
     >
       {{ connectionLabel(status.connection) }}
     </span>
+    <template v-if="entry.status === 'opened'">
+      <UiButton
+        v-if="!editing"
+        variant="secondary"
+        class="edit-connection"
+        @click="editing = true"
+      >
+        接続の設定
+      </UiButton>
+      <ConnectionForm v-else :entry="entry" @close="editing = false" />
+    </template>
     <UiButton
       v-if="!confirming"
       variant="secondary"

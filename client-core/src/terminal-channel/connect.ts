@@ -25,6 +25,7 @@ import {
   encodeMessage,
 } from './message.ts'
 import type {
+  ConnectionChange,
   ConnectionSettings,
   ConnectionState,
   EntryState,
@@ -93,6 +94,20 @@ type Requester = (request: Request) => Promise<JsonValue | undefined>
 
 /** 写しを更新した後に呼ぶ、event を出す処理 */
 type Dispatch = () => void
+
+/** 開いた項目のハンドルが受ける知らせ */
+type HandleNotification = Extract<
+  Notification,
+  {
+    type:
+      | 'changed'
+      | 'userChanged'
+      | 'connectionChanged'
+      | 'broken'
+      | 'syncFailed'
+      | 'incompatibleAlly'
+  }
+>
 
 /**
  * 画面の側のハンドルと、本体からの知らせで写しを更新する口を作る。
@@ -257,7 +272,6 @@ function createHandle(state: HandleState, request: Requester) {
   const handle = {
     /** 識別子 (端末の層の中で一意。接続の設定から導かない) */
     id,
-    serverUrl: state.serverUrl,
     workspaceName: state.workspaceName,
     addEventListener: events.addEventListener,
     /**
@@ -293,7 +307,7 @@ function createHandle(state: HandleState, request: Requester) {
   return {
     handle,
     /** 本体からの、このハンドルの知らせで写しを更新し、event を出す処理を返す */
-    notify(notification: Notification): Dispatch | undefined {
+    notify(notification: HandleNotification): Dispatch {
       switch (notification.type) {
         case 'changed':
           return () =>
@@ -334,8 +348,12 @@ function createHandle(state: HandleState, request: Requester) {
               detail: { allyId, version },
             })
         }
-        default:
-          return undefined
+        default: {
+          const neverNotification: never = notification
+          throw new Error(
+            `invalid notification: ${JSON.stringify(neverNotification)}`
+          )
+        }
       }
     },
     /** 閉じたにし、watch をすべて止め、event を出す処理を返す */
@@ -371,12 +389,16 @@ export async function connectTerminal(port: TerminalPort) {
   /** 写しの一覧 (登録した順)。開いた項目はハンドルと写しを更新する口を持つ */
   const entries = new Map<
     string,
-    | { status: 'opened'; replica: ReturnType<typeof createHandle> }
+    | {
+        status: 'opened'
+        serverUrl: string
+        replica: ReturnType<typeof createHandle>
+      }
     | { status: 'failed'; state: Extract<EntryState, { status: 'failed' }> }
   >()
   const events = createTypedEventTarget<{
-    /** ハンドルを一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
-    changed: { id: string; type: 'added' | 'removed' }
+    /** 項目を一覧に加えたか、除いたか、項目のサーバの URL を替えた。event を出す時点で、一覧はその変化を反映している */
+    changed: { id: string; type: 'added' | 'removed' | 'updated' }
     /** 本体の端末の層が閉じた (か、境の本体の側を終えた)。1 回だけ出す */
     closed: undefined
   }>()
@@ -409,6 +431,7 @@ export async function connectTerminal(port: TerminalPort) {
   function addOpened(state: HandleState) {
     entries.set(state.id, {
       status: 'opened',
+      serverUrl: state.serverUrl,
       replica: createHandle(state, request),
     })
   }
@@ -475,6 +498,18 @@ export async function connectTerminal(port: TerminalPort) {
         )
         return
       }
+      case 'updated': {
+        const entry = entries.get(notification.workspace)
+        if (entry?.status !== 'opened') {
+          return
+        }
+        entry.serverUrl = notification.serverUrl
+        const id = notification.workspace
+        later(() =>
+          events.dispatchEvent('changed', { detail: { id, type: 'updated' } })
+        )
+        return
+      }
       case 'removed': {
         const entry = entries.get(notification.workspace)
         if (!entry) {
@@ -491,14 +526,23 @@ export async function connectTerminal(port: TerminalPort) {
         )
         return
       }
-      default: {
+      case 'changed':
+      case 'userChanged':
+      case 'connectionChanged':
+      case 'broken':
+      case 'syncFailed':
+      case 'incompatibleAlly': {
         const entry = entries.get(notification.workspace)
         if (entry?.status === 'opened') {
-          const dispatch = entry.replica.notify(notification)
-          if (dispatch) {
-            later(dispatch)
-          }
+          later(entry.replica.notify(notification))
         }
+        return
+      }
+      default: {
+        const neverNotification: never = notification
+        throw new Error(
+          `invalid notification: ${JSON.stringify(neverNotification)}`
+        )
       }
     }
   }
@@ -594,12 +638,23 @@ export async function connectTerminal(port: TerminalPort) {
         const { handle } = entry.replica
         return {
           id: handle.id,
-          serverUrl: handle.serverUrl,
+          serverUrl: entry.serverUrl,
           workspaceName: handle.workspaceName,
           status: 'opened',
           handle,
         }
       })
+    },
+    /**
+     * 開いた項目の、保存した接続の設定を変えて接続し直す (パスワードの null は今のまま)。
+     * resolve した時点で、一覧の項目のサーバの URL は新しい。登録・ワークスペース DB・ハンドルは変わらない。
+     * 接続の結果は待たない (ハンドルの接続の状態で知る)。変えた先のワークスペースが一覧に既にあれば `AlreadyOpenError` で失敗する
+     */
+    async changeConnection(
+      id: string,
+      change: ConnectionChange
+    ): Promise<void> {
+      await request({ type: 'changeConnection', workspace: id, change })
     },
     /**
      * 識別子の項目を外す: 本体で、一覧から除き、開いた項目ならハンドルを閉じ、登録とワークスペース DB を消してから resolve する

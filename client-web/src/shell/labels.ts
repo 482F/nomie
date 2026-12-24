@@ -33,7 +33,7 @@ function failedStageLabel(
     case 'serverLogin':
       return 'サーバのログインに失敗しました'
     case 'workspaceLogin':
-      return 'ワークスペースのログインに失敗しました'
+      return 'ワークスペースのログインに失敗しました (パスワードが違うか、サーバにこのワークスペースがありません)'
     case 'workspaceId':
       return 'サーバのワークスペースが、この端末で開いたものと違います'
   }

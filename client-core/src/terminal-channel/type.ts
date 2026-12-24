@@ -4,13 +4,19 @@ import type { PluginFormat } from '../plugin-format.ts'
 import type { JsonValue, StampedOperation } from '../plugin/type.ts'
 import type { SearchPage, SearchTree } from '../search.ts'
 import type {
+  ConnectionChange,
   ConnectionSettings,
   ConnectionState,
   ErrorSummary,
   LoadedPluginInfo,
 } from '../workspace.ts'
 
-export type { ConnectionSettings, ConnectionState, ErrorSummary }
+export type {
+  ConnectionChange,
+  ConnectionSettings,
+  ConnectionState,
+  ErrorSummary,
+}
 
 /*
  * 画面と本体の間の通り道と、そこを通るメッセージの型。メッセージは JSON の値で、通り道には JSON のテキストにして送る
@@ -64,6 +70,12 @@ export type Request =
       plugins: { name: string; format: PluginFormat }[]
     }
   | { type: 'createWorkspaceOnServer'; connection: ConnectionSettings }
+  /** 端末の層の changeConnection */
+  | {
+      type: 'changeConnection'
+      workspace: string
+      change: ConnectionChange
+    }
   /** 端末の層の remove */
   | { type: 'remove'; workspace: string }
   | {
@@ -126,6 +138,8 @@ export type Notification =
    * 画面の側は、開いた項目のハンドルを閉じたにし、watch を止め、一覧から除く
    */
   | { type: 'removed'; workspace: string }
+  /** 開いた項目の接続の設定を変えた (パスワードは知らせない) */
+  | { type: 'updated'; workspace: string; serverUrl: string }
   | { type: 'changed'; workspace: string; plugins: string[] }
   | {
       type: 'userChanged'

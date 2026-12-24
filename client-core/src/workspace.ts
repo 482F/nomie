@@ -48,6 +48,13 @@ export type ConnectionSettings = {
   workspace: { name: string; pass: string }
 }
 
+/** 保存した接続の設定の変更。パスワードの null は、保存したものを変えないこと */
+export type ConnectionChange = {
+  serverUrl: string
+  serverPass: string | null
+  workspacePass: string | null
+}
+
 /** 接続中の段階 (失敗したときの段階)。`workspaceId` は、ワークスペースのログインで、保存した識別子とサーバの識別子が違った */
 export type ConnectionStage =
   | 'connect'
@@ -233,7 +240,7 @@ export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  */
 export async function openWorkspace({
-  connection: settings,
+  connection: initialSettings,
   plugins: pluginDefs,
   storage,
   mode,
@@ -390,31 +397,35 @@ export async function openWorkspace({
     state = next
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
-  // 試行の中から状態を書く口。閉じたあとは何もしない (閉じたの状態を上書きしない)
-  function report(next: ConnectionState) {
-    if (!closing) {
-      setState(next)
-    }
-  }
-  // 今の試行の AbortController と、再試行の待ちを打ち切る関数。閉じる処理だけが外から使う
+  // 今の接続の設定。替えるたびに新しい値にし、試行は自分が始まったときの値と同じかで、設定を替えられたかを見分ける
+  let settings: ConnectionSettings = { ...initialSettings }
+  // 今の試行の AbortController と、次の試行までの待ちを終える関数。閉じる処理と設定を替える処理だけが外から使う
   let currentAttempt: AbortController | undefined
-  let cancelRetryWait: (() => void) | undefined
+  let endWait: (() => void) | undefined
 
   type AttemptOutcome = { retry: boolean; connected: boolean }
 
   /**
-   * 1 回の接続の試行。識別子を読み、接続してログインし、接続済みになったら、その接続が終わるまで続く。
+   * 1 回の接続の試行。始まったときの設定を最後まで使う。識別子を読み、接続してログインし、接続済みになったら、その接続が終わるまで続く。
    * ワークスペースのログインでは保存した識別子を送り、保存していなければ受け取った識別子を保存してから、同期を許して接続済みにする。
-   * 接続し直すかを返す (サーバの拒否なら接続し直さない)。試行を終える手段は signal の中断だけで、上限・閉じる処理がそれを使う。
+   * 接続し直すかを返す (サーバの拒否なら接続し直さない)。試行を終える手段は signal の中断だけで、上限・閉じる処理・設定を替える処理がそれを使う。
    * 打ち切られても、pinipi の connect の決着を待ってから終わる (導出は途中で止まらず、その間の次の connect は失敗するため)。
    * 試行が終わったあとに残る処理は無い (接続は finally で終える) ので、前の試行の後始末が次の試行の状態を書くことは無い
    */
   async function attempt(controller: AbortController): Promise<AttemptOutcome> {
     const { signal } = controller
+    const own = settings
+    // 試行の中から状態を書く口。閉じたあとと、設定を替えられたあとは何もしない (閉じたと、次の試行の接続中を上書きしない)
+    const isCurrent = () => !closing && settings === own
+    const report = (next: ConnectionState) => {
+      if (isCurrent()) {
+        setState(next)
+      }
+    }
     let stage: ConnectionStage = 'connect'
     let connection: C2cConnection | undefined
     const failed = (retry: boolean, cause: unknown): AttemptOutcome => {
-      if (!closing) {
+      if (isCurrent()) {
         console.warn(`failed to connect to the workspace (${stage})`, cause)
       }
       report({ status: 'failed', stage, retrying: retry })
@@ -439,7 +450,7 @@ export async function openWorkspace({
         reconnect.attemptTimeoutMs
       )
       try {
-        connection = await connectUntil(c2c, settings, signal)
+        connection = await connectUntil(c2c, own, signal)
         stage = 'serverLogin'
         const serverLoggedIn = await connection.loginServer()
         assertConnectionAlive()
@@ -474,9 +485,13 @@ export async function openWorkspace({
       }
       if (storedWorkspaceId === null) {
         // 途中で閉じても、サーバの照合を通った識別子なので保存は終える (閉じる処理が exclusive の中の書き込みを待つ)
-        await operationLog.exclusive(() =>
-          saveWorkspaceId(sqlStore, workspaceId)
-        )
+        await operationLog.exclusive(async () => {
+          // 待つ間に設定を替えられていたら、替える前のサーバの識別子を残さない
+          if (settings !== own) {
+            throw new Error('the connection settings were changed')
+          }
+          await saveWorkspaceId(sqlStore, workspaceId)
+        })
         assertConnectionAlive()
       }
       operationSync.allowSync()
@@ -492,35 +507,41 @@ export async function openWorkspace({
   }
 
   /**
-   * 試行を 1 本ずつ繰り返す。前の試行が終わり切ってから、接続し直すなら間隔を待って次の試行を始める。閉じたら止める
+   * 試行を 1 本ずつ繰り返す。前の試行が終わり切ってから、接続し直すなら間隔を待って次の試行を始める。
+   * 接続し直さない失敗のあとは、設定を替えられるまで待つ。設定を替えられたら、待たずに、間隔を最初に戻して始める。閉じたら止める
    */
   async function runConnection() {
     let retries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
     for (;;) {
-      if (retries > 0) {
-        report({ status: 'connecting' })
+      if (state.status !== 'connecting') {
+        setState({ status: 'connecting' })
       }
+      const own = settings
       const controller = new AbortController()
       currentAttempt = controller
       const outcome = await attempt(controller)
       currentAttempt = undefined
-      if (closing || !outcome.retry) {
-        return
-      }
-      retries = outcome.connected ? 1 : retries + 1
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(
-          resolve,
-          reconnectIntervalMs(retries, reconnect)
-        )
-        cancelRetryWait = () => {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-      cancelRetryWait = undefined
       if (closing) {
         return
+      }
+      if (settings === own) {
+        retries = outcome.connected ? 1 : retries + 1
+        // 接続し直さない失敗でもループは終えず、設定を替えられるか閉じるまで待つ
+        await new Promise<void>((resolve) => {
+          endWait = resolve
+          if (outcome.retry) {
+            timer = setTimeout(resolve, reconnectIntervalMs(retries, reconnect))
+          }
+        })
+        endWait = undefined
+        clearTimeout(timer)
+        if (closing) {
+          return
+        }
+      }
+      if (settings !== own) {
+        retries = 0
       }
     }
   }
@@ -553,16 +574,27 @@ export async function openWorkspace({
   runConnection().catch((e: unknown) => console.error(e))
 
   return {
-    /** サーバの URL */
-    serverUrl: settings.server.url,
     /** ワークスペースの名前 (開いたときの文字列のまま) */
-    workspaceName: settings.workspace.name,
+    workspaceName: initialSettings.workspace.name,
     /** 読み込んだプラグイン (依存先として読み込んだものと user を含む)。開いた後は変わらない */
     plugins: loadedPluginInfos,
     addEventListener: events.addEventListener,
     /** 接続の状態 */
     getConnection(): ConnectionState {
       return state
+    },
+    /**
+     * 接続の設定を替え、今の接続か試行を終えて、新しい設定ですぐに接続し直す (接続し直さない失敗のあとでも)。
+     * 返る時点で接続の状態は接続中。DB・公開面・ログイン中のユーザは変わらない。閉じたあとは何もしない
+     */
+    reconnectWith(next: ConnectionSettings): void {
+      if (closing) {
+        return
+      }
+      settings = { ...next }
+      setState({ status: 'connecting' })
+      currentAttempt?.abort(new Error('the connection settings were changed'))
+      endWait?.()
     },
     /** ログイン中のユーザ */
     getUser(): string | null {
@@ -641,7 +673,7 @@ export async function openWorkspace({
       setState({ status: 'closed' })
       // 今の試行と再試行の待ちを打ち切る (試行の決着は待たない)
       currentAttempt?.abort(new WorkspaceClosedError())
-      cancelRetryWait?.()
+      endWait?.()
       void (async () => {
         // 受け付けた login と logout の変化を知らせてから、リスナを外す (外してから終わると、成功した login が知らされない)
         await userQueue(async () => {})

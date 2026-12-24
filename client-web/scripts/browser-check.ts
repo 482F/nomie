@@ -587,6 +587,62 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: '接続の設定を変える (拒否された後と、別の URL。再読み込みしても残る)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = await createOnRelay(server, relay.url, relay.pass)
+      const tab = await openTab(
+        context,
+        new URL('/#/', server.url).toString(),
+        'app'
+      )
+      await submitForm(tab, 'open', {
+        serverUrl: relay.url,
+        serverPass: 'wrong',
+        name,
+      })
+      await tab.page
+        .locator('.workspace-header .connection[data-connection="failed"]')
+        .waitFor({ timeout: timeoutMs })
+
+      /** 一覧の項目のフォームで変え、フォームが閉じるのを待つ (パスワードは、渡したときだけ入れる) */
+      const change = async (serverUrl: string, serverPass?: string) => {
+        await tab.page.goto(new URL('/#/', server.url).toString())
+        await tab.page.locator('.edit-connection').click()
+        const form = tab.page.locator('form.connection-form')
+        await form.locator('input[name="serverUrl"]').fill(serverUrl)
+        if (serverPass !== undefined) {
+          await form.locator('input[name="serverPass"]').fill(serverPass)
+        }
+        await form.locator('button[type="submit"]').click()
+        await form.waitFor({ state: 'detached', timeout: timeoutMs })
+        await tab.page
+          .locator('.entry-status[data-status="connected"]')
+          .waitFor({ timeout: timeoutMs })
+      }
+      await change(relay.url, relay.pass)
+      const moved = `${relay.url}/moved`
+      await change(moved)
+
+      await tab.page.reload()
+      await tab.page
+        .locator('.entry-status[data-status="connected"]')
+        .waitFor({ timeout: timeoutMs })
+      expectEqual(
+        await tab.page.locator('.entry-server').textContent(),
+        moved,
+        'server URL after reload'
+      )
+      await tab.page.locator('a.entry-name').click()
+      await waitConnected(tab, name)
+      expectEqual(
+        await header(tab),
+        { name, server: moved },
+        'header after reload'
+      )
+    },
+  },
+  {
     name: '再読み込みしても残る',
     server: 'dev',
     async run(context, server) {

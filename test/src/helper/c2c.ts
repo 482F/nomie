@@ -101,10 +101,10 @@ const serverPass = {
 export type RelayServer = Awaited<ReturnType<typeof startRelayServer>>
 
 /**
- * pinipi の中継サーバを localhost:port に立てる。サーバのデータはメモリ上にだけ持つ。
+ * pinipi の中継サーバを localhost:port に立てる。サーバのデータは、`fileName` を渡せばそのファイルに、省略するとメモリ上にだけ持つ。
  * vitest は spec ファイルを並列に実行するので、ポートは spec ファイルごとに分ける。
  */
-export function startRelayServer(port: number) {
+export function startRelayServer(port: number, fileName = ':memory:') {
   return new Promise<{ url: string; pass: string; close: () => void }>(
     (resolve, reject) =>
       di
@@ -114,7 +114,7 @@ export function startRelayServer(port: number) {
             init(scope) {
               scope
                 .init(initWebsocketServer, 'localhost', port, false)
-                .init(initSqlStore, ':memory:')
+                .init(initSqlStore, fileName)
                 .init(initWorkspaceRepository)
                 .init(initWorkspaceService)
                 .init(initController, {

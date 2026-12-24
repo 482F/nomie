@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import { computed, shallowRef } from 'vue'
-import { useHandleStatus, useWorkspace } from '../workspace/use-workspace.ts'
+import {
+  useEntries,
+  useHandleStatus,
+  useWorkspace,
+} from '../workspace/use-workspace.ts'
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
 import LoginDialog from './LoginDialog.vue'
 
@@ -17,6 +21,11 @@ const handle = computed(() =>
     : null
 )
 const status = useHandleStatus(handle)
+const entries = useEntries()
+/** 項目のサーバの URL (接続の設定を変えると替わるので、ハンドルでなく一覧から読む) */
+const serverUrl = computed(
+  () => entries.value.find((entry) => entry.id === handle.value?.id)?.serverUrl
+)
 const dialogOpen = shallowRef(false)
 const error = shallowRef<string | null>(null)
 
@@ -34,7 +43,7 @@ async function logout() {
   <header class="workspace-header">
     <template v-if="handle">
       <h1 class="workspace-name">{{ handle.workspaceName }}</h1>
-      <span class="workspace-server">{{ handle.serverUrl }}</span>
+      <span class="workspace-server">{{ serverUrl }}</span>
       <span
         v-if="status.connection"
         class="connection"

@@ -5,7 +5,11 @@ import {
   type SqlConnection,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
-import { AlreadyOpenError, TerminalClosedError } from './errors.ts'
+import {
+  AlreadyOpenError,
+  TerminalClosedError,
+  WorkspaceClosedError,
+} from './errors.ts'
 import {
   DbMissingError,
   FormatChangedError,
@@ -21,6 +25,7 @@ import {
   openSqlStore,
   openWorkspace,
   toErrorSummary,
+  type ConnectionChange,
   type ConnectionSettings,
   type OpenedWorkspace,
   type ReconnectOptions,
@@ -42,8 +47,9 @@ export type TerminalStorage = {
   deleteWorkspaceDb(actorId: string): Promise<void>
 }
 
-/** 本体の側の端末の層が返すハンドル。自分を閉じる口を持たない (閉じるのは、端末の層の `remove` と `close` だけ) */
-export type TerminalHandle = Omit<OpenedWorkspace, 'close'>
+/** 本体の側の端末の層が返すハンドル。自分を閉じる口と、接続の設定を替える口を持たない
+ * (閉じるのは端末の層の `remove` と `close` だけ。設定を替えるのは、登録も書き換える `changeConnection` だけ) */
+export type TerminalHandle = Omit<OpenedWorkspace, 'close' | 'reconnectWith'>
 
 /** 一覧の項目。開いた項目はハンドルを、開けなかった項目は理由を持つ */
 export type TerminalEntry = {
@@ -57,8 +63,8 @@ export type TerminalEntry = {
 
 /** 端末の層の一覧の変化の event */
 export type TerminalEvents = {
-  /** 項目を一覧に加えたか、除いた。event を出す時点で、一覧はその変化を反映している */
-  changed: { id: string; type: 'added' | 'removed' }
+  /** 項目を一覧に加えたか、除いたか、項目のサーバの URL を替えた。event を出す時点で、一覧はその変化を反映している */
+  changed: { id: string; type: 'added' | 'removed' | 'updated' }
   /** 閉じた (`close` で一覧の項目をすべて除いた後。ハンドルと端末 DB が閉じ終わるのは待たない)。1 回だけ出す */
   closed: undefined
 }
@@ -77,8 +83,8 @@ type Entry = {
   /** 同じワークスペースを見分けるキー (`workspaceKey`) */
   key: string
   actorId: string
-  serverUrl: string
-  workspaceName: string
+  /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える) */
+  settings: ConnectionSettings
 } & (
   | { status: 'opened'; handle: OpenedWorkspace }
   | { status: 'failed'; reason: OpenFailure }
@@ -184,13 +190,15 @@ export async function createTerminal({
 
   /** 一覧 (登録した順) */
   const entries = new Map<string, Entry>()
-  /** 開いている途中のワークスペースのキー (前のハンドルが閉じ終わるのを待っているものを含む) */
+  /** 開いている途中か、項目の接続の設定をそれに変えている途中のワークスペースのキー (前のハンドルが閉じ終わるのを待っているものを含む) */
   const opening = new Set<string>()
   /** 外している途中の項目の、キーごとのハンドルの閉じ終わりと、識別子ごとの外し終わり */
   const removingByKey = new Map<string, Promise<void>>()
   const removingById = new Map<string, Promise<void>>()
-  /** 途中の `open` と `remove` (本体の端末の層の `close` が決着を待つ) */
+  /** 途中の `open`・`remove`・`changeConnection` (本体の端末の層の `close` が決着を待つ) */
   const pending = new Set<Promise<unknown>>()
+  /** 接続の設定の変更の列 (1 つずつ順に行う) */
+  let changing: Promise<unknown> = Promise.resolve()
   /** 本体の端末の層の閉じ終わり。立っていれば閉じた (閉じている途中を含む) */
   let closing: Promise<void> | undefined
 
@@ -236,6 +244,14 @@ export async function createTerminal({
     handle.whenClosed().then(abort, abort)
   }
 
+  /** 登録の行の接続の設定 */
+  function settingsOf(row: (typeof rows)[number]): ConnectionSettings {
+    return {
+      server: { url: row.serverUrl, pass: row.serverPass },
+      workspace: { name: row.workspaceName, pass: row.workspacePass },
+    }
+  }
+
   /** 登録を開く (用意のとき)。開けなければ理由を返す */
   async function openRegistered(
     row: (typeof rows)[number]
@@ -247,10 +263,7 @@ export async function createTerminal({
         return { reason: { kind: 'missing' } }
       }
       const handle = await openWorkspace({
-        connection: {
-          server: { url: row.serverUrl, pass: row.serverPass },
-          workspace: { name: row.workspaceName, pass: row.workspacePass },
-        },
+        connection: settingsOf(row),
         plugins: defs,
         storage: async () => connection,
         mode: 'open',
@@ -279,8 +292,7 @@ export async function createTerminal({
       id: row.id,
       key,
       actorId: row.actorId,
-      serverUrl: row.serverUrl,
-      workspaceName: row.workspaceName,
+      settings: settingsOf(row),
     }
     enter(
       'handle' in result
@@ -352,8 +364,7 @@ export async function createTerminal({
         id,
         key,
         actorId,
-        serverUrl: connection.server.url,
-        workspaceName: connection.workspace.name,
+        settings: connection,
         status: 'opened',
         handle,
       })
@@ -373,6 +384,66 @@ export async function createTerminal({
         'failed to delete the workspace DB that failed to open',
         error
       )
+    }
+  }
+
+  /** 保存した接続の設定を変える (`changeConnection` の中身)。端末 DB に書いてから、一覧とハンドルに反映する */
+  async function saveConnection(
+    id: string,
+    change: ConnectionChange
+  ): Promise<void> {
+    const openedEntry = () => {
+      const entry = entries.get(id)
+      if (entry?.status !== 'opened') {
+        throw new WorkspaceClosedError()
+      }
+      return entry
+    }
+    const { key: oldKey, settings } = openedEntry()
+    // 名前は変えない (名前が違えば別のワークスペース)
+    const next: ConnectionSettings = {
+      server: {
+        url: change.serverUrl,
+        pass: change.serverPass ?? settings.server.pass,
+      },
+      workspace: {
+        name: settings.workspace.name,
+        pass: change.workspacePass ?? settings.workspace.pass,
+      },
+    }
+    const key = workspaceKey(next.server.url, next.workspace.name)
+    // キーが変わるなら、`open` と同じく、重なりを調べて、書き終えるまでキーを取っておく
+    const moving = key !== oldKey
+    if (moving) {
+      if (
+        opening.has(key) ||
+        [...entries.values()].some((entry) => entry.key === key)
+      ) {
+        throw new AlreadyOpenError()
+      }
+      opening.add(key)
+    }
+    try {
+      if (moving) {
+        await removingByKey.get(key)
+      }
+      await terminalDb.sql`
+        UPDATE ${raw(sqlTableName(registrationsTableDef))}
+        SET ${raw(registrationColumns.serverUrl.name)} = ${next.server.url},
+          ${raw(registrationColumns.serverPass.name)} = ${next.server.pass},
+          ${raw(registrationColumns.workspacePass.name)} = ${next.workspace.pass}
+        WHERE ${raw(registrationColumns.id.name)} = ${id}
+      `.execute()
+      // 書く間に外されていたら失敗にする
+      const entry = openedEntry()
+      entry.key = key
+      entry.settings = next
+      events.dispatchEvent('changed', { detail: { id, type: 'updated' } })
+      entry.handle.reconnectWith(next)
+    } finally {
+      if (moving) {
+        opening.delete(key)
+      }
     }
   }
 
@@ -419,6 +490,22 @@ export async function createTerminal({
     ): Promise<{ id: string; handle: TerminalHandle }> {
       return trackPending(register(connection, names))
     },
+    /**
+     * 開いた項目の保存した接続の設定 (サーバの URL と 2 つのパスワード) を変え、新しい設定で接続し直す。
+     * 端末 DB に書けたら、一覧のサーバの URL を替えて `updated` を出し、接続の状態を接続中にしてから resolve する。接続の結果は待たない。
+     * 続けて呼んだ変更は 1 つずつ順に行う。書けなければ何も変えずに失敗する。
+     * 変えた先が一覧の別の項目か開いている途中のワークスペースと同じなら `AlreadyOpenError` で、
+     * 開いた項目が一覧に無いか、書く間に外されたら `WorkspaceClosedError` で、閉じた後は `TerminalClosedError` で失敗する
+     */
+    async changeConnection(
+      id: string,
+      change: ConnectionChange
+    ): Promise<void> {
+      assertOpen()
+      const result = changing.then(() => saveConnection(id, change))
+      changing = result.catch(() => {})
+      await trackPending(result)
+    },
     /** 識別子の開いた項目のハンドル。一覧に無いか、開けなかった項目なら undefined */
     get(id: string): TerminalHandle | undefined {
       const entry = entries.get(id)
@@ -427,8 +514,10 @@ export async function createTerminal({
     /** 一覧 (登録した順) */
     list(): TerminalEntry[] {
       return [...entries.values()].map(
-        ({ id, serverUrl, workspaceName, ...entry }): TerminalEntry =>
-          entry.status === 'opened'
+        ({ id, settings, ...entry }): TerminalEntry => {
+          const serverUrl = settings.server.url
+          const workspaceName = settings.workspace.name
+          return entry.status === 'opened'
             ? {
                 id,
                 serverUrl,
@@ -443,6 +532,7 @@ export async function createTerminal({
                 status: 'failed',
                 reason: entry.reason,
               }
+        }
       )
     },
     /**
@@ -460,7 +550,7 @@ export async function createTerminal({
       await trackPending(unregister(entry))
     },
     /**
-     * 閉じる (本体の側だけの口)。閉じた印を立て、途中の `open` と `remove` が決着するのを待ってから (止めない)、
+     * 閉じる (本体の側だけの口)。閉じた印を立て、途中の `open`・`remove`・`changeConnection` が決着するのを待ってから (止めない)、
      * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録とワークスペース DB は消さない。
      * 2 回目以降は 1 回目と同じ Promise を返す
      */

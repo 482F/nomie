@@ -63,10 +63,14 @@ export function serveTerminal(setup: Promise<Terminal>) {
   /** 識別子からハンドルを引く表。端末の層の一覧とは別に、ハンドルが閉じ終わるまで残す (閉じる途中の要求に、ハンドル自身が失敗を返すように) */
   const handles = new Map<string, TerminalHandle>()
 
-  function stateOf(id: string, handle: TerminalHandle): HandleState {
+  function stateOf(
+    id: string,
+    serverUrl: string,
+    handle: TerminalHandle
+  ): HandleState {
     return {
       id,
-      serverUrl: handle.serverUrl,
+      serverUrl,
       workspaceName: handle.workspaceName,
       plugins: handle.plugins,
       user: handle.getUser(),
@@ -77,7 +81,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
   function entryStateOf(entry: TerminalEntry): EntryState {
     const { id, serverUrl, workspaceName } = entry
     return entry.status === 'opened'
-      ? { status: 'opened', ...stateOf(id, entry.handle) }
+      ? { status: 'opened', ...stateOf(id, serverUrl, entry.handle) }
       : { status: 'failed', id, serverUrl, workspaceName, reason: entry.reason }
   }
 
@@ -176,19 +180,45 @@ export function serveTerminal(setup: Promise<Terminal>) {
         attach(entry.id, entry.handle)
       }
     }
-    terminal.addEventListener('changed', ({ detail }) => {
-      if (detail.type === 'removed') {
-        // 画面の側は、この知らせで開いた項目のハンドルを閉じたにして、一覧から除く
-        broadcast({ type: 'removed', workspace: detail.id })
-        return
+    /** 一覧の開いた項目 (加えたか変えた知らせを受けた時点で、一覧はその変化を反映している) */
+    const openedEntry = (id: string) => {
+      const entry = terminal.list().find((entry) => entry.id === id)
+      return entry?.status === 'opened' ? entry : undefined
+    }
+    terminal.addEventListener('changed', ({ detail: { id, type } }) => {
+      switch (type) {
+        case 'removed':
+          // 画面の側は、この知らせで開いた項目のハンドルを閉じたにして、一覧から除く
+          broadcast({ type: 'removed', workspace: id })
+          return
+        case 'added': {
+          const entry = openedEntry(id)
+          if (entry) {
+            // リスナを足してから今の状態を読む (開いてからここまでの変化を、写しが取りこぼさないため)
+            attach(id, entry.handle)
+            broadcast({
+              type: 'added',
+              workspace: stateOf(id, entry.serverUrl, entry.handle),
+            })
+          }
+          return
+        }
+        case 'updated': {
+          const entry = openedEntry(id)
+          if (entry) {
+            broadcast({
+              type: 'updated',
+              workspace: id,
+              serverUrl: entry.serverUrl,
+            })
+          }
+          return
+        }
+        default: {
+          const neverType: never = type
+          throw new Error(`invalid change: ${String(neverType)}`)
+        }
       }
-      const handle = terminal.get(detail.id)
-      if (!handle) {
-        return
-      }
-      // リスナを足してから今の状態を読む (開いてからここまでの変化を、写しが取りこぼさないため)
-      attach(detail.id, handle)
-      broadcast({ type: 'added', workspace: stateOf(detail.id, handle) })
     })
     terminal.addEventListener('closed', () => {
       closed = true
@@ -263,6 +293,9 @@ export function serveTerminal(setup: Promise<Terminal>) {
       }
       case 'createWorkspaceOnServer':
         await createWorkspaceOnServer(request.connection)
+        return undefined
+      case 'changeConnection':
+        await terminal.changeConnection(request.workspace, request.change)
         return undefined
       case 'remove':
         await terminal.remove(request.workspace)

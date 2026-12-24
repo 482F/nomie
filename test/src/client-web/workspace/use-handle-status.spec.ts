@@ -11,11 +11,7 @@ import {
   type MaybeRefOrGetter,
   type ShallowRef,
 } from 'vue'
-import {
-  setupTerminal,
-  unreachableServerUrl,
-  unreachableSettings,
-} from '../../helper/terminal.ts'
+import { setupTerminal, unreachableSettings } from '../../helper/terminal.ts'
 import { mountComponent } from '../../helper/vue.ts'
 
 let disposes: (() => Promise<void> | void)[] = []
@@ -123,7 +119,6 @@ describe('ハンドルのユーザと接続の状態を Vue の状態にする',
     // 外すと閉じたになる (到達できないサーバなので、それまでの状態は接続中か失敗)
     expect(seen.at(-1)).toBe('closed')
     expect(status.value.connection).toEqual({ status: 'closed' })
-    expect(handle.serverUrl).toBe(unreachableServerUrl)
   })
 
   test('ハンドルが null なら、ユーザと接続の状態はともに null', () => {

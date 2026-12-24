@@ -6,7 +6,6 @@ import {
   ResultUnknownError,
   WorkspaceExistsError,
 } from '@nomie/client-core/errors.ts'
-import type { WorkspaceHandle } from '@nomie/client-core/terminal-channel/connect.ts'
 import type { ConnectionSettings } from '@nomie/client-core/terminal-channel/type.ts'
 import { workspaceKey } from '@nomie/client-core/workspace-key.ts'
 import { computed, reactive, shallowRef } from 'vue'
@@ -15,7 +14,7 @@ import { useEntries, useTerminal } from '../workspace/use-workspace.ts'
 import { errorLabel } from './labels.ts'
 import { appPluginDefs } from './plugins.ts'
 import { defaultScreen } from './ui-plugins.ts'
-import { canLink, serverSegment, workspaceLocation } from './url.ts'
+import { canLink, serverUrlProblem, workspaceLocation } from './url.ts'
 
 /*
  * ワークスペースを開くフォームと、サーバに作ってから開くフォーム。
@@ -66,10 +65,7 @@ function invalidReason(): string | null {
   if (values.name === '') {
     return 'ワークスペースの名前を入れてください'
   }
-  if (serverSegment(values.serverUrl) === '') {
-    return 'サーバの URL を入れてください'
-  }
-  return null
+  return serverUrlProblem(values.serverUrl)
 }
 
 function describe(error: unknown, settings: ConnectionSettings) {
@@ -111,9 +107,8 @@ async function submit() {
         return
       }
     }
-    let handle: WorkspaceHandle
     try {
-      handle = (await terminal.open(settings, appPluginDefs)).handle
+      await terminal.open(settings, appPluginDefs)
     } catch (error) {
       const described = describe(error, settings)
       message.value =
@@ -128,8 +123,12 @@ async function submit() {
     // パスワードは開いた後に残さない (保存は本体が端末 DB に持つ)
     values.serverPass = ''
     values.workspacePass = ''
-    if (props.navigate && canLink(handle)) {
-      await router.push(workspaceLocation(handle, defaultScreen))
+    const opened = {
+      serverUrl: settings.server.url,
+      workspaceName: settings.workspace.name,
+    }
+    if (props.navigate && canLink(opened)) {
+      await router.push(workspaceLocation(opened, defaultScreen))
     }
   } finally {
     busy.value = false

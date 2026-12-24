@@ -222,3 +222,171 @@ describe('開くと作る', () => {
     expect(entryNames(wrapper)).toEqual([])
   })
 })
+
+describe('接続の設定を変えるフォーム', () => {
+  function entryOf(wrapper: VueWrapper, index = 0) {
+    return wrapper.findAll('li.entry')[index]!
+  }
+
+  /** 項目の「接続の設定」を押し、出たフォームに入れて送る (省いた欄は触らない) */
+  async function changeConnection(
+    wrapper: VueWrapper,
+    values: { serverUrl?: string; serverPass?: string; workspacePass?: string },
+    index = 0
+  ) {
+    await entryOf(wrapper, index)
+      .find('button.edit-connection')
+      .trigger('click')
+    const form = entryOf(wrapper, index).find('form.connection-form')
+    for (const [name, value] of Object.entries(values)) {
+      await form.find(`input[name="${name}"]`).setValue(value)
+    }
+    await form.trigger('submit')
+  }
+
+  function serverUrls(wrapper: VueWrapper) {
+    return wrapper.findAll('.entry-server').map((span) => span.text())
+  }
+
+  function isConnected(wrapper: VueWrapper) {
+    return entryOf(wrapper).find('[data-status="connected"]').exists()
+  }
+
+  test('URL だけを変えて送ると、フォームが閉じ、項目のサーバの URL が新しくなって接続済みになる。前のサーバの区間の URL でも、その項目が開く', async () => {
+    const host = await startHost({ relayPort })
+    const terminal = await host.terminal
+    await terminal.createWorkspaceOnServer({
+      server: { url: host.relay!.url, pass: host.relay!.pass },
+      workspace: { name: 'ws1', pass: 'pass' },
+    })
+    const { wrapper, router } = await mountShell(host.terminal)
+    await waitUntil(() => wrapper.find('.home').exists())
+    await submitForm(wrapper, 'open', {
+      serverUrl: unreachableUrl,
+      serverPass: host.relay!.pass,
+      name: 'ws1',
+    })
+    await waitUntil(() => wrapper.find('.workspace-header').exists())
+    await router.push('/')
+    await waitUntil(() => entryNames(wrapper).length === 1)
+
+    await changeConnection(wrapper, { serverUrl: host.relay!.url })
+    await waitUntil(() => !wrapper.find('form.connection-form').exists())
+    await waitUntil(() => isConnected(wrapper), 10000)
+
+    expect(serverUrls(wrapper)).toEqual([host.relay!.url])
+
+    await router.push('/w/localhost:1/ws1/chat/timeline')
+    await waitUntil(() => wrapper.find('.workspace-header').exists())
+    expect(wrapper.find('.workspace-server').text()).toBe(host.relay!.url)
+
+    // 開いている画面の外枠も、変えた URL に追従する
+    await terminal.changeConnection(terminal.list()[0]!.id, {
+      serverUrl: unreachableUrl,
+      serverPass: null,
+      workspacePass: null,
+    })
+    await waitUntil(
+      () => wrapper.find('.workspace-server').text() === unreachableUrl
+    )
+  })
+
+  test('ワークスペースのパスワードを間違えて開いた項目は、理由に 2 つの場合を書き、正しいパスワードを入れると接続済みになる', async () => {
+    const host = await startHost({ relayPort })
+    const terminal = await host.terminal
+    const settings = {
+      server: { url: host.relay!.url, pass: host.relay!.pass },
+      workspace: { name: 'ws1', pass: 'pass' },
+    }
+    await terminal.createWorkspaceOnServer(settings)
+    await terminal.open(
+      { ...settings, workspace: { name: 'ws1', pass: 'wrong' } },
+      {}
+    )
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(
+      () => entryOf(wrapper).find('[data-status="failed"]').exists(),
+      10000
+    )
+    expect(entryOf(wrapper).find('[data-status="failed"]').text()).toContain(
+      'パスワードが違うか、サーバにこのワークスペースがありません'
+    )
+
+    await changeConnection(wrapper, { workspacePass: 'pass' })
+
+    await waitUntil(() => isConnected(wrapper), 10000)
+  })
+
+  test('フォームは今の URL と空のパスワードの欄を出し、何が変わるかを書く。やめると、入れた値を捨てて項目は変わらない', async () => {
+    const host = await startHost({ entries: [unreachableEntry('ws1')] })
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => entryNames(wrapper).length === 1)
+    const valuesOf = () =>
+      wrapper
+        .findAll('form.connection-form input')
+        .map((input) => (input.element as HTMLInputElement).value)
+
+    await wrapper.find('button.edit-connection').trigger('click')
+    expect(valuesOf()).toEqual([unreachableUrl, '', ''])
+    const text = wrapper.find('form.connection-form').text()
+    expect(text).toContain('この端末に保存した設定だけを変えます')
+    expect(text).toContain('前に保存したパスワードは残りません')
+    expect(
+      wrapper
+        .findAll('form.connection-form input[type="password"]')
+        .map((input) => input.attributes('autocomplete'))
+    ).toEqual(['new-password', 'new-password'])
+    for (const input of wrapper.findAll('form.connection-form input')) {
+      await input.setValue('ws://localhost:2')
+    }
+    await wrapper.find('form.connection-form .cancel').trigger('click')
+    expect(wrapper.find('form.connection-form').exists()).toBe(false)
+    expect(serverUrls(wrapper)).toEqual([unreachableUrl])
+
+    await wrapper.find('button.edit-connection').trigger('click')
+    expect(valuesOf()).toEqual([unreachableUrl, '', ''])
+  })
+
+  test('URL の scheme の後が空なら送らずに理由を出し、別の項目と同じになるなら既にあることを出す', async () => {
+    const host = await startHost({
+      entries: [
+        unreachableEntry('ws1'),
+        {
+          ...unreachableEntry('ws1'),
+          server: { url: 'ws://localhost:2', pass: 'pass' },
+        },
+      ],
+    })
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => entryNames(wrapper).length === 2)
+
+    await changeConnection(wrapper, { serverUrl: 'wss://' })
+    expect(entryOf(wrapper).find('.form-message').text()).toContain(
+      'サーバの URL を入れてください'
+    )
+
+    const form = entryOf(wrapper).find('form.connection-form')
+    await form.find('input[name="serverUrl"]').setValue('ws://localhost:2')
+    await form.trigger('submit')
+    await waitUntil(
+      () =>
+        form.find('.form-message').exists() &&
+        form.find('.form-message').text().includes('一覧に既にあります')
+    )
+    expect(serverUrls(wrapper)).toEqual([unreachableUrl, 'ws://localhost:2'])
+  })
+
+  test('開けなかった項目には「接続の設定」を置かない', async () => {
+    const host = await startHost({
+      entries: [unreachableEntry('a'), unreachableEntry('b', true)],
+    })
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => entryNames(wrapper).length === 2)
+
+    expect(
+      wrapper
+        .findAll('li.entry')
+        .map((entry) => entry.find('button.edit-connection').exists())
+    ).toEqual([true, false])
+  })
+})

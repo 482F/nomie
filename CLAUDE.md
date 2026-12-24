@@ -60,7 +60,7 @@
     `TerminalSetupFailedError` (本体の用意の失敗。原因を持つ) は表に載せない (要求の応答ではなく、つなぐときの知らせで越える)
   - 本体の側 (DB と接続を持つ側): `workspace.ts` (ワークスペースを開く `openWorkspace`。DI の組み立てと初期化の順・接続の状態・ログインの列・閉じる。サーバに作る `createWorkspaceOnServer`)、
     `terminal.ts` (端末の層 `createTerminal`。保存先の口 `TerminalStorage` を受け取り、ワークスペースの登録を端末 DB に保存して、用意のときにすべて開く。
-    一覧は登録と 1 対 1 で、開いた項目と開けなかった項目がある。開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (登録とワークスペース DB を消す)、
+    一覧は登録と 1 対 1 で、開いた項目と開けなかった項目がある。開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (登録とワークスペース DB を消す)・`changeConnection` (保存したサーバの URL とパスワードを変えて接続し直す)、
     本体の側だけの `close` (登録を残して閉じる)。ハンドルは自分を閉じる口を持たない)、
     `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
   - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層の用意の promise を受け取り、通り道をすぐにつなぐ `serveTerminal`。用意の失敗・閉じた・終えた (`end`) を知らせる)、
@@ -79,7 +79,7 @@
   - `src/workspace/use-workspace.ts`: 部品が端末の層と今のワークスペースを使う口 (`provideTerminal`・`useTerminal`・`useEntries`・`useHandleStatus`・`provideWorkspaceId`・`useWorkspace`)
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
-    `HomePage.vue` (`#/`: 一覧 `EntryItem.vue`・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
+    `HomePage.vue` (`#/`: 一覧 `EntryItem.vue` (接続の設定を変える `ConnectionForm.vue`)・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
     `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
   - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない

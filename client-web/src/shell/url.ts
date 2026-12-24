@@ -31,6 +31,13 @@ export function serverSegment(serverUrl: string): string {
   return serverUrl.replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
 }
 
+/** サーバの URL として送れない理由 (scheme の後が空)。送れるなら null。接続の設定を入れるフォームが使う */
+export function serverUrlProblem(serverUrl: string): string | null {
+  return serverSegment(serverUrl) === ''
+    ? 'サーバの URL を入れてください'
+    : null
+}
+
 /** 区間からサーバの URL を作る (開いていない画面の開くフォームの初期値) */
 export function serverUrlOfSegment(segment: string): string {
   return `wss://${segment}`

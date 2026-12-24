@@ -818,7 +818,7 @@ describe('本体の端末の層を閉じる', () => {
     expect((await setup.restart()).list()).toEqual([])
   })
 
-  test('画面の側のハンドルと端末の層、本体の側の端末の層が返すハンドルは、閉じる口を持たない', async () => {
+  test('画面の側のハンドルと端末の層、本体の側の端末の層が返すハンドルは、閉じる口を持たない。本体の側のハンドルは、接続の設定を替える口も持たない', async () => {
     const { terminal, host } = await setup()
     const { handle } = await terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
@@ -834,6 +834,8 @@ describe('本体の端末の層を閉じる', () => {
       void terminal.close
       // @ts-expect-error -- 本体の側の端末の層が返すハンドルは閉じる口を持たない
       void hostHandle.close
+      // @ts-expect-error -- 接続の設定を替えるのは、登録も書き換える端末の層の changeConnection だけ
+      void hostHandle.reconnectWith
       if (hostEntry?.status === 'opened') {
         // @ts-expect-error -- 本体の側の一覧のハンドルも閉じる口を持たない
         void hostEntry.handle.close
