@@ -291,6 +291,35 @@ describe('中身を取る', () => {
     expect((await open()).store.get(blob)?.stored).toBe(true)
   })
 
+  test('かたまりがそろい、そろった印を書く前に落ちても、続きを求めるとそろう', async () => {
+    const { chunks, manifest } = await sourceOf(9)
+    const blob = 'b1-x'
+    const first = await open()
+    await first.store.beginFetch(blob, manifest)
+    expect(await first.store.putChunk(blob, 0, chunks[0]!)).toBe('saved')
+    await first.db.run((store) =>
+      store.sql`UPDATE blob_contents SET state = 'partial'`.execute()
+    )
+    const { store } = await open()
+    expect(store.get(blob)?.stored).toBe(false)
+    await store.missingChunks(blob)
+    expect(store.get(blob)?.stored).toBe(true)
+  })
+
+  test('取り始めたときに知らせる。その前に入れたものに替わっていれば、何もしない', async () => {
+    const a = await open()
+    const { store, changed } = a
+    const { content, manifest } = await sourceOf(9)
+    const blob = await blobIdOf(manifest)
+    await store.beginFetch(blob, manifest)
+    expect(changed).toEqual([blob])
+    await put(a, content)
+    changed.length = 0
+    await store.beginFetch(blob, manifest)
+    expect(changed).toEqual([])
+    expect(store.get(blob)?.stored).toBe(true)
+  })
+
   test('manifest に合わないかたまりは保存しない', async () => {
     const { chunks, manifest } = await sourceOf(10)
     const { store, counts } = await open()
@@ -421,6 +450,18 @@ describe('使われなくなった中身を消す', () => {
     await opened.store.remove([blob])
     expect(await opened.counts()).toStrictEqual({ contents: 0, chunks: 0 })
     expect(await opened.pageCount()).toBeLessThan(before / 10)
+  })
+
+  test('入れたときと消したときに変わったと知らせる。消すと、今の起動で入れた印も消える', async () => {
+    const a = await open()
+    const { store, changed } = a
+    const blob = await put(a, contentOf(10))
+    expect(changed).toEqual([blob])
+    expect(store.isImported(blob)).toBe(true)
+    await store.remove([blob])
+    expect(changed).toEqual([blob, blob])
+    // 取り寄せ直したものは、入れたものとして扱わない (使われなくなれば消えるように)
+    expect(store.isImported(blob)).toBe(false)
   })
 
   test('数え直す', async () => {

@@ -36,5 +36,6 @@
 
 - [x] 5.1 `pnpm run check`、変えた行の変異テスト、browser-check
       (変異テストは、`mutate.ts` の列挙を使い、blob のテストだけで `blob-id`・`blob-references`・`device-parts`・`device-values`・`keep-all`・`blob-device`・`blob-db`・`blobRefs`・`blob-store` を回した。
-      生き残りから、予備の場所・調べ直し・番を回すこと・一覧の形の検査のテストを足した。`blob-sync.ts`・`workspace-blobs.ts`・`client-web` は回していない)
+      生き残りから、予備の場所・調べ直し・番を回すこと・一覧の形の検査・変化の知らせ・取り始めの競合のテストを足した。
+      残りは、eslint が見る await 外しと、結果の変わらないもの。`blob-sync.ts`・`workspace-blobs.ts`・`client-web` は回していない)
 - [x] 5.2 architecture.md (「大きい中身は blob にしてログの外に置く」「端末固有の情報をワークスペース DB に持たない」「画面と本体を分ける」「削除は論理削除のみ」「DB ごとの形式の記録」「operation の形式の版」) と backlog (「遅延読み込みと添付ファイル」に残りの change) を更新し (続く change の順と、登録にプラグインを足す口が先に要ることも)、archive する
