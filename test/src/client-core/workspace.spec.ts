@@ -811,6 +811,52 @@ describe('接続の状態', () => {
     )
   })
 
+  test('接続済みのまま応答しなくなった接続は、切断から接続中を経て接続済みに戻り、そのあと別の端末の operation が届く', async () => {
+    // pinipi の生存確認のタイマーを、1 分待たずに進めるため。通信は本物のまま動く
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    disposes.push(() => {
+      vi.useRealTimers()
+    })
+    const a = await setup({ plugins: openable, reconnect: fastReconnect })
+    const b = await setup()
+    const settings = await createdSettings(a.terminal)
+    const relay = await startTcpRelay(settings.server.url)
+    disposes.push(relay.close)
+    const opened = await a.terminal.open(
+      { ...settings, server: { ...settings.server, url: relay.url } },
+      { tag: tagPluginDef }
+    )
+    const other = await b.terminal.open(settings, { tag: tagPluginDef })
+    await waitForConnection(opened.handle, { status: 'connected' })
+    await waitForConnection(other.handle, { status: 'connected' })
+    const states = recordConnection(opened.handle)
+
+    relay.stall()
+    // 確かめと確かめの間 (本物の時計で 50 ms) に、応答する側の接続の応答は届く
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(5000)
+      expect(states).toContainEqual({ status: 'disconnected' })
+    })
+    await vi.waitFor(() => expect(states.length).toBeGreaterThanOrEqual(4), {
+      timeout: 10_000,
+    })
+    await other.plugins.tag.operator.saveTag('todo', 'red')
+
+    expect(states).toEqual([
+      { status: 'connected' },
+      { status: 'disconnected' },
+      { status: 'connecting' },
+      { status: 'connected' },
+    ])
+    await vi.waitFor(
+      async () =>
+        expect(
+          await opened.plugins.tag.core.getTagByName('todo')
+        ).toMatchObject({ name: 'todo' }),
+      { timeout: 10_000 }
+    )
+  })
+
   test('握手に答えないサーバは、試行の上限のあとにサーバへの接続の失敗 (接続し直す予定あり) になり、次の試行で新しい TCP の接続を開く', async () => {
     const unanswering = await startUnansweringServer()
     disposes.push(unanswering.close)

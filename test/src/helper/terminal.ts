@@ -169,7 +169,8 @@ async function startHandshakeServer(options: {
 /**
  * 渡した URL の WebSocket サーバへの TCP の中継を立てる。`cut` で中継している接続をすべて切る (そのあとの接続は中継する)。
  * `block` で、そのあとの接続を受けてすぐ切るようにする。
- * 端末とサーバの間の接続が切れることを起こすために使う。ポートは OS が選ぶ
+ * `stall` で中継している接続を、開いたまま、どちらの向きにも何も届けないようにする (そのあとの接続は中継する)。
+ * 端末とサーバの間の接続が切れることや、応答しなくなることを起こすために使う。ポートは OS が選ぶ
  */
 export async function startTcpRelay(targetUrl: string) {
   const target = new URL(targetUrl)
@@ -215,6 +216,13 @@ export async function startTcpRelay(targetUrl: string) {
     /** true にすると、そのあとの接続を受けてすぐ切る (中継しない) */
     block(value: boolean) {
       blocked = value
+    },
+    /** 中継している接続を、開いたまま、どちらの向きにも何も届けないようにする (閉じたことも届けない) */
+    stall() {
+      for (const socket of sockets) {
+        socket.unpipe()
+        socket.pause()
+      }
     },
     /** 中継している接続をすべて切る */
     cut() {
