@@ -14,9 +14,11 @@
 
 ## 3. 確かめる
 
-- [ ] 3.1 `pnpm run check` を通し、`node test/src/script/mutate.ts` の代わりに (1 回 60 秒の打ち切りに全テストが収まらない)、変えた行の変異を関係する spec で回す
-- [ ] 3.2 client-web の browser-check を通し、「1000 件の message を持つワークスペースの作り直しの時間」の前後の数を取る
+- [x] 3.1 `pnpm run check` を通し、`node test/src/script/mutate.ts` の代わりに (1 回 60 秒の打ち切りに全テストが収まらない)、変えた行の変異を関係する spec で回す
+- [x] 3.2 client-web の browser-check を通し、「1000 件の message を持つワークスペースの作り直しの時間」の前後の数を取る
 
 ## 4. 仕上げ
 
 - [x] 4.1 `document/architecture.md` の「テーブルは作り直す」と `document/backlog.md` の [4]・[5] を今の状態に合わせ、受信と投稿の速さ (同じ原因、測った数、WAL の結果) と、開くときの作り直しの `broken` が誰にも届かないことを backlog に足す
+- 3.2 の結果 (2026-12-24): 「timeline の at」だけが時々落ちる (4 回中 3 回)。変更前の client-core でも同じ箇所で落ちる (6 回中 3 回) ので、この change によるものではない。backlog に書いた。
+  ほかの場面はすべて通る。作り直しを含むつなぐ処理は 53.9 秒から 2.4 秒
