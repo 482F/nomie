@@ -22,7 +22,7 @@
 
 ## 3. web 版
 
-- [ ] 3.1 `client-web/src/host.ts`: OPFS の置き場所 (web-host の「OPFS の保存先」)、フォルダの一覧、DB ごとに消す口と空のフォルダを消す口。確かめ方: `browser-check.ts` の web-host のシナリオ
+- [ ] 3.1 `client-web/src/host.ts`: OPFS の置き場所 (web-host の「OPFS の保存先」)、フォルダの一覧、DB ごとに消す口と空のフォルダを消す口 (再帰なしの `removeEntry`)、ロック `nomie:host-closed`。確かめ方: `browser-check.ts` の web-host のシナリオ
 - [ ] 3.2 `scripts/check-page/` と `browser-check.ts`: 前の版のフォルダが名前の無い項目になって外せる、端末固有の DB の形式の違い、残ったフォルダ。確かめ方: `node client-web/scripts/browser-check.ts`
 
 ## 4. 確かめる
