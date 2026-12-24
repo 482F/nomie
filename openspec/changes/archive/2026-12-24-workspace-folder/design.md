@@ -58,7 +58,7 @@
 
 ## Context
 
-- 今の置き場所 (`client-web/src/host.ts`): 端末 DB `/nomie/terminal` (`registrations` の表に、すべての登録)、ワークスペース DB `/nomie/workspaces/<actorId>`、中身の DB `/nomie/workspaces/<actorId>/blobs`、予備のファイル `/nomie/reserve`
+- 今の置き場所 (`client-web/src/host.ts`): 端末 DB `/nomie/terminal` (`registration` の表に、すべての登録)、ワークスペース DB `/nomie/workspaces/<actorId>`、中身の DB `/nomie/workspaces/<actorId>/blobs`、予備のファイル `/nomie/reserve`
 - 保存先の口 (`client-core/src/terminal.ts` の `TerminalStorage`) は actorId で場所を引く。`deleteOrphanBlobDbs` は、ワークスペース DB の無いディレクトリの中身の DB を消す
 - 端末 DB の形式が違うと、用意そのものが失敗する (`TerminalSetupFailedError`)。web 版で戻すには、サイトのデータを消し、すべての登録を失う (web-host の「形式の記録が違う端末 DB を開き直す」)
 - プラグインの端末固有の値は、中身の DB の `device_values` にある (change `blob-store`)。`discard()` は中身の DB を消す前に読み出し、作り直した後に書き戻す (`'kept' | 'lost'`)。
@@ -102,7 +102,7 @@ Non-Goals:
 
 `internal-tables.ts` の DB の種類 `terminal` を `local` に替え、持ち主を、形式の記録の表・登録の表・`device_values` にする。
 
-- 登録の表 (持ち主の種類 `local`、名前 `registration`) は、今の `registrations` の列から識別子 (`id`) を除き、状態の列 `state` (`creating`・`ready`・`removing`) を足したもので、1 行だけを持つ。主キーは actorId の列 (tsutil が整数の `id` の列を足さないように、主キーを指定する)。**一覧の項目の識別子はフォルダの ID** にし、行には持たない (同じ値を 2 か所に書かないため。フォルダの名前は重ならないので、識別子の一意性はフォルダの一覧が守る)。
+- 登録の表 (持ち主の種類 `local`、名前 `registration`) は、今の `registration` の列から識別子 (`id`) を除き、状態の列 `state` (`creating`・`ready`・`removing`) を足したもので、1 行だけを持つ。主キーは actorId の列 (tsutil が整数の `id` の列を足さないように、主キーを指定する)。**一覧の項目の識別子はフォルダの ID** にし、行には持たない (同じ値を 2 か所に書かないため。フォルダの名前は重ならないので、識別子の一意性はフォルダの一覧が守る)。
   読むときに 2 行以上あれば、そのフォルダを登録を読めない項目 (その他の失敗) にする (`id`・`position`・接続の設定・`plugins`・`actorId`・`user`)。1 行であることは、書く口を端末の層の 1 か所にして守る
   (tsutil の `createTableDef` は、表に 1 行を強いる制約を書けない。ワークスペースの識別子の表と同じ)
 - 中身の DB の持ち主から `device_values` を外す (Decision 6)

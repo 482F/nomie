@@ -35,7 +35,7 @@
 ### 「戻せない」とした端末固有の DB の表の形が、design で決まっていない
 
 - 根拠:
-  - design.md:104 には「今の `registrations` の列から識別子 (`id`) を除いたもの」とだけある。tsutil の `createTableDef` は、`primaryKey` を指定しなければ整数の `id` 列を足して主キーにする (`tsutil/src/sql-store/interface.ts:746` と `:764`〜`:781`)。そのため、「`id` を除く」だけでは表の形が決まらない。整数の `id` が残るか、別の主キーを置くかを決める必要がある
+  - design.md:104 には「今の `registration` の列から識別子 (`id`) を除いたもの」とだけある。tsutil の `createTableDef` は、`primaryKey` を指定しなければ整数の `id` 列を足して主キーにする (`tsutil/src/sql-store/interface.ts:746` と `:764`〜`:781`)。そのため、「`id` を除く」だけでは表の形が決まらない。整数の `id` が残るか、別の主キーを置くかを決める必要がある
   - 今の表は actorId に一意の制約を持つ (`client-core/src/internal-tables.ts:115`)。1 行の表でもこれを残すかが書かれていない
   - 登録の表の持ち主の種類は、今は `terminal` (`client-core/src/db-format.ts:33`、`internal-tables.ts:248`)。この種類は、記録の表 `table_formats` の行として保存される。Decision 2 が言うのは、DB の種類 (`DbKind`) を `local` にすることだけで、持ち主の種類を変えるかは書かれていない
   - ユーザーが判断する点の 1 は、「端末固有の DB の表の形」を戻せないものとして承認を得ている
