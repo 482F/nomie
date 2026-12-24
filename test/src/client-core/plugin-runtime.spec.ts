@@ -1,10 +1,17 @@
 import { describe, expect, test, vi } from 'vitest'
 import { uuidv7 } from '@my/util/id/uuidv7.ts'
-import { createTableDef } from '@my/util/sql-store/interface.ts'
+import {
+  createTableDef,
+  fullTextIndexName,
+  raw,
+} from '@my/util/sql-store/interface.ts'
+import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
+import { textIndexDef } from '@nomie/client-core/plugin/builtin/text/index.ts'
+import { records as textRecords } from '@nomie/client-core/plugin/builtin/text/table.ts'
 import {
   definePlugin,
   WaitingError,
@@ -14,6 +21,7 @@ import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
 import { setupPlugins, type PluginRuntime } from '../helper/client-core.ts'
 import { itemPluginDefs, labelPluginDefs } from '../helper/plugin.ts'
+import { openStatementGatedConnection } from '../helper/sql-store.ts'
 
 const server = await startRelayServer(48700)
 // label の operator は、label と tag の 2 つのプラグインの operation を生成する
@@ -1547,4 +1555,383 @@ describe('作り直しの replay', () => {
 
     expect(await setup.plugins.chain.core.getKeys()).toEqual(keys)
   })
+
+  test('途中の operation の consume が失敗しても、その operation の変更だけが残らず、前後の operation は適用され、状態と broken の通知は受信したときと同じ', async () => {
+    const setup = await setupPlugins(itemPluginDefs)
+    const { pluginManager, pluginRuntime, plugins, operationLog } = setup
+    const itemId = uuidv7()
+    const lateItemId = uuidv7()
+    const addItem = (id: string, name: string, seq: number) =>
+      remoteItemOperation({ type: 'addItem', body: { id, name }, seq })
+    const operations = [
+      addItem(itemId, 'first', 1),
+      // item を保存した後で失敗する (保存した item は残らない)
+      remoteItemOperation({
+        type: 'addBrokenItem',
+        body: { id: uuidv7(), name: 'broken' },
+        seq: 2,
+      }),
+      // ログの順で参照先より前なので、外部キーの違反で失敗する
+      remoteItemOperation({
+        type: 'addUncheckedNote',
+        body: { itemId: lateItemId, text: 'unchecked' },
+        seq: 3,
+      }),
+      // 参照先を待ち、作り直しの中の再試行で applied になる
+      remoteItemOperation({
+        type: 'addNote',
+        body: { itemId: lateItemId, text: 'waited' },
+        seq: 4,
+      }),
+      remoteItemOperation({
+        type: 'addNote',
+        body: { itemId, text: 'denied' },
+        seq: 5,
+        user: 'mallory',
+      }),
+      remoteItemOperation({
+        type: 'addNote',
+        body: { itemId: uuidv7(), text: 'waiting' },
+        seq: 6,
+      }),
+      addItem(lateItemId, 'late', 7),
+    ]
+    const read = async () => ({
+      items: await plugins.item.core.getItemNames(),
+      notes: await plugins.item.core.getNotes(),
+      statuses: await Promise.all(
+        operations.map(({ id }) => operationLog.getStatus(id))
+      ),
+    })
+    const received = recordEvents(pluginRuntime)
+    await pluginRuntime.applyReceived(operations)
+    const before = await read()
+    expect(before).toEqual({
+      items: ['first', 'late'],
+      notes: [{ itemId: lateItemId, text: 'waited' }],
+      statuses: [
+        'applied',
+        'broken',
+        'broken',
+        'applied',
+        'ignored',
+        'waiting',
+        'applied',
+      ],
+    })
+    expect(received.broken.map(({ operation }) => operation)).toEqual([
+      operations[1],
+      operations[2],
+    ])
+
+    const rebuilt = recordEvents(pluginRuntime)
+    pluginManager.requireRebuild('item')
+    await pluginRuntime.applyReceived([])
+
+    expect(await read()).toEqual(before)
+    expect(rebuilt.broken.map(({ operation }) => operation)).toEqual([
+      operations[1],
+      operations[2],
+    ])
+    expect(rebuilt.applied).toEqual([])
+  })
+
+  test('作り直しの確定が失敗すると、作り直しを始めた直後の状態のまま reject し、broken を通知せず、次の処理が始めからやり直す', async () => {
+    let failCommit = false
+    const connection = openStatementGatedConnection(':memory:', async (sql) => {
+      if (failCommit && sql.startsWith('COMMIT')) {
+        failCommit = false
+        throw new Error('commit failed')
+      }
+    })
+    const setup = await setupPlugins(itemPluginDefs, { connection })
+    const { pluginManager, pluginRuntime, plugins, operationLog } = setup
+    const operations = [
+      remoteItemOperation({
+        type: 'addItem',
+        body: { id: uuidv7(), name: 'item' },
+        seq: 1,
+      }),
+      remoteItemOperation({
+        type: 'addBrokenItem',
+        body: { id: uuidv7(), name: 'broken' },
+        seq: 2,
+      }),
+    ]
+    await pluginRuntime.applyReceived(operations)
+    // 始めを済ませてから、残りの確定を失敗させる
+    await setup.sqlStore.transaction(() => pluginManager.beginRebuild('item'))
+    const { broken } = recordEvents(pluginRuntime)
+    failCommit = true
+
+    await expect(pluginRuntime.applyReceived([])).rejects.toThrow(
+      'commit failed'
+    )
+    expect(await plugins.item.core.getItemNames()).toEqual([])
+    expect(broken).toEqual([])
+
+    await pluginRuntime.applyReceived([])
+    expect(await plugins.item.core.getItemNames()).toEqual(['item'])
+    expect(await operationLog.getStatus(operations[0]!.id)).toBe('applied')
+    expect(broken.map(({ operation }) => operation)).toEqual([operations[1]])
+  })
+
+  test('作り直しの途中で SQLite がトランザクションごと取り消すと、作り直しの全体が失敗し、続く operation を書かない', async () => {
+    let rollback = async () => {}
+    const table = {
+      rows: createTableDef('rollbackRows', ({ string }) => ({
+        id: { type: string(), notNull: true },
+      })),
+    }
+    const def = definePlugin()
+      .name('rollback')
+      .table(table)
+      .repository({
+        read: ({ store }) => ({
+          fetchIds: async () =>
+            (await store.table(table.rows).select`ORDER BY id`).map(
+              ({ id }) => id as string
+            ),
+        }),
+        write: ({ store }) => ({
+          save: (id: string) =>
+            store
+              .table(table.rows)
+              .saveAll([{ id: table.rows.columns.id.as(id) }]),
+        }),
+      })
+      .schema(({ string }) => ({ put: { version: 1, body: { id: string() } } }))
+      .consumer(({ repo }) => ({
+        async put(_meta, { id }) {
+          await repo.save(id)
+          if (id === 'b') {
+            await rollback()
+          }
+        },
+      }))
+      .operation(() => ({ put: (id: string) => [{ id }] }))
+      .core(({ repo }) => ({ getIds: () => repo.fetchIds() }))
+      .define()
+    const setup = await setupPlugins({ rollback: def })
+    const operations = ['a', 'b', 'c'].map((id, i) => ({
+      ...remoteItemOperation({ type: 'put', body: { id }, seq: i + 1 }),
+      plugin: 'rollback',
+    }))
+    await setup.pluginRuntime.applyReceived(operations)
+    rollback = async () => {
+      rollback = async () => {}
+      // 容量の不足などで SQLite が自分でトランザクションを取り消した状態にする
+      await setup.sqlStore.sql`ROLLBACK`.execute()
+      throw new Error('disk full')
+    }
+
+    setup.pluginManager.requireRebuild('rollback')
+    await expect(setup.pluginRuntime.applyReceived([])).rejects.toThrow(
+      'disk full'
+    )
+    expect(await setup.plugins.rollback.core.getIds()).toEqual([])
+
+    await setup.pluginRuntime.applyReceived([])
+    expect(await setup.plugins.rollback.core.getIds()).toEqual(['a', 'b', 'c'])
+  })
+
+  test('作り直しは、operation と待つ周の数によらず、始めと残りの 2 回だけ確定する', async () => {
+    let commits = 0
+    const setup = await setupPlugins(
+      { chain: chainPluginDef },
+      {
+        connection: openStatementGatedConnection(':memory:', async (sql) => {
+          commits += sql.startsWith('COMMIT') ? 1 : 0
+        }),
+      }
+    )
+    const operations = [
+      // ログの順の 1 周の後で、2 周待つ
+      chainOperation('a', 'b', 1),
+      chainOperation('b', 'c', 2),
+      ...Array.from({ length: 210 }, (_, i) =>
+        chainOperation(i === 0 ? 'c' : `key-${i}`, null, i + 3)
+      ),
+    ]
+    await setup.pluginRuntime.applyReceived(operations)
+
+    setup.pluginManager.requireRebuild('chain')
+    commits = 0
+    // 公開面の読み取りは自分では確定しない
+    const { chain } = setup.pluginRuntime.expose(setup.plugins)
+    expect(await chain.core.getKeys()).toHaveLength(operations.length)
+
+    expect(commits).toBe(2)
+  })
+
+  test('1 件の変更を取り消せなければ、その変更を確定せずに作り直しの全体が失敗し、次の処理が始めからやり直す', async () => {
+    let failRollbackTo = false
+    const setup = await setupPlugins(itemPluginDefs, {
+      connection: openStatementGatedConnection(':memory:', async (sql) => {
+        if (failRollbackTo && sql.startsWith('ROLLBACK TO')) {
+          failRollbackTo = false
+          throw new Error('cannot roll back')
+        }
+      }),
+    })
+    const { pluginManager, pluginRuntime, plugins } = setup
+    const brokenItem = remoteItemOperation({
+      type: 'addBrokenItem',
+      body: { id: uuidv7(), name: 'broken' },
+      seq: 1,
+    })
+    const item = remoteItemOperation({
+      type: 'addItem',
+      body: { id: uuidv7(), name: 'item' },
+      seq: 2,
+    })
+    await pluginRuntime.applyReceived([brokenItem, item])
+
+    pluginManager.requireRebuild('item')
+    failRollbackTo = true
+    await expect(pluginRuntime.applyReceived([])).rejects.toThrow('broken item')
+    expect(await plugins.item.core.getItemNames()).toEqual([])
+
+    await pluginRuntime.applyReceived([])
+    expect(await plugins.item.core.getItemNames()).toEqual(['item'])
+  })
+
+  test('ログの順で参照先より前にあって broken になった operation は、作り直しを含む retryUnapplied でも試し直されて applied になる', async () => {
+    const { pluginManager, pluginRuntime, plugins, operationLog } =
+      await setupPlugins(itemPluginDefs)
+    const itemId = uuidv7()
+    const note = remoteItemOperation({
+      type: 'addUncheckedNote',
+      body: { itemId, text: 'note' },
+      seq: 1,
+    })
+    await pluginRuntime.applyReceived([
+      note,
+      remoteItemOperation({
+        type: 'addItem',
+        body: { id: itemId, name: 'item' },
+        seq: 2,
+      }),
+    ])
+    expect(await operationLog.getStatus(note.id)).toBe('broken')
+
+    pluginManager.requireRebuild('item')
+    await pluginRuntime.retryUnapplied()
+
+    expect(await operationLog.getStatus(note.id)).toBe('applied')
+    expect(await plugins.item.core.getNotes()).toEqual([
+      { itemId, text: 'note' },
+    ])
+  })
+
+  test('作り直しを待つプラグインの新しい operation を受信すると、作り直した後で適用する', async () => {
+    const setup = await setupPlugins({ chain: chainPluginDef })
+    await setup.pluginRuntime.applyReceived([chainOperation('a', null, 1)])
+    setup.pluginManager.requireRebuild('chain')
+
+    const received = chainOperation('b', 'a', 2)
+    await setup.pluginRuntime.applyReceived([received])
+
+    expect(await setup.plugins.chain.core.getKeys()).toEqual(['a', 'b'])
+    expect(await setup.operationLog.getStatus(received.id)).toBe('applied')
+  })
+
+  test('試し直しても waiting のままの operation は、DB の行を書き換えない', async () => {
+    const { pluginRuntime, sqlStore } = await setupPlugins({
+      chain: chainPluginDef,
+    })
+    await pluginRuntime.applyReceived([chainOperation('a', 'missing', 1)])
+    const readChanges = () =>
+      sqlStore.sql`SELECT total_changes() AS changes`.fetch()
+    const before = await readChanges()
+
+    await pluginRuntime.retryUnapplied()
+
+    expect(await readChanges()).toEqual(before)
+  })
+
+  test.each(['node-sqlite', 'sqlite-wasm'])(
+    '本文の索引に書いた後で失敗する operation を含めて作り直しても、索引と表に失敗した分は残らない (%s)',
+    async (engine) => {
+      const table = {
+        memos: createTableDef('memos', ({ string }) => ({
+          id: { type: string(), notNull: true },
+        })),
+      }
+      const def = definePlugin()
+        .name('memo')
+        .indexes({ text: textIndexDef })
+        .table(table)
+        .repository({
+          read: () => ({}),
+          write: ({ store }) => ({
+            save: (id: string) =>
+              store
+                .table(table.memos)
+                .saveAll([{ id: table.memos.columns.id.as(id) }]),
+          }),
+        })
+        .schema(({ string }) => ({
+          put: { version: 1, body: { id: string(), end: string() } },
+        }))
+        .consumer(({ repo, derived }) => ({
+          async put(_meta, { id, end }) {
+            await repo.save(id)
+            await derived.text.put(id, `本文の索引 ${id}`)
+            if (end === 'broken') {
+              throw new Error('broken memo')
+            }
+            if (end === 'waiting') {
+              throw new WaitingError('waiting memo')
+            }
+          },
+        }))
+        .operation(() => ({ put: (id: string, end: string) => [{ id, end }] }))
+        .core(() => ({}))
+        .define()
+      const { pluginManager, pluginRuntime, sqlStore } = await setupPlugins(
+        { memo: def },
+        engine === 'sqlite-wasm'
+          ? { connection: await openSqliteWasmInThisThread({ type: 'memory' }) }
+          : {}
+      )
+      const ends = ['applied', 'broken', 'applied', 'waiting', 'applied']
+      await pluginRuntime.applyReceived(
+        ends.map((end, i) => ({
+          ...remoteItemOperation({
+            type: 'put',
+            body: { id: `memo-${i}`, end },
+            seq: i + 1,
+          }),
+          plugin: 'memo',
+        }))
+      )
+
+      pluginManager.requireRebuild('memo')
+      await pluginRuntime.applyReceived([])
+
+      const ids = ['memo-0', 'memo-2', 'memo-4'].map((id) => ({ id }))
+      expect(
+        await sqlStore.sql`SELECT id FROM memos ORDER BY id`.fetch()
+      ).toEqual(ids)
+      const fts = fullTextIndexName(textRecords.columns.text)
+      expect(
+        await sqlStore.sql`
+          SELECT r.id FROM ${raw(`"${fts}"`)} AS f
+          INNER JOIN text_records AS r ON r.rowid = f.rowid
+          WHERE f.text MATCH ${'本文の索引'} ORDER BY r.id
+        `.fetch()
+      ).toEqual(ids)
+      // 索引と表が食い違えば失敗する
+      await sqlStore.sql`
+        INSERT INTO ${raw(`"${fts}"`)}(${raw(`"${fts}"`)}, rank) VALUES ('integrity-check', 1)
+      `.execute()
+      expect(
+        (
+          await sqlStore.sql`SELECT status FROM operations ORDER BY lamport`.fetch()
+        ).map(({ status }) => status)
+      ).toEqual(ends)
+      await sqlStore.close()
+    }
+  )
 })

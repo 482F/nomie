@@ -48,6 +48,9 @@ type OperationRow = {
  */
 export type OperationStatus = 'applied' | 'ignored' | 'waiting' | 'broken'
 
+/** 渡した処理の変更を、すべて残すか、reject したらすべて取り消して同じ失敗を返す関数 */
+export type Atomically = <T>(fn: () => Promise<T>) => Promise<T>
+
 /** 未適用の状態 */
 export type UnappliedStatus = Extract<OperationStatus, 'waiting' | 'broken'>
 
@@ -184,9 +187,47 @@ export const operationLogI = di.defineInjectable({
 
     // ログを書く手段。takeWriter で 1 回だけ取り出せる
     const writer = {
-      /** fn をトランザクションの中で実行する。fn が reject したらロールバックする */
-      transaction<T>(fn: () => Promise<T>): Promise<T> {
-        return sqlStore.transaction(() => fn())
+      /**
+       * fn をトランザクションの中で実行する。fn が reject したらロールバックする。
+       * fn が受け取る `savepoint` は、渡した処理の変更だけを、reject したら取り消して同じ失敗を返す (トランザクションは続ける)。
+       * 取り消せなかったら (容量の不足などで SQLite がトランザクションごと取り消していたときを含む)、fn がその後どうしても、
+       * 渡した処理の失敗を原因に持つエラーで、トランザクション全体を失敗させる。
+       * SAVEPOINT はトランザクションの外で使うとそれだけで確定するので、トランザクションの中でだけ渡す
+       */
+      transaction<T>(fn: (savepoint: Atomically) => Promise<T>): Promise<T> {
+        return sqlStore.transaction(async () => {
+          const undoFailures: Error[] = []
+          const savepoint: Atomically = async (part) => {
+            await sqlStore.sql`SAVEPOINT operation`.execute()
+            try {
+              const result = await part()
+              await sqlStore.sql`RELEASE operation`.execute()
+              return result
+            } catch (error) {
+              try {
+                await sqlStore.sql`ROLLBACK TO operation`.execute()
+                await sqlStore.sql`RELEASE operation`.execute()
+              } catch {
+                undoFailures.push(
+                  new Error(
+                    `the changes of a failed operation cannot be undone: ${error instanceof Error ? error.message : String(error)}`,
+                    { cause: error }
+                  )
+                )
+              }
+              throw error
+            }
+          }
+          // fn の失敗は、取り消せなかった後の文の失敗のことがあるので、元の失敗の方を先に見る
+          const [settled] = await Promise.allSettled([fn(savepoint)])
+          if (undoFailures[0]) {
+            throw undoFailures[0]
+          }
+          if (settled.status === 'rejected') {
+            throw settled.reason
+          }
+          return settled.value
+        })
       },
       /**
        * 手元で生成した operation に付帯情報を付けて、applied として記録する。
@@ -312,10 +353,14 @@ export const operationLogI = di.defineInjectable({
         }
         return { recorded, conflicts }
       },
-      /** operation の状態を書き換える。適用済みにするときは consume と同じトランザクションの中で呼ぶ */
+      /**
+       * operation の状態を書き換える。適用済みにするときは consume と同じトランザクションの中で呼ぶ。
+       * 変わらなければ行を書かない (試し直しても waiting のままの operation ごとに、OPFS へ書き込まないため)
+       */
       async setStatus(id: string, status: OperationStatus) {
         await sqlStore.sql`
-          UPDATE operations SET status = ${status} WHERE id = ${id}
+          UPDATE operations SET status = ${status}
+          WHERE id = ${id} AND status <> ${status}
         `.execute()
       },
     }

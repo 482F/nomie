@@ -7,6 +7,7 @@ import { currentUserI } from './current-user.ts'
 import { NotAllowedError } from './errors.ts'
 import {
   operationLogI,
+  type Atomically,
   type OperationStatus,
   type UnappliedStatus,
 } from './operation-log.ts'
@@ -42,6 +43,13 @@ import type {
  */
 /** 作り直しで、operation の本体を 1 度に読む件数 */
 const rebuildBatchSize = 200
+
+/** consume の失敗。`status` は書くべき状態 */
+type ConsumeFailure = {
+  status: UnappliedStatus
+  operation: StampedOperation
+  error: unknown
+}
 
 export const pluginRuntimeI = di.defineInjectable({
   dependencies: {
@@ -134,41 +142,58 @@ export const pluginRuntimeI = di.defineInjectable({
      * 2. ログにあるそのプラグインの operation をすべて、ログの順に、受信した operation と同じ規則で consume し直す (`applied` は出さない)
      * 3. waiting が残れば、applied になるものが無くなるまで、そのプラグインの waiting の周を繰り返す
      * 4. 終わり
-     * 途中で失敗したら、そのプラグインを始めからやり直すものとして積み直して、例外を投げる
+     * 2〜4 は 1 つのトランザクションで行い、operation ごとに SAVEPOINT で包む (OPFS では、確定ごとの書き込みが時間のほとんどを占めるため)。
+     * 始めを同じトランザクションに入れない (表を捨てるために遅らせた外部キーの検査が、consume の失敗を operation ごとに分けられなくする)。
+     * 途中で失敗したら、始めの直後の状態に戻り、そのプラグインを始めからやり直すものとして積み直して、例外を投げる
      */
     async function rebuild(name: string, begun: boolean, changed: Set<string>) {
+      const failures: ConsumeFailure[] = []
       try {
         if (!begun) {
           await writer.transaction(() => pluginManager.beginRebuild(name))
         }
-        const ids = await operationLog.getOperationIds(name)
-        let appliedCount = 0
-        for (let i = 0; i < ids.length; i += rebuildBatchSize) {
-          for (const operation of await operationLog.getOperations(
-            ids.slice(i, i + rebuildBatchSize)
-          )) {
-            if ((await apply(operation, changed, 'replay')) === 'applied') {
-              appliedCount++
+        await writer.transaction(async (savepoint) => {
+          /** consume し直して状態を書き、applied になったかを返す */
+          async function replay(operation: StampedOperation) {
+            const result = await tryConsume(operation, savepoint)
+            if (typeof result === 'string') {
+              return result === 'applied'
+            }
+            await writer.setStatus(operation.id, result.status)
+            if (result.status === 'broken') {
+              failures.push(result)
+            }
+            return false
+          }
+
+          const ids = await operationLog.getOperationIds(name)
+          let applied = false
+          for (let i = 0; i < ids.length; i += rebuildBatchSize) {
+            for (const operation of await operationLog.getOperations(
+              ids.slice(i, i + rebuildBatchSize)
+            )) {
+              applied = (await replay(operation)) || applied
             }
           }
-        }
-        while (0 < appliedCount) {
-          appliedCount = 0
-          for (const operation of await operationLog.getUnapplied(
-            ['waiting'],
-            name
-          )) {
-            if ((await apply(operation, changed, 'replay')) === 'applied') {
-              appliedCount++
+          while (applied) {
+            applied = false
+            for (const operation of await operationLog.getUnapplied(
+              ['waiting'],
+              name
+            )) {
+              applied = (await replay(operation)) || applied
             }
           }
-        }
-        await writer.transaction(() => pluginManager.finishRebuild(name))
+          await pluginManager.finishRebuild(name)
+        })
       } catch (error) {
         pluginManager.requireRebuild(name)
         throw error
       }
       changed.add(name)
+      for (const { operation, error } of failures) {
+        events.dispatchEvent('broken', { detail: { operation, error } })
+      }
     }
 
     /**
@@ -221,45 +246,57 @@ export const pluginRuntimeI = di.defineInjectable({
     }
 
     /**
-     * 記録済みの operation を、consume と状態の書き換えを 1 つのトランザクションで行って適用し、結果の状態を返す。
-     * allow で拒否されたら ignored (失敗にはしない)。
-     * 例外ならロールバックし、`WaitingError` なら waiting、他は broken を別のトランザクションで書く。
-     * applied ではコミットの後に `applied` を発行してプラグインの名前を `changed` に足し、broken では `broken` を発行する。exclusive の中で呼ぶ。
-     * - `received` (受信と再試行): consumer が `RebuildRequiredError` を投げたら、ロールバックしてそのプラグインを作り直し、`'rebuilt'` を返す
-     *   (その operation の状態は作り直しで決まる)
-     * - `replay` (作り直しの consume し直し): `applied` を出さず、`changed` に足さない。`RebuildRequiredError` はほかの例外と同じく broken にする
+     * 記録済みの operation の consume と、結果の状態 (applied か、allow で拒否されたら ignored) の書き換えを `atomically` の中で行う。
+     * 例外なら変更は取り消され、失敗の状態 (`WaitingError` なら waiting、他は broken) を返す。失敗の状態は書かない (呼ぶ側が書く)
      */
-    async function apply(
+    async function tryConsume(
       operation: StampedOperation,
-      changed: Set<string>,
-      mode: 'received' | 'replay'
-    ): Promise<OperationStatus | 'rebuilt'> {
-      let result: 'applied' | 'ignored'
+      atomically: Atomically
+    ): Promise<'applied' | 'ignored' | ConsumeFailure> {
       try {
-        result = await writer.transaction(async () => {
+        return await atomically(async () => {
           const result = await consume(operation)
           await writer.setStatus(operation.id, result)
           return result
         })
       } catch (error) {
-        if (mode === 'received' && error instanceof RebuildRequiredError) {
-          await rebuild(operation.plugin, false, changed)
-          return 'rebuilt'
-        }
         const status = error instanceof WaitingError ? 'waiting' : 'broken'
-        await writer.transaction(() => writer.setStatus(operation.id, status))
-        if (status === 'broken') {
-          events.dispatchEvent('broken', { detail: { operation, error } })
+        return { status, operation, error }
+      }
+    }
+
+    /**
+     * 受信した (か再試行する) operation を 1 件ずつのトランザクションで適用し、結果の状態を返す。exclusive の中で呼ぶ。
+     * - applied ではコミットの後に `applied` を発行してプラグインの名前を `changed` に足し、broken では `broken` を発行する
+     * - consumer が `RebuildRequiredError` を投げたら、ロールバックしてそのプラグインを作り直し、`'rebuilt'` を返す
+     *   (その operation の状態は作り直しで決まる)
+     */
+    async function apply(
+      operation: StampedOperation,
+      changed: Set<string>
+    ): Promise<OperationStatus | 'rebuilt'> {
+      const result = await tryConsume(operation, (fn) =>
+        writer.transaction(() => fn())
+      )
+      if (typeof result === 'string') {
+        if (result === 'applied') {
+          changed.add(operation.plugin)
+          events.dispatchEvent('applied', {
+            detail: { operations: [operation], origin: 'received' },
+          })
         }
-        return status
+        return result
       }
-      if (result === 'applied' && mode === 'received') {
-        changed.add(operation.plugin)
-        events.dispatchEvent('applied', {
-          detail: { operations: [operation], origin: 'received' },
-        })
+      const { status, error } = result
+      if (error instanceof RebuildRequiredError) {
+        await rebuild(operation.plugin, false, changed)
+        return 'rebuilt'
       }
-      return result
+      await writer.transaction(() => writer.setStatus(operation.id, status))
+      if (status === 'broken') {
+        events.dispatchEvent('broken', { detail: { operation, error } })
+      }
+      return status
     }
 
     /**
@@ -276,7 +313,7 @@ export const pluginRuntimeI = di.defineInjectable({
         if (rebuilt.has(operation.plugin)) {
           continue
         }
-        const status = await apply(operation, changed, 'received')
+        const status = await apply(operation, changed)
         if (status === 'rebuilt') {
           rebuilt.add(operation.plugin)
         }
