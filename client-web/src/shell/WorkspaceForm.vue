@@ -51,11 +51,9 @@ const existing = computed(() => {
   if (key === undefined) {
     return undefined
   }
-  return entries.value.find(
-    (entry) =>
-      workspaceKey(entry.serverUrl, entry.workspaceName) === key &&
-      canLink(entry)
-  )
+  return entries.value
+    .filter(canLink)
+    .find((entry) => workspaceKey(entry.serverUrl, entry.workspaceName) === key)
 })
 
 const label = computed(() => (props.mode === 'open' ? '開く' : '作って開く'))

@@ -33,7 +33,7 @@ describe('端末の層につなぐ間と、つなげないときの表示', () =
     expect(wrapper.find('.home').exists()).toBe(false)
   })
 
-  test('端末 DB の形式が変わったための失敗では、形式の変わった持ち主と、サイトのデータを消すとすべてを失うことを出す', async () => {
+  test('形式が変わったための失敗では、形式の変わった持ち主を出す', async () => {
     const failed = Promise.reject(
       new TerminalSetupFailedError({
         reason: {
@@ -47,7 +47,7 @@ describe('端末の層につなぐ間と、つなげないときの表示', () =
 
     const text = wrapper.text()
     expect(text).toContain('plugin tag')
-    expect(text).toContain('サイトのデータを消します')
-    expect(text).toContain('すべての登録とワークスペースのデータを失います')
+    // フォルダごとの形式の変化は一覧の項目になるので、サイトのデータを消す案内は出さない
+    expect(text).not.toContain('サイトのデータ')
   })
 })

@@ -389,7 +389,7 @@ describe('内部の表の形式の検査', () => {
         { kind: 'formats', name: 'table_formats', format: { names: ['f'] } },
         { kind: 'log', name: 'operations', format: { ddl: ['CREATE a'] } },
       ],
-      terminal: [
+      local: [
         { kind: 'formats', name: 'table_formats', format: { names: ['f'] } },
       ],
     },
@@ -411,15 +411,15 @@ describe('内部の表の形式の検査', () => {
   test('持ち主の形式の違い・持ち主の追加・DB の種類の追加を、DB の種類ごとに報告する', () => {
     const changed = structuredClone(internal)
     changed.owners['workspace']![1]!.format = { ddl: ['CREATE b'] }
-    changed.owners['terminal']!.push({
-      kind: 'terminal',
-      name: 'registrations',
+    changed.owners['local']!.push({
+      kind: 'local',
+      name: 'registration',
       format: {},
     })
     changed.owners['other'] = []
     expect(checkInternalTablesFormat(changed, internal)).toStrictEqual([
+      { kind: 'changedInternalOwners', db: 'local' },
       { kind: 'changedInternalOwners', db: 'other' },
-      { kind: 'changedInternalOwners', db: 'terminal' },
       { kind: 'changedInternalOwners', db: 'workspace' },
     ])
   })

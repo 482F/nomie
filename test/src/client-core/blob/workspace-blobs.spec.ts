@@ -90,7 +90,7 @@ describe('使われなくなった中身を消す', () => {
     expect(await a.status(blob)).toBe('stored')
     await a.reopenAfter(2)
     expect(await a.status(blob)).toBe('notRequested')
-    const store = await a.setup.storage.openDbFile({ blobsOf: a.actorId })
+    const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
     expect(await store.sql`SELECT content_id FROM blob_chunks`.fetch()).toEqual(
       []
     )
@@ -195,7 +195,7 @@ describe('中身の番号の書式', () => {
       a.plugins.file.operator.save('f', 'f', save('any-string'))
     ).rejects.toThrow('invalid blob ID')
     await a.setup.host().close()
-    const store = await a.setup.storage.openDbFile({ actorId: a.actorId })
+    const store = await a.setup.storage.openDbFile({ workspaceOf: a.folder })
     expect(await store.sql`SELECT id FROM operations`.fetch()).toEqual([])
     expect(await store.sql`SELECT id FROM test_files`.fetch()).toEqual([])
     await store.close()
@@ -256,7 +256,7 @@ describe('中身の DB を開けない', () => {
     names: string[]
   ) {
     await a.setup.host().close()
-    const store = await a.setup.storage.openDbFile({ blobsOf: a.actorId })
+    const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
     for (const name of names) {
       await store.sql`UPDATE table_formats SET format = '{}' WHERE name = ${name}`.execute()
     }
@@ -265,7 +265,7 @@ describe('中身の DB を開けない', () => {
     await a.restart()
   }
 
-  test('形式が違っても、ワークスペースは開く。捨てると、端末固有の値を残して取り直す', async () => {
+  test('形式が違っても、ワークスペースは開く。捨てると取り直し、端末固有の値は変わらない', async () => {
     const server = await startRelayServer(48723)
     disposes.push(async () => server.close())
     const { settings } = createWorkspace(server)
@@ -301,7 +301,7 @@ describe('中身の DB を開けない', () => {
     )
 
     a.resetChunkWrites()
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'kept' })
+    await a.blobs.discard()
     await a.waitForStatus(blob, 'stored')
     expect(a.chunkWrites()).toBe(3)
     expectSameBytes(await a.read(blob), chunksContent(3))
@@ -310,28 +310,35 @@ describe('中身の DB を開けない', () => {
     await a.plugins.message.operator.post('again', [])
   })
 
-  test('端末固有の値の形式も違えば、失ったと返す', async () => {
+  test('端末固有の値は端末固有の DB にあり、捨てても変わらず、作り直した中身の DB に device_values の表は無い', async () => {
     const a = await createDevice()
     await a.plugins.file.device.setPolicy('manual')
-    await breakFormat(a, ['blob_contents', 'device_values'])
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'lost' })
-    expect(await a.plugins.file.device.getPolicy()).toBe('unmetered')
-    const blob = await a.save('f', chunksContent(1))
-    expect(await a.status(blob)).toBe('stored')
+    await breakFormat(a, ['blob_contents'])
+    await a.blobs.discard()
+    expect(await a.plugins.file.device.getPolicy()).toBe('manual')
+    await a.setup.host().close()
+    const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
+    try {
+      expect(
+        await store.sql`SELECT name FROM sqlite_schema WHERE name = 'device_values'`.fetch()
+      ).toEqual([])
+    } finally {
+      await store.close()
+    }
   })
 
   test('開けている中身の DB も捨てられる', async () => {
     const a = await createDevice()
     await a.plugins.file.device.setPolicy('always')
     const blob = await a.save('f', chunksContent(2))
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'kept' })
+    await a.blobs.discard()
     expect(await a.plugins.file.device.getPolicy()).toBe('always')
     await a.waitForStatus(blob, 'noHolder')
     expect((await a.blobs.import(new Blob([chunksContent(2)]))).blob).toBe(blob)
     await a.waitForStatus(blob, 'stored')
   })
 
-  test('捨てる途中で DB を消せないと、口は使えないままになり、もう一度捨てると端末固有の値が戻る', async () => {
+  test('捨てる途中で DB を消せないと、口は使えないままになり、もう一度捨てると使え、端末固有の値は変わらない', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const a = await createDevice()
     await a.plugins.file.device.setPolicy('manual')
@@ -355,13 +362,13 @@ describe('中身の DB を開けない', () => {
       a.blobs.import(new Blob([chunksContent(1)]))
     ).rejects.toBeInstanceOf(BlobsUnavailableError)
     storage.deleteBlobDb = original
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'kept' })
+    await a.blobs.discard()
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
     expect(await a.status(blob)).toBe('notRequested')
     expect((await a.blobs.import(new Blob([chunksContent(2)]))).blob).toBe(blob)
   })
 
-  test('捨てて作り直した DB を開けなければ、次に捨てたときに端末固有の値が戻る', async () => {
+  test('捨てて作り直した DB を開けなくても、次に捨てると使え、端末固有の値は変わらない', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const a = await createDevice()
     await a.plugins.file.device.setPolicy('manual')
@@ -374,7 +381,7 @@ describe('中身の DB を開けない', () => {
       BlobsUnavailableError
     )
     storage.openBlobDb = original
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'kept' })
+    await a.blobs.discard()
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
   })
 
@@ -392,7 +399,7 @@ describe('中身の DB を開けない', () => {
     )
     storage.openBlobDb = original
     await a.setup.host().close()
-    expect(storage.blobOpenCount(a.actorId)).toBe(0)
+    expect(storage.blobOpenCount(a.folder)).toBe(0)
     await a.restart()
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
   })
@@ -408,7 +415,7 @@ describe('中身の DB を開けない', () => {
       storage.space.failsStatement = () => false
       return await original(actorId)
     }
-    expect(await a.blobs.discard()).toEqual({ deviceValues: 'kept' })
+    await a.blobs.discard()
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
   })
 
@@ -418,7 +425,7 @@ describe('中身の DB を開けない', () => {
     await a.waitForStatus(missingBlob, 'noHolder')
     const releases = vi.spyOn(a.setup.storage, 'releaseReserve')
     const stop = a.setup.storage.gate.stop({
-      statementsOf: { blobsOf: a.actorId },
+      statementsOf: { blobsOf: a.folder },
     })
     const importing = a.blobs.import(new Blob([chunksContent(2)]))
     importing.catch(() => {})
@@ -441,7 +448,7 @@ describe('中身の DB を開けない', () => {
     const closing = a.setup.host().close()
     stop.release()
     await closing
-    expect(a.setup.storage.blobOpenCount(a.actorId)).toBe(0)
+    expect(a.setup.storage.blobOpenCount(a.folder)).toBe(0)
     await a.restart()
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
   })
@@ -471,8 +478,10 @@ describe('中身の DB を開けない', () => {
     const a = await createDevice()
     await a.save('f', chunksContent(1))
     await a.setup.host().close()
-    await a.setup.storage.deleteBlobDb(a.actorId)
-    const recordsOf = async (target: { actorId: string } | 'terminal') => {
+    await a.setup.storage.deleteBlobDb(a.folder)
+    const recordsOf = async (
+      target: { workspaceOf: string } | { localOf: string }
+    ) => {
       const store = await a.setup.storage.openDbFile(target)
       const rows =
         await store.sql`SELECT * FROM table_formats ORDER BY kind, name`.fetch()
@@ -480,8 +489,8 @@ describe('中身の DB を開けない', () => {
       return rows
     }
     const readRecords = async () => [
-      await recordsOf('terminal'),
-      await recordsOf({ actorId: a.actorId }),
+      await recordsOf({ localOf: a.folder }),
+      await recordsOf({ workspaceOf: a.folder }),
     ]
     const before = await readRecords()
     await a.restart()
@@ -507,7 +516,7 @@ describe('端末の部分', () => {
     ).rejects.toThrow('invalid policy')
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
     await a.setup.host().close()
-    const store = await a.setup.storage.openDbFile({ actorId: a.actorId })
+    const store = await a.setup.storage.openDbFile({ workspaceOf: a.folder })
     expect(await store.sql`SELECT type FROM operations`.fetch()).toEqual([
       { type: 'save' },
     ])
@@ -601,13 +610,13 @@ describe('閉じる・外す', () => {
     const a = await createDevice()
     await a.save('f', chunksContent(2))
     const { storage } = a.setup
-    expect(await storage.blobsExist(a.actorId)).toBe(true)
+    expect(await storage.blobsExist(a.folder)).toBe(true)
     await a.terminal.remove(a.handle.id)
-    expect(await storage.exists(a.actorId)).toBe(false)
-    expect(await storage.blobsExist(a.actorId)).toBe(false)
+    expect(await storage.exists(a.folder)).toBe(false)
+    expect(await storage.blobsExist(a.folder)).toBe(false)
   })
 
-  test('中身の DB を消せないと、その失敗で reject するが、登録は消え、残りは次の用意で消える', async () => {
+  test('中身の DB を消せないと、その失敗で reject し、一覧からは消え、外す途中の印の残ったフォルダは次の用意で消える', async () => {
     const a = await createDevice()
     const { storage } = a.setup
     const original = storage.deleteBlobDb
@@ -617,12 +626,15 @@ describe('閉じる・外す', () => {
     await expect(a.terminal.remove(a.handle.id)).rejects.toThrow(
       'cannot delete'
     )
-    expect(await storage.exists(a.actorId)).toBe(false)
-    expect(await storage.blobsExist(a.actorId)).toBe(true)
+    expect(a.terminal.list()).toEqual([])
+    // 中身の DB で止まるので、ワークスペース DB と端末固有の DB は残る
+    expect(await storage.blobsExist(a.folder)).toBe(true)
+    expect(await storage.exists(a.folder)).toBe(true)
+    expect(await storage.localExists(a.folder)).toBe(true)
     storage.deleteBlobDb = original
     const terminal = await a.setup.restart()
     expect(terminal.list()).toEqual([])
-    expect(await storage.blobsExist(a.actorId)).toBe(false)
+    expect(await storage.folderExists(a.folder)).toBe(false)
   })
 
   test.each(['close', 'remove'] as const)(
@@ -644,9 +656,9 @@ describe('閉じる・外す', () => {
       stop.release()
       await finished
       await expect(waiting).rejects.toBeInstanceOf(WorkspaceClosedError)
-      expect(storage.blobOpenCount(a.actorId)).toBe(0)
-      expect(await storage.blobsExist(a.actorId)).toBe(kind === 'close')
-      expect(await storage.exists(a.actorId)).toBe(kind === 'close')
+      expect(storage.blobOpenCount(a.folder)).toBe(0)
+      expect(await storage.blobsExist(a.folder)).toBe(kind === 'close')
+      expect(await storage.exists(a.folder)).toBe(kind === 'close')
     }
   )
 
@@ -661,10 +673,10 @@ describe('閉じる・外す', () => {
       })
     ).rejects.toBeInstanceOf(WorkspaceClosedError)
     await closing
-    expect(a.setup.storage.blobOpenCount(a.actorId)).toBe(0)
+    expect(a.setup.storage.blobOpenCount(a.folder)).toBe(0)
     await a.restart()
     await a.settle()
-    const store = await a.setup.storage.openDbFile({ blobsOf: a.actorId })
+    const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
     expect(await store.sql`SELECT id FROM blob_contents`.fetch()).toEqual([])
     expect(await store.sql`SELECT content_id FROM blob_chunks`.fetch()).toEqual(
       []

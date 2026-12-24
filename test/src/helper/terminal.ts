@@ -6,9 +6,9 @@ import {
   type Socket,
 } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { access, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { SqlConnection, SqlStore } from '@my/util/sql-store/interface.ts'
 import type { Metering } from '@nomie/client-core/blob/blob-device.ts'
@@ -35,7 +35,6 @@ import {
   type TerminalStorage,
 } from '@nomie/client-core/terminal.ts'
 import {
-  openConnection,
   openStatementGatedConnection,
   openStore,
 } from './sql-store.ts'
@@ -260,8 +259,11 @@ export function createWorkspaceOnServerDirect(
 /** 保存先の口の呼び出しの名前 */
 type StorageCall = keyof TerminalStorage
 
-/** 接続の文の対象: 端末 DB か、actorId を指定したワークスペース DB か中身の DB */
-type StatementTarget = 'terminal' | { actorId: string } | { blobsOf: string }
+/** 接続の文の対象: フォルダの端末固有の DB か、ワークスペース DB か、中身の DB */
+type StatementTarget =
+  | { localOf: string }
+  | { workspaceOf: string }
+  | { blobsOf: string }
 
 /** 門で止める箇所: 保存先の口の呼び出しか、口が返した接続の文 */
 export type GateTarget =
@@ -324,16 +326,24 @@ function createGate() {
 /** テストの保存先の口。門・消す口の検査・閉じた回数を持つ */
 export type TestStorage = TerminalStorage & {
   gate: ReturnType<typeof createGate>
-  /** 作ったワークスペース DB の actorId (作った順) */
-  createdActorIds(): string[]
-  /** actorId のワークスペース DB の、作るか開いて返した接続のうち、閉じ終わっていない数 */
-  openCount(actorId: string): number
+  /** ワークスペース DB を作ったフォルダ (作った順) */
+  createdFolders(): string[]
+  /** フォルダのワークスペース DB の、作るか開いて返した接続のうち、閉じ終わっていない数 */
+  openCount(folder: string): number
   /** 作るか開いて返したワークスペース DB の接続ごとの、`close` が呼ばれた回数 (返した順) */
   closeCounts(): number[]
-  /** 端末 DB の接続のうち、閉じ終わっていない数 */
-  terminalOpenCount(): number
-  /** actorId の中身の DB の接続のうち、閉じ終わっていない数 */
-  blobOpenCount(actorId: string): number
+  /** 端末固有の DB の接続のうち、閉じ終わっていない数 (フォルダを省くとすべて) */
+  localOpenCount(folder?: string): number
+  /** フォルダの中身の DB の接続のうち、閉じ終わっていない数 */
+  blobOpenCount(folder: string): number
+  /** 消す口を失敗させるもの。テストが書き換える */
+  failsToDelete: (call: StorageCall, folder: string) => boolean
+  /** 端末固有の DB とワークスペース DB の文のうち、失敗させるもの。テストが書き換える */
+  failsStatementIn: (
+    db: 'local' | 'workspace',
+    folder: string,
+    sql: string
+  ) => boolean
   /** 中身を置く場所の空き。テストが書き換える */
   space: TestSpace
 }
@@ -350,64 +360,58 @@ export type TestSpace = {
   failsStatement: (sql: string) => boolean
 }
 
-/**
- * 保存先の口の共通の部分 (門・消す口の検査・閉じた回数)。`open` は場所ごとの接続を開く (門の掛かる node-sqlite か、テストが渡す接続)。
- * 消す口は、その actorId の接続が閉じ終わっていなければ reject する (「開いている間は呼ばない」を守る。node:sqlite は開いたままのファイルを消しても失敗しない)
- */
-function createTestStorage(places: {
-  openTerminalDb(before: () => Promise<void>): Promise<SqlConnection>
-  createWorkspaceDb(
-    actorId: string,
-    before: () => Promise<void>
-  ): Promise<SqlConnection>
-  openWorkspaceDb(
-    actorId: string,
-    before: () => Promise<void>
-  ): Promise<SqlConnection | null>
-  deleteWorkspaceDb(actorId: string): Promise<void>
-  openBlobDb(
-    actorId: string,
+/** DB の種類ごとの、場所の口 */
+type Places = {
+  listFolders(): Promise<string[]>
+  create(
+    db: 'local' | 'workspace',
+    folder: string,
     before: (sql: string) => Promise<void>
   ): Promise<SqlConnection>
-  deleteBlobDb(actorId: string): Promise<void>
-  deleteOrphanBlobDbs(): Promise<void>
-}): TestStorage {
+  open(
+    db: 'local' | 'workspace',
+    folder: string,
+    before: (sql: string) => Promise<void>
+  ): Promise<SqlConnection | null>
+  openBlobDb(
+    folder: string,
+    before: (sql: string) => Promise<void>
+  ): Promise<SqlConnection>
+  delete(db: 'local' | 'workspace' | 'blob', folder: string): Promise<void>
+  deleteFolderIfEmpty(folder: string): Promise<void>
+}
+
+/**
+ * 保存先の口の共通の部分 (門・消す口の検査・閉じた回数)。場所ごとの接続は `places` が開く。
+ * 消す口は、そのフォルダのその DB の接続が閉じ終わっていなければ reject する (「開いている DB には呼ばない」を守る。node:sqlite は開いたままのファイルを消しても失敗しない)
+ */
+function createTestStorage(places: Places): TestStorage {
   const gate = createGate()
   const created: string[] = []
-  const connections: {
-    actorId: string
+  type Record = {
+    db: 'local' | 'workspace' | 'blob'
+    folder: string
     closes: number
     closed: boolean
-  }[] = []
-
-  /** 中身の DB の接続の close の数と閉じ終わり */
-  const blobConnections: {
-    actorId: string
-    closes: number
-    closed: boolean
-  }[] = []
+  }
+  const records: Record[] = []
   const space: TestSpace = {
     freeBytes: null,
     reserved: false,
     failsToReserve: false,
     failsStatement: () => false,
   }
-
-  /** 端末 DB の接続の close の数と閉じ終わり */
-  const terminalConnections: { closes: number; closed: boolean }[] = []
-
-  /** ワークスペース DB の接続の close を数え、閉じ終わりを記録する */
-  function track(actorId: string, connection: SqlConnection) {
-    const record = { actorId, closes: 0, closed: false }
-    connections.push(record)
-    return recordClose(record, connection)
-  }
+  let failsToDelete: TestStorage['failsToDelete'] = () => false
+  let failsStatementIn: TestStorage['failsStatementIn'] = () => false
 
   /** 接続の close を数え、閉じ終わりを記録する */
-  function recordClose(
-    record: { closes: number; closed: boolean },
+  function track(
+    db: Record['db'],
+    folder: string,
     connection: SqlConnection
-  ) {
+  ): SqlConnection {
+    const record: Record = { db, folder, closes: 0, closed: false }
+    records.push(record)
     const close = connection.close
     connection.close = () => {
       record.closes++
@@ -420,78 +424,125 @@ function createTestStorage(places: {
     }
     return connection
   }
-  const statementsOf = (target: StatementTarget) => () =>
-    gate.pass({ statementsOf: target })
+  const openOf = (db: Record['db'], folder?: string) =>
+    records.filter(
+      (r) =>
+        r.db === db && (folder === undefined || r.folder === folder) && !r.closed
+    ).length
+  const targetOf = (
+    db: Record['db'],
+    folder: string
+  ): StatementTarget =>
+    db === 'local'
+      ? { localOf: folder }
+      : db === 'workspace'
+        ? { workspaceOf: folder }
+        : { blobsOf: folder }
+  const beforeOf =
+    (db: Record['db'], folder: string) => async (sql: string) => {
+      await gate.pass({ statementsOf: targetOf(db, folder) })
+      if (db === 'blob' && space.failsStatement(sql)) {
+        throw new Error('the disk is full')
+      }
+      if (db !== 'blob' && failsStatementIn(db, folder, sql)) {
+        throw new Error('the statement failed')
+      }
+    }
+
+  async function deleteDb(
+    call: StorageCall,
+    db: Record['db'],
+    folder: string
+  ) {
+    await gate.pass({ call })
+    if (openOf(db, folder) > 0) {
+      throw new Error(`the ${db} DB of ${folder} is still open`)
+    }
+    if (failsToDelete(call, folder)) {
+      throw new Error(`failed to delete the ${db} DB of ${folder}`)
+    }
+    await places.delete(db, folder)
+  }
 
   return {
     gate,
-    createdActorIds: () => [...created],
-    openCount: (actorId) =>
-      connections.filter((c) => c.actorId === actorId && !c.closed).length,
-    closeCounts: () => connections.map(({ closes }) => closes),
-    terminalOpenCount: () =>
-      terminalConnections.filter(({ closed }) => !closed).length,
-    async openTerminalDb() {
-      await gate.pass({ call: 'openTerminalDb' })
-      const record = { closes: 0, closed: false }
-      terminalConnections.push(record)
-      return recordClose(
-        record,
-        await places.openTerminalDb(statementsOf('terminal'))
-      )
+    createdFolders: () => [...created],
+    openCount: (folder) => openOf('workspace', folder),
+    closeCounts: () =>
+      records.filter(({ db }) => db === 'workspace').map(({ closes }) => closes),
+    localOpenCount: (folder) => openOf('local', folder),
+    blobOpenCount: (folder) => openOf('blob', folder),
+    get failsToDelete() {
+      return failsToDelete
     },
-    async createWorkspaceDb(actorId) {
-      await gate.pass({ call: 'createWorkspaceDb' })
-      const connection = await places.createWorkspaceDb(
-        actorId,
-        statementsOf({ actorId })
-      )
-      created.push(actorId)
-      return track(actorId, connection)
+    set failsToDelete(fn) {
+      failsToDelete = fn
     },
-    async openWorkspaceDb(actorId) {
-      await gate.pass({ call: 'openWorkspaceDb' })
-      const connection = await places.openWorkspaceDb(
-        actorId,
-        statementsOf({ actorId })
-      )
-      return connection === null ? null : track(actorId, connection)
+    get failsStatementIn() {
+      return failsStatementIn
     },
-    async deleteWorkspaceDb(actorId) {
-      await gate.pass({ call: 'deleteWorkspaceDb' })
-      if (connections.some((c) => c.actorId === actorId && !c.closed)) {
-        throw new Error(`the workspace DB of ${actorId} is still open`)
-      }
-      await places.deleteWorkspaceDb(actorId)
+    set failsStatementIn(fn) {
+      failsStatementIn = fn
     },
-    blobOpenCount: (actorId) =>
-      blobConnections.filter((c) => c.actorId === actorId && !c.closed).length,
     space,
-    async openBlobDb(actorId) {
-      await gate.pass({ call: 'openBlobDb' })
-      const record = { actorId, closes: 0, closed: false }
-      blobConnections.push(record)
-      const pass = statementsOf({ blobsOf: actorId })
-      return recordClose(
-        record,
-        await places.openBlobDb(actorId, async (sql) => {
-          await pass()
-          if (space.failsStatement(sql)) {
-            throw new Error('the disk is full')
-          }
-        })
+    async listFolders() {
+      await gate.pass({ call: 'listFolders' })
+      return places.listFolders()
+    },
+    async createLocalDb(folder) {
+      await gate.pass({ call: 'createLocalDb' })
+      return track(
+        'local',
+        folder,
+        await places.create('local', folder, beforeOf('local', folder))
       )
     },
-    async deleteBlobDb(actorId) {
-      await gate.pass({ call: 'deleteBlobDb' })
-      if (blobConnections.some((c) => c.actorId === actorId && !c.closed)) {
-        throw new Error(`the blob DB of ${actorId} is still open`)
-      }
-      await places.deleteBlobDb(actorId)
+    async openLocalDb(folder) {
+      await gate.pass({ call: 'openLocalDb' })
+      const connection = await places.open(
+        'local',
+        folder,
+        beforeOf('local', folder)
+      )
+      return connection === null ? null : track('local', folder, connection)
     },
-    async deleteOrphanBlobDbs() {
-      await gate.pass({ call: 'deleteOrphanBlobDbs' })
-      await places.deleteOrphanBlobDbs()
+    deleteLocalDb: (folder) => deleteDb('deleteLocalDb', 'local', folder),
+    async createWorkspaceDb(folder) {
+      await gate.pass({ call: 'createWorkspaceDb' })
+      const connection = await places.create(
+        'workspace',
+        folder,
+        beforeOf('workspace', folder)
+      )
+      created.push(folder)
+      return track('workspace', folder, connection)
+    },
+    async openWorkspaceDb(folder) {
+      await gate.pass({ call: 'openWorkspaceDb' })
+      const connection = await places.open(
+        'workspace',
+        folder,
+        beforeOf('workspace', folder)
+      )
+      return connection === null ? null : track('workspace', folder, connection)
+    },
+    deleteWorkspaceDb: (folder) =>
+      deleteDb('deleteWorkspaceDb', 'workspace', folder),
+    async openBlobDb(folder) {
+      await gate.pass({ call: 'openBlobDb' })
+      return track(
+        'blob',
+        folder,
+        await places.openBlobDb(folder, beforeOf('blob', folder))
+      )
+    },
+    deleteBlobDb: (folder) => deleteDb('deleteBlobDb', 'blob', folder),
+    async deleteFolderIfEmpty(folder) {
+      await gate.pass({ call: 'deleteFolderIfEmpty' })
+      if (failsToDelete('deleteFolderIfEmpty', folder)) {
+        throw new Error(`failed to delete the folder ${folder}`)
+      }
+      await places.deleteFolderIfEmpty(folder)
     },
     async freeBytes() {
       return space.freeBytes
@@ -509,7 +560,7 @@ function createTestStorage(places: {
 }
 
 /**
- * メモリの保存先の口 (端末 DB もメモリ)。開く口はいつも null (メモリの DB は閉じると消えるので、用意し直しても登録は無い)。
+ * メモリの保存先の口。フォルダの一覧はいつも空で、開く口はいつも null (メモリの DB は閉じると消えるので、用意し直しても登録は無い)。
  *
  * @param options.connectWorkspace ワークスペース DB の接続を作る (省略すると、`SQL_YIELD` に合わせた node-sqlite のメモリ DB。
  *   渡した接続には、文の門は掛からない)
@@ -517,126 +568,147 @@ function createTestStorage(places: {
 export function createMemoryStorage(
   options: { connectWorkspace?: () => Promise<SqlConnection> } = {}
 ): TestStorage {
-  const actorIds = new Set<string>()
+  const made = new Set<string>()
   return createTestStorage({
-    async openTerminalDb(before) {
-      return openConnection(':memory:', before)
+    async listFolders() {
+      return []
     },
-    async createWorkspaceDb(actorId, before) {
-      if (actorIds.has(actorId)) {
-        throw new Error(`the workspace DB of ${actorId} already exists`)
+    async create(db, folder, before) {
+      const key = `${db}:${folder}`
+      if (made.has(key)) {
+        throw new Error(`the ${db} DB of ${folder} already exists`)
       }
-      actorIds.add(actorId)
-      return options.connectWorkspace
+      made.add(key)
+      return db === 'workspace' && options.connectWorkspace
         ? await options.connectWorkspace()
-        : openConnection(':memory:', before)
+        : openStatementGatedConnection(':memory:', before)
     },
-    async openWorkspaceDb() {
+    async open() {
       return null
-    },
-    async deleteWorkspaceDb(actorId) {
-      actorIds.delete(actorId)
     },
     async openBlobDb(_, before) {
       return openStatementGatedConnection(':memory:', before)
     },
-    async deleteBlobDb() {},
-    async deleteOrphanBlobDbs() {},
+    async delete(db, folder) {
+      made.delete(`${db}:${folder}`)
+    },
+    async deleteFolderIfEmpty() {},
   })
 }
 
-/** DB のファイルを直接開く対象: 端末 DB か、actorId のワークスペース DB か中身の DB */
+/** DB のファイルを直接開く対象: フォルダの端末固有の DB か、ワークスペース DB か、中身の DB */
 export type DbFileTarget = StatementTarget
 
 /**
- * ファイルの保存先の口。一時ディレクトリの下に、端末 DB と、actorId ごとのワークスペース DB のファイルを置く (`SQL_YIELD` に合わせた node-sqlite)。
- * 作るときは無いことを、開くときはあることを確かめる。`dispose` でディレクトリを消す
+ * ファイルの保存先の口。一時ディレクトリの下に、フォルダごとのディレクトリを作り、その中に端末固有の DB・ワークスペース DB・中身の DB のファイルを置く
+ * (`SQL_YIELD` に合わせた node-sqlite)。作るときは無いことを、開くときはあることを確かめる。`dispose` でディレクトリを消す
  *
- * @param options.beforeWorkspaceStatement ワークスペース DB の文の実行の直前に、actorId と文を渡して待つ (文を選んで止めるテスト。門の後に待つ)
+ * @param options.beforeWorkspaceStatement ワークスペース DB の文の実行の直前に、フォルダと文を渡して待つ (文を選んで止めるテスト。門の後に待つ)
  */
 export async function createFileStorage(
   options: {
-    beforeWorkspaceStatement?: (actorId: string, sql: string) => Promise<void>
+    beforeWorkspaceStatement?: (folder: string, sql: string) => Promise<void>
   } = {}
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'nomie-terminal-'))
-  const pathOf = (target: DbFileTarget) =>
-    join(
-      dir,
-      target === 'terminal'
-        ? 'terminal.sqlite'
-        : 'actorId' in target
-          ? `workspace-${target.actorId}.sqlite`
-          : `blobs-${target.blobsOf}.sqlite`
-    )
-  /** ワークスペース DB のファイルの接続を開く */
-  function openWorkspaceFile(actorId: string, before: () => Promise<void>) {
-    const path = pathOf({ actorId })
-    const hook = options.beforeWorkspaceStatement
-    return hook
-      ? openStatementGatedConnection(path, async (sql) => {
-          await before()
-          await hook(actorId, sql)
-        })
-      : openConnection(path, before)
-  }
+  const fileName = { local: 'local', workspace: 'workspace', blob: 'blobs' }
+  const pathOf = (db: 'local' | 'workspace' | 'blob', folder: string) =>
+    join(dir, folder, `${fileName[db]}.sqlite`)
+  const pathOfTarget = (target: DbFileTarget) =>
+    'localOf' in target
+      ? pathOf('local', target.localOf)
+      : 'workspaceOf' in target
+        ? pathOf('workspace', target.workspaceOf)
+        : pathOf('blob', target.blobsOf)
   async function exists(path: string) {
     return await access(path).then(
       () => true,
       () => false
     )
   }
-  async function deleteFile(target: DbFileTarget) {
-    const path = pathOf(target)
-    await rm(path, { force: true })
-    await rm(`${path}-journal`, { force: true })
+  function connect(
+    db: 'local' | 'workspace',
+    folder: string,
+    before: (sql: string) => Promise<void>
+  ) {
+    const hook = options.beforeWorkspaceStatement
+    return openStatementGatedConnection(
+      pathOf(db, folder),
+      db === 'workspace' && hook
+        ? async (sql) => {
+            await before(sql)
+            await hook(folder, sql)
+          }
+        : before
+    )
   }
   const storage = createTestStorage({
-    async openTerminalDb(before) {
-      return openConnection(pathOf('terminal'), before)
+    async listFolders() {
+      const entries = await readdir(dir, { withFileTypes: true })
+      return entries.filter((e) => e.isDirectory()).map((e) => e.name)
     },
-    async createWorkspaceDb(actorId, before) {
-      const path = pathOf({ actorId })
-      if (await exists(path)) {
-        throw new Error(`the workspace DB of ${actorId} already exists`)
+    async create(db, folder, before) {
+      if (await exists(pathOf(db, folder))) {
+        throw new Error(`the ${db} DB of ${folder} already exists`)
       }
-      return openWorkspaceFile(actorId, before)
+      await mkdir(join(dir, folder), { recursive: true })
+      return connect(db, folder, before)
     },
-    async openWorkspaceDb(actorId, before) {
-      const path = pathOf({ actorId })
-      return (await exists(path)) ? openWorkspaceFile(actorId, before) : null
+    async open(db, folder, before) {
+      return (await exists(pathOf(db, folder)))
+        ? connect(db, folder, before)
+        : null
     },
-    deleteWorkspaceDb: (actorId) => deleteFile({ actorId }),
-    async openBlobDb(actorId, before) {
-      return openStatementGatedConnection(pathOf({ blobsOf: actorId }), before)
+    async openBlobDb(folder, before) {
+      await mkdir(join(dir, folder), { recursive: true })
+      return openStatementGatedConnection(pathOf('blob', folder), before)
     },
-    deleteBlobDb: (blobsOf) => deleteFile({ blobsOf }),
-    async deleteOrphanBlobDbs() {
-      for (const name of await readdir(dir)) {
-        const actorId = /^blobs-(.*)\.sqlite$/.exec(name)?.[1]
-        if (actorId !== undefined && !(await exists(pathOf({ actorId })))) {
-          await deleteFile({ blobsOf: actorId })
+    async delete(db, folder) {
+      const path = pathOf(db, folder)
+      await rm(path, { force: true })
+      await rm(`${path}-journal`, { force: true })
+    },
+    async deleteFolderIfEmpty(folder) {
+      await rmdir(join(dir, folder)).catch((e: unknown) => {
+        const code = (e as { code?: unknown }).code
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY') {
+          throw e
         }
-      }
+      })
     },
   })
-  return {
-    ...storage,
+  // 広げて写すと、テストが書き換える getter/setter が値に変わるので、同じオブジェクトに足す
+  return Object.assign(storage, {
+    /** フォルダのディレクトリ */
+    folderPath: (folder: string) => join(dir, folder),
+    /** フォルダのディレクトリがあるか */
+    folderExists: (folder: string) => exists(join(dir, folder)),
     /** ワークスペース DB のファイルがあるか */
-    exists: (actorId: string) => exists(pathOf({ actorId })),
+    exists: (folder: string) => exists(pathOf('workspace', folder)),
+    /** 端末固有の DB のファイルがあるか */
+    localExists: (folder: string) => exists(pathOf('local', folder)),
     /** 中身の DB のファイルがあるか */
-    blobsExist: (actorId: string) => exists(pathOf({ blobsOf: actorId })),
+    blobsExist: (folder: string) => exists(pathOf('blob', folder)),
+    /** DB のファイルを消す (門も検査も通らない) */
+    deleteDbFile: async (target: DbFileTarget) => {
+      const path = pathOfTarget(target)
+      await rm(path, { force: true })
+      await rm(`${path}-journal`, { force: true })
+    },
     /**
      * DB のファイルを直接開く (門も検査も通らない)。テストが記録を書き換え・消し、ログに行を書き足し、表と索引を読む。
      * 使い終えたら閉じる
      */
-    openDbFile: (target: DbFileTarget): Promise<SqlStore> =>
-      openStore(pathOf(target)),
+    openDbFile: async (target: DbFileTarget): Promise<SqlStore> => {
+      const path = pathOfTarget(target)
+      await mkdir(dirname(path), { recursive: true })
+      return openStore(path)
+    },
     /** ディレクトリを消す */
     async dispose() {
       await rm(dir, { recursive: true, force: true })
     },
-  }
+  })
 }
 
 /** 画面の側の一覧を、開いた項目はハンドルに、開けなかった項目はそのままにして返す (一覧をハンドルと比べるため) */
@@ -796,13 +868,13 @@ export async function setupFileTerminal(
   }
 }
 
-/** 保存先の口が最初に作ったワークスペース DB の actorId。まだ作っていなければ throw する */
-export function firstCreatedActorId(storage: TestStorage): string {
-  const [actorId] = storage.createdActorIds()
-  if (actorId === undefined) {
+/** 保存先の口が最初にワークスペース DB を作ったフォルダ。まだ作っていなければ throw する */
+export function firstCreatedFolder(storage: TestStorage): string {
+  const [folder] = storage.createdFolders()
+  if (folder === undefined) {
     throw new Error('no workspace DB has been created')
   }
-  return actorId
+  return folder
 }
 
 export {

@@ -23,8 +23,21 @@ export type ScreenTarget = {
   query?: LocationQueryRaw
 }
 
-/** 一覧の項目のうち、URL に使うもの */
-type EntryAddress = { serverUrl: string; workspaceName: string }
+/** 一覧の項目のうち、URL に使うもの。登録を読めない項目は、どちらも null */
+type EntryAddress = { serverUrl: string | null; workspaceName: string | null }
+
+/** サーバの URL と名前のある項目 (登録を読めた項目) */
+export type Addressed<Entry> = Entry & {
+  serverUrl: string
+  workspaceName: string
+}
+
+/** サーバの URL と名前のある項目か (登録を読めない項目は、URL にも探す対象にもならない) */
+export function isAddressed<Entry extends EntryAddress>(
+  entry: Entry
+): entry is Addressed<Entry> {
+  return entry.serverUrl !== null && entry.workspaceName !== null
+}
 
 /** サーバの URL から scheme (`^[a-z][a-z0-9+.-]*://`) を落とした区間。scheme が無ければそのまま */
 export function serverSegment(serverUrl: string): string {
@@ -76,7 +89,7 @@ export function recordLocation(
 
 /** 項目の画面の route (既定の画面は shell/ui-plugins.ts の `defaultScreen`。url.ts は UI プラグインを import しない) */
 export function workspaceLocation(
-  entry: EntryAddress,
+  entry: { serverUrl: string; workspaceName: string },
   target: ScreenTarget
 ): RouteLocationRaw {
   return screenLocation(
@@ -86,9 +99,15 @@ export function workspaceLocation(
   )
 }
 
-/** 項目に画面への link を置けるか (サーバの区間と名前がともに空でない。空の区間は URL にできない) */
-export function canLink(entry: EntryAddress): boolean {
-  return serverSegment(entry.serverUrl) !== '' && entry.workspaceName !== ''
+/** 項目に画面への link を置けるか (登録を読めた項目で、サーバの区間と名前がともに空でない。空の区間は URL にできない) */
+export function canLink<Entry extends EntryAddress>(
+  entry: Entry
+): entry is Addressed<Entry> {
+  return (
+    isAddressed(entry) &&
+    serverSegment(entry.serverUrl) !== '' &&
+    entry.workspaceName !== ''
+  )
 }
 
 /** URL から登録を探した結果 */
@@ -99,15 +118,15 @@ export type FindResult<Entry> =
 
 /**
  * URL の区間と名前から登録を探す。サーバの区間と名前がともに合う項目、無ければ名前だけが合う項目を求め、
- * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる
+ * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる。登録を読めない項目は探さない
  */
 export function findWorkspace<Entry extends EntryAddress>(
   entries: readonly Entry[],
   address: { server: string; ws: string }
-): FindResult<Entry> {
-  const named = entries.filter((entry) =>
-    isSameWorkspaceName(entry.workspaceName, address.ws)
-  )
+): FindResult<Addressed<Entry>> {
+  const named = entries
+    .filter(isAddressed)
+    .filter((entry) => isSameWorkspaceName(entry.workspaceName, address.ws))
   const exact = named.filter(
     (entry) => serverSegment(entry.serverUrl) === address.server
   )

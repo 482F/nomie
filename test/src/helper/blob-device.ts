@@ -16,7 +16,7 @@ import type { ConnectionSettings } from '@nomie/client-core/terminal-channel/typ
 import { filePluginDef, repositoryPluginDef } from './blob-plugin.ts'
 import type { C2cHandlers } from './c2c.ts'
 import {
-  firstCreatedActorId,
+  firstCreatedFolder,
   setupFileTerminal,
   unreachableServerUrl,
 } from './terminal.ts'
@@ -96,7 +96,8 @@ export async function createBlobDevice(
     get plugins() {
       return opened.plugins
     },
-    actorId: firstCreatedActorId(setup.storage),
+    /** ワークスペースのフォルダ */
+    folder: firstCreatedFolder(setup.storage),
     /** 保存したかたまりの数 */
     chunkWrites: () => chunkWrites,
     resetChunkWrites() {

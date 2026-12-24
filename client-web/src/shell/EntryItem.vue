@@ -37,7 +37,7 @@ async function remove() {
 </script>
 
 <template>
-  <li class="entry" :data-entry="entry.workspaceName">
+  <li class="entry" :data-entry="entry.workspaceName ?? entry.id">
     <RouterLink
       v-if="entry.status === 'opened' && canLink(entry)"
       class="entry-name"
@@ -45,7 +45,12 @@ async function remove() {
     >
       {{ entry.workspaceName }}
     </RouterLink>
-    <span v-else class="entry-name">{{ entry.workspaceName }}</span>
+    <span v-else-if="entry.workspaceName !== null" class="entry-name">{{
+      entry.workspaceName
+    }}</span>
+    <span v-else class="entry-name" data-unreadable>
+      登録を読めないワークスペース
+    </span>
     <span class="entry-server">{{ entry.serverUrl }}</span>
     <span
       v-if="entry.status === 'failed'"

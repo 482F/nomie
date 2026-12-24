@@ -116,6 +116,8 @@ function describeOpenFailure(reason: OpenFailure): string {
       return `the format of ${reason.owner.kind} '${reason.owner.name}' has changed`
     case 'missing':
       return 'the DB is missing'
+    case 'localMissing':
+      return 'the local DB of the workspace folder is missing'
     case 'error':
       return `${reason.error.name}: ${reason.error.message}`
   }

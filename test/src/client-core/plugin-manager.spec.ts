@@ -589,7 +589,7 @@ describe('テーブル名の重なりの禁止', () => {
   test.each([
     ['blob_contents', 'blobContents', "blob 'blob_contents'"],
     ['device_values', 'deviceValues', "device 'device_values'"],
-    ['registrations', 'registrations', "terminal 'registrations'"],
+    ['registration', 'registration', "local 'registration'"],
   ])(
     'ほかの DB の内部の表 %s と重なると、getPlugins がエラーになる',
     async (sqlName, name, owner) => {

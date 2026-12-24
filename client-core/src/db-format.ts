@@ -20,9 +20,9 @@ export type DbOpenMode = 'create' | 'open'
  * - `log`: ログ (`operations` の表と索引)
  * - `identity`: ワークスペースの識別子の表 (ワークスペース DB だけ)
  * - `plugin` / `index`: プラグインと索引の提供者
- * - `terminal`: 端末 DB の表
+ * - `local`: 端末固有の DB の登録の表
  * - `blob`: 中身の DB の、中身とかたまりの表
- * - `device`: 中身の DB の、プラグインの端末固有の値の表 (中身の表とは別の持ち主にして、置き場所を後で変えられるようにする)
+ * - `device`: 端末固有の DB の、プラグインの端末固有の値の表
  */
 export type FormatOwnerKind =
   | 'formats'
@@ -30,7 +30,7 @@ export type FormatOwnerKind =
   | 'identity'
   | 'plugin'
   | 'index'
-  | 'terminal'
+  | 'local'
   | 'blob'
   | 'device'
 

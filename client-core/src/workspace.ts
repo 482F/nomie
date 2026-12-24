@@ -19,6 +19,7 @@ import {
   createWorkspaceBlobs,
   type BlobStorage,
 } from './blob/workspace-blobs.ts'
+import type { LocalDb } from './local-db.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
@@ -245,7 +246,12 @@ export async function openWorkspace({
   user: initialUser,
   checkReadScope,
   reconnect = defaultReconnectOptions,
-  blobs: { storage: blobStorage, device: blobDevice, options: blobOptions },
+  blobs: {
+    storage: blobStorage,
+    values: deviceValuesDb,
+    device: blobDevice,
+    options: blobOptions,
+  },
 }: {
   connection: ConnectionSettings
   plugins: readonly PluginDefinition<any>[]
@@ -258,6 +264,8 @@ export async function openWorkspace({
   reconnect?: ReconnectOptions
   blobs: {
     storage: BlobStorage
+    /** プラグインの端末固有の値を置く端末固有の DB (持ち主は呼ぶ側。ハンドルは閉じない) */
+    values: LocalDb
     device: BlobDevice
     options?: BlobOptions
   }
@@ -344,6 +352,7 @@ export async function openWorkspace({
   const events = createTypedEventTarget<WorkspaceEvents>()
   const blobs = createWorkspaceBlobs({
     storage: blobStorage,
+    values: deviceValuesDb,
     openSqlStore,
     describeFailure: failureOf,
     c2c,

@@ -253,16 +253,16 @@ describe('保存した接続の設定を変える', () => {
     ])
   })
 
-  test('端末 DB に書けなければ reject し、一覧のサーバの URL と接続の状態は変わらない', async () => {
+  test('端末固有の DB に書けなければ reject し、一覧のサーバの URL と接続の状態は変わらない', async () => {
     const { terminal, storage } = await setupWithFile()
     const settings = settingsAt(server)
     await terminal.createWorkspaceOnServer(settings)
     const { handle } = await terminal.open(settings, tagDefs)
     await waitForConnection(handle, { status: 'connected' })
     const states = recordConnection(handle)
-    // 本体が開いている端末 DB のファイルを別の接続で開き、登録の表を消す (書く文が失敗する)
-    const store = await storage.openDbFile('terminal')
-    await store.sql`DROP TABLE registrations`.execute()
+    // 本体が開いている端末固有の DB のファイルを別の接続で開き、登録の表を消す (書く文が失敗する)
+    const store = await storage.openDbFile({ localOf: handle.id })
+    await store.sql`DROP TABLE registration`.execute()
     await store.close()
 
     await expect(
@@ -271,16 +271,15 @@ describe('保存した接続の設定を変える', () => {
 
     expect(serverUrls(terminal)).toEqual([server.url])
     expect(states).toEqual([])
-    // 失敗した変更の URL は空いている (取っておいたキーを放している)
-    await expect(
-      terminal.open(
-        {
-          ...settings,
-          server: { ...settings.server, url: unreachableServerUrl },
-        },
-        tagDefs
-      )
-    ).rejects.toThrowError('no such table')
+    // 失敗した変更の URL は空いている (取っておいたキーを放している。新しい登録は別のフォルダの端末固有の DB に書く)
+    await terminal.open(
+      {
+        ...settings,
+        server: { ...settings.server, url: unreachableServerUrl },
+      },
+      tagDefs
+    )
+    expect(serverUrls(terminal)).toEqual([server.url, unreachableServerUrl])
   })
 
   test('ほかの項目と同じになる URL は AlreadyOpenError で断り、変えた後の前の URL には開ける', async () => {
@@ -314,7 +313,7 @@ describe('保存した接続の設定を変える', () => {
     const { terminal, storage } = await setup()
     const settings = unreachableSettings()
     const { handle } = await terminal.open(settings, tagDefs)
-    const stop = storage.gate.stop({ statementsOf: 'terminal' })
+    const stop = storage.gate.stop({ statementsOf: { localOf: handle.id } })
     const changing = terminal.changeConnection(
       handle.id,
       toUrl('ws://localhost:2')
@@ -371,7 +370,7 @@ describe('保存した接続の設定を変える', () => {
   test('書く間に外すと WorkspaceClosedError で reject し、用意し直しても一覧に無い', async () => {
     const { terminal, storage, restart } = await setupWithFile()
     const { handle } = await terminal.open(unreachableSettings(), tagDefs)
-    const stop = storage.gate.stop({ statementsOf: 'terminal' })
+    const stop = storage.gate.stop({ statementsOf: { localOf: handle.id } })
     const changing = terminal.changeConnection(
       handle.id,
       toUrl('ws://localhost:2')
@@ -392,7 +391,7 @@ describe('保存した接続の設定を変える', () => {
     const { terminal, host, storage, restart } = await setupWithFile()
     const { handle } = await terminal.open(unreachableSettings(), tagDefs)
     await host().close()
-    await storage.deleteWorkspaceDb(storage.createdActorIds()[0]!)
+    await storage.deleteWorkspaceDb(storage.createdFolders()[0]!)
     const restarted = await restart()
 
     await expect(
@@ -419,7 +418,7 @@ describe('保存した接続の設定を変える', () => {
     )
 
     // 1 つ目を書く間に、残りの要求も本体に届くようにする
-    const stop = storage.gate.stop({ statementsOf: 'terminal' })
+    const stop = storage.gate.stop({ statementsOf: { localOf: handle.id } })
     const changes = [
       terminal.changeConnection(handle.id, toUrl('ws://localhost:2')),
       terminal.changeConnection(handle.id, {
@@ -444,7 +443,7 @@ describe('保存した接続の設定を変える', () => {
   test('変えている途中に本体の端末の層を閉じると、変更と close は resolve し、用意し直すと新しい URL になる', async () => {
     const { terminal, host, storage, restart } = await setupWithFile()
     const { handle } = await terminal.open(unreachableSettings(), tagDefs)
-    const stop = storage.gate.stop({ statementsOf: 'terminal' })
+    const stop = storage.gate.stop({ statementsOf: { localOf: handle.id } })
     const changing = terminal.changeConnection(
       handle.id,
       toUrl('ws://localhost:2')

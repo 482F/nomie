@@ -91,15 +91,21 @@ export const operationsUnappliedIndexDdl = `
 CREATE INDEX IF NOT EXISTS "${operationsUnappliedIndexName}"
 ON "${operationsTableName}" ("lamport", "id") WHERE "status" IN ('waiting', 'broken')`
 
+/** 登録の行の状態。作りかけ (`creating`)・使える (`ready`)・消しかけ (`removing`) */
+export type RegistrationState = 'creating' | 'ready' | 'removing'
+
 /**
- * 端末 DB の、登録したワークスペースの表 (登録ごとに 1 行)。
- * 識別子は登録のときに作り、ハンドルの識別子と同じ。`position` は登録した順の整数。
- * 接続の設定のパスワードは平文で持つ (起動時に自動で接続するため)
+ * 端末固有の DB (ワークスペースのフォルダごと) の、登録の表。1 行だけを持つ (書く口を端末の層の 1 か所にして守る。
+ * tsutil の `createTableDef` は、表に 1 行を強いる制約を書けない)。
+ * 項目の識別子はフォルダの ID で、行には持たない。`position` は登録した順の整数 (端末の中で比べる)。
+ * `state` は作りかけと消しかけの印 (用意のときに、行を失ったフォルダと取り違えずに片付けるため)。
+ * 接続の設定のパスワードは平文で持つ (起動時に自動で接続するため)。主キーは actorId (tsutil が整数の `id` の列を足さないように)
  */
-export const registrationsTableDef = createTableDef(
-  'registrations',
+export const registrationTableDef = createTableDef(
+  'registration',
   ({ string, integer, json }) => ({
-    id: { type: string(), notNull: true },
+    actorId: { type: string(), notNull: true },
+    state: { type: string<RegistrationState>(), notNull: true },
     position: { type: integer(), notNull: true },
     serverUrl: { type: string(), notNull: true },
     serverPass: { type: string(), notNull: true },
@@ -107,12 +113,11 @@ export const registrationsTableDef = createTableDef(
     workspacePass: { type: string(), notNull: true },
     /** 開くプラグインの名前の一覧 */
     plugins: { type: json<string[]>(), notNull: true },
-    actorId: { type: string(), notNull: true },
     /** ログイン中のユーザ */
     user: { type: string() },
-  })
+  }),
+  { primaryKey: ['actorId'] }
 )
-registrationsTableDef.setUniques(registrationsTableDef.columns.actorId)
 
 /**
  * ログ (`operations` の表と索引)。形式は、表と索引の名前と DDL の組と、コアの形式の版 (ログの行の外枠はコアの形式の版が決める)。
@@ -174,7 +179,7 @@ export async function saveWorkspaceId(
 }
 
 /*
- * 中身の DB (`blob/`) の表。名前は `blob_` か `device_` で始める
+ * 中身の DB (`blob/`) の表と、端末固有の DB のプラグインの端末固有の値の表。名前は `blob_` か `device_` で始める
  * (内部の表の名前は、どの DB のものも、プラグインの表の名前に使えなくなるため)
  */
 
@@ -226,8 +231,8 @@ export const deviceValuesTableDef = createTableDef(
   { primaryKey: ['plugin', 'key'] }
 )
 
-/** DB の種類 */
-export type DbKind = 'workspace' | 'terminal' | 'blob'
+/** DB の種類。`local` はワークスペースのフォルダごとの端末固有の DB */
+export type DbKind = 'workspace' | 'local' | 'blob'
 
 /**
  * DB の種類ごとの内部の持ち主の一覧。どれも先頭は記録の表自身。
@@ -241,11 +246,14 @@ export const internalOwners: {
     logOwner,
     tableOwner('identity', workspaceIdentityTableDef),
   ],
-  terminal: [formatsOwner, tableOwner('terminal', registrationsTableDef)],
+  local: [
+    formatsOwner,
+    tableOwner('local', registrationTableDef),
+    tableOwner('device', deviceValuesTableDef),
+  ],
   blob: [
     formatsOwner,
     tableOwner('blob', blobContentsTableDef),
     tableOwner('blob', blobChunksTableDef),
-    tableOwner('device', deviceValuesTableDef),
   ],
 }

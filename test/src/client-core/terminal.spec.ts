@@ -1,3 +1,4 @@
+import { cp } from 'node:fs/promises'
 import {
   afterAll,
   afterEach,
@@ -34,7 +35,7 @@ import {
 } from '../helper/plugin.ts'
 import {
   createMemoryStorage,
-  firstCreatedActorId,
+  firstCreatedFolder,
   listHandles,
   serveSetup,
   setupFileTerminal,
@@ -65,14 +66,25 @@ async function setupWithFile(
   return setup
 }
 
-/** 本体の端末の層を閉じ、actorId のワークスペース DB を保存先から消してから、同じ保存先で用意し直す */
+/** 本体の端末の層を閉じ、フォルダのワークスペース DB を保存先から消してから、同じ保存先で用意し直す */
 async function restartWithoutDb(
   { host, storage, restart }: Awaited<ReturnType<typeof setupFileTerminal>>,
-  actorId: string
+  folder: string
 ) {
   await host().close()
-  await storage.deleteWorkspaceDb(actorId)
+  await storage.deleteWorkspaceDb(folder)
   return await restart()
+}
+
+/** フォルダのディレクトリを、別のフォルダの ID に写す (フォルダの複製) */
+async function copyFolder(
+  storage: Awaited<ReturnType<typeof setupFileTerminal>>['storage'],
+  from: string,
+  to: string
+) {
+  await cp(storage.folderPath(from), storage.folderPath(to), {
+    recursive: true,
+  })
 }
 
 /**
@@ -101,8 +113,8 @@ async function whenClosed(terminal: ConnectedTerminal) {
   })
 }
 
-/** 端末 DB の登録の表の形式の記録の持ち主 */
-const registrationsOwner = internalOwners.terminal[1]!.owner
+/** 端末固有の DB の登録の表の形式の記録の持ち主 */
+const registrationsOwner = internalOwners.local[1]!.owner
 
 /** core の中で外から与えた Promise を待つ (ログの列を塞ぐ) テスト用のプラグイン */
 function createBlockingPluginDef() {
@@ -271,29 +283,29 @@ describe('ワークスペースを開いて一覧に加える', () => {
       })
     ).rejects.toThrow('is already owned by')
     // DB を作ってから、読み込みで失敗した
-    const actorId = firstCreatedActorId(setup.storage)
+    const folder = firstCreatedFolder(setup.storage)
     const restarted = await setup.restart()
 
     expect(restarted.list()).toEqual([])
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(await setup.storage.exists(folder)).toBe(false)
   })
 })
 
 describe('登録の行を書くのに失敗したとき', () => {
-  test('登録の行を書くのに失敗すると reject し、開いたハンドルを閉じ、作ったワークスペース DB を消し、一覧は変わらない', async () => {
+  test('登録の行を使える状態にするのに失敗すると reject し、開いたハンドルを閉じ、作ったフォルダを消し、一覧は変わらない', async () => {
     const setup = await setupWithFile()
-    // 本体が開いている端末 DB のファイルを別の接続で開き、登録の表を消す (登録の行を書く文が失敗する)
-    const store = await setup.storage.openDbFile('terminal')
-    await store.sql`DROP TABLE registrations`.execute()
-    await store.close()
+    // 登録の行の状態を書く文を失敗させる
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && sql.trimStart().startsWith('UPDATE')
 
     await expect(
       setup.host().open(unreachableSettings(), [tagPluginDef.name])
-    ).rejects.toThrowError('no such table')
+    ).rejects.toThrowError('the statement failed')
 
-    const actorId = firstCreatedActorId(setup.storage)
-    expect(setup.storage.openCount(actorId)).toBe(0)
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    const folder = firstCreatedFolder(setup.storage)
+    expect(setup.storage.openCount(folder)).toBe(0)
+    expect(setup.storage.localOpenCount(folder)).toBe(0)
+    expect(await setup.storage.folderExists(folder)).toBe(false)
     expect(setup.host().list()).toEqual([])
   })
 })
@@ -328,7 +340,7 @@ describe('同じワークスペースを 2 つ開かない', () => {
     })
     const restarted = await restartWithoutDb(
       setup,
-      firstCreatedActorId(setup.storage)
+      firstCreatedFolder(setup.storage)
     )
 
     await expect(
@@ -499,13 +511,13 @@ describe('ワークスペースを一覧から外す', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    const actorId = firstCreatedActorId(setup.storage)
+    const folder = firstCreatedFolder(setup.storage)
 
     await setup.terminal.remove(handle.id)
     const restarted = await setup.restart()
 
     expect(restarted.list()).toEqual([])
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(await setup.storage.exists(folder)).toBe(false)
   })
 
   test('用意し直して開いた項目を外すと、もう一度用意し直しても一覧に無く、保存先にワークスペース DB が無い', async () => {
@@ -513,14 +525,14 @@ describe('ワークスペースを一覧から外す', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    const actorId = firstCreatedActorId(setup.storage)
+    const folder = firstCreatedFolder(setup.storage)
     const restarted = await setup.restart()
 
     await restarted.remove(handle.id)
     const again = await setup.restart()
 
     expect(again.list()).toEqual([])
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(await setup.storage.exists(folder)).toBe(false)
   })
 
   test('開けなかった項目を外すと、一覧から除かれ、用意し直しても一覧に無い', async () => {
@@ -530,7 +542,7 @@ describe('ワークスペースを一覧から外す', () => {
     })
     const restarted = await restartWithoutDb(
       setup,
-      firstCreatedActorId(setup.storage)
+      firstCreatedFolder(setup.storage)
     )
 
     await restarted.remove(handle.id)
@@ -620,16 +632,16 @@ describe('ログイン中のユーザの保存の失敗', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    // 本体が開いている端末 DB のファイルを別の接続で開き、登録の表を消す (保存の文が失敗する)
-    const store = await setup.storage.openDbFile('terminal')
-    await store.sql`DROP TABLE registrations`.execute()
+    // 本体が開いている端末固有の DB のファイルを別の接続で開き、登録の表を消す (保存の文が失敗する)
+    const store = await setup.storage.openDbFile({ localOf: handle.id })
+    await store.sql`DROP TABLE registration`.execute()
     await store.close()
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     disposes.push(() => consoleError.mockRestore())
 
     await handle.login('alice', 'Alice')
     expect(handle.getUser()).toBe('alice')
-    // 保存の文は、端末 DB を閉じる前に終わる
+    // 保存の文は、端末固有の DB を閉じる前に終わる
     await setup.host().close()
 
     expect(consoleError).toHaveBeenCalledWith(
@@ -648,9 +660,9 @@ describe('開けなかった登録', () => {
     const { handle } = await setup.terminal.open(settings, {
       tag: tagPluginDef,
     })
-    const actorId = firstCreatedActorId(setup.storage)
+    const folder = firstCreatedFolder(setup.storage)
 
-    const restarted = await restartWithoutDb(setup, actorId)
+    const restarted = await restartWithoutDb(setup, folder)
 
     expect(restarted.list()).toEqual([
       {
@@ -662,7 +674,7 @@ describe('開けなかった登録', () => {
       },
     ])
     expect(restarted.get(handle.id)).toBeNull()
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(await setup.storage.exists(folder)).toBe(false)
   })
 
   test('開く口が空の DB を返すと、その項目は DB が無いで開けず、その空の DB にテーブルも形式の記録も作らない', async () => {
@@ -670,12 +682,12 @@ describe('開けなかった登録', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    const actorId = firstCreatedActorId(setup.storage)
+    const folder = firstCreatedFolder(setup.storage)
     await setup.host().close()
-    // その actorId の場所に、空の DB を置く
-    await setup.storage.deleteWorkspaceDb(actorId)
-    await (await setup.storage.openDbFile({ actorId })).close()
-    expect(await setup.storage.exists(actorId)).toBe(true)
+    // そのフォルダに、空の DB を置く
+    await setup.storage.deleteWorkspaceDb(folder)
+    await (await setup.storage.openDbFile({ workspaceOf: folder })).close()
+    expect(await setup.storage.exists(folder)).toBe(true)
 
     const restarted = await setup.restart()
 
@@ -683,7 +695,7 @@ describe('開けなかった登録', () => {
       { id: handle.id, status: 'failed', reason: { kind: 'missing' } },
     ])
     await setup.host().close()
-    const store = await setup.storage.openDbFile({ actorId })
+    const store = await setup.storage.openDbFile({ workspaceOf: folder })
     try {
       expect(
         await store.sql`SELECT name FROM sqlite_schema`.fetch()
@@ -715,20 +727,18 @@ describe('開けなかった登録', () => {
     ])
   })
 
-  test('同じキーの登録が 2 つある端末 DB で用意し直すと、後の登録は開かずにその他の失敗 (AlreadyOpenError) になり、前の登録は開いている', async () => {
+  test('同じキーの登録が 2 つあるフォルダで用意し直すと、後の登録は開かずにその他の失敗 (AlreadyOpenError) になり、前の登録は開いている', async () => {
     const setup = await setupWithFile()
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
     await setup.host().close()
-    // 正規化が変わったときなどにできる、同じキーの 2 つ目の登録 (識別子・actorId・登録した順だけが違う)
-    const duplicatedId = crypto.randomUUID()
-    const store = await setup.storage.openDbFile('terminal')
+    // 正規化が変わったときなどにできる、同じキーの 2 つ目の登録 (フォルダ・actorId・登録した順だけが違う)
+    const duplicatedId = `z-${crypto.randomUUID()}`
+    await copyFolder(setup.storage, handle.id, duplicatedId)
+    const store = await setup.storage.openDbFile({ localOf: duplicatedId })
     await store.sql`
-      INSERT INTO registrations
-        (id, position, server_url, server_pass, workspace_name, workspace_pass, plugins, actor_id, user)
-      SELECT ${duplicatedId}, position + 1, server_url, server_pass, workspace_name, workspace_pass, plugins, ${crypto.randomUUID()}, user
-      FROM registrations
+      UPDATE registration SET actor_id = ${crypto.randomUUID()}, position = position + 1
     `.execute()
     await store.close()
 
@@ -749,13 +759,241 @@ describe('開けなかった登録', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    await restartWithoutDb(setup, firstCreatedActorId(setup.storage))
+    await restartWithoutDb(setup, firstCreatedFolder(setup.storage))
 
     const another = await setup.connectAnother()
 
     expect(another.list()).toMatchObject([
       { id: handle.id, status: 'failed', reason: { kind: 'missing' } },
     ])
+  })
+})
+
+describe('フォルダの読み分け', () => {
+  /** 1 つ開いて本体を閉じ、そのフォルダの端末固有の DB に文を実行する */
+  async function openAndRewriteLocal(
+    rewrite?: (
+      store: Awaited<
+        ReturnType<
+          Awaited<ReturnType<typeof setupFileTerminal>>['storage']['openDbFile']
+        >
+      >
+    ) => Promise<void>
+  ) {
+    const setup = await setupWithFile()
+    const settings = unreachableSettings()
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    await setup.host().close()
+    if (rewrite) {
+      const store = await setup.storage.openDbFile({ localOf: handle.id })
+      try {
+        await rewrite(store)
+      } finally {
+        await store.close()
+      }
+    }
+    return { setup, settings, folder: handle.id }
+  }
+
+  test.each(['creating', 'removing'])(
+    '登録の行が %s の印のフォルダは、用意で消え、一覧に無い',
+    async (state) => {
+      const { setup, folder } = await openAndRewriteLocal(async (store) => {
+        await store.sql`UPDATE registration SET state = ${state}`.execute()
+      })
+
+      const restarted = await setup.restart()
+
+      expect(restarted.list()).toEqual([])
+      expect(await setup.storage.folderExists(folder)).toBe(false)
+    }
+  )
+
+  test('登録の行が無く、ワークスペース DB も無いフォルダは、用意で消える', async () => {
+    const { setup, folder } = await openAndRewriteLocal(async (store) => {
+      await store.sql`DELETE FROM registration`.execute()
+    })
+    await setup.storage.deleteDbFile({ workspaceOf: folder })
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.folderExists(folder)).toBe(false)
+  })
+
+  test('登録の行が無く、ワークスペース DB があるフォルダは消さず、登録を読めない項目になる', async () => {
+    const { setup, folder } = await openAndRewriteLocal(async (store) => {
+      await store.sql`DELETE FROM registration`.execute()
+    })
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: folder,
+        serverUrl: null,
+        workspaceName: null,
+        status: 'failed',
+        reason: {
+          kind: 'error',
+          error: { message: 'the local DB has no registration' },
+        },
+      },
+    ])
+    expect(await setup.storage.exists(folder)).toBe(true)
+  })
+
+  test('登録の行が 2 つあるフォルダは、登録を読めない項目になる', async () => {
+    const { setup, folder } = await openAndRewriteLocal(async (store) => {
+      await store.sql`
+        INSERT INTO registration
+          (actor_id, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user)
+        SELECT ${crypto.randomUUID()}, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user
+        FROM registration
+      `.execute()
+    })
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: folder,
+        serverUrl: null,
+        status: 'failed',
+        reason: {
+          kind: 'error',
+          error: { message: 'the local DB has more than one registration' },
+        },
+      },
+    ])
+  })
+
+  test('端末固有の DB が無く、ワークスペース DB があるフォルダは「端末固有の DB が無い」項目になり、外すとフォルダが消える', async () => {
+    const { setup, folder } = await openAndRewriteLocal()
+    await setup.storage.deleteDbFile({ localOf: folder })
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([
+      {
+        id: folder,
+        serverUrl: null,
+        workspaceName: null,
+        status: 'failed',
+        reason: { kind: 'localMissing' },
+      },
+    ])
+    await restarted.remove(folder)
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.folderExists(folder)).toBe(false)
+  })
+
+  test('端末固有の DB が空で、ワークスペース DB があるフォルダも「端末固有の DB が無い」項目になり、空の DB に表を作らない', async () => {
+    const { setup, folder } = await openAndRewriteLocal()
+    await setup.storage.deleteDbFile({ localOf: folder })
+    await (await setup.storage.openDbFile({ localOf: folder })).close()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      { id: folder, status: 'failed', reason: { kind: 'localMissing' } },
+    ])
+    await setup.host().close()
+    const store = await setup.storage.openDbFile({ localOf: folder })
+    try {
+      expect(
+        await store.sql`SELECT name FROM sqlite_schema`.fetch()
+      ).toStrictEqual([])
+    } finally {
+      await store.close()
+    }
+  })
+
+  test('端末固有の DB もワークスペース DB も無いフォルダは、用意で消える', async () => {
+    const { setup, folder } = await openAndRewriteLocal()
+    await setup.storage.deleteDbFile({ localOf: folder })
+    await setup.storage.deleteDbFile({ workspaceOf: folder })
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.folderExists(folder)).toBe(false)
+  })
+
+  test('同じ actorId の登録が 2 つあると、登録した順が同じならフォルダの ID の後の登録は開かずにその他の失敗になる', async () => {
+    const { setup, folder } = await openAndRewriteLocal()
+    // フォルダを複製し、ワークスペースの名前だけを変える (actorId と登録した順は同じ)
+    const copied = `z-${crypto.randomUUID()}`
+    await copyFolder(setup.storage, folder, copied)
+    const store = await setup.storage.openDbFile({ localOf: copied })
+    await store.sql`UPDATE registration SET workspace_name = 'copied'`.execute()
+    await store.close()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      { id: folder, status: 'opened' },
+      {
+        id: copied,
+        workspaceName: 'copied',
+        status: 'failed',
+        reason: {
+          kind: 'error',
+          error: { message: 'another registration has the same actor ID' },
+        },
+      },
+    ])
+  })
+
+  test('登録を読めない項目と同じワークスペースは開け、一覧に両方が並ぶ', async () => {
+    const { setup, settings, folder } = await openAndRewriteLocal()
+    await setup.storage.deleteDbFile({ localOf: folder })
+    const restarted = await setup.restart()
+
+    const { handle } = await restarted.open(settings, { tag: tagPluginDef })
+
+    expect(restarted.list()).toMatchObject([
+      { id: folder, status: 'failed', reason: { kind: 'localMissing' } },
+      { id: handle.id, status: 'opened' },
+    ])
+  })
+})
+
+describe('外すのに失敗したとき', () => {
+  test('ワークスペース DB を消せないと reject するが、一覧からは消え、外す途中の印の残ったフォルダは次の用意で消える', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    setup.storage.failsToDelete = (call) => call === 'deleteWorkspaceDb'
+
+    await expect(setup.terminal.remove(handle.id)).rejects.toThrow(
+      'failed to delete the workspace DB'
+    )
+    expect(setup.terminal.list()).toEqual([])
+    expect(await setup.storage.exists(handle.id)).toBe(true)
+
+    setup.storage.failsToDelete = () => false
+    const restarted = await setup.restart()
+    expect(restarted.list()).toEqual([])
+    expect(await setup.storage.folderExists(handle.id)).toBe(false)
+  })
+})
+
+describe('閉じるときのログイン中のユーザ', () => {
+  test('ログインしてすぐ本体を閉じても、用意し直すとログイン中のユーザが残っている', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await handle.login('alice', 'Alice')
+    await setup.host().close()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.get(handle.id)?.getUser()).toBe('alice')
   })
 })
 
@@ -774,7 +1012,7 @@ describe('本体の端末の層を閉じる', () => {
     expect(handle.getConnection()).toEqual({ status: 'closed' })
     expect(terminal.list()).toEqual([])
     expect(host().list()).toEqual([])
-    expect(storage.terminalOpenCount()).toBe(0)
+    expect(storage.localOpenCount()).toBe(0)
   })
 
   test('開いている途中に閉じると、open と close は resolve し、閉じた後に DB の接続は残らず、用意し直すと開いている', async () => {
@@ -791,7 +1029,7 @@ describe('本体の端末の層を閉じる', () => {
     stopped.release()
     const [opened] = await Promise.all([opening, closing])
 
-    expect(setup.storage.openCount(firstCreatedActorId(setup.storage))).toBe(0)
+    expect(setup.storage.openCount(firstCreatedFolder(setup.storage))).toBe(0)
     const restarted = await setup.restart()
     expect(restarted.list()).toMatchObject([
       { id: opened.id, status: 'opened' },
@@ -803,8 +1041,8 @@ describe('本体の端末の層を閉じる', () => {
     const { handle } = await setup.terminal.open(unreachableSettings(), {
       tag: tagPluginDef,
     })
-    const actorId = firstCreatedActorId(setup.storage)
-    // 登録の行を消した後、DB を消す前で止める
+    const folder = firstCreatedFolder(setup.storage)
+    // 登録の行に消しかけの印を書いた後、ワークスペース DB を消す前で止める
     const stopped = setup.storage.gate.stop({ call: 'deleteWorkspaceDb' })
     const removing = setup.terminal.remove(handle.id)
     await stopped.reached
@@ -813,7 +1051,7 @@ describe('本体の端末の層を閉じる', () => {
     stopped.release()
     await closing
 
-    expect(await setup.storage.exists(actorId)).toBe(false)
+    expect(await setup.storage.exists(folder)).toBe(false)
     await removing
     expect((await setup.restart()).list()).toEqual([])
   })
@@ -879,7 +1117,7 @@ describe('本体の端末の層を閉じる', () => {
       terminal.open(unreachableSettings(), { tag: tagPluginDef })
     ).rejects.toBeInstanceOf(TerminalClosedError)
     expect(opening).not.toHaveBeenCalled()
-    expect(storage.createdActorIds()).toEqual([])
+    expect(storage.createdFolders()).toEqual([])
   })
 
   test('閉じた後に本体の側で開くと TerminalClosedError で reject し、保存先にワークスペース DB を作らない', async () => {
@@ -889,16 +1127,18 @@ describe('本体の端末の層を閉じる', () => {
     await expect(
       host().open(unreachableSettings(), [tagPluginDef.name])
     ).rejects.toBeInstanceOf(TerminalClosedError)
-    expect(storage.createdActorIds()).toEqual([])
+    expect(storage.createdFolders()).toEqual([])
   })
 })
 
 describe('用意の結果を通り道の向こうに知らせる', () => {
-  /** ファイルの保存先で用意して閉じ、端末 DB の登録の表の形式の記録を書き換える */
-  async function storageWithChangedTerminalFormat() {
-    const { host, storage } = await setupWithFile()
-    await host().close()
-    const store = await storage.openDbFile('terminal')
+  test('1 つのフォルダの端末固有の DB の形式が変わっていても、つなぐ処理は resolve し、そのフォルダは登録を読めない「形式の変化」の項目', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await setup.host().close()
+    const store = await setup.storage.openDbFile({ localOf: handle.id })
     try {
       await rewriteFormatRecord(store, registrationsOwner, (format) => ({
         ...format,
@@ -907,23 +1147,41 @@ describe('用意の結果を通り道の向こうに知らせる', () => {
     } finally {
       await store.close()
     }
-    return storage
+
+    const connected = await serve({ storage: setup.storage }).connect()
+
+    expect(connected.list()).toEqual([
+      {
+        id: handle.id,
+        serverUrl: null,
+        workspaceName: null,
+        status: 'failed',
+        reason: { kind: 'formatChanged', owner: registrationsOwner },
+      },
+    ])
+  })
+
+  /** フォルダの一覧を返す呼び出しが失敗する保存先 */
+  function storageFailingToList() {
+    return {
+      ...createMemoryStorage(),
+      async listFolders(): Promise<never> {
+        throw new Error('cannot list the folders')
+      },
+    }
   }
 
-  test('端末 DB の形式が変わっていると、つなぐ処理は TerminalSetupFailedError で reject し、原因は形式の変化 (登録の表)', async () => {
-    const storage = await storageWithChangedTerminalFormat()
-
-    const connecting = serve({ storage }).connect()
+  test('フォルダの一覧を読めないと、つなぐ処理は TerminalSetupFailedError で reject し、原因はその他の失敗', async () => {
+    const connecting = serve({ storage: storageFailingToList() }).connect()
 
     await expect(connecting).rejects.toBeInstanceOf(TerminalSetupFailedError)
     await expect(connecting).rejects.toMatchObject({
-      reason: { kind: 'formatChanged', owner: registrationsOwner },
+      reason: { kind: 'error', error: { message: 'cannot list the folders' } },
     })
   })
 
   test('用意が reject した後につないだ通り道も、TerminalSetupFailedError で reject する', async () => {
-    const storage = await storageWithChangedTerminalFormat()
-    const served = serve({ storage })
+    const served = serve({ storage: storageFailingToList() })
     const first = served.connect()
     await expect(served.setup).rejects.toThrow()
 
@@ -936,7 +1194,7 @@ describe('用意の結果を通り道の向こうに知らせる', () => {
   test('用意が TerminalClosedError で終わると、つなぐ処理は TerminalClosedError で reject する', async () => {
     const storage = {
       ...createMemoryStorage(),
-      async openTerminalDb(): Promise<never> {
+      async listFolders(): Promise<never> {
         throw new TerminalClosedError()
       },
     }
@@ -948,7 +1206,7 @@ describe('用意の結果を通り道の向こうに知らせる', () => {
 
   test('用意の前につないだ通り道のつなぐ処理は、用意の後に resolve し、一覧は空', async () => {
     const storage = createMemoryStorage()
-    const stopped = storage.gate.stop({ call: 'openTerminalDb' })
+    const stopped = storage.gate.stop({ call: 'listFolders' })
     const served = serve({ storage })
     const connecting = served.connect()
     await stopped.reached

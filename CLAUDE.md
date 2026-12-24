@@ -26,7 +26,7 @@
   - `blob/`: 大きい中身 (添付ファイルなど) の保存と取り寄せ。組み合わせるのは `workspace-blobs.ts` (ワークスペース 1 つの中身の口)。
     `blob-id.ts` (番号の書式と検証。書式はここにだけ書く)、`blob-db.ts` (中身の DB。どの文も 1 本の列を通す。ログの列の中から入ってよく、逆は待ち合って止まる)、
     `blob-store.ts` (中身とかたまりの表を読み書きする唯一の場所)、`blob-sync.ts` (ally からの取り寄せと、渡すこと)、`blob-device.ts` (端末に 1 本の取り寄せの列・従量制・空き容量)、
-    `blob-references.ts` (使っている record を読む)、`device-parts.ts` と `device-values.ts` (プラグインの端末の部分と、端末固有の値)、
+    `blob-references.ts` (使っている record を読む)、`device-parts.ts` と `device-values.ts` (プラグインの端末の部分と、端末固有の値。値はフォルダの端末固有の DB に置く)、
     `blob-format.ts` (取り寄せの通信の版とスキーマ。固定ファイルは `blob-format.json`)。`plugin/device/keep-all.ts` は、すべて手元に置くプラグインが使う共通の端末の部分
   - `queue.ts`: 1 つずつ順に行う列
   - `plugin-manager.ts`: プラグインの読み込み (`getPlugins` が依存先と宣言した索引の提供者を定義からたどり、
@@ -51,8 +51,8 @@
     ログにプラグインの operation があるかを返す `hasOperations` (プラグインの照合が使う) もここに置く
   - `db-format.ts`: DB ごとの形式の記録の照合 (`reconcileFormats`。持ち主の種類と名前ごとの形式を記録の表 `table_formats` に持ち、
     何かを作る前に 1 つのトランザクションですべて比べ、違えば何も作らずに `FormatChangedError`、無ければ記録の無い持ち主を作って記録する)。
-    経路は、ワークスペース DB を作る・開く (表が 1 つも無ければ `DbMissingError`)、端末 DB (空なら作る)、プラグインと提供者 (`getPlugins`。持ち主が減ったことと、記録の無いプラグインの operation がログにあることも違いにする)
-  - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、ワークスペースの識別子の表 `workspace_identity` (`readWorkspaceId`・`saveWorkspaceId`)、端末 DB の登録の表) の定義と、DB の種類 (`workspace`・`terminal`) ごとの内部の持ち主の一覧 (`internalOwners`)。
+    経路は、ワークスペース DB を作る・開く (表が 1 つも無ければ `DbMissingError`)、端末固有の DB (作る経路と開く経路。開く経路で空なら `DbMissingError`)、プラグインと提供者 (`getPlugins`。持ち主が減ったことと、記録の無いプラグインの operation がログにあることも違いにする)
+  - `internal-tables.ts`: 内部の表 (ログの `operations` の表と索引の DDL、記録の表 `table_formats`、ワークスペースの識別子の表 `workspace_identity` (`readWorkspaceId`・`saveWorkspaceId`)、端末固有の DB の登録の表 `registration` と端末固有の値の表 `device_values`、中身の DB の表) の定義と、DB の種類 (`workspace`・`local`・`blob`) ごとの内部の持ち主の一覧 (`internalOwners`)。
     照合・plugin-manager の持ち主の表・内部の表の形式の固定は、この一覧から導く。表と索引は照合の中でだけ作る (照合の外で作ったものは db-format の「開いた DB の表と索引」のテストが見つける)。
     固定ファイルは `internal-tables.json` (DB の種類ごとの内部の持ち主と形式、記録の組み立ての見本の記録)
   - `search.ts`: 検索の実行器 (条件の木を 1 つの SELECT にする。`plugin-runtime.ts` の `search` が使う)。
@@ -65,9 +65,11 @@
     `ResultUnknownError` (境の本体の側が pinipi の `SessionEndedError` を写す) など) と、境を越える失敗の種類の表 (`toFailure` / `fromFailure`)。
     `TerminalSetupFailedError` (本体の用意の失敗。原因を持つ) は表に載せない (要求の応答ではなく、つなぐときの知らせで越える)
   - 本体の側 (DB と接続を持つ側): `workspace.ts` (ワークスペースを開く `openWorkspace`。DI の組み立てと初期化の順・接続の状態・ログインの列・閉じる。サーバに作る `createWorkspaceOnServer`)、
-    `terminal.ts` (端末の層 `createTerminal`。保存先の口 `TerminalStorage` を受け取り、ワークスペースの登録を端末 DB に保存して、用意のときにすべて開く。
-    一覧は登録と 1 対 1 で、開いた項目と開けなかった項目がある。開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (登録とワークスペース DB を消す)・`changeConnection` (保存したサーバの URL とパスワードを変えて接続し直す)、
+    `terminal.ts` (端末の層 `createTerminal`。保存先の口 `TerminalStorage` を受け取る。ワークスペースごとのフォルダ (ID が一覧の識別子) に、ワークスペース DB・端末固有の DB (登録の行 1 つと端末固有の値)・中身の DB を置き、
+    用意のときにフォルダを一覧して、作る途中・消す途中の残りを消し、使える登録をすべて開く。一覧はフォルダと 1 対 1 で、開いた項目と開けなかった項目 (登録を読めない項目は名前と URL が null) がある。
+    開けるプラグインの定義の一覧、同じワークスペースを 2 つ登録しない、`open` (登録)・`remove` (フォルダを消す)・`changeConnection` (保存したサーバの URL とパスワードを変えて接続し直す)、
     本体の側だけの `close` (登録を残して閉じる)。ハンドルは自分を閉じる口を持たない)、
+    `local-db.ts` (端末固有の DB を開いて形式を照合し、文を 1 本の列に通す `LocalDb`)、
     `workspace-key.ts` (同じワークスペースを見分けるキー。pinipi の名前の正規化を通す。画面の側も使う)
   - `terminal-channel/`: 画面と本体の境。`serve.ts` (本体の端末の層の用意の promise を受け取り、通り道をすぐにつなぐ `serveTerminal`。用意の失敗・閉じた・終えた (`end`) を知らせる)、
     `connect.ts` (通り道の向こうから使う `connectTerminal`。写しとハンドル・`select`・`watch`・`search`。用意の失敗と閉じたで reject し、閉じた後の要求は `TerminalClosedError`)、
@@ -107,7 +109,9 @@
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
     `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、
-    作った actorId の一覧・閉じていない接続の数・閉じた回数を読め、ファイルの口はワークスペース DB の文を SQL の字面で待たせられ (`beforeWorkspaceStatement`。`sql-store.ts` の `openStatementGatedConnection`)、接続が閉じていない actorId の DB を消すと reject する。ファイルの口は DB のファイルを直接開ける (`openDbFile`)。
+    ワークスペース DB を作ったフォルダの一覧 (`createdFolders`・`firstCreatedFolder`)・DB ごとの閉じていない接続の数・閉じた回数を読め、消す口と文を選んで失敗させられ (`failsToDelete`・`failsStatementIn`)、
+    ファイルの口はワークスペース DB の文を SQL の字面で待たせられ (`beforeWorkspaceStatement`。`sql-store.ts` の `openStatementGatedConnection`)、接続が閉じていない DB を消すと reject する。
+    ファイルの口は DB のファイルを直接開け・消せ (`openDbFile`・`deleteDbFile`。対象は `{ localOf }`・`{ workspaceOf }`・`{ blobsOf }` とフォルダの ID)、フォルダがあるかを読める (`folderExists`)。
     画面の側の一覧をハンドルと比べるときは `listHandles`。
     用意の promise を境の本体の側に渡す形 (用意の失敗・用意の前につなぐ・境を終える) を試すときは、同じファイルの `serveSetup` (通り道を何本でもつなげる。`end` と `closePorts` を持つ)。
     画面の側のテスト (ワークスペースを開く・ハンドル・境) はこれを通す。test で本体の側 (`workspace.ts`・`terminal.ts`・`terminal-channel/serve.ts`) を import できるのはこの helper だけ (eslint)。
@@ -206,7 +210,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   `pnpm run check` に入らないので、client-web の本体・保存先・境を変えたら走らせる (サンドボックスの外。サンドボックスの中では chromium が起動しない)。
   シナリオと端末ごとに新しいプロファイル (空の保存場所) でブラウザを起動し (`browser.newContext()` はシークレットウィンドウと同じ扱いで OPFS が約 50 倍遅いので使わない)、vite の dev サーバと、ビルドしたものの preview と、pinipi の中継サーバ (別のプロセス。データはメモリだけ) を空いている番号で立てる
 - web 版の登録とワークスペース DB は、dev サーバの origin (`localhost:35942`) の OPFS に置く。dev サーバは 35942 でだけ起動し、使われていれば起動しない。
-  preview (`vite preview`) や別の番号は別の保存場所になる。端末 DB の形式が変わったら、web 版はつなぐ処理の失敗で止まる (戻すにはサイトのデータを消す)
+  preview (`vite preview`) や別の番号は別の保存場所になる。フォルダは `/nomie/workspaces/<フォルダの ID>` (直下にワークスペース DB、`local` に端末固有の DB、`blobs` に中身の DB)。前の版の `/nomie/terminal` は読まない。
+  端末固有の DB の形式が変わったら、そのフォルダが登録を読めない項目になる (ほかのワークスペースは開ける)
 
 ## 規約
 

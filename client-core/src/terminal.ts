@@ -2,23 +2,28 @@ import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import {
   raw,
   sqlTableName,
+  type ExtractRecordType,
   type SqlConnection,
-  type SqlStore,
+  type TableDef,
 } from '@my/util/sql-store/interface.ts'
 import {
   AlreadyOpenError,
   TerminalClosedError,
   WorkspaceClosedError,
 } from './errors.ts'
-import { reconcileFormats } from './db-format.ts'
+import { DbMissingError } from './db-format.ts'
 import {
   createBlobDevice,
   type BlobSpace,
   type Metering,
 } from './blob/blob-device.ts'
 import { defaultBlobOptions, type BlobOptions } from './blob/blob-options.ts'
-import { internalOwners, registrationsTableDef } from './internal-tables.ts'
-import { failureOf } from './open-failure.ts'
+import {
+  registrationTableDef,
+  type RegistrationState,
+} from './internal-tables.ts'
+import { prepareLocalDb, type LocalDb } from './local-db.ts'
+import { failureOf, toErrorSummary } from './open-failure.ts'
 import type { OpenFailure } from './terminal-channel/type.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
@@ -35,97 +40,107 @@ import {
 import { workspaceKey } from './workspace-key.ts'
 
 /**
- * 端末の層が受け取る保存先の口。場所の決め方 (ディレクトリやファイルのパス) と保存先の種類は口の実装が決め、
- * 端末の層は actorId だけを渡す
+ * 端末の層が受け取る保存先の口。ワークスペースごとのフォルダを、フォルダの ID で引く。
+ * 場所の決め方 (ディレクトリやファイルのパス) と保存先の種類は口の実装が決め、端末の層はフォルダの ID だけを渡す。
+ * DB を消す口は、開いている DB には呼ばない。消す順 (中身 → ワークスペース → 端末固有 → 空のフォルダ) は端末の層だけが決める
  */
 export type TerminalStorage = BlobSpace & {
-  /** 端末 DB を開く。無ければ作る */
-  openTerminalDb(): Promise<SqlConnection>
-  /** actorId の場所にワークスペース DB を作る。既にあれば reject */
-  createWorkspaceDb(actorId: string): Promise<SqlConnection>
-  /** actorId の場所のワークスペース DB を開く。無ければ null */
-  openWorkspaceDb(actorId: string): Promise<SqlConnection | null>
-  /** actorId の場所のワークスペース DB を消す。無ければ何もしない。開いている間は呼ばない */
-  deleteWorkspaceDb(actorId: string): Promise<void>
-  /** actorId の場所の中身の DB を開く。無ければ作る */
-  openBlobDb(actorId: string): Promise<SqlConnection>
-  /** actorId の場所の中身の DB を消す。無ければ何もしない。開いている間は呼ばない */
-  deleteBlobDb(actorId: string): Promise<void>
-  /** ワークスペース DB の無い場所に残った中身の DB をすべて消す (外す途中で落ちたか、消すのに失敗した残り) */
-  deleteOrphanBlobDbs(): Promise<void>
+  /** フォルダの ID の一覧 (順は問わない) */
+  listFolders(): Promise<string[]>
+  /** フォルダに端末固有の DB を作る。既にあれば reject */
+  createLocalDb(folder: string): Promise<SqlConnection>
+  /** フォルダの端末固有の DB を開く。無ければ null */
+  openLocalDb(folder: string): Promise<SqlConnection | null>
+  /** フォルダの端末固有の DB を消す。無ければ何もしない */
+  deleteLocalDb(folder: string): Promise<void>
+  /** フォルダにワークスペース DB を作る。既にあれば reject */
+  createWorkspaceDb(folder: string): Promise<SqlConnection>
+  /** フォルダのワークスペース DB を開く。無ければ null */
+  openWorkspaceDb(folder: string): Promise<SqlConnection | null>
+  /** フォルダのワークスペース DB を消す。無ければ何もしない */
+  deleteWorkspaceDb(folder: string): Promise<void>
+  /** フォルダの中身の DB を開く。無ければ作る */
+  openBlobDb(folder: string): Promise<SqlConnection>
+  /** フォルダの中身の DB を消す。無ければ何もしない */
+  deleteBlobDb(folder: string): Promise<void>
+  /** DB の 1 つも無いフォルダを消す。DB が残っていれば何もしない */
+  deleteFolderIfEmpty(folder: string): Promise<void>
 }
 
 /** 本体の側の端末の層が返すハンドル。自分を閉じる口と、接続の設定を替える口を持たない
  * (閉じるのは端末の層の `remove` と `close` だけ。設定を替えるのは、登録も書き換える `changeConnection` だけ) */
 export type TerminalHandle = Omit<OpenedWorkspace, 'close' | 'reconnectWith'>
 
-/** 一覧の項目。開いた項目はハンドルを、開けなかった項目は理由を持つ */
-export type TerminalEntry = {
-  id: string
-  serverUrl: string
-  workspaceName: string
-} & (
-  | { status: 'opened'; handle: TerminalHandle }
-  | { status: 'failed'; reason: OpenFailure }
+/**
+ * 一覧の項目。識別子はフォルダの ID。開いた項目はハンドルを、開けなかった項目は理由を持つ。
+ * 登録を読めない項目 (端末固有の DB が無い・読めない) は、サーバの URL と名前が null
+ */
+export type TerminalEntry = { id: string } & (
+  | {
+      status: 'opened'
+      serverUrl: string
+      workspaceName: string
+      handle: TerminalHandle
+    }
+  | {
+      status: 'failed'
+      serverUrl: string | null
+      workspaceName: string | null
+      reason: OpenFailure
+    }
 )
 
 /** 端末の層の一覧の変化の event */
 export type TerminalEvents = {
   /** 項目を一覧に加えたか、除いたか、項目のサーバの URL を替えた。event を出す時点で、一覧はその変化を反映している */
   changed: { id: string; type: 'added' | 'removed' | 'updated' }
-  /** 閉じた (`close` で一覧の項目をすべて除いた後。ハンドルと端末 DB が閉じ終わるのは待たない)。1 回だけ出す */
+  /** 閉じた (`close` で一覧の項目をすべて除いた後。ハンドルと端末固有の DB が閉じ終わるのは待たない)。1 回だけ出す */
   closed: undefined
 }
 
 export type Terminal = Awaited<ReturnType<typeof createTerminal>>
 
-/**
- * 端末 DB の store。照合の後は、トランザクションを使わない (書き込みはどれも 1 文。並行な `open` やユーザの保存の文を巻き込まないため)。
- * 閉じるのは接続で行う (ワークスペース DB と同じく、閉じる経路を 1 つにする)
- */
-type TerminalDbStore = Omit<SqlStore, 'transaction' | 'close'>
-
-/** 一覧の項目 (端末の層の中で持つもの) */
-type Entry = {
-  id: string
+/** 登録を読めた項目が持つもの */
+type Registered = {
   /** 同じワークスペースを見分けるキー (`workspaceKey`) */
   key: string
   actorId: string
   /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える) */
   settings: ConnectionSettings
-} & (
-  | { status: 'opened'; handle: OpenedWorkspace }
-  | { status: 'failed'; reason: OpenFailure }
-)
-
-const registrationColumns = registrationsTableDef.columns
-
-/**
- * 端末 DB の接続を store にし、内部の表の一覧の端末 DB の持ち主 (形式の記録の表と登録の表) を照合して用意する。
- * 表が 1 つも無ければ作る経路として扱う (初めての起動と端末 DB を失ったことを区別しない。Decision 1)。
- * 全体の store の型はこの中でだけ使い、`transaction` を除いた型で返す。失敗したら接続を閉じてから reject する
- */
-async function prepareTerminalDb(
-  connection: SqlConnection
-): Promise<TerminalDbStore> {
-  try {
-    const store: SqlStore = await openSqlStore(connection)
-    await reconcileFormats(store, internalOwners.terminal, {
-      route: 'createIfEmpty',
-    })
-    return store
-  } catch (error) {
-    await connection.close()
-    throw error
-  }
+  /** このフォルダの端末固有の DB (端末の層が持ち、`remove` と `close` で閉じる) */
+  local: LocalDb
 }
 
+/** 一覧の項目 (端末の層の中で持つもの)。識別子はフォルダの ID */
+type Entry = { id: string } & (
+  | ({ status: 'opened'; handle: OpenedWorkspace } & Registered)
+  | ({ status: 'failed'; reason: OpenFailure } & Registered)
+  /** 登録を読めない項目。端末固有の DB を持たない */
+  | { status: 'unreadable'; reason: OpenFailure }
+)
+
+type RegistrationRow =
+  typeof registrationTableDef extends TableDef<string, infer Columns>
+    ? ExtractRecordType<Columns>
+    : never
+
+const registrationColumns = registrationTableDef.columns
+const registrationTable = raw(sqlTableName(registrationTableDef))
+
+/** 用意のときに、フォルダを読んだ結果 */
+type FolderRead =
+  | { kind: 'ready'; row: RegistrationRow; local: LocalDb }
+  /** 作りかけか消しかけ。用意のときに消す */
+  | { kind: 'leftover' }
+  | { kind: 'unreadable'; reason: OpenFailure }
+
 /**
- * 端末の層 (本体の側)。1 つの端末に登録したワークスペースを、識別子ごとにまとめて持つ。
- * 登録 (識別子・接続の設定・開くプラグインの名前・actorId・ログイン中のユーザ) は端末 DB に保存し、用意のときにすべて開く。
- * 依存先と宣言した索引の提供者まで含めて、同じ名前の別の定義 (プラグインと提供者を通して) が一覧に含まれるなら、端末 DB を開く前に reject する。
- * 用意は、登録をすべて開こうとして、どれも決着してから resolve する。開けなかった登録は、理由を持つ「開けなかった」項目として一覧に残る。
- * 用意に失敗したら、開いた DB を閉じてから reject する
+ * 端末の層 (本体の側)。1 つの端末に登録したワークスペースを、識別子 (フォルダの ID) ごとにまとめて持つ。
+ * 登録 (登録した順・接続の設定・開くプラグインの名前・actorId・ログイン中のユーザ) は、ワークスペースのフォルダの端末固有の DB に 1 行で保存し、
+ * 用意のときにフォルダの一覧からすべて開く。
+ * 依存先と宣言した索引の提供者まで含めて、同じ名前の別の定義 (プラグインと提供者を通して) が一覧に含まれるなら、何も開く前に reject する。
+ * 用意は、登録をすべて開こうとして、どれも決着してから resolve する。開けなかった登録と、登録を読めないフォルダは、理由を持つ「開けなかった」項目として一覧に残る。
+ * 作りかけか消しかけのフォルダは、用意のときに消す。用意に失敗したら、開いた DB を閉じてから reject する
  *
  * @param options.plugins 開けるプラグインの定義の一覧
  * @param options.storage 保存先の口
@@ -174,45 +189,155 @@ export async function createTerminal({
     })
   }
 
-  const terminalConnection = await storage.openTerminalDb()
-  const terminalDb = await prepareTerminalDb(terminalConnection)
-  const registrations = terminalDb.table(registrationsTableDef)
-  let rows: Awaited<ReturnType<typeof registrations.select>>
-  let prepared: {
-    row: (typeof rows)[number]
-    key: string
-    duplicated: boolean
-  }[]
-  try {
-    rows =
-      await registrations.select`ORDER BY ${raw(registrationColumns.position.name)}`
-    // 同じキーの登録が 2 つあれば (正規化が変わったときなど)、後の登録は開かずに「その他の失敗」にする
-    const keys = new Set<string>()
-    prepared = rows.map((row) => {
-      const key = workspaceKey(row.serverUrl, row.workspaceName)
-      const duplicated = keys.has(key)
-      keys.add(key)
-      return { row, key, duplicated }
-    })
-  } catch (error) {
-    await terminalConnection.close()
-    throw error
+  /**
+   * フォルダの DB を、中身 → ワークスペース → 端末固有 → 空のフォルダ の順に消す (どれも閉じていること)。
+   * 途中で失敗したら、そこで止めて投げる (端末固有の DB を最後に消すので、止まった後に残るものは、用意のときの見分け方で残りと読める)
+   */
+  async function deleteFolder(folder: string): Promise<void> {
+    await storage.deleteBlobDb(folder)
+    await storage.deleteWorkspaceDb(folder)
+    await storage.deleteLocalDb(folder)
+    await storage.deleteFolderIfEmpty(folder)
   }
+
+  /** フォルダに、表のあるワークスペース DB があるか (開く口が空の DB を返したら、無いと同じ) */
+  async function hasWorkspaceDb(folder: string): Promise<boolean> {
+    const connection = await storage.openWorkspaceDb(folder)
+    if (connection === null) {
+      return false
+    }
+    try {
+      const store = await openSqlStore(connection)
+      const [{ count } = { count: 0 }] = await store.sql`
+        SELECT count(*) AS count FROM sqlite_schema
+      `.fetch<{ count: number }>()
+      return count > 0
+    } finally {
+      await connection.close()
+    }
+  }
+
+  /**
+   * 用意のときに、フォルダの端末固有の DB を読んで見分ける (design の Decision 4)。
+   * 表の 1 つも無い端末固有の DB には何も作らない。作りかけか消しかけと読むのは、行の印か、ワークスペース DB が無いときだけ
+   * (行を失ったフォルダを、作りかけと取り違えて消さないため)
+   */
+  async function readFolder(folder: string): Promise<FolderRead> {
+    let local: LocalDb | undefined
+    try {
+      const connection = await storage.openLocalDb(folder)
+      if (connection !== null) {
+        local = await prepareLocalDb(connection, 'open', openSqlStore)
+      }
+    } catch (error) {
+      if (!(error instanceof DbMissingError)) {
+        return { kind: 'unreadable', reason: failureOf(error) }
+      }
+    }
+    const noRegistration = async (
+      reason: OpenFailure
+    ): Promise<FolderRead> =>
+      (await hasWorkspaceDb(folder))
+        ? { kind: 'unreadable', reason }
+        : { kind: 'leftover' }
+    try {
+      if (!local) {
+        return await noRegistration({ kind: 'localMissing' })
+      }
+      const rows = await local.run((store) =>
+        store.table(registrationTableDef).select``
+      )
+      const [row] = rows
+      if (rows.length === 1 && row!.state === 'ready') {
+        const ready = { kind: 'ready', row: row!, local } as const
+        local = undefined
+        return ready
+      }
+      if (rows.length === 1) {
+        return { kind: 'leftover' }
+      }
+      return rows.length === 0
+        ? await noRegistration({
+            kind: 'error',
+            error: toErrorSummary(
+              new Error('the local DB has no registration')
+            ),
+          })
+        : {
+            kind: 'unreadable',
+            reason: {
+              kind: 'error',
+              error: toErrorSummary(
+                new Error('the local DB has more than one registration')
+              ),
+            },
+          }
+    } catch (error) {
+      return { kind: 'unreadable', reason: failureOf(error) }
+    } finally {
+      await local?.close()
+    }
+  }
+
+  const folders = await storage.listFolders()
+  const reads = await Promise.all(
+    folders.map(async (folder) => ({ folder, read: await readFolder(folder) }))
+  )
+  // 作りかけと消しかけを消す。失敗しても用意は続ける (次の用意でまた消す)
+  await Promise.all(
+    reads.map(async ({ folder, read }) => {
+      if (read.kind === 'leftover') {
+        await deleteFolder(folder).catch((error: unknown) => {
+          console.error('failed to delete a half-made folder', error)
+        })
+      }
+    })
+  )
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  const readyFolders = reads
+    .flatMap(({ folder, read }) =>
+      read.kind === 'ready' ? [{ folder, ...read }] : []
+    )
+    .sort(
+      (a, b) => a.row.position - b.row.position || compare(a.folder, b.folder)
+    )
+  const unreadableFolders = reads
+    .flatMap(({ folder, read }) =>
+      read.kind === 'unreadable' ? [{ folder, reason: read.reason }] : []
+    )
+    .sort((a, b) => compare(a.folder, b.folder))
+
+  // 同じキーか同じ actorId の登録が 2 つあれば (正規化が変わったとき・フォルダを複製したとき)、後の登録は開かずに「その他の失敗」にする
+  const keys = new Set<string>()
+  const actorIds = new Set<string>()
+  const prepared = readyFolders.map(({ folder, row, local }) => {
+    const key = workspaceKey(row.serverUrl, row.workspaceName)
+    const duplicated: Error | undefined = keys.has(key)
+      ? new AlreadyOpenError()
+      : actorIds.has(row.actorId)
+        ? new Error('another registration has the same actor ID')
+        : undefined
+    keys.add(key)
+    actorIds.add(row.actorId)
+    return { folder, row, local, key, duplicated }
+  })
 
   /** 中身の取り寄せの列 (端末に 1 本) */
   const blobDevice = createBlobDevice(storage, metering, blobOptions)
   /** ワークスペースの中身の口に渡すもの */
-  const blobsOf = (actorId: string) => ({
+  const blobsOf = (folder: string, local: LocalDb) => ({
     storage: {
-      open: () => storage.openBlobDb(actorId),
-      delete: () => storage.deleteBlobDb(actorId),
+      open: () => storage.openBlobDb(folder),
+      delete: () => storage.deleteBlobDb(folder),
     },
+    values: local,
     device: blobDevice,
     options: blobOptions,
   })
 
   /** 次に登録する行の、登録した順の整数 */
-  let nextPosition = Math.max(0, ...rows.map(({ position }) => position)) + 1
+  let nextPosition =
+    Math.max(0, ...readyFolders.map(({ row }) => row.position)) + 1
 
   /** 一覧 (登録した順) */
   const entries = new Map<string, Entry>()
@@ -241,14 +366,25 @@ export async function createTerminal({
     return promise
   }
 
-  /** ログイン中のユーザを登録に保存する。待たずに 1 文を出す (出した順に実行され、最後の値が残る) */
-  function saveUser(id: string, user: string | null) {
-    terminalDb.sql`
-      UPDATE ${raw(sqlTableName(registrationsTableDef))}
-      SET ${raw(registrationColumns.user.name)} = ${user}
-      WHERE ${raw(registrationColumns.id.name)} = ${id}
-    `
-      .execute()
+  /** 登録の行の状態を書く (1 文。端末固有の DB の列を通る) */
+  function writeState(local: LocalDb, state: RegistrationState) {
+    return local.run((store) =>
+      store.sql`
+        UPDATE ${registrationTable}
+        SET ${raw(registrationColumns.state.name)} = ${state}
+      `.execute()
+    )
+  }
+
+  /** ログイン中のユーザを登録に保存する。待たずに列に積む (積んだ順に実行され、最後の値が残る) */
+  function saveUser(local: LocalDb, user: string | null) {
+    local
+      .run((store) =>
+        store.sql`
+          UPDATE ${registrationTable}
+          SET ${raw(registrationColumns.user.name)} = ${user}
+        `.execute()
+      )
       .catch((error: unknown) => {
         console.error('failed to save the logged-in user', error)
       })
@@ -263,15 +399,15 @@ export async function createTerminal({
     if (entry.status !== 'opened') {
       return
     }
-    const { id, handle } = entry
+    const { handle, local } = entry
     const { abort } = handle.addEventListener('userChanged', ({ detail }) => {
-      saveUser(id, detail.user)
+      saveUser(local, detail.user)
     })
     handle.whenClosed().then(abort, abort)
   }
 
   /** 登録の行の接続の設定 */
-  function settingsOf(row: (typeof rows)[number]): ConnectionSettings {
+  function settingsOf(row: RegistrationRow): ConnectionSettings {
     return {
       server: { url: row.serverUrl, pass: row.serverPass },
       workspace: { name: row.workspaceName, pass: row.workspacePass },
@@ -280,11 +416,13 @@ export async function createTerminal({
 
   /** 登録を開く (用意のとき)。開けなければ理由を返す */
   async function openRegistered(
-    row: (typeof rows)[number]
+    folder: string,
+    row: RegistrationRow,
+    local: LocalDb
   ): Promise<{ handle: OpenedWorkspace } | { reason: OpenFailure }> {
     try {
       const defs = definitionsOf(row.plugins)
-      const connection = await storage.openWorkspaceDb(row.actorId)
+      const connection = await storage.openWorkspaceDb(folder)
       if (connection === null) {
         return { reason: { kind: 'missing' } }
       }
@@ -297,7 +435,7 @@ export async function createTerminal({
         user: row.user,
         checkReadScope,
         reconnect,
-        blobs: blobsOf(row.actorId),
+        blobs: blobsOf(folder, local),
       })
       return { handle }
     } catch (error) {
@@ -305,26 +443,22 @@ export async function createTerminal({
     }
   }
 
-  // 残っても使う側に影響は無いので、失敗しても用意は続ける (次の用意でまた消す)
-  await storage.deleteOrphanBlobDbs().catch((error: unknown) => {
-    console.error('failed to delete the remaining blob DBs', error)
-  })
-
   // 登録をすべて並行に開き、どれも決着してから登録した順に一覧に加える (加えた event は出さない)
   const results = await Promise.all(
-    prepared.map(({ row, duplicated }) =>
+    prepared.map(({ folder, row, local, duplicated }) =>
       duplicated
-        ? { reason: failureOf(new AlreadyOpenError()) }
-        : openRegistered(row)
+        ? { reason: failureOf(duplicated) }
+        : openRegistered(folder, row, local)
     )
   )
-  prepared.forEach(({ row, key }, i) => {
+  prepared.forEach(({ folder, row, local, key }, i) => {
     const result = results[i]!
     const common = {
-      id: row.id,
+      id: folder,
       key,
       actorId: row.actorId,
       settings: settingsOf(row),
+      local,
     }
     enter(
       'handle' in result
@@ -332,8 +466,14 @@ export async function createTerminal({
         : { ...common, status: 'failed', reason: result.reason }
     )
   })
+  for (const { folder, reason } of unreadableFolders) {
+    enter({ id: folder, status: 'unreadable', reason })
+  }
 
-  /** 登録して開く (`open` の中身)。Decision 6 の順: DB を作って開いてから、端末 DB に書く */
+  /**
+   * 登録して開く (`open` の中身)。作る順: 端末固有の DB を作って登録の行を作りかけの印で書く → ワークスペース DB を作って開く →
+   * 行を使える状態にする。途中で失敗したら、開いたものを閉じてフォルダを消す
+   */
   async function register(
     connection: ConnectionSettings,
     names: readonly string[]
@@ -343,19 +483,44 @@ export async function createTerminal({
     const key = workspaceKey(connection.server.url, connection.workspace.name)
     if (
       opening.has(key) ||
-      [...entries.values()].some((entry) => entry.key === key)
+      [...entries.values()].some(
+        (entry) => entry.status !== 'unreadable' && entry.key === key
+      )
     ) {
       throw new AlreadyOpenError()
     }
     opening.add(key)
     try {
       await removingByKey.get(key)
-      // actorId を作るのはここだけ (新しいワークスペース DB は、必ず新しい actorId を持つ)
+      // フォルダの ID と actorId を作るのはここだけ (新しいワークスペース DB は、必ず新しい actorId を持つ)
       const id = crypto.randomUUID()
       const actorId = crypto.randomUUID()
-      const db = await storage.createWorkspaceDb(actorId)
-      let handle: OpenedWorkspace
+      let local: LocalDb | undefined
+      let handle: OpenedWorkspace | undefined
       try {
+        local = await prepareLocalDb(
+          await storage.createLocalDb(id),
+          'create',
+          openSqlStore
+        )
+        // 順の整数は、行を書く直前に同期的に取る
+        const position = nextPosition++
+        await local.run((store) =>
+          store.table(registrationTableDef).saveAll([
+            {
+              actorId,
+              state: 'creating',
+              position,
+              serverUrl: connection.server.url,
+              serverPass: connection.server.pass,
+              workspaceName: connection.workspace.name,
+              workspacePass: connection.workspace.pass,
+              plugins: [...names],
+              user: null,
+            },
+          ])
+        )
+        const db = await storage.createWorkspaceDb(id)
         // 失敗したら、openWorkspace が DB を閉じている
         handle = await openWorkspace({
           connection,
@@ -366,31 +531,18 @@ export async function createTerminal({
           user: null,
           checkReadScope,
           reconnect,
-          blobs: blobsOf(actorId),
+          blobs: blobsOf(id, local),
         })
+        await writeState(local, 'ready')
       } catch (error) {
-        await discard(actorId)
-        throw error
-      }
-      try {
-        // 順の整数は、行を書く直前に同期的に取る (書く文は呼んだ順に実行されるので、一覧の順と揃う)
-        const position = nextPosition++
-        await registrations.saveAll([
-          {
-            id: registrationColumns.id.as(id),
-            position,
-            serverUrl: connection.server.url,
-            serverPass: connection.server.pass,
-            workspaceName: connection.workspace.name,
-            workspacePass: connection.workspace.pass,
-            plugins: [...names],
-            actorId,
-            user: null,
-          },
-        ])
-      } catch (error) {
-        await handle.close().catch(() => {})
-        await discard(actorId)
+        await handle?.close().catch(() => {})
+        await local?.close().catch(() => {})
+        await deleteFolder(id).catch((deleteError: unknown) => {
+          console.error(
+            'failed to delete the folder of the workspace that failed to open',
+            deleteError
+          )
+        })
         throw error
       }
       enter({
@@ -398,6 +550,7 @@ export async function createTerminal({
         key,
         actorId,
         settings: connection,
+        local,
         status: 'opened',
         handle,
       })
@@ -408,27 +561,7 @@ export async function createTerminal({
     }
   }
 
-  /**
-   * 開くか登録に失敗したワークスペースの、中身の DB とワークスペース DB を消す (この順。中身の DB だけが残らないように)。
-   * 消すのに失敗したら、DB はゴミとして残る (actorId は使い回さない)
-   */
-  async function discard(actorId: string) {
-    for (const remove of [
-      () => storage.deleteBlobDb(actorId),
-      () => storage.deleteWorkspaceDb(actorId),
-    ]) {
-      try {
-        await remove()
-      } catch (error) {
-        console.error(
-          'failed to delete the DB of the workspace that failed to open',
-          error
-        )
-      }
-    }
-  }
-
-  /** 保存した接続の設定を変える (`changeConnection` の中身)。端末 DB に書いてから、一覧とハンドルに反映する */
+  /** 保存した接続の設定を変える (`changeConnection` の中身)。端末固有の DB に書いてから、一覧とハンドルに反映する */
   async function saveConnection(
     id: string,
     change: ConnectionChange
@@ -440,7 +573,7 @@ export async function createTerminal({
       }
       return entry
     }
-    const { key: oldKey, settings } = openedEntry()
+    const { key: oldKey, settings, local } = openedEntry()
     // 名前は変えない (名前が違えば別のワークスペース)
     const next: ConnectionSettings = {
       server: {
@@ -458,7 +591,9 @@ export async function createTerminal({
     if (moving) {
       if (
         opening.has(key) ||
-        [...entries.values()].some((entry) => entry.key === key)
+        [...entries.values()].some(
+          (entry) => entry.status !== 'unreadable' && entry.key === key
+        )
       ) {
         throw new AlreadyOpenError()
       }
@@ -468,13 +603,14 @@ export async function createTerminal({
       if (moving) {
         await removingByKey.get(key)
       }
-      await terminalDb.sql`
-        UPDATE ${raw(sqlTableName(registrationsTableDef))}
-        SET ${raw(registrationColumns.serverUrl.name)} = ${next.server.url},
-          ${raw(registrationColumns.serverPass.name)} = ${next.server.pass},
-          ${raw(registrationColumns.workspacePass.name)} = ${next.workspace.pass}
-        WHERE ${raw(registrationColumns.id.name)} = ${id}
-      `.execute()
+      await local.run((store) =>
+        store.sql`
+          UPDATE ${registrationTable}
+          SET ${raw(registrationColumns.serverUrl.name)} = ${next.server.url},
+            ${raw(registrationColumns.serverPass.name)} = ${next.server.pass},
+            ${raw(registrationColumns.workspacePass.name)} = ${next.workspace.pass}
+        `.execute()
+      )
       // 書く間に外されていたら失敗にする
       const entry = openedEntry()
       entry.key = key
@@ -489,30 +625,34 @@ export async function createTerminal({
   }
 
   /**
-   * 項目を外す (`remove` の中身)。一覧から除いて知らせる → ハンドルを閉じる → 中身の DB を消す → 登録を消す → ワークスペース DB を消す。
-   * 中身の DB を消せなくても、残りを消してから、その失敗で reject する (残った中身の DB は、次の用意で消す)
+   * 項目を外す (`remove` の中身)。一覧から除いて知らせる → ハンドルを閉じる → 登録の行を消しかけの印にして端末固有の DB を閉じる →
+   * 中身 → ワークスペース → 端末固有 → 空のフォルダ の順に消す。途中で失敗したら、そこで止めて reject する (残りは次の用意で消す)。
+   * 登録を読めない項目は、印を書かずに DB を消す
    */
   function unregister(entry: Entry): Promise<void> {
-    const { id, key } = entry
+    const { id } = entry
+    const key = entry.status === 'unreadable' ? undefined : entry.key
     entries.delete(id)
     events.dispatchEvent('changed', { detail: { id, type: 'removed' } })
     const closed =
       entry.status === 'opened' ? entry.handle.close() : Promise.resolve()
     const removed = (async () => {
       await closed
-      const [blobs] = await Promise.allSettled([
-        storage.deleteBlobDb(entry.actorId),
-      ])
-      await registrations.delete`WHERE ${raw(registrationColumns.id.name)} = ${id}`
-      await storage.deleteWorkspaceDb(entry.actorId)
-      if (blobs.status === 'rejected') {
-        throw blobs.reason
+      if (entry.status !== 'unreadable') {
+        try {
+          await writeState(entry.local, 'removing')
+        } finally {
+          await entry.local.close()
+        }
       }
+      await deleteFolder(id)
     })()
-    removingByKey.set(key, closed)
+    if (key !== undefined) {
+      removingByKey.set(key, closed)
+    }
     removingById.set(id, removed)
     const forget = () => {
-      if (removingByKey.get(key) === closed) {
+      if (key !== undefined && removingByKey.get(key) === closed) {
         removingByKey.delete(key)
       }
       removingById.delete(id)
@@ -528,10 +668,10 @@ export async function createTerminal({
       return formats.get(name)
     },
     /**
-     * 新しい識別子と新しい actorId で、プラグインの名前の一覧のワークスペースを登録して開き、一覧に加えて `added` を出す。
+     * 新しいフォルダ (識別子) と新しい actorId で、プラグインの名前の一覧のワークスペースを登録して開き、一覧に加えて `added` を出す。
      * 同じワークスペース (`workspaceKey`) が一覧にあるか (開けなかった項目を含む) 開いている途中なら `AlreadyOpenError` で失敗し、
      * 外している途中なら前のハンドルが閉じ終わるのを待ってから開く (待つ間は開いている途中に数える)。
-     * 開けるプラグインの一覧に無い名前があれば、開かずに失敗する。開くか登録に失敗したら、作った DB を閉じて消してから失敗する。
+     * 開けるプラグインの一覧に無い名前があれば、開かずに失敗する。開くか登録に失敗したら、作った DB を閉じてフォルダを消してから失敗する。
      * 閉じた後は `TerminalClosedError` で失敗する
      */
     open(
@@ -542,7 +682,7 @@ export async function createTerminal({
     },
     /**
      * 開いた項目の保存した接続の設定 (サーバの URL と 2 つのパスワード) を変え、新しい設定で接続し直す。
-     * 端末 DB に書けたら、一覧のサーバの URL を替えて `updated` を出し、接続の状態を接続中にしてから resolve する。接続の結果は待たない。
+     * 端末固有の DB に書けたら、一覧のサーバの URL を替えて `updated` を出し、接続の状態を接続中にしてから resolve する。接続の結果は待たない。
      * 続けて呼んだ変更は 1 つずつ順に行う。書けなければ何も変えずに失敗する。
      * 変えた先が一覧の別の項目か開いている途中のワークスペースと同じなら `AlreadyOpenError` で、
      * 開いた項目が一覧に無いか、書く間に外されたら `WorkspaceClosedError` で、閉じた後は `TerminalClosedError` で失敗する
@@ -563,31 +703,27 @@ export async function createTerminal({
     },
     /** 一覧 (登録した順) */
     list(): TerminalEntry[] {
-      return [...entries.values()].map(
-        ({ id, settings, ...entry }): TerminalEntry => {
-          const serverUrl = settings.server.url
-          const workspaceName = settings.workspace.name
-          return entry.status === 'opened'
-            ? {
-                id,
-                serverUrl,
-                workspaceName,
-                status: 'opened',
-                handle: entry.handle,
-              }
-            : {
-                id,
-                serverUrl,
-                workspaceName,
-                status: 'failed',
-                reason: entry.reason,
-              }
+      return [...entries.values()].map((entry): TerminalEntry => {
+        const { id } = entry
+        if (entry.status === 'unreadable') {
+          return {
+            id,
+            serverUrl: null,
+            workspaceName: null,
+            status: 'failed',
+            reason: entry.reason,
+          }
         }
-      )
+        const serverUrl = entry.settings.server.url
+        const workspaceName = entry.settings.workspace.name
+        return entry.status === 'opened'
+          ? { id, serverUrl, workspaceName, status: 'opened', handle: entry.handle }
+          : { id, serverUrl, workspaceName, status: 'failed', reason: entry.reason }
+      })
     },
     /**
-     * 識別子の項目を外す: 一覧から除いて `removed` を出し (外し始めた時点)、開いた項目ならハンドルを閉じ、登録を端末 DB から消し、
-     * 中身の DB とワークスペース DB を消してから resolve する。外している途中の識別子なら、その外し終わりで resolve する。
+     * 識別子の項目を外す: 一覧から除いて `removed` を出し (外し始めた時点)、開いた項目ならハンドルを閉じ、登録の行を消しかけの印にし、
+     * フォルダの DB を消してから resolve する。外している途中の識別子なら、その外し終わりで resolve する。
      * 一覧に無い識別子は何もしない。閉じた後は `TerminalClosedError` で失敗する
      */
     async remove(id: string): Promise<void> {
@@ -605,7 +741,8 @@ export async function createTerminal({
     },
     /**
      * 閉じる (本体の側だけの口)。閉じた印を立て、途中の `open`・`remove`・`changeConnection` が決着するのを待ってから (止めない)、
-     * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、端末 DB を閉じる。登録・ワークスペース DB・中身の DB は消さない。
+     * 一覧のすべての項目を除いて `removed` を出してから `closed` を出し、開いたハンドルをすべて閉じ、その後に端末固有の DB を閉じる。
+     * 登録・ワークスペース DB・端末固有の DB・中身の DB は消さない。
      * 2 回目以降は 1 回目と同じ Promise を返す
      */
     close(): Promise<void> {
@@ -623,8 +760,12 @@ export async function createTerminal({
           )
         )
         blobDevice.close()
-        // ハンドルが閉じ終わってから閉じる (閉じる途中に終わった login の保存の文も、閉じる前に終わる)
-        await terminalConnection.close()
+        // ハンドルが閉じ終わってから閉じる (閉じる途中に終わった login の保存の文も、閉じる前に列を通り終える)
+        await Promise.allSettled(
+          all.map((entry) =>
+            entry.status === 'unreadable' ? undefined : entry.local.close()
+          )
+        )
         for (const result of closed) {
           if (result.status === 'rejected') {
             throw result.reason

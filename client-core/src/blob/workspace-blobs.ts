@@ -20,11 +20,9 @@ import {
 } from './blob-store.ts'
 import { createBlobSync } from './blob-sync.ts'
 import { createDeviceParts, mergeWants, refreshWants } from './device-parts.ts'
+import type { LocalDb } from '../local-db.ts'
 import {
   createDeviceValues,
-  restoreDeviceValues,
-  salvageDeviceValues,
-  type DeviceValueRows,
 } from './device-values.ts'
 import type {
   BlobFilter,
@@ -74,6 +72,7 @@ export type WorkspaceBlobs = ReturnType<typeof createWorkspaceBlobs>
  */
 export function createWorkspaceBlobs({
   storage,
+  values,
   openSqlStore,
   describeFailure,
   c2c,
@@ -87,6 +86,8 @@ export function createWorkspaceBlobs({
   onChanged,
 }: {
   storage: BlobStorage
+  /** プラグインの端末固有の値を置く、端末固有の DB (中身の DB とは別。捨てても残る) */
+  values: LocalDb
   openSqlStore: (connection: SqlConnection) => Promise<SqlStore>
   /** 中身の DB を開けなかった理由を、境を越える値にする */
   describeFailure: (error: unknown) => OpenFailure
@@ -114,8 +115,6 @@ export function createWorkspaceBlobs({
   const imports = new Map<string, BlobImport>()
   /** 捨てて作り直す処理の列 */
   const discarding = createQueue()
-  /** 捨てるときに読んで、まだ書き戻していない端末固有の値 (読めなかったら `values` が undefined) */
-  let unrestored: { values: DeviceValueRows | undefined } | undefined
 
   // --- 状態の変化の知らせ ---
 
@@ -213,13 +212,9 @@ export function createWorkspaceBlobs({
     }
   }
 
-  /** @param values 作り直した DB に、最初に書く端末固有の値 (既定の設定で取り始めないように、使える前に書く) */
-  async function openSession(values?: DeviceValueRows): Promise<Session> {
+  async function openSession(): Promise<Session> {
     const db = await prepareBlobDb(await storage.open(), openSqlStore)
     try {
-      if (values) {
-        await restoreDeviceValues(db, values)
-      }
       const opened = await createBlobStore(db, {
         now: options.now,
         onChanged: (blobs) => {
@@ -277,12 +272,11 @@ export function createWorkspaceBlobs({
   const parts = createDeviceParts(plugins, (plugin) => ({
     core: coreOf(plugin),
     refs: () => references.ofPlugin(plugin.name),
-    // 値を置いている DB は捨てて作り直されることがあるので、呼ぶたびに今のものを使う
     values: {
-      get: async (key) => (await valuesOf(plugin.name)).get(key),
-      entries: async (prefix) => (await valuesOf(plugin.name)).entries(prefix),
-      async set(values) {
-        await (await valuesOf(plugin.name)).set(values)
+      get: (key) => valuesOf(plugin.name).get(key),
+      entries: (prefix) => valuesOf(plugin.name).entries(prefix),
+      async set(changes) {
+        await valuesOf(plugin.name).set(changes)
         // 使う人が求めるものを変えた。容量不足で止まっていれば、再開を試みる
         await device.resume()
       },
@@ -290,9 +284,9 @@ export function createWorkspaceBlobs({
     drop: (blobs) => drop(plugin.name, blobs),
   }))
 
-  async function valuesOf(plugin: string) {
-    const { db } = await ready()
-    return createDeviceValues(db, plugin, () =>
+  function valuesOf(plugin: string) {
+    assertOpen()
+    return createDeviceValues(values, plugin, () =>
       requestRefresh(new Set([plugin]))
     )
   }
@@ -661,10 +655,10 @@ export function createWorkspaceBlobs({
     },
     /**
      * 中身の DB だけを捨てて、空で作り直す (開けなかったときにも使う)。要る中身は、つながっている端末から取り直す。
-     * この端末にしか無い中身は失う。プラグインの端末固有の値は、読めれば写して残し、残せたかを返す。
-     * 途中で失敗したら、中身の口は使えないままになり、もう一度呼べる (読めた端末固有の値は、書き戻せるまで覚えておく)
+     * この端末にしか無い中身は失う。プラグインの端末固有の値は端末固有の DB にあり、触れない。
+     * 途中で失敗したら、中身の口は使えないままになり、もう一度呼べる
      */
-    discard(): Promise<{ deviceValues: 'kept' | 'lost' }> {
+    discard(): Promise<void> {
       return discarding(async () => {
         assertOpen()
         store = undefined
@@ -680,16 +674,13 @@ export function createWorkspaceBlobs({
           assertOpen()
           throw unavailable(error)
         }
-        const kept = unrestored?.values !== undefined
-        unrestored = undefined
         // 使う人の操作なので、書き込みの失敗で止まっていれば、再開を試みる
         await device.resume()
-        return { deviceValues: kept ? 'kept' : 'lost' }
       })
     },
     /**
      * 閉じる。取り寄せを止め、待っている `open` と入れている途中のものを `WorkspaceClosedError` で決着させ、
-     * 走っている処理を待って、中身の DB を閉じる。捨てるのに失敗したままなら、覚えている端末固有の値を書き戻してから閉じる
+     * 走っている処理を待って、中身の DB を閉じる (端末固有の DB は閉じない。持ち主は端末の層)
      */
     async close(): Promise<void> {
       closing = true
@@ -699,54 +690,19 @@ export function createWorkspaceBlobs({
       clearTimeout(refreshTimer)
       await discarding(async () => {})
       await refreshing(async () => {})
-      const opened = await session
-        .catch(async () => {
-          const values = unrestored?.values
-          return values && (await openSession(values))
-        })
-        .catch((error: unknown) => {
-          console.error('failed to write back the device values', error)
-          return undefined
-        })
+      const opened = await session.catch(() => undefined)
       opened?.store.stop()
       await opened?.db.close()
     },
   }
 
-  /** 今の中身の DB を閉じて消し、端末固有の値だけを写した空の DB を開く */
+  /** 今の中身の DB を閉じて消し、空の DB を開く */
   async function rebuild(previous: Promise<Session>): Promise<Session> {
     const opened = await previous.catch(() => undefined)
     opened?.store.stop()
-    const read = await opened?.db.run(salvageDeviceValues)
     await opened?.db.close()
-    const values = unrestored ? unrestored.values : (read ?? (await salvage()))
-    // 消し始めた後は、閉じる途中でも、値を書き戻すところまで行う
     assertOpen()
-    if (values) {
-      unrestored = { values }
-    }
     await storage.delete()
-    unrestored = { values }
-    return await openSession(values)
-  }
-
-  /**
-   * 中身の DB を開き直して、端末固有の値を読む。形式の違いで開けなかったか、開いていた接続が壊れていて読めなかったときに、
-   * この表だけは読めることがある
-   */
-  async function salvage() {
-    let connection: SqlConnection
-    try {
-      connection = await storage.open()
-    } catch {
-      return undefined
-    }
-    try {
-      return await salvageDeviceValues(await openSqlStore(connection))
-    } catch {
-      return undefined
-    } finally {
-      await connection.close()
-    }
+    return await openSession()
   }
 }

@@ -12,6 +12,7 @@ import {
   screenLocation,
   serverSegment,
   serverUrlOfSegment,
+  type Addressed,
 } from './url.ts'
 
 /*
@@ -33,7 +34,7 @@ provideWorkspaceId(() =>
 )
 
 /** 候補を選ぶと、その項目の URL (同じ画面と query) に移る */
-function choose(entry: WorkspaceEntry) {
+function choose(entry: Addressed<WorkspaceEntry>) {
   void router.push(
     screenLocation(serverSegment(entry.serverUrl), entry.workspaceName, {
       ui: String(route.params.ui),

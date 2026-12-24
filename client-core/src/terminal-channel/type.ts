@@ -50,6 +50,8 @@ export type OpenFailure =
   | { kind: 'formatChanged'; owner: FormatOwner }
   /** ワークスペース DB が無い */
   | { kind: 'missing' }
+  /** フォルダに端末固有の DB が無い (空の DB を含む。ワークスペース DB はある) */
+  | { kind: 'localMissing' }
   /** その他の失敗 */
   | { kind: 'error'; error: ErrorSummary }
 
@@ -70,8 +72,10 @@ export type EntryState =
   | {
       status: 'failed'
       id: string
-      serverUrl: string
-      workspaceName: string
+      /** 登録を読めない項目 (フォルダの端末固有の DB が無い・読めない) は null */
+      serverUrl: string | null
+      /** 登録を読めない項目は null */
+      workspaceName: string | null
       reason: OpenFailure
     }
 

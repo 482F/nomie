@@ -4,7 +4,10 @@
  * 本体の Worker は、`connect` を呼ぶか `?connect` で開いたときにだけ作る (DB を直接書き換えるときに、本体に DB を開かせない)。
  * 画面ではないので、eslint の例外で sql-store と本体の側の一部 (DB を store にする関数と形式の記録の表) を import する
  */
-import { openSqliteWasm } from '@my/util/sql-store/sqlite-wasm.ts'
+import {
+  deleteSqliteWasmOpfs,
+  openSqliteWasm,
+} from '@my/util/sql-store/sqlite-wasm.ts'
 import {
   deviceValuesTableDef,
   tableFormatsTableDef,
@@ -396,6 +399,12 @@ const nomieCheck = {
     })
     await connection.close()
   },
+  /** 前の版の形 (端末固有の DB の無いフォルダ) を作る: 本体を通さずに、ただ 1 つのワークスペースのフォルダの端末固有の DB を消す */
+  async deleteLocalDb() {
+    await deleteSqliteWasmOpfs(`${await onlyWorkspaceDirectory()}/local`, {
+      ifOpen: 'wait',
+    })
+  },
   /** 中身の DB を捨て続ける (本体が閉じて失敗するまで)。`discarded` で終わった回数を読む */
   startDiscarding(id: string) {
     const { blobs } = openedOrListed(id)
@@ -408,30 +417,26 @@ const nomieCheck = {
     discard().catch(() => {})
   },
   discarded: () => discarded,
-  /** 本体を通さずに、ただ 1 つのワークスペースの中身の DB に、プラグインの端末固有の値を書く */
+  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB に、プラグインの端末固有の値を書く */
   writeDeviceValue: async (plugin: string, key: string, value: string) =>
-    withDb(`${await onlyWorkspaceDirectory()}/blobs`, (store) =>
+    withDb(`${await onlyWorkspaceDirectory()}/local`, (store) =>
       store.table(deviceValuesTableDef).saveAll([{ plugin, key, value }])
     ),
-  /** 本体を通さずに、ただ 1 つのワークスペースの中身の DB の、プラグインの端末固有の値を読む */
+  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、プラグインの端末固有の値を読む */
   readDeviceValues: async () =>
     withDb(
-      `${await onlyWorkspaceDirectory()}/blobs`,
+      `${await onlyWorkspaceDirectory()}/local`,
       (store) => store.table(deviceValuesTableDef).select``
     ),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */
   workspaceDirectories: () => listOpfs(['nomie', 'workspaces']),
   /**
    * 本体を通さずに、持ち主の形式の記録を今の形式と違う値に書き換える。
-   * ワークスペース DB は、OPFS にただ 1 つあるものを使う
+   * OPFS にただ 1 つあるワークスペースのフォルダの、端末固有の DB かワークスペース DB を使う
    */
-  async rewriteFormat(
-    db: 'terminal' | 'workspace',
-    kind: string,
-    name: string
-  ) {
-    const directory =
-      db === 'terminal' ? '/nomie/terminal' : await onlyWorkspaceDirectory()
+  async rewriteFormat(db: 'local' | 'workspace', kind: string, name: string) {
+    const folder = await onlyWorkspaceDirectory()
+    const directory = db === 'local' ? `${folder}/local` : folder
     await withDb(directory, async (store) => {
       const table = store.table(tableFormatsTableDef)
       const [record] =

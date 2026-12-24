@@ -45,7 +45,7 @@ import {
   itemWithoutNotePluginDef,
 } from '../helper/plugin.ts'
 import {
-  firstCreatedActorId,
+  firstCreatedFolder,
   setupFileTerminal,
   unreachableSettings,
   type DbFileTarget,
@@ -94,7 +94,7 @@ async function openAndClose(
 ) {
   const setup = await setupWithFile({ plugins })
   const { handle } = await setup.terminal.open(unreachableSettings(), defs)
-  const actorId = firstCreatedActorId(setup.storage)
+  const actorId = firstCreatedFolder(setup.storage)
   await setup.host().close()
   return { setup, id: handle.id, actorId }
 }
@@ -277,7 +277,7 @@ describe('内部の持ち主の形式', () => {
     const { setup, id, actorId } = await openAndClose([tagPluginDef], {
       tag: tagPluginDef,
     })
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       rewriteFormatRecord(
         store,
         { kind: 'log', name: 'operations' },
@@ -304,7 +304,7 @@ describe('内部の持ち主の形式', () => {
       tag: tagPluginDef,
     })
 
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchRecordedOwners(store)).toContainEqual({
         kind: 'identity',
         name: 'workspace_identity',
@@ -349,7 +349,7 @@ describe('記録の無い持ち主のテーブルを作る', () => {
 
     expect(statusesOf(restarted)).toEqual([{ id, status: 'opened' }])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).toContain('extra_notes')
       expect(
         await fetchFormatRecord(store, { kind: 'plugin', name: 'extra' })
@@ -363,7 +363,7 @@ describe('記録の無いプラグインの operation がログにあれば作�
     const { setup, id, actorId } = await openAndClose([hostPluginDef], {
       host: hostPluginDef,
     })
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       appendLogRow(store, { plugin: 'extra', type: 'a' })
     )
 
@@ -382,7 +382,7 @@ describe('記録の無いプラグインの operation がログにあれば作�
       },
     ])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('extra_notes')
       expect(
         await fetchFormatRecord(store, { kind: 'plugin', name: 'extra' })
@@ -416,7 +416,7 @@ describe('DB に触らずに分かる読み込みの失敗は照合の前に検�
       },
     ])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('overlapped_notes')
       expect(
         await fetchFormatRecord(store, { kind: 'plugin', name: 'overlapped' })
@@ -444,7 +444,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       .select({ item: itemV2PluginDef })!
       .plugins.item.core.getItemNames()
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       const record = await fetchFormatRecord(store, {
         kind: 'plugin',
         name: 'item',
@@ -465,9 +465,9 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
     )
     await plugins.tag.operator.saveTag('todo', 'red')
     await plugins.message.operator.post('hello', [])
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
     await setup.host().close()
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       rewriteFormatRecord(
         store,
         { kind: 'index', name: 'searchable' },
@@ -485,7 +485,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       .plugins.message.core.getTimeline({ limit: 10 })
     expect(timeline.map(({ text }) => text)).toEqual(['hello'])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       for (const name of ['tag', 'message']) {
         expect(
           await fetchFormatRecord(store, { kind: 'plugin', name })
@@ -508,7 +508,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       { host: hostPluginDef }
     )
     await plugins.host.operator.a()
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
 
     const restarted = await setup.restart({
       plugins: [hostWithIndexPluginDef],
@@ -521,7 +521,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       .select({ host: hostWithIndexPluginDef })!
       .plugins.host.operator.a()
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       const operations = await store.sql`
         SELECT id FROM operations WHERE plugin = 'host' ORDER BY lamport, id
       `.fetch<{ id: string }>()
@@ -544,7 +544,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
     const { setup, id, actorId } = await openAndClose([itemPluginDef], {
       item: itemPluginDef,
     })
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       appendLogRow(store, { plugin: 'item', type: 'future', status: 'broken' })
     )
 
@@ -556,7 +556,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
     await restarted.get(id)!.select({ item: itemWithExtraColumnPluginDef })!
       .plugins.item.core.getItemNames!()
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchLogStatuses(store, 'item')).toEqual([
         { type: 'future', status: 'broken' },
       ])
@@ -577,10 +577,10 @@ describe('形式の違う DB を開かない', () => {
       { item: itemPluginDef }
     )
     await plugins.item.operator.addItem('a', false)
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
     await setup.host().close()
     const item = { kind: 'plugin', name: 'item' } as const
-    const before = await withDbFile(setup, { actorId }, (store) =>
+    const before = await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       fetchFormatRecord(store, item)
     )
 
@@ -595,7 +595,7 @@ describe('形式の違う DB を開かない', () => {
     ])
     expect(restarted.get(handle.id)).toBeNull()
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchFormatRecord(store, item)).toEqual(before)
     })
   })
@@ -652,7 +652,7 @@ describe('形式の違う DB を開かない', () => {
       bravo,
     })
     // charlie と alpha は記録を書き換え、どのプラグインにも今の版より古い版の operation を書き足す (作り直せない違い)
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       for (const name of ['charlie', 'alpha']) {
         await rewriteFormatRecord(
           store,
@@ -722,7 +722,7 @@ describe('形式の違う DB を開かない', () => {
     const { setup, id, actorId } = await openAndClose([tagPluginDef], {
       tag: tagPluginDef,
     })
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       rewriteFormatRecord(
         store,
         { kind: 'log', name: 'operations' },
@@ -749,7 +749,7 @@ describe('形式の違う DB を開かない', () => {
       tag: tagPluginDef,
     })
     const log = { kind: 'log', name: 'operations' } as const
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       deleteFormatRecord(store, log)
     )
 
@@ -763,7 +763,7 @@ describe('形式の違う DB を開かない', () => {
       },
     ])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchFormatRecord(store, log)).toBeUndefined()
     })
   })
@@ -773,7 +773,7 @@ describe('形式の違う DB を開かない', () => {
       tag: tagPluginDef,
     })
     const identity = { kind: 'identity', name: 'workspace_identity' } as const
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       await deleteFormatRecord(store, identity)
       await dropTable(store, 'workspace_identity')
     })
@@ -788,7 +788,7 @@ describe('形式の違う DB を開かない', () => {
       },
     ])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('workspace_identity')
     })
   })
@@ -797,7 +797,7 @@ describe('形式の違う DB を開かない', () => {
     const { setup, id, actorId } = await openAndClose([tagPluginDef], {
       tag: tagPluginDef,
     })
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       dropTable(store, 'table_formats')
     )
 
@@ -814,7 +814,7 @@ describe('形式の違う DB を開かない', () => {
       },
     ])
     await setup.host().close()
-    await withDbFile(setup, { actorId }, async (store) => {
+    await withDbFile(setup, { workspaceOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('table_formats')
     })
   })
@@ -824,7 +824,7 @@ describe('形式の違う DB を開かない', () => {
       tag: tagPluginDef,
     })
     const formats = { kind: 'formats', name: 'table_formats' } as const
-    await withDbFile(setup, { actorId }, (store) =>
+    await withDbFile(setup, { workspaceOf: actorId }, (store) =>
       rewriteFormatRecord(store, formats, (format) => ({
         ...format,
         names: [],
@@ -842,37 +842,56 @@ describe('形式の違う DB を開かない', () => {
     ])
   })
 
-  test('端末 DB の記録の表を消して用意し直すと、用意が失敗して端末 DB を閉じ、端末 DB に記録の表は作られていない', async () => {
-    const { setup } = await openAndClose([tagPluginDef], {
+  test('端末固有の DB の記録の表を消して用意し直すと、そのフォルダは登録を読めない形式の変化の項目で、端末固有の DB を閉じ、記録の表は作られていない', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
       tag: tagPluginDef,
     })
-    await withDbFile(setup, 'terminal', (store) =>
+    await withDbFile(setup, { localOf: actorId }, (store) =>
       dropTable(store, 'table_formats')
     )
 
-    await expect(setup.restart()).rejects.toThrowError(
-      "the format of formats 'table_formats' in the DB has changed"
-    )
-    expect(setup.storage.terminalOpenCount()).toBe(0)
-    await withDbFile(setup, 'terminal', async (store) => {
+    const restarted = await setup.restart()
+    expect(restarted.list()).toEqual([
+      {
+        id,
+        serverUrl: null,
+        workspaceName: null,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'formats', name: 'table_formats' },
+        },
+      },
+    ])
+    await setup.host().close()
+    expect(setup.storage.localOpenCount()).toBe(0)
+    await withDbFile(setup, { localOf: actorId }, async (store) => {
       expect(await fetchSchemaNames(store)).not.toContain('table_formats')
     })
   })
 
-  test('端末 DB の登録の表の記録を今の形式と違う値に書き換えて用意し直すと、用意が失敗する', async () => {
-    const setup = await setupWithFile()
-    await setup.host().close()
-    await withDbFile(setup, 'terminal', (store) =>
+  test('端末固有の DB の登録の表の記録を今の形式と違う値に書き換えて用意し直すと、用意は成功し、そのフォルダは形式の変化の項目', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { localOf: actorId }, (store) =>
       rewriteFormatRecord(
         store,
-        { kind: 'terminal', name: 'registrations' },
+        { kind: 'local', name: 'registration' },
         (format) => ({ ...format, names: [] })
       )
     )
 
-    await expect(setup.restart()).rejects.toThrowError(
-      "the format of terminal 'registrations' in the DB has changed"
-    )
+    expect((await setup.restart()).list()).toMatchObject([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'local', name: 'registration' },
+        },
+      },
+    ])
   })
 })
 
@@ -919,14 +938,14 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
     return [...new Set(names)].sort()
   }
 
-  test('ビルトインとテスト用のプラグインで開いて operator を呼んでログインし、用意し直して閉じると、ワークスペース DB・端末 DB・中身の DB の表と索引は、記録にある持ち主が作るものに等しい', async () => {
+  test('ビルトインとテスト用のプラグインで開いて operator を呼んでログインし、用意し直して閉じると、ワークスペース DB・端末固有の DB・中身の DB の表と索引は、記録にある持ち主が作るものに等しい', async () => {
     const plugins = [...Object.values(builtinPluginDefs), itemPluginDef]
     const setup = await setupWithFile({ plugins })
     const { handle, plugins: opened } = await setup.terminal.open(
       unreachableSettings(),
       { ...builtinPluginDefs, item: itemPluginDef }
     )
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
     await opened.tag.operator.saveTag('todo', 'red')
     await opened.item.operator.addItem('first', false)
     await handle.login('alice', 'Alice')
@@ -934,8 +953,8 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
     await setup.host().close()
 
     for (const [db, target] of [
-      ['workspace', { actorId }],
-      ['terminal', 'terminal'],
+      ['workspace', { workspaceOf: actorId }],
+      ['local', { localOf: actorId }],
       ['blob', { blobsOf: actorId }],
     ] as const) {
       await withDbFile(setup, target, async (store) => {
@@ -948,7 +967,7 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
 })
 
 describe('DB の表は正規の形', () => {
-  test('ビルトインのプラグインをすべて入れて開いて operator を呼んでログインし、閉じると、ワークスペース DB・端末 DB・中身の DB のどの表も、findNonCanonicalTables が報告しない', async () => {
+  test('ビルトインのプラグインをすべて入れて開いて operator を呼んでログインし、閉じると、ワークスペース DB・端末固有の DB・中身の DB のどの表も、findNonCanonicalTables が報告しない', async () => {
     const setup = await setupWithFile({
       plugins: Object.values(builtinPluginDefs),
     })
@@ -956,14 +975,14 @@ describe('DB の表は正規の形', () => {
       unreachableSettings(),
       builtinPluginDefs
     )
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
     await opened.tag.operator.saveTag('todo', 'red')
     await handle.login('alice', 'Alice')
     await setup.host().close()
 
     for (const target of [
-      { actorId },
-      'terminal',
+      { workspaceOf: actorId },
+      { localOf: actorId },
       { blobsOf: actorId },
     ] as const) {
       await withDbFile(setup, target, async (store) => {

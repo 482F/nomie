@@ -14,11 +14,8 @@ import {
   createBlobStore,
   unreferencedRetentionMs,
 } from '@nomie/client-core/blob/blob-store.ts'
-import {
-  createDeviceValues,
-  restoreDeviceValues,
-  salvageDeviceValues,
-} from '@nomie/client-core/blob/device-values.ts'
+import { createDeviceValues } from '@nomie/client-core/blob/device-values.ts'
+import { prepareLocalDb } from '@nomie/client-core/local-db.ts'
 import {
   openStatementGatedConnection,
   openStoreWithConnection,
@@ -38,6 +35,17 @@ afterEach(async () => {
   await rm(dir, { recursive: true })
   vi.restoreAllMocks()
 })
+
+/** 端末固有の DB を作って開く (プラグインの端末固有の値の表を持つ) */
+async function openLocal() {
+  const db = await prepareLocalDb(
+    openStatementGatedConnection(join(dir, 'local.sqlite'), async () => {}),
+    'create',
+    openStoreWithConnection
+  )
+  closers.push(() => db.close())
+  return db
+}
 
 /** 同じファイルの中身の DB を開く */
 async function open() {
@@ -368,7 +376,8 @@ describe('並べて書く', () => {
     const importing = await store.beginImport()
     const failing = db.run((raw) =>
       raw.transaction(async (tx) => {
-        await tx.sql`INSERT INTO device_values (plugin, key, value) VALUES ('p', 'k', '1')`.execute()
+        await tx.sql`CREATE TEMP TABLE scratch (value INTEGER)`.execute()
+        await tx.sql`INSERT INTO scratch (value) VALUES (1)`.execute()
         await new Promise((resolve) => setTimeout(resolve, 5))
         throw new Error('rolled back')
       })
@@ -378,7 +387,11 @@ describe('並べて書く', () => {
     await appended
     const { blob } = await importing.finish()
     expect(await read(opened, blob)).toStrictEqual(contentOf(5))
-    expect(await createDeviceValues(db, 'p', () => {}).get('k')).toBeUndefined()
+    expect(
+      await db.run((raw) =>
+        raw.sql`SELECT name FROM sqlite_temp_schema WHERE name = 'scratch'`.fetch()
+      )
+    ).toEqual([])
   })
 })
 
@@ -479,7 +492,7 @@ describe('使われなくなった中身を消す', () => {
 
 describe('端末固有の値', () => {
   test('プラグインと鍵ごとに持ち、ほかのプラグインの値は見えない', async () => {
-    const { db } = await open()
+    const db = await openLocal()
     let changed = 0
     const a = createDeviceValues(db, 'a', () => changed++)
     const b = createDeviceValues(db, 'b', () => {})
@@ -514,20 +527,13 @@ describe('端末固有の値', () => {
     expect(await b.get('p:1')).toBe('b')
   })
 
-  test('1 つの文の値の数の上限を超える数の値も、書いて写せる', async () => {
-    const { db } = await open()
+  test('1 つの文の値の数の上限を超える数の値も、書いて読める', async () => {
+    const db = await openLocal()
     const values = createDeviceValues(db, 'p', () => {})
     const count = 12_000
     await values.set(
       new Map(Array.from({ length: count }, (_, i) => [`k:${i}`, 'skip']))
     )
     expect((await values.entries('k:')).size).toBe(count)
-    const rows = await db.run(salvageDeviceValues)
-    await rm(join(dir, 'blobs.sqlite'))
-    const { db: next } = await open()
-    await restoreDeviceValues(next, rows!)
-    expect(
-      (await createDeviceValues(next, 'p', () => {}).entries('k:')).size
-    ).toBe(count)
   })
 })

@@ -51,7 +51,7 @@ import {
 } from '../helper/sql-store.ts'
 import {
   createMemoryStorage,
-  firstCreatedActorId,
+  firstCreatedFolder,
   listHandles,
   setupFileTerminal,
   setupTerminal,
@@ -233,7 +233,7 @@ async function storedWorkspaceId(
   setup: Awaited<ReturnType<typeof setupWithFile>>,
   actorId: string
 ) {
-  const store = await setup.storage.openDbFile({ actorId })
+  const store = await setup.storage.openDbFile({ workspaceOf: actorId })
   try {
     return await readWorkspaceId(store)
   } finally {
@@ -1173,7 +1173,7 @@ describe('接続の状態 (ワークスペースの識別子)', () => {
       tag: tagPluginDef,
     })
     await waitForConnection(handle, { status: 'connected' })
-    const actorId = firstCreatedActorId(setup.storage)
+    const actorId = firstCreatedFolder(setup.storage)
     await setup.host().close()
     const saved = await storedWorkspaceId(setup, actorId)
 
@@ -1547,7 +1547,7 @@ describe('ハンドルを閉じる', () => {
     })
     // ワークスペース DB の文を止める (login の文で止まる)
     const stopped = setup.storage.gate.stop({
-      statementsOf: { actorId: firstCreatedActorId(setup.storage) },
+      statementsOf: { workspaceOf: firstCreatedFolder(setup.storage) },
     })
     const loggingIn = handle.login('alice', 'Alice')
     await stopped.reached

@@ -91,6 +91,25 @@ describe('一覧と外す', () => {
     expect(wrapper.find('li.entry[data-entry="a"] a').exists()).toBe(true)
   })
 
+  test('登録を読めない項目は「登録を読めないワークスペース」と理由で描かれ、link を持たず、確かめてから外すと消える', async () => {
+    const host = await startHost({
+      entries: [{ ...unreachableEntry('a'), localMissing: true }],
+    })
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => entryNames(wrapper).length === 1)
+
+    const entry = wrapper.find('li.entry')
+    expect(entry.text()).toContain('登録を読めないワークスペース')
+    expect(entry.find('[data-status="failed"]').text()).toContain(
+      'この端末の登録のデータが見つからない'
+    )
+    expect(entry.find('a').exists()).toBe(false)
+
+    await wrapper.find('button.remove').trigger('click')
+    await wrapper.find('button.remove-confirmed').trigger('click')
+    await waitUntil(() => entryNames(wrapper).length === 0)
+  })
+
   test('名前が空の項目があっても一覧は描け、その項目には link を置かない', async () => {
     const host = await startHost({ entries: [unreachableEntry('')] })
     const { wrapper } = await mountShell(host.terminal)

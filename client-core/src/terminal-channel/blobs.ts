@@ -189,13 +189,11 @@ export function createHandleBlobs(
     },
     /**
      * この端末の中身をすべて捨てて、空で作り直す (`BlobsUnavailableError` のときに使う)。要る中身は、つながっている端末から取り直す。
-     * この端末にしか無い中身は失う。`deviceValues` が `'lost'` なら、プラグインの端末固有の設定も失ったので、選び直すよう知らせる
+     * この端末にしか無い中身は失う。プラグインの端末固有の設定は別の DB にあり、変わらない
      */
-    async discard(): Promise<{ deviceValues: 'kept' | 'lost' }> {
+    async discard(): Promise<void> {
       assertOpen()
-      return (await request({ type: 'discardBlobs', workspace })) as {
-        deviceValues: 'kept' | 'lost'
-      }
+      await request({ type: 'discardBlobs', workspace })
     },
   }
 }

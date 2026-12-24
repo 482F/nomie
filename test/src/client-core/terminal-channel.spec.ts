@@ -32,7 +32,7 @@ import {
   type RelayServer,
 } from '../helper/c2c.ts'
 import {
-  firstCreatedActorId,
+  firstCreatedFolder,
   listHandles,
   setupTerminal,
   unreachableSettings,
@@ -674,7 +674,7 @@ describe('ハンドルの検索', () => {
     const { terminal, storage } = await setup()
     const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
     await plugins.message.operator.post('ab', [])
-    const actorId = firstCreatedActorId(storage)
+    const actorId = firstCreatedFolder(storage)
     // 2 文字の語は区切って集める遅い検索になる (本体の検索は区切りの前で打ち切りを見る)
     const shortWord: SearchTree = {
       kind: 'index',
@@ -683,7 +683,7 @@ describe('ハンドルの検索', () => {
       args: ['ab'],
     }
 
-    const stopped = storage.gate.stop({ statementsOf: { actorId } })
+    const stopped = storage.gate.stop({ statementsOf: { workspaceOf: actorId } })
     const abort = new AbortController()
     const searching = handle.search(shortWord, { limit: 10 }, abort.signal)
     await stopped.reached

@@ -79,7 +79,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
   function entryStateOf(entry: TerminalEntry): EntryState {
     const { id, serverUrl, workspaceName } = entry
     return entry.status === 'opened'
-      ? { status: 'opened', ...stateOf(id, serverUrl, entry.handle) }
+      ? { status: 'opened', ...stateOf(id, entry.serverUrl, entry.handle) }
       : { status: 'failed', id, serverUrl, workspaceName, reason: entry.reason }
   }
 
@@ -439,7 +439,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
           ),
         }
       case 'discardBlobs':
-        return { value: await handleOf(request.workspace).blobs.discard() }
+        await handleOf(request.workspace).blobs.discard()
+        return undefined
       default: {
         const neverRequest: never = request
         throw new Error(`invalid request: ${JSON.stringify(neverRequest)}`)

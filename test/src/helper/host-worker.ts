@@ -28,27 +28,28 @@ import {
 const data = workerData as HostWorkerData
 const plugins = Object.values(builtinPluginDefs)
 
-/** 最初の登録を作る (開いてから閉じ、`missing` の項目のワークスペース DB を消す) */
+/** 最初の登録を作る (開いてから閉じ、`missing` の項目のワークスペース DB を、`localMissing` の項目の端末固有の DB を消す) */
 async function register(storage: TestStorage, entries: InitialEntry[]) {
   const setup = await setupTerminal({ plugins, storage })
-  const missing: number[] = []
-  for (const [index, entry] of entries.entries()) {
+  for (const entry of entries) {
     await setup.terminal.open(
       { server: entry.server, workspace: entry.workspace },
       builtinPluginDefs
     )
-    if (entry.missing) {
-      missing.push(index)
-    }
   }
   await setup.dispose()
-  const actorIds = storage.createdActorIds()
-  for (const index of missing) {
-    const actorId = actorIds[index]
-    if (actorId === undefined) {
+  const folders = storage.createdFolders()
+  for (const [index, entry] of entries.entries()) {
+    const folder = folders[index]
+    if (folder === undefined) {
       throw new Error(`no workspace DB is created for the entry ${index}`)
     }
-    await storage.deleteWorkspaceDb(actorId)
+    if (entry.missing) {
+      await storage.deleteWorkspaceDb(folder)
+    }
+    if (entry.localMissing) {
+      await storage.deleteLocalDb(folder)
+    }
   }
 }
 

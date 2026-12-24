@@ -698,11 +698,12 @@ const scenarios: Scenario[] = [
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
       const id = await openSampleWithTags(tab, ['before-remove'])
-      // ディレクトリの名前は actorId (一覧の識別子とは別)。見本のワークスペースの 1 つだけがある
-      const before = await call(tab, 'workspaceDirectories')
-      if (!Array.isArray(before) || before.length !== 1) {
-        throw new Error(`directories before remove: ${JSON.stringify(before)}`)
-      }
+      // フォルダの名前は一覧の識別子。見本のワークスペースの 1 つだけがある
+      expectEqual(
+        await call(tab, 'workspaceDirectories'),
+        [id],
+        'directories before remove'
+      )
       await call(tab, 'remove', id)
       expectEqual(
         await call(tab, 'workspaceDirectories'),
@@ -860,7 +861,7 @@ const scenarios: Scenario[] = [
       const children = await call(tab, 'nomieDirectory')
       expectEqual(
         children,
-        ['terminal', 'workspaces'],
+        ['workspaces'],
         'the reserve file is released'
       )
       takeExpectedErrors(tab, ['failed to write a blob', 'QuotaExceededError'])
@@ -970,35 +971,55 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: '形式の記録が違う端末 DB を開き直す',
+    name: '形式の記録が違う端末固有の DB のフォルダは、登録を読めない項目になる',
     server: 'dev',
     async run(context, server) {
       const tab = await openCheckPage(context, server, 'A')
-      expectEqual(await connect(tab), connected, 'connect')
+      const id = await openSampleWithTags(tab, ['before-rewrite'])
       await closeTab(tab)
       const rewriter = await openCheckPage(context, server, 'rewriter')
-      await call(
-        rewriter,
-        'rewriteFormat',
-        'terminal',
-        'terminal',
-        'registrations'
-      )
+      await call(rewriter, 'rewriteFormat', 'local', 'local', 'registration')
       await closeTab(rewriter)
       const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect after rewrite')
       expectEqual(
-        await call(reopened, 'connect'),
-        {
-          ok: false,
-          name: 'TerminalSetupFailedError',
-          message:
-            "failed to set up the terminal: the format of terminal 'registrations' has changed",
-          reason: {
-            kind: 'formatChanged',
-            owner: { kind: 'terminal', name: 'registrations' },
+        (await state(reopened)).list,
+        [
+          {
+            id,
+            status: 'failed',
+            reason: {
+              kind: 'formatChanged',
+              owner: { kind: 'local', name: 'registration' },
+            },
           },
-        },
-        'connect after rewrite'
+        ],
+        'list after rewrite'
+      )
+    },
+  },
+  {
+    name: '前の版のフォルダ (端末固有の DB が無い) は、名前の無い項目になって外せる',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['legacy'])
+      await closeTab(tab)
+      const deleter = await openCheckPage(context, server, 'deleter')
+      await call(deleter, 'deleteLocalDb')
+      await closeTab(deleter)
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect')
+      expectEqual(
+        (await state(reopened)).list,
+        [{ id, status: 'failed', reason: { kind: 'localMissing' } }],
+        'list with the legacy folder'
+      )
+      await call(reopened, 'remove', id)
+      expectEqual(
+        await call(reopened, 'workspaceDirectories'),
+        [],
+        'directories after remove'
       )
     },
   },

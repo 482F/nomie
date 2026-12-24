@@ -80,19 +80,14 @@ function reload() {
     </section>
     <section v-else-if="state.status === 'setupFailed'">
       <p>この端末の本体を用意できませんでした</p>
-      <template v-if="state.error.reason.kind === 'formatChanged'">
-        <p>
-          端末のデータの形式が変わりました ({{ state.error.reason.owner.kind }}
-          {{ state.error.reason.owner.name }})。
-        </p>
-        <p>
-          戻すには、ブラウザの設定でこのサイトのデータを消します。この端末のすべての登録とワークスペースのデータを失います
-        </p>
-      </template>
-      <p v-else-if="state.error.reason.kind === 'missing'">
-        端末のデータが見つかりません
+      <p v-if="state.error.reason.kind === 'formatChanged'">
+        端末のデータの形式が変わりました ({{ state.error.reason.owner.kind }}
+        {{ state.error.reason.owner.name }})
       </p>
-      <p v-else>{{ errorLabel(state.error.reason.error) }}</p>
+      <p v-else-if="state.error.reason.kind === 'error'">
+        {{ errorLabel(state.error.reason.error) }}
+      </p>
+      <p v-else>端末のデータが見つかりません</p>
     </section>
     <section v-else>
       <p>この端末の本体を用意できませんでした</p>

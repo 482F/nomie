@@ -5,11 +5,15 @@ import type { MessagePort } from 'node:worker_threads'
  * 型だけを置く (dom.ts が host-worker.ts を import すると、本体の側の module を画面の側のスレッドに引き込むため)
  */
 
-/** 最初に作っておく登録。`missing` ならワークスペース DB を消した登録にする (開けなかった項目になる) */
+/**
+ * 最初に作っておく登録。`missing` ならワークスペース DB を消した登録にする (開けなかった項目になる)。
+ * `localMissing` なら端末固有の DB を消したフォルダにする (登録を読めない項目になる)
+ */
 export type InitialEntry = {
   server: { url: string; pass: string }
   workspace: { name: string; pass: string }
   missing?: boolean
+  localMissing?: boolean
 }
 
 /** workerData の形 */

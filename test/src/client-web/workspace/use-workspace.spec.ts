@@ -19,7 +19,7 @@ import {
   type ShallowRef,
 } from 'vue'
 import {
-  firstCreatedActorId,
+  firstCreatedFolder,
   setupFileTerminal,
   setupTerminal,
   unreachableSettings,
@@ -244,7 +244,7 @@ describe('識別子から公開面を得る', () => {
       unreachableSettings(),
       tagDefs
     )
-    const actorId = firstCreatedActorId(setupped.storage)
+    const actorId = firstCreatedFolder(setupped.storage)
     await setupped.host().close()
     await setupped.storage.deleteWorkspaceDb(actorId)
     const restarted = await setupped.restart()

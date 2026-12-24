@@ -100,14 +100,23 @@ export type WorkspaceHandleEvents = {
 
 export type WorkspaceHandle = ReturnType<typeof createHandle>['handle']
 
-/** 画面の側の一覧の項目。開いた項目はハンドルを、開けなかった項目は理由を持つ */
-export type WorkspaceEntry = {
-  id: string
-  serverUrl: string
-  workspaceName: string
-} & (
-  | { status: 'opened'; handle: WorkspaceHandle }
-  | { status: 'failed'; reason: OpenFailure }
+/**
+ * 画面の側の一覧の項目。開いた項目はハンドルを、開けなかった項目は理由を持つ。
+ * 登録を読めない項目 (フォルダの端末固有の DB が無い・読めない) は、サーバの URL と名前が null
+ */
+export type WorkspaceEntry = { id: string } & (
+  | {
+      status: 'opened'
+      serverUrl: string
+      workspaceName: string
+      handle: WorkspaceHandle
+    }
+  | {
+      status: 'failed'
+      serverUrl: string | null
+      workspaceName: string | null
+      reason: OpenFailure
+    }
 )
 export type ConnectedTerminal = Awaited<ReturnType<typeof connectTerminal>>
 

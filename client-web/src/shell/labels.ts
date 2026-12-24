@@ -62,6 +62,8 @@ export function openFailureLabel(reason: OpenFailure): string {
       return `データの形式が変わったので開けません (${reason.owner.kind} ${reason.owner.name})`
     case 'missing':
       return 'ワークスペースのデータが見つからないので開けません'
+    case 'localMissing':
+      return 'この端末の登録のデータが見つからないので開けません'
     case 'error':
       return `開けません (${errorLabel(reason.error)})`
   }

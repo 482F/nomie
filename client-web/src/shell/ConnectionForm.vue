@@ -13,7 +13,9 @@ import { serverUrlProblem } from './url.ts'
  * つながるかは確かめない (結果は項目の接続の状態に出る)
  */
 
-const props = defineProps<{ entry: WorkspaceEntry }>()
+const props = defineProps<{
+  entry: Extract<WorkspaceEntry, { status: 'opened' }>
+}>()
 const emit = defineEmits<{ close: [] }>()
 
 const terminal = useTerminal()

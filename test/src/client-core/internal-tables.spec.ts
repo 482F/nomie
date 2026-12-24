@@ -91,7 +91,7 @@ describe('内部の表の形式の固定', () => {
     ).toEqual([])
   })
 
-  test('固定ファイルは、ワークスペース DB・端末 DB・中身の DB の内部の持ち主を一覧の順に持ち、見本のプラグインの記録は宣言した提供者の名前の一覧を持つ', async () => {
+  test('固定ファイルは、ワークスペース DB・端末固有の DB・中身の DB の内部の持ち主を一覧の順に持ち、見本のプラグインの記録は宣言した提供者の名前の一覧を持つ', async () => {
     const lock = await readInternalTablesLock(internalTablesLockPath)
 
     expect(
@@ -107,12 +107,15 @@ describe('内部の表の形式の固定', () => {
         'log operations',
         'identity workspace_identity',
       ],
-      terminal: ['formats table_formats', 'terminal registrations'],
+      local: [
+        'formats table_formats',
+        'local registration',
+        'device device_values',
+      ],
       blob: [
         'formats table_formats',
         'blob blob_contents',
         'blob blob_chunks',
-        'device device_values',
       ],
     })
     expect(lock?.samples['plugin']).toMatchObject({ indexes: ['sampleIndex'] })

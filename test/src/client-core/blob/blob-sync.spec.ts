@@ -114,7 +114,7 @@ describe('入れて、取る', () => {
         onProgress: () => controller.abort(reason),
       })
     ).rejects.toBe(reason)
-    const store = await a.setup.storage.openDbFile({ blobsOf: a.actorId })
+    const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
     expect(await store.sql`SELECT * FROM blob_contents`.fetch()).toEqual([])
     expect(await store.sql`SELECT content_id FROM blob_chunks`.fetch()).toEqual(
       []
@@ -316,13 +316,13 @@ describe('相手の失敗', () => {
     const b = await createDevice(workspace.settings)
     const blob = await a.save('f', chunksContent(2))
     await b.waitForStatus(blob, 'stored')
-    await vi.waitFor(async () =>
-      expect(
-        await old.operationLog.exclusive(() =>
-          old.operationLog.getSummary(['testFile'])
-        )
-      ).toEqual({ testFile: { [a.actorId]: 1 } })
-    )
+    // a の保存した 1 件だけが届く (actorId はフォルダの ID と別なので、件数で見る)
+    await vi.waitFor(async () => {
+      const summary = await old.operationLog.exclusive(() =>
+        old.operationLog.getSummary(['testFile'])
+      )
+      expect(Object.values(summary['testFile'] ?? {})).toEqual([1])
+    })
   })
 
   test('版の違う要求には渡さず、形の違う要求は失敗にする', async () => {

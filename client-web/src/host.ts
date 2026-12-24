@@ -1,6 +1,5 @@
 import {
   deleteSqliteWasmOpfs,
-  hasSqliteWasmOpfs,
   openSqliteWasm,
   SqliteWasmAlreadyExistsError,
   SqliteWasmNotFoundError,
@@ -26,21 +25,30 @@ import {
 
 /** origin で 1 つの本体のロックの名前 (保存されないが、変えるときは古い版と新しい版で同じ名前を使う期間を置く) */
 const hostLockName = 'nomie:host'
+/**
+ * 本体が用意から閉じ終わるまで持つロックの名前 (`steal` で取らない)。引き継いだ本体は、これを待ってからフォルダを読む
+ * (フォルダの一覧はロックを取らないので、待たないと前の本体の途中の `open` を取りこぼす)
+ */
+const hostClosedLockName = 'nomie:host-closed'
 
 /** 引き継がれたら、開く処理の待ちを `TerminalClosedError` で取り下げる */
 const abort = new AbortController()
 
+/** この本体が閉じ終わったら resolve する (ロック `nomie:host-closed` を手放す) */
+const closedLock = Promise.withResolvers<void>()
+
 /*
- * 保存先 (OPFS) の置き場所の規則。ここの 1 か所にだけ書く。端末 DB には actorId だけを保存する。
- * 名前は OPFS に残るので、変えると今の登録が見えなくなる
+ * 保存先 (OPFS) の置き場所の規則。ここの 1 か所にだけ書く。ワークスペースごとのフォルダを、フォルダの ID で置く。
+ * 名前は OPFS に残るので、変えると今の登録が見えなくなる。前の版の端末 DB (`/nomie/terminal`) は読まない
  */
-const terminalDirectory = '/nomie/terminal'
 const workspacesDirectory = '/nomie/workspaces'
-const workspaceDirectory = (actorId: string) =>
-  `${workspacesDirectory}/${actorId}`
-/** 中身の DB は、ワークスペース DB のディレクトリの下に置く (1 ワークスペース = 1 ディレクトリ) */
-const blobsDirectory = (actorId: string) =>
-  `${workspaceDirectory(actorId)}/blobs`
+/** ワークスペース DB は、フォルダのディレクトリそのものに置く */
+const workspaceDirectory = (folder: string) =>
+  `${workspacesDirectory}/${folder}`
+/** 端末固有の DB (登録とプラグインの端末固有の値) */
+const localDirectory = (folder: string) => `${workspaceDirectory(folder)}/local`
+/** 中身の DB */
+const blobsDirectory = (folder: string) => `${workspaceDirectory(folder)}/blobs`
 /** 予備の場所のファイル (端末に 1 つ。保存領域が尽きたときに消して、中身を消す文を書けるようにする) */
 const reserveFile = { directory: 'nomie', name: 'reserve' } as const
 const reserveBytes = 32 * 1024 ** 2
@@ -126,8 +134,8 @@ async function freeBytes() {
   return quota === undefined || usage === undefined ? null : quota - usage
 }
 
-/** ワークスペース DB の無いディレクトリに残った中身の DB を消す */
-async function deleteOrphanBlobDbs() {
+/** `/nomie/workspaces` のディレクトリ。無ければ null */
+async function workspacesHandle(): Promise<FileSystemDirectoryHandle | null> {
   let directory = await navigator.storage.getDirectory()
   try {
     for (const name of workspacesDirectory.split('/').slice(1)) {
@@ -135,67 +143,84 @@ async function deleteOrphanBlobDbs() {
     }
   } catch (e) {
     if (isNotFound(e)) {
-      return
+      return null
     }
     throw e
   }
-  const actorIds: string[] = []
-  for await (const name of directory.keys()) {
-    actorIds.push(name)
-  }
-  for (const actorId of actorIds) {
-    if (
-      !(await hasSqliteWasmOpfs(workspaceDirectory(actorId))) &&
-      (await hasSqliteWasmOpfs(blobsDirectory(actorId)))
-    ) {
-      await deleteSqliteWasmOpfs(blobsDirectory(actorId), waitUnlessTakenOver)
-      // 空になったワークスペースのディレクトリも消す
-      await deleteSqliteWasmOpfs(
-        workspaceDirectory(actorId),
-        waitUnlessTakenOver
-      )
+  return directory
+}
+
+/** フォルダの ID の一覧 (`/nomie/workspaces` の下のディレクトリの名前) */
+async function listFolders(): Promise<string[]> {
+  const directory = await workspacesHandle()
+  const folders: string[] = []
+  if (directory) {
+    for await (const [name, handle] of directory.entries()) {
+      if (handle.kind === 'directory') {
+        folders.push(name)
+      }
     }
+  }
+  return folders
+}
+
+/**
+ * DB の 1 つも無いフォルダのディレクトリを消す。再帰なしの `removeEntry` は、中が空でなければ失敗するので、それを「何もしない」にする
+ * (tsutil の `deleteSqliteWasmOpfs` は、そのディレクトリの DB を消してしまうので使わない)
+ */
+async function deleteFolderIfEmpty(folder: string): Promise<void> {
+  const directory = await workspacesHandle()
+  await directory?.removeEntry(folder).catch((e: unknown) => {
+    if (
+      !isNotFound(e) &&
+      !(e instanceof DOMException && e.name === 'InvalidModificationError')
+    ) {
+      throw e
+    }
+  })
+}
+
+/** DB を開く。無ければ null */
+async function openIfExists(directory: string) {
+  try {
+    return await openSqliteWasm(
+      { type: 'opfs', directory, mode: 'open' },
+      waitUnlessTakenOver
+    )
+  } catch (e) {
+    if (e instanceof SqliteWasmNotFoundError) {
+      return null
+    }
+    throw e
   }
 }
 
 /*
- * 消す処理は、閉じた直後に呼ばれる。接続を持つ DB の Worker が失われた後の close はロックが手放される前に解決するので、待ってから消す。
- * 引き継がれても取り下げない: 登録だけが消えて、誰も指さない DB が残るため (この本体が持っていたロックなので、長くは待たない)
+ * 作る口は、新しいフォルダなので待つことは無い。中止の signal は渡さない
+ * (ロックを取った後に中止が届くと、DB のファイルを作り終えてから失敗し、誰も指さない空の DB が残る)。
+ * 消す口は、閉じた直後に呼ばれる。接続を持つ DB の Worker が失われた後の close はロックが手放される前に解決するので、待ってから消す。
+ * 引き継がれても取り下げない (この本体が持っていたロックなので、長くは待たない)
  */
-const deleteBlobDb = (actorId: string) =>
-  deleteSqliteWasmOpfs(blobsDirectory(actorId), { ifOpen: 'wait' })
+const createAt = (directory: string) =>
+  openSqliteWasm({ type: 'opfs', directory, mode: 'create' }, { ifOpen: 'wait' })
+const deleteAt = (directory: string) =>
+  deleteSqliteWasmOpfs(directory, { ifOpen: 'wait' })
 
 /** 保存先の口 (OPFS の上の sqlite-wasm。DB ごとに、この Worker の中に入れ子の Worker を作る) */
 const opfsStorage: TerminalStorage = {
-  openTerminalDb: () => openOrCreate(terminalDirectory, waitUnlessTakenOver),
-  // 新しい actorId のディレクトリなので待つことは無い。中止の signal は渡さない
-  // (ロックを取った後に中止が届くと、DB のファイルを作り終えてから失敗し、誰も指さない空の DB が残る)
-  createWorkspaceDb: (actorId) =>
-    openSqliteWasm(
-      { type: 'opfs', directory: workspaceDirectory(actorId), mode: 'create' },
-      { ifOpen: 'wait' }
-    ),
-  async openWorkspaceDb(actorId) {
-    try {
-      return await openSqliteWasm(
-        { type: 'opfs', directory: workspaceDirectory(actorId), mode: 'open' },
-        waitUnlessTakenOver
-      )
-    } catch (e) {
-      if (e instanceof SqliteWasmNotFoundError) {
-        return null
-      }
-      throw e
-    }
-  },
-  deleteWorkspaceDb: (actorId) =>
-    deleteSqliteWasmOpfs(workspaceDirectory(actorId), { ifOpen: 'wait' }),
-  // 引き継がれても取り下げない: 捨てて作り直す途中なら、消した後に開けないと、プラグインの端末固有の値を書き戻せない
+  listFolders,
+  createLocalDb: (folder) => createAt(localDirectory(folder)),
+  openLocalDb: (folder) => openIfExists(localDirectory(folder)),
+  deleteLocalDb: (folder) => deleteAt(localDirectory(folder)),
+  createWorkspaceDb: (folder) => createAt(workspaceDirectory(folder)),
+  openWorkspaceDb: (folder) => openIfExists(workspaceDirectory(folder)),
+  deleteWorkspaceDb: (folder) => deleteAt(workspaceDirectory(folder)),
+  // 引き継がれても取り下げない: 捨てて作り直す途中なら、消した後に開けないと、中身の口が使えないままになる
   // (ワークスペース DB を開いた後に開くので、前の本体はもう持っていない。長くは待たない)
-  openBlobDb: (actorId) =>
-    openOrCreate(blobsDirectory(actorId), { ifOpen: 'wait' }),
-  deleteBlobDb,
-  deleteOrphanBlobDbs,
+  openBlobDb: (folder) =>
+    openOrCreate(blobsDirectory(folder), { ifOpen: 'wait' }),
+  deleteBlobDb: (folder) => deleteAt(blobsDirectory(folder)),
+  deleteFolderIfEmpty,
   freeBytes,
   reserve,
   releaseReserve,
@@ -245,7 +270,15 @@ async function setupHost() {
 const setup = new Promise<void>((resolve, reject) => {
   navigator.locks
     .request(hostLockName, { steal: true }, () => {
-      resolve()
+      // 前の本体が閉じ終わるまで待つ。待つ間に引き継がれたら取り下げる (`signal`)。取ったら、この本体が閉じ終わるまで持つ
+      navigator.locks
+        .request(hostClosedLockName, { signal: abort.signal }, () => {
+          resolve()
+          return closedLock.promise
+        })
+        .catch(() => {
+          reject(new TerminalClosedError())
+        })
       // 引き継がれるまで持つ
       return new Promise<never>(() => {})
     })
@@ -274,6 +307,7 @@ async function stepDown() {
     console.error('failed to close the terminal after being taken over', e)
   }
   await served.end()
+  closedLock.resolve()
   self.close()
 }
 
