@@ -43,6 +43,13 @@ class SyncSettingsTest {
   }
 
   @Test
+  fun 常時のサービスを始められないときは従量制の設定を保って定期の予約に切り替える() {
+    val plan = SyncPlan.serviceBlocked(SyncSettings(SyncMode.ALWAYS, unmeteredOnly = true))
+    assertEquals(SyncPlan.PeriodicPlan(15, requireUnmetered = true), plan.periodic)
+    assertFalse(plan.foregroundService)
+  }
+
+  @Test
   fun 従量制の回線で止めるのは設定がそうで今が従量制のときだけ() {
     assertTrue(shouldConnect(SyncSettings(SyncMode.ALWAYS, unmeteredOnly = false), metered = true))
     assertTrue(shouldConnect(SyncSettings(SyncMode.ALWAYS, unmeteredOnly = true), metered = false))

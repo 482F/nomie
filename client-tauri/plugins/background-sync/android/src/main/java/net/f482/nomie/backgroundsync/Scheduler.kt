@@ -14,27 +14,41 @@ import java.util.concurrent.TimeUnit
 object Scheduler {
   const val PERIODIC_WORK_NAME = "nomie-background-sync"
 
-  fun apply(context: Context, settings: SyncSettings) {
+  /**
+   * 設定を反映する。常時のサービスを始められなければ (アプリが前面に無い)、定期の予約に切り替えて false を返す
+   */
+  fun apply(context: Context, settings: SyncSettings): Boolean {
     val app = context.applicationContext
     val plan = SyncPlan.of(settings)
+    val service = Intent(app, SyncService::class.java)
+    if (plan.foregroundService) {
+      try {
+        ContextCompat.startForegroundService(app, service)
+      } catch (e: IllegalStateException) {
+        // Android 12 以降の ForegroundServiceStartNotAllowedException (IllegalStateException の子)
+        schedule(app, SyncPlan.serviceBlocked(settings))
+        return false
+      }
+    } else {
+      app.stopService(service)
+    }
+    schedule(app, plan)
+    return true
+  }
+
+  private fun schedule(app: Context, plan: SyncPlan) {
     val work = WorkManager.getInstance(app)
     val periodic = plan.periodic
     if (periodic == null) {
       work.cancelUniqueWork(PERIODIC_WORK_NAME)
-    } else {
-      val network = if (periodic.requireUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
-      val request =
-        PeriodicWorkRequestBuilder<SyncWorker>(periodic.intervalMinutes, TimeUnit.MINUTES)
-          .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
-          .build()
-      // UPDATE: 間隔と条件だけを差し替え、次に動く時刻は保つ (設定を変えるたびに 15 分待ち直さない)
-      work.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+      return
     }
-    val service = Intent(app, SyncService::class.java)
-    if (plan.foregroundService) {
-      ContextCompat.startForegroundService(app, service)
-    } else {
-      app.stopService(service)
-    }
+    val network = if (periodic.requireUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
+    val request =
+      PeriodicWorkRequestBuilder<SyncWorker>(periodic.intervalMinutes, TimeUnit.MINUTES)
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
+        .build()
+    // UPDATE: 間隔と条件だけを差し替え、次に動く時刻は保つ (設定を変えるたびに 15 分待ち直さない)
+    work.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
   }
 }

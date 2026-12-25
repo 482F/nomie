@@ -36,6 +36,16 @@ data class SyncPlan(
     /** WorkManager の定期の処理の最短の間隔 */
     const val PERIODIC_INTERVAL_MINUTES = 15L
 
+    /**
+     * 常時のサービスを始められなかったとき (アプリが前面に無いと Android 12 以降は始められない) の代わり。
+     * 設定は常時のまま、次に前面で反映し直すまで定期の予約で同期を続ける
+     */
+    fun serviceBlocked(settings: SyncSettings): SyncPlan =
+      SyncPlan(
+        periodic = PeriodicPlan(PERIODIC_INTERVAL_MINUTES, settings.unmeteredOnly),
+        foregroundService = false,
+      )
+
     fun of(settings: SyncSettings): SyncPlan =
       when (settings.mode) {
         SyncMode.OFF -> SyncPlan(periodic = null, foregroundService = false)

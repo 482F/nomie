@@ -59,8 +59,15 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     val settings = SyncSettings(mode, args.unmeteredOnly)
+    val previous = store.load()
     store.save(settings)
-    Scheduler.apply(activity, settings)
+    if (!Scheduler.apply(activity, settings)) {
+      // 常時のサービスを始められなかった: 前の設定に戻し、選び直してもらう
+      store.save(previous)
+      Scheduler.apply(activity, previous)
+      invoke.reject("常時の同期を始められませんでした (アプリが前面にありません)。画面を開いた状態で選び直してください")
+      return
+    }
     invoke.resolve(state())
   }
 
