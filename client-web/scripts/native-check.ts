@@ -17,6 +17,10 @@
  * 使い方 (nomie のディレクトリで):
  *   nix develop -c node client-web/scripts/native-check.ts windows --exe 'C:\...\nomie.exe'
  *   nix develop .#android -c node client-web/scripts/native-check.ts android [--serial <adb の serial>] [--apk <path>]
+ *
+ * あわせて、登録のパスワードの鍵を置く OS の保管庫を確かめる (change `os-secret-store`): ページのコマンドが 32 バイトの `ArrayBuffer` を返す、
+ * 鍵を替えると保存したパスワードを読めず、入れ直すとつながる、保管庫の項目が壊れていると画面に出て、作り直すと直る。
+ * Windows は項目の名前に確認用の suffix (`NOMIE_SECRET_SUFFIX`) を付け、終わったら消す (本物の項目に触れない)。Android は debug のアプリのデータに置く (`pm clear` で消える)
  */
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -70,6 +74,12 @@ type NativeApp = {
   stop(): Promise<void>
   /** アプリの種類ごとに足す確かめ */
   extraChecks(): Promise<void>
+  /** 保管庫の項目が OS の思った場所にあるかを確かめる (アプリは動いている) */
+  checkSecretEntry(): Promise<void>
+  /** 次の起動から、保管庫の鍵を別のものにする (アプリは止まっている) */
+  useOtherKey(): Promise<void>
+  /** 今の鍵の項目を、読めない形に置き換える (アプリは止まっている) */
+  breakSecretEntry(): Promise<void>
   /** 確かめに使ったものを片付ける (途中で落ちても呼ぶ) */
   dispose(): Promise<void>
 }
@@ -221,6 +231,13 @@ async function windowsApp(exe: string): Promise<NativeApp> {
   const dataDir = await powershell(
     `$d = Join-Path $env:TEMP ('nomie-native-check-' + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $d`
   )
+  // 保管庫の項目の名前の suffix (本物の項目に触れない)。鍵を替えるときは番号を上げる
+  const suffixBase = `.native-check-${Date.now().toString(36)}`
+  let keyNumber = 0
+  const suffixes = new Set<string>()
+  const currentSuffix = () => `${suffixBase}-${keyNumber}`
+  const secretTarget = (suffix: string) =>
+    `net.f482.nomie${suffix}/secret/registration-passwords-v1`
   let current:
     | { pid: string; port: number; browser: Browser; page: Page }
     | undefined
@@ -229,9 +246,11 @@ async function windowsApp(exe: string): Promise<NativeApp> {
   const started: string[] = []
 
   async function startProcess(port: number) {
+    suffixes.add(currentSuffix())
     const pid = await powershell(
       [
         `$env:WEBVIEW2_USER_DATA_FOLDER = ${psString(dataDir)}`,
+        `$env:NOMIE_SECRET_SUFFIX = ${psString(currentSuffix())}`,
         `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=${port}'`,
         `(Start-Process -PassThru -FilePath ${psString(exe)}).Id`,
       ].join('; ')
@@ -328,6 +347,26 @@ async function windowsApp(exe: string): Promise<NativeApp> {
       }
       log('  ok: a second launch exits and keeps one window')
     },
+    async checkSecretEntry() {
+      // 資格情報マネージャーの汎用の資格情報 (この PC だけに置く)
+      const listed = await powershell(
+        `cmdkey /list:${psString(secretTarget(currentSuffix()))} | Out-String`
+      )
+      if (!listed.includes(secretTarget(currentSuffix()))) {
+        throw new Error(`no credential: ${listed}`)
+      }
+      log(`  ok: the credential ${secretTarget(currentSuffix())}`)
+      log(listed.replace(/^/gm, '    | '))
+    },
+    async useOtherKey() {
+      keyNumber++
+    },
+    async breakSecretEntry() {
+      // cmdkey の資格情報は、長さが 32 バイトでない (文字列の UTF-16)
+      await powershell(
+        `cmdkey /generic:${psString(secretTarget(currentSuffix()))} /user:nomie-check /pass:short | Out-Null`
+      )
+    },
     async dispose() {
       await stop()
       for (const pid of started) {
@@ -340,6 +379,19 @@ async function windowsApp(exe: string): Promise<NativeApp> {
       await powershell(
         `Remove-Item -Recurse -Force -ErrorAction SilentlyContinue ${psString(dataDir)}`
       ).catch(() => {})
+      for (const suffix of suffixes) {
+        await powershell(
+          `cmdkey /delete:${psString(secretTarget(suffix))} | Out-Null`
+        ).catch(() => {})
+        const left = await powershell(
+          `cmdkey /list:${psString(secretTarget(suffix))} | Out-String`
+        ).catch(() => '')
+        if (left.includes(secretTarget(suffix))) {
+          console.error(
+            `failed to delete the credential ${secretTarget(suffix)}`
+          )
+        }
+      }
     },
   }
 }
@@ -381,6 +433,8 @@ async function androidApp(pkg: string): Promise<NativeApp> {
     await adb(serial, 'install', '-r', values.apk)
   }
   const activity = `${pkg}/net.f482.nomie.MainActivity`
+  // 保管庫の SharedPreferences のファイル (secret_store.rs の Android の store の設定の filename)
+  const secretPrefs = 'nomie-secrets.xml'
   const reversed: number[] = []
   await adb(serial, 'shell', 'pm', 'clear', pkg)
 
@@ -404,6 +458,76 @@ async function androidApp(pkg: string): Promise<NativeApp> {
       )
     },
     async extraChecks() {},
+    async checkSecretEntry() {
+      const files = await adb(
+        serial,
+        'shell',
+        'run-as',
+        pkg,
+        'ls',
+        'shared_prefs'
+      )
+      if (!files.split(/\s+/).includes(secretPrefs)) {
+        throw new Error(`no ${secretPrefs}: ${files}`)
+      }
+      log(`  ok: shared_prefs/${secretPrefs}`)
+    },
+    async useOtherKey() {
+      // 保管庫のファイル (SharedPreferences) を消すと、次の起動で新しい鍵が作られる
+      await adb(
+        serial,
+        'shell',
+        'run-as',
+        pkg,
+        'rm',
+        `shared_prefs/${secretPrefs}`
+      )
+    },
+    async breakSecretEntry() {
+      // 項目の値 (Keystore の鍵で暗号化した値) を読めない値に置き換える
+      const xml = await adb(
+        serial,
+        'shell',
+        'run-as',
+        pkg,
+        'cat',
+        `shared_prefs/${secretPrefs}`
+      )
+      if (values.verbose) {
+        log(xml)
+      }
+      const broken = xml.replace(
+        /(<string name="[^"]*registration-passwords-v1[^"]*">)[^<]*(<\/string>)/,
+        '$1AAAA$2'
+      )
+      if (broken === xml) {
+        throw new Error(`no entry in ${secretPrefs}: ${xml}`)
+      }
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          'adb',
+          [
+            '-s',
+            serial,
+            'shell',
+            `run-as ${pkg} sh -c 'cat > shared_prefs/${secretPrefs}'`,
+          ],
+          (error) => (error ? reject(error) : resolve())
+        )
+        child.stdin?.end(broken)
+      })
+      const written = await adb(
+        serial,
+        'shell',
+        'run-as',
+        pkg,
+        'cat',
+        `shared_prefs/${secretPrefs}`
+      )
+      if (written !== broken.trim()) {
+        throw new Error(`failed to write ${secretPrefs}: ${written}`)
+      }
+    },
     async dispose() {
       await adb(serial, 'shell', 'am', 'force-stop', pkg).catch(() => {})
       await adb(serial, 'shell', 'pm', 'clear', pkg).catch(() => {})
@@ -469,6 +593,109 @@ async function check(app: NativeApp, relay: RunningRelay, web: RunningServer) {
   await waitPost(page, fromWeb)
 
   await app.extraChecks()
+  await checkSecretStore(app, page, name, appRelayUrl, relay.pass)
+}
+
+/** 項目の状態の表示 (一覧の `#/`) */
+function entryStatus(page: Page, name: string) {
+  return page.locator(`.entry[data-entry="${name}"] .entry-status`)
+}
+
+async function waitEntryStatus(page: Page, name: string, status: string) {
+  await page
+    .locator(
+      `.entry[data-entry="${name}"] .entry-status[data-status="${status}"]`
+    )
+    .waitFor({ timeout: timeoutMs })
+}
+
+/** 登録のパスワードの鍵を置く OS の保管庫 (change `os-secret-store`) */
+async function checkSecretStore(
+  app: NativeApp,
+  page: Page,
+  name: string,
+  serverUrl: string,
+  serverPass: string
+) {
+  log(
+    '- the secret store: the page gets the same 32 bytes, and an unlisted name is refused'
+  )
+  const result = await page.evaluate(async () => {
+    const internals = (
+      globalThis as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke(cmd: string, args: unknown): Promise<unknown>
+        }
+      }
+    ).__TAURI_INTERNALS__
+    const args = { name: 'registration-passwords-v1' }
+    const a = await internals.invoke('secret_get_or_create', args)
+    const b = await internals.invoke('secret_get_or_create', args)
+    let unlisted = 'resolved'
+    await internals
+      .invoke('secret_get_or_create', { name: 'not-listed' })
+      .catch(() => (unlisted = 'rejected'))
+    const bytes = (value: unknown) =>
+      value instanceof ArrayBuffer ? [...new Uint8Array(value)].join(',') : null
+    return {
+      arrayBuffer: a instanceof ArrayBuffer,
+      length: a instanceof ArrayBuffer ? a.byteLength : -1,
+      same: bytes(a) !== null && bytes(a) === bytes(b),
+      unlisted,
+    }
+  })
+  if (
+    !result.arrayBuffer ||
+    result.length !== 32 ||
+    !result.same ||
+    result.unlisted !== 'rejected'
+  ) {
+    throw new Error(`secret_get_or_create: ${JSON.stringify(result)}`)
+  }
+  await app.checkSecretEntry()
+
+  log(
+    '- another key: the saved passwords cannot be read, and entering them again connects'
+  )
+  await app.stop()
+  await app.useOtherKey()
+  page = await app.launch('app (another key)')
+  await waitEntryStatus(page, name, 'failed')
+  const shown = await entryStatus(page, name).textContent()
+  if (!shown?.includes('保存したパスワードを読めません')) {
+    throw new Error(`entry status with another key: ${shown}`)
+  }
+  const entry = page.locator(`.entry[data-entry="${name}"]`)
+  await entry.locator('.edit-connection').click()
+  const form = entry.locator('form.connection-form')
+  await form.locator('input[name="serverUrl"]').fill(serverUrl)
+  await form.locator('input[name="serverPass"]').fill(serverPass)
+  await form.locator('input[name="workspacePass"]').fill(workspacePass)
+  await form.locator('button[type="submit"]').click()
+  await waitEntryStatus(page, name, 'connected')
+  await app.stop()
+  page = await app.launch('app (another key, restarted)')
+  await waitEntryStatus(page, name, 'connected')
+
+  log('- a broken entry: the page says so, and recreating the key fixes it')
+  await app.stop()
+  await app.breakSecretEntry()
+  page = await app.launch('app (broken entry)')
+  const notice = page.locator('.secret-store-notice')
+  await notice.waitFor({ timeout: timeoutMs })
+  if (values.verbose) {
+    log(`  notice: ${await notice.textContent()}`)
+  }
+  await notice.locator('.reset-secret').click()
+  await page.locator('.ui-confirm-dialog__actions button').first().click()
+  // 作り直すとページを読み込み直し、保管庫を読めるので知らせは出ない。登録は新しい鍵で読めないので、パスワードを読めない段階
+  await notice.waitFor({ state: 'detached', timeout: timeoutMs })
+  await page.locator('form[data-form="create"]').waitFor({ timeout: timeoutMs })
+  await waitEntryStatus(page, name, 'failed')
+  if (await notice.count()) {
+    throw new Error('the notice remains after recreating the key')
+  }
+  await app.checkSecretEntry()
 }
 
 /** 失敗したときに、各画面のスクリーンショットとコンソールの出力を一時ディレクトリに残し、出力の最後を表示する */
