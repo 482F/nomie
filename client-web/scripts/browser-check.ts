@@ -859,11 +859,7 @@ const scenarios: Scenario[] = [
         'the content imported before'
       )
       const children = await call(tab, 'nomieDirectory')
-      expectEqual(
-        children,
-        ['workspaces'],
-        'the reserve file is released'
-      )
+      expectEqual(children, ['workspaces'], 'the reserve file is released')
       takeExpectedErrors(tab, ['failed to write a blob', 'QuotaExceededError'])
     },
   },
@@ -995,6 +991,83 @@ const scenarios: Scenario[] = [
           },
         ],
         'list after rewrite'
+      )
+    },
+  },
+  {
+    name: 'ブラウザ版の端末の印は unknown で、再読み込みしても actorId は変わらない',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['device-mark'])
+      await closeTab(tab)
+      const reader = await openCheckPage(context, server, 'reader')
+      const [before] = (await call(reader, 'readRegistration')) as {
+        actorId: string
+        deviceMark: string
+      }[]
+      await closeTab(reader)
+      expectEqual(before?.deviceMark, 'unknown', 'device mark')
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect after reload')
+      expectEqual(
+        (await state(reopened)).list.map(({ status }) => status),
+        ['opened'],
+        'list after reload'
+      )
+      expectEqual(
+        (await state(reopened)).list.map((entry) => entry.id),
+        [id],
+        'id after reload'
+      )
+      await closeTab(reopened)
+      const rereader = await openCheckPage(context, server, 'rereader')
+      const [after] = (await call(rereader, 'readRegistration')) as {
+        actorId: string
+        deviceMark: string
+      }[]
+      expectEqual(
+        { actorId: after?.actorId, deviceMark: after?.deviceMark },
+        { actorId: before?.actorId, deviceMark: before?.deviceMark },
+        'registration after reload'
+      )
+    },
+  },
+  {
+    name: 'message を読み込んでいない登録に、ビルトインのプラグインを足して開く',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      expectEqual(await connect(tab), connected, 'A: connect')
+      const id = await callString(tab, 'openSampleTagOnly')
+      await closeTab(tab)
+      const reader = await openCheckPage(context, server, 'reader')
+      const [before] = (await call(reader, 'readRegistration')) as {
+        plugins: string[]
+      }[]
+      await closeTab(reader)
+      expectEqual(before?.plugins, ['tag'], 'plugins before reload')
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'B: connect')
+      expectEqual(
+        (await state(reopened)).list.map(({ status }) => status),
+        ['opened'],
+        'list after reload'
+      )
+      await call(reopened, 'postMessages', id, 0, 1)
+      const read = (await call(reopened, 'timeTimeline', id, 10)) as {
+        count: number
+      }
+      expectEqual(read.count, 1, 'messages after adding')
+      await closeTab(reopened)
+      const rereader = await openCheckPage(context, server, 'rereader')
+      const [after] = (await call(rereader, 'readRegistration')) as {
+        plugins: string[]
+      }[]
+      expectEqual(
+        [...(after?.plugins ?? [])].sort(),
+        ['message', 'tag', 'user'],
+        'plugins after reload'
       )
     },
   },

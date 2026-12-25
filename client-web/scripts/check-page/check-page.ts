@@ -10,6 +10,7 @@ import {
 } from '@my/util/sql-store/sqlite-wasm.ts'
 import {
   deviceValuesTableDef,
+  registrationTableDef,
   tableFormatsTableDef,
 } from '@nomie/client-core/internal-tables.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
@@ -212,6 +213,12 @@ const nomieCheck = {
   /** 見本のワークスペースを開き、識別子を返す */
   async openSample() {
     const { handle } = await connected().open(sample, sampleDefs)
+    openedHandles.set(handle.id, handle)
+    return handle.id
+  },
+  /** 見本のワークスペースを tag の定義だけで開き (message を一度も読み込まない)、識別子を返す */
+  async openSampleTagOnly() {
+    const { handle } = await connected().open(sample, { tag: tagPluginDef })
     openedHandles.set(handle.id, handle)
     return handle.id
   },
@@ -427,6 +434,13 @@ const nomieCheck = {
     withDb(
       `${await onlyWorkspaceDirectory()}/local`,
       (store) => store.table(deviceValuesTableDef).select``
+    ),
+  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、登録の行の actorId・端末の印・開くプラグインの名前を読む */
+  readRegistration: async () =>
+    withDb(`${await onlyWorkspaceDirectory()}/local`, async (store) =>
+      (await store.table(registrationTableDef).select``).map(
+        ({ actorId, deviceMark, plugins }) => ({ actorId, deviceMark, plugins })
+      )
     ),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */
   workspaceDirectories: () => listOpfs(['nomie', 'workspaces']),

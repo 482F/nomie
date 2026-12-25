@@ -80,8 +80,9 @@ OPFS は origin ごとなので、保存した登録は同じ origin でだけ�
 ### Requirement: 本体は専用の Worker に置く
 
 client-web は、本体を、ページが作る専用の Worker に置き、画面の側の端末の層とは MessagePort でつな SHALL ぐ。
-ワークスペース DB・端末 DB・中身の DB の接続は、本体の Worker の中で、DB ごとの Worker に置く。
+ワークスペース DB・端末固有の DB・中身の DB の接続は、本体の Worker の中で、DB ごとの Worker に置く。
 client-web のファイルで本体の側 (client-core の本体の側の module、pinipi のクライアント、sql-store) を import するのは、本体の Worker の入口だけである。本体の Worker の入口はどこからも import されず、ページの module を import しない。
+ページは、本体の Worker の名前に端末の印を入れて Worker を作り、本体はそれを読んで端末の層に渡す (device-mark)。
 画面の側のつなぐ処理が決着する前に本体の Worker が失敗 (module の読み込みの失敗など) を出したら、ページはつなぐ処理を `TerminalSetupFailedError` で失敗にし、本体の Worker を終える。
 
 #### Scenario: 画面の側から使う
@@ -138,3 +139,12 @@ client-web の本体は、用意を始めてから閉じ終わるまで、`steal
 
 - **WHEN** ページでワークスペースを開く途中 (登録の行を書く前) に、同じ origin のページをもう 1 つ開く
 - **THEN** 後のページの一覧に、前のページで開き終えたワークスペースがある
+
+### Requirement: ビルトインのプラグインを登録に足す
+
+client-web の本体は、端末の層の用意に、ビルトインのプラグインのすべての名前を「登録に足すプラグインの名前の一覧」として渡 SHALL す (terminal の「用意のときに登録にプラグインを足す」)。
+
+#### Scenario: 足りないビルトインを足す
+
+- **WHEN** ブラウザでページを開き、tag の定義だけでワークスペースを開いて (message を一度も読み込まない)、ページを再読み込みする
+- **THEN** そのワークスペースは開いていて、message の定義で `select` して投稿でき、登録の行の名前の一覧に message がある

@@ -1,3 +1,8 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import {
+  decideDeviceMark,
+  hostWorkerName,
+} from '@nomie/client-core/device-mark.ts'
 import { TerminalSetupFailedError } from '@nomie/client-core/errors.ts'
 import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 
@@ -7,6 +12,7 @@ import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
  * 本体の Worker との約束 (本体の側は `host.ts`):
  * - 通り道 (MessagePort) をそのまま message として渡す (transfer する)
  * - 本体の Worker は、一番外のコードの最後の文で `'started'` を送る
+ * - 端末の印を Worker の名前に入れて Worker を作る (`device-mark.ts` の `hostWorkerName`)
  */
 
 /** 保存領域の持続化を求め、結果をコンソールに出す。結果を待たず、結果によって何も変えない。呼べない環境では呼ばない */
@@ -25,10 +31,30 @@ function requestPersistentStorage() {
  * 本体の Worker を作ってつなぐ。つなぐ処理は、本体の用意の失敗 (境の知らせ) か、
  * 「起動した」の前の Worker の `error` (module の読み込みや評価の失敗) で `TerminalSetupFailedError` になる
  */
-function startHost() {
+async function startHost() {
   requestPersistentStorage()
+  let deviceMark: string
+  try {
+    // Tauri の PC 版なら OS の端末の ID のハッシュ。Android とブラウザは呼ばずに固定の値
+    deviceMark = await decideDeviceMark({
+      tauri: isTauri(),
+      android: /Android/.test(navigator.userAgent),
+      invokeDeviceMark: () => invoke('device_mark'),
+    })
+  } catch (error) {
+    throw new TerminalSetupFailedError({
+      reason: {
+        kind: 'error',
+        error: {
+          name: 'DeviceMarkError',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      },
+    })
+  }
   const worker = new Worker(new URL('./host.ts', import.meta.url), {
     type: 'module',
+    name: hostWorkerName(deviceMark),
   })
   let started = false
   let settled = false
@@ -71,7 +97,7 @@ function startHost() {
     () => (settled = true),
     () => (settled = true)
   )
-  return connected
+  return await connected
 }
 
 export const terminal = startHost()

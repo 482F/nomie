@@ -14,6 +14,12 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 tauri = { version = "2.13.1", features = [] }
+# 端末の印 (OS の端末の ID のハッシュ。src/device_mark.rs)
+sha2 = "0.10"
+
+# Windows の端末の ID (レジストリの MachineGuid) を読む
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

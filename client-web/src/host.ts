@@ -4,6 +4,7 @@ import {
   SqliteWasmAlreadyExistsError,
   SqliteWasmNotFoundError,
 } from '@my/util/sql-store/sqlite-wasm.ts'
+import { deviceMarkOfHostWorkerName } from '@nomie/client-core/device-mark.ts'
 import { TerminalClosedError } from '@nomie/client-core/errors.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
@@ -21,7 +22,11 @@ import {
  * ページとの約束 (ページの側は `terminal.ts`):
  * - ページは、通り道 (MessagePort) をそのまま message として渡す (transfer する)。用意の前でもつなげる
  * - このファイルは、一番外のコードの最後の文で `'started'` を送る。それより前の失敗は、ページの Worker の `error` になる
+ * - ページは、端末の印を Worker の名前に入れて Worker を作る (`device-mark.ts` の `hostWorkerName`)。読めない名前は、`'started'` の前に例外を投げる
  */
+
+/** 端末の印 (ページが Worker の名前で渡す) */
+const deviceMark = deviceMarkOfHostWorkerName(self.name)
 
 /** origin で 1 つの本体のロックの名前 (保存されないが、変えるときは古い版と新しい版で同じ名前を使う期間を置く) */
 const hostLockName = 'nomie:host'
@@ -202,7 +207,10 @@ async function openIfExists(directory: string) {
  * 引き継がれても取り下げない (この本体が持っていたロックなので、長くは待たない)
  */
 const createAt = (directory: string) =>
-  openSqliteWasm({ type: 'opfs', directory, mode: 'create' }, { ifOpen: 'wait' })
+  openSqliteWasm(
+    { type: 'opfs', directory, mode: 'create' },
+    { ifOpen: 'wait' }
+  )
 const deleteAt = (directory: string) =>
   deleteSqliteWasmOpfs(directory, { ifOpen: 'wait' })
 
@@ -248,6 +256,9 @@ async function setupHost() {
     checkReadScope: import.meta.env.DEV,
     // ブラウザには、従量制の回線かを確かに知る手段が無い
     metering: 'unknown',
+    deviceMark,
+    // ビルトインのプラグインは、どの登録でも開く (コードの更新で足したビルトインを、今の登録にも足す)
+    ensurePlugins: Object.keys(builtinPluginDefs),
   })
   for (const entry of terminal.list()) {
     if (entry.status === 'opened') {

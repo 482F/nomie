@@ -74,6 +74,9 @@ importers:
       '@pinipi/server':
         specifier: link:../../pinipi/server
         version: link:../../pinipi/server
+      '@tauri-apps/api':
+        specifier: 2.13.0
+        version: 2.13.0
       vue:
         specifier: ^3.5.47
         version: 3.5.47(typescript@5.9.3)
@@ -567,6 +570,12 @@ packages:
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
+  '@tauri-apps/api@2.13.0':
+    resolution:
+      {
+        integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==,
+      }
 
   '@tauri-apps/cli-darwin-arm64@2.13.1':
     resolution:
@@ -1964,6 +1973,8 @@ snapshots:
     optional: true
 
   '@standard-schema/spec@1.1.0': {}
+
+  '@tauri-apps/api@2.13.0': {}
 
   '@tauri-apps/cli-darwin-arm64@2.13.1':
     optional: true

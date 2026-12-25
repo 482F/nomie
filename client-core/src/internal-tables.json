@@ -62,6 +62,7 @@
           "table": {
             "types": {
               "actor_id": "string",
+              "device_mark": "string",
               "plugins": "json",
               "position": "integer",
               "server_pass": "string",
@@ -72,7 +73,7 @@
               "workspace_pass": "string"
             },
             "sql": [
-              "CREATE TABLE \"t\"(\"actor_id\" TEXT PRIMARY KEY NOT NULL,\"plugins\" TEXT NOT NULL CHECK(\"plugins\" IS NULL OR CASE WHEN JSON_VALID(\"plugins\")THEN JSON_TYPE(\"plugins\")<> 'null' ELSE 0 END),\"position\" INTEGER NOT NULL,\"server_pass\" TEXT NOT NULL,\"server_url\" TEXT NOT NULL,\"state\" TEXT NOT NULL,\"user\" TEXT,\"workspace_name\" TEXT NOT NULL,\"workspace_pass\" TEXT NOT NULL)STRICT"
+              "CREATE TABLE \"t\"(\"actor_id\" TEXT PRIMARY KEY NOT NULL,\"device_mark\" TEXT NOT NULL,\"plugins\" TEXT NOT NULL CHECK(\"plugins\" IS NULL OR CASE WHEN JSON_VALID(\"plugins\")THEN JSON_TYPE(\"plugins\")<> 'null' ELSE 0 END),\"position\" INTEGER NOT NULL,\"server_pass\" TEXT NOT NULL,\"server_url\" TEXT NOT NULL,\"state\" TEXT NOT NULL,\"user\" TEXT,\"workspace_name\" TEXT NOT NULL,\"workspace_pass\" TEXT NOT NULL)STRICT"
             ]
           }
         }
