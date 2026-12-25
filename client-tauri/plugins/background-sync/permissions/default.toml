@@ -1,0 +1,10 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "裏での同期の状態を読み、設定を変え、通知と電池の最適化の除外を求める"
+permissions = [
+  "allow-get-state",
+  "allow-set-settings",
+  "allow-request-notification-permission",
+  "allow-request-battery-exemption",
+]

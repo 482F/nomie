@@ -2273,6 +2273,7 @@ dependencies = [
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
+ "tauri-plugin-background-sync",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "webkit2gtk",
@@ -3729,6 +3730,14 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-background-sync"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

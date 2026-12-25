@@ -42,6 +42,9 @@ pub fn run() {
       data_folder::folder_set_default,
       data_folder::window_open_ui,
     ]);
+  // Android だけ: 裏での同期の外側。画面は plugin:background-sync のコマンドを Kotlin に直接送る (capabilities/background-sync.json で許す)
+  #[cfg(target_os = "android")]
+  let builder = builder.plugin(tauri_plugin_background_sync::init());
   // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
   #[cfg(desktop)]
   let builder = builder
