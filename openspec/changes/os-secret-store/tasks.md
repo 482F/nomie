@@ -6,27 +6,27 @@
 
 ## 1. 暗号の形式と端末の層
 
-- [ ] 1.1 `client-core/src/registration-password.ts`: `importRegistrationPasswordKey(secret)`・`StoredPassword`・`passwordColumns`・`openPassword`・2 列を書く UPDATE の関数。形式の固定のテスト (固定した暗号文の復号、AAD を変えると読めない、往復)
-- [ ] 1.2 `client-core/src/host-start.ts`: 起動の引数の型と読み方、`decideHostStart` (`decideDeviceMark` を広げる。保管庫の誤りは「使えない」に)。`device-mark.ts` の Worker の名前の関数を消す。Node の単体テスト
-- [ ] 1.3 `errors.ts`: `PasswordRequiredError`・`SecretStoreUnavailableError` と境の失敗の表
-- [ ] 1.4 `workspace.ts`: `StoredConnection` (パスワードが null) と段階 `password`。workspace-handle のシナリオのテスト
-- [ ] 1.5 `terminal.ts`: `passwords`、`registrationTableDef` の 2 列を `StoredPassword` に、端末固有の DB の `secure_delete`、`no-restricted-syntax` の規則、使えないときの `open`・`changeConnection` の reject と端末の状態、書く 3 か所 (作成・`saveConnection`・平文の書き直し) を `passwordColumns` に、用意の読み分け、読めない登録の `changeConnection`。terminal のシナリオのテスト
-- [ ] 1.6 テストの組み立て (`test/src/helper`) と既存のテストに `passwords` を渡す (多くは平文、暗号化のシナリオは鍵)
+- [x] 1.1 `client-core/src/registration-password.ts`: `importRegistrationPasswordKey(secret)`・`StoredPassword`・`passwordColumns`・`openPassword`・2 列を書く UPDATE の関数。形式の固定のテスト (固定した暗号文の復号、AAD を変えると読めない、往復)
+- [x] 1.2 `client-core/src/host-start.ts`: 起動の引数の型と読み方、`decideHostStart` (`decideDeviceMark` を広げる。保管庫の誤りは「使えない」に)。`device-mark.ts` の Worker の名前の関数を消す。Node の単体テスト
+- [x] 1.3 `errors.ts`: `PasswordRequiredError`・`SecretStoreUnavailableError` と境の失敗の表
+- [x] 1.4 `workspace.ts`: `StoredConnection` (パスワードが null) と段階 `password`。workspace-handle のシナリオのテスト
+- [x] 1.5 `terminal.ts`: `passwords`、`registrationTableDef` の 2 列を `StoredPassword` に、端末固有の DB の `secure_delete`、`no-restricted-syntax` の規則、使えないときの `open`・`changeConnection` の reject と端末の状態、書く 3 か所 (作成・`saveConnection`・平文の書き直し) を `passwordColumns` に、用意の読み分け、読めない登録の `changeConnection`。terminal のシナリオのテスト
+- [x] 1.6 テストの組み立て (`test/src/helper`) と既存のテストに `passwords` を渡す (多くは平文、暗号化のシナリオは鍵)
 
 ## 2. 保管庫の口 (Rust)
 
-- [ ] 2.1 `client-tauri/src-tauri/src/secret_store.rs`: 名前の検査、`NOMIE_SECRET_SUFFIX`、Android の store の設定の明示、`get_or_create` と `reset` (Mutex、呼ぶたびに store を作る、無ければ作る、長さの違いは誤り)、項目の付け方、OS ごとの store (keyring-core 1.1.0、windows-native 1.1.0、zbus-secret-service 1.0.1 (`rt-tokio-crypto-rust`)、android-native 2.0.0)。Rust の単体テスト (名前、長さ、reset。保管庫は keyring-core の mock の store)
-- [ ] 2.2 `lib.rs`: `setup` で識別子を覚える。コマンド `secret_get_or_create` と `secret_reset` (一覧、`spawn_blocking`、`ipc::Response`)
-- [ ] 2.3 Cargo.lock を scan:deps に通す (MAL が出たら止める)
-- [ ] 2.4 Linux: dbus のセッションと gnome-keyring で、`get_or_create` の 2 回 (別のプロセス)、長さの違う項目が誤りで `reset` で直ること、Secret Service の無いセッションの誤りを確かめる
+- [x] 2.1 `client-tauri/src-tauri/src/secret_store.rs`: 名前の検査、`NOMIE_SECRET_SUFFIX`、Android の store の設定の明示、`get_or_create` と `reset` (Mutex、呼ぶたびに store を作る、無ければ作る、長さの違いは誤り)、項目の付け方、OS ごとの store (keyring-core 1.1.0、windows-native 1.1.0、zbus-secret-service 1.0.1 (`rt-tokio-crypto-rust`)、android-native 2.0.0)。Rust の単体テスト (名前、長さ、reset。保管庫は keyring-core の mock の store)
+- [x] 2.2 `lib.rs`: `setup` で識別子を覚える。コマンド `secret_get_or_create` と `secret_reset` (一覧、`spawn_blocking`、`ipc::Response`)
+- [x] 2.3 Cargo.lock を scan:deps に通す (MAL が出たら止める) (2026-12-25: 453 crate、MAL 0。既知は zbus_names・zvariant・zvariant_derive の unmaintained 3 件で前からのもの)
+- [x] 2.4 Linux: dbus のセッションと gnome-keyring で、`get_or_create` の 2 回 (別のプロセス)、長さの違う項目が誤りで `reset` で直ること、Secret Service の無いセッションの誤りを確かめる (2026-12-25: `examples/secret_check.rs` で確かめた。ほかに、同じ付け方の項目が 2 つあると `Ambiguous` の誤りで `reset` が両方消して直ること、ロックしたコレクションが待たずに誤りになること、suffix で項目が分かれること)
 
 ## 3. ページと画面
 
-- [ ] 3.1 `client-web/src/terminal.ts`: `decideHostStart` で起動の引数を決めて最初のメッセージで渡す。`secret_reset` を呼んで読み込み直す口
-- [ ] 3.2 `client-web/src/host.ts`: 起動の引数を待って端末の層に渡す。形に合わなければ用意の失敗。ページとの約束のコメント
-- [ ] 3.3 `shell/labels.ts`・`ConnectionForm.vue`・`HomePage.vue`: 段階 `password` の文言、両方を求める検査、`PasswordRequiredError`・`SecretStoreUnavailableError` の文言、保管庫を読めないことと作り直しのボタン (確かめのダイアログは vueutil)。DOM のテスト
-- [ ] 3.4 browser-check: ブラウザ版の平文のシナリオ (保管庫の分かれ目は 1.2 の単体テストで確かめる)
-- [ ] 3.5 `pnpm run check` (type-check・test・test:yield・lint) と browser-check
+- [x] 3.1 `client-web/src/terminal.ts`: `decideHostStart` で起動の引数を決めて最初のメッセージで渡す。`secret_reset` を呼んで読み込み直す口
+- [x] 3.2 `client-web/src/host.ts`: 起動の引数を待って端末の層に渡す。形に合わなければ用意の失敗。ページとの約束のコメント
+- [x] 3.3 `shell/labels.ts`・`ConnectionForm.vue`・`HomePage.vue`: 段階 `password` の文言、両方を求める検査、`PasswordRequiredError`・`SecretStoreUnavailableError` の文言、保管庫を読めないことと作り直しのボタン (確かめのダイアログは vueutil)。DOM のテスト
+- [x] 3.4 browser-check: ブラウザ版の平文のシナリオ (保管庫の分かれ目は 1.2 の単体テストで確かめる)
+- [x] 3.5 `pnpm run check` (type-check・test・test:yield・lint) と browser-check
 
 ## 4. ネイティブで確かめる
 

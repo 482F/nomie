@@ -18,7 +18,7 @@ client-tauri の Rust の module `secret_store` は、名前を付けた 32 バ�
 
 ### Requirement: 秘密を作り直す
 
-`secret_store` は、名前の項目を消してから新しい秘密を作って返す関数 `reset(name)` を持 SHALL つ。項目が壊れていて消せないときは、OS の store ごと消してから作る。
+`secret_store` は、名前の項目を消してから新しい秘密を作って返す関数 `reset(name)` を持 SHALL つ。同じ付け方の項目が複数あるときは、それぞれを消す。項目が壊れていて消せないときは、OS の store ごと消してから作る。
 `get_or_create` は、長さが 32 バイトでない項目や読めない項目を作り直さず、誤りにする (作り直すのは `reset` だけ)。保管庫そのものを使えなければ、どちらも誤りにする。
 store は呼ぶたびに作り、store を作る失敗も呼んだ関数の誤りになる。
 

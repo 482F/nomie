@@ -71,7 +71,7 @@ Non-Goals:
 
 - 秘密は 32 バイトの乱数で、名前 (`^[a-z0-9][a-z0-9-]{0,62}$`) を付けて置く。名前は秘密の用途と版を表す (`registration-passwords-v1`)
 - Rust の関数は 2 つ: `get_or_create(name) -> Result<[u8; 32]>` (無ければ OS の乱数で作って置き、置いたものを読み直して返す。あるが長さが 32 でなければ誤り) と、
-  `reset(name) -> Result<[u8; 32]>` (項目を消してから作る。消せない壊れ方なら、OS の store ごと消してから作る)。読むだけ・消すだけの口は、使う change が足す
+  `reset(name) -> Result<[u8; 32]>` (項目を消してから作る。同じ付け方の項目が複数あればそれぞれを消す (Linux で別のツールが足したときに起きた)。消せない壊れ方なら、OS の store ごと消してから作る)。読むだけ・消すだけの口は、使う change が足す
 - 呼ぶたびに OS の store を作る (Tauri の `setup` では作らない)。store を作る失敗 (Linux で Secret Service が無い、Android の `BadStoreFormat`) も、呼んだ関数の誤りになる。
   `setup` で作ると、失敗がアプリの異常終了になる (`lib.rs` の `.expect`。点検で確かめた)。1 つのプロセスの中の呼び出しは 1 つずつ行う (Mutex)
 - 保管庫の項目の付け方 (戻せない。ユーザーが判断する点の 2)。識別子は `tauri.conf.json` の `identifier` で、debug と release で同じ (PC 版は webview の保存場所も識別子で決まるので、秘密も同じにする。Android の debug 版は別のアプリで、保管庫もアプリごとに分かれる)。

@@ -152,6 +152,18 @@ fn get_or_create_in(
   }
 }
 
+/// 項目を消す。同じ付け方の項目が複数ある (別のツールが足したなど) ときは、それぞれを消す
+fn delete_all(entry: &Entry) -> Result<()> {
+  match entry.delete_credential() {
+    Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+    Err(KeyringError::Ambiguous(entries)) => entries.iter().try_for_each(|entry| match entry.delete_credential() {
+      Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+      Err(error) => Err(error.into()),
+    }),
+    Err(error) => Err(error.into()),
+  }
+}
+
 fn reset_in(
   open_store: impl Fn() -> Result<Arc<CredentialStore>>,
   delete_store: impl Fn() -> Result<bool>,
@@ -161,10 +173,7 @@ fn reset_in(
 ) -> Result<[u8; SECRET_BYTES]> {
   let replaced = (|| {
     let entry = entry_in(&open_store()?, service, name, modifiers)?;
-    match entry.delete_credential() {
-      Ok(()) | Err(KeyringError::NoEntry) => {}
-      Err(error) => return Err(SecretError::from(error)),
-    }
+    delete_all(&entry)?;
     create_in(&entry)
   })();
   match replaced {
