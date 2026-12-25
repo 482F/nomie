@@ -625,8 +625,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - CSP (`client-tauri-base` の design の Decision 6)。Gradle の依存は lockfile が無く、依存の検査の外にある
 - ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:
   - 裏の同期 (Android) は、Rust の `secret_store::get_or_create("registration-passwords-v1")` で同じ鍵を読み、同じ形式 (`client-core/src/registration-password.ts`) で開く。Rust で開く口はまだ無い
-  - Windows と Android の実機の確認 (tasks の 4.2・4.3)。Linux は Secret Service で `get_or_create`・`reset`・ページへのコマンドと Worker への `CryptoKey` の受け渡しまで確かめた
-    (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは確かめていない)
+  - 確かめたのは Windows (WSL 経由の native-check)、Android のエミュレーター、Linux の Secret Service (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは除く)。
+    Android の実機と、本番の (release の) アプリは確かめていない
   - 保管庫の項目を消す口 (アンインストールでは消えない OS がある)。使う change が足す
 - sqlcipher で DB を暗号化する (https://github.com/tauri-apps/plugins-workspace/pull/2553)。
   ワークスペース DB だけでなく端末 DB も暗号化する (端末 DB は、ワークスペースとサーバのパスワードを平文で保存しているので、暗号化しないとそこが弱い所として残る)。

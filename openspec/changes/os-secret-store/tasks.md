@@ -31,9 +31,11 @@
 ## 4. ネイティブで確かめる
 
 - [x] 4.1 Linux の Tauri 版 (`/mnt/project-files/nomie-tauri/linux-check` の手順に gnome-keyring を足す): ページから `secret_get_or_create` が長さ 32 の `ArrayBuffer` を返し、一覧に無い名前が誤りになる。`CryptoKey` を Worker に渡せる。dbus のセッションに Secret Service が無いと、画面に保管庫を読めないことが出る。OPFS が動かないので一覧までは出ない (change `client-tauri-base` の Linux の結果)
-  (2026-12-25: debug ビルドを tauri-driver で開いて確かめた。長さ 32 の `ArrayBuffer`、2 回で同じ値、一覧に無い名前と形の悪い名前は誤り、`CryptoKey` を Worker に渡して暗号化と復号ができた、`secret_reset` は別の値。Secret Service の無い session では一覧の上に理由と「保管庫の鍵を作り直す」が出た。一覧は出るようになっていたが、ワークスペースを作ると `createSyncAccessHandle` の誤りで開けず、作って起動し直す流れは確かめていない。手順は `/mnt/project-files/nomie-tauri/linux-check`)
-- [ ] 4.2 Android (WSL のエミュレーター、debug の APK): native-check でワークスペースを作り、起動し直して接続済み、`secret_get_or_create` が同じ値、`ArrayBuffer` で届く。ndk-context の初期化の要否を記録する。SharedPreferences だけを残して Keystore の鍵を消したときに、保管庫を読めないことが出て、作り直しのボタンで直ること
-- [ ] 4.3 Windows (WSL 経由、webview のデータは一時のフォルダ、`NOMIE_SECRET_SUFFIX` を付ける): 同じ。資格情報マネージャーに `net.f482.nomie<suffix>/secret/registration-passwords-v1` (Local) があること。確かめたら確認用の項目を消す。インストール済みの nomie と手元のデータと本物の項目には触れない
+      (2026-12-25: debug ビルドを tauri-driver で開いて確かめた。長さ 32 の `ArrayBuffer`、2 回で同じ値、一覧に無い名前と形の悪い名前は誤り、`CryptoKey` を Worker に渡して暗号化と復号ができた、`secret_reset` は別の値。Secret Service の無い session では一覧の上に理由と「保管庫の鍵を作り直す」が出た。一覧は出るようになっていたが、ワークスペースを作ると `createSyncAccessHandle` の誤りで開けず、作って起動し直す流れは確かめていない。手順は `/mnt/project-files/nomie-tauri/linux-check`)
+- [x] 4.2 Android (WSL のエミュレーター、debug の APK): native-check でワークスペースを作り、起動し直して接続済み、`secret_get_or_create` が同じ値、`ArrayBuffer` で届く。ndk-context の初期化の要否を記録する。SharedPreferences だけを残して Keystore の鍵を消したときに、保管庫を読めないことが出て、作り直しのボタンで直ること
+      (2026-12-25: 専用のエミュレーター (AVD `nomie-secret`、`emulator-5590`) で native-check が通った。ndk-context は tao の初期化だけで足りた (自分で入れる処理は要らない)。Keystore の鍵は adb から消せないので、代わりに項目の値を壊したときと、SharedPreferences のファイルだけを消したとき (Keystore の鍵が残る) を確かめた。後者は crate が鍵を上書きせず「Encryption key already exists」になり、作り直しのボタンでも直らなかったので、`delete_store` で残った鍵を消すように直した)
+- [x] 4.3 Windows (WSL 経由、webview のデータは一時のフォルダ、`NOMIE_SECRET_SUFFIX` を付ける): 同じ。資格情報マネージャーに `net.f482.nomie<suffix>/secret/registration-passwords-v1` (Local) があること。確かめたら確認用の項目を消す。インストール済みの nomie と手元のデータと本物の項目には触れない
+      (2026-12-25: 別に clone した Windows の作業コピー (`C:\Users\<user>\git\nomie-secret`) でビルドし、native-check が通った。資格情報は Generic・Local machine persistence。cmdkey で入れた長さの違う項目は画面に出て、作り直すと Local の項目に戻った。確認用の項目と一時フォルダは消えたことを確かめた)
 
 ## 5. 文書
 

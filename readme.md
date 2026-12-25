@@ -103,7 +103,7 @@ pnpm tauri android build --apk --target aarch64   # Android (署名していな�
 ### check native apps
 
 ビルドしたアプリを実際の webview で動かし、一覧が出る・中継サーバにワークスペースを作って投稿する・web 版の端末と投稿が行き来する・起動し直しても残る
-(Windows はあわせて 2 回目の起動) を、webview の DevTools 越しに画面を操作して確かめる。中継サーバは毎回メモリだけのものを立てる。
+(Windows はあわせて 2 回目の起動)・登録のパスワードの鍵の OS の保管庫 (鍵を替えたときと、項目が壊れたとき。Windows は確認用の名前の項目を使って最後に消す) を、webview の DevTools 越しに画面を操作して確かめる。中継サーバは毎回メモリだけのものを立てる。
 
 ```sh
 # Windows (WSL のミラーモードから。Windows で nomie を閉じておく。データは一時フォルダに置き、インストールしたアプリのデータには触れない)
