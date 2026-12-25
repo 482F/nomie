@@ -80,3 +80,4 @@
 - [ ] 5.6 web-host の spec の「本体の側を import するのは本体の Worker の入口だけ」と「MessagePort でつなぐ」を、host.ts を分けた形と Tauri の通り道に合わせて差分に書く
 - [ ] 5.5 パスワードの change を元にしたら、device-mark の spec の差分をその差分 (起動の引数で印を渡す) の上で書き直す
 - [ ] 5.4 tauri-app の spec の差分を、元にした client-tauri-native の spec に合わせて直す (「1 つのウィンドウ」と「保存先は web-host に従う」を、この change の要件に置き換える)
+- [ ] 5.7 backlog の client-tauri に、サービスの画面の窓 (design の Decision 10: PC 版だけ、保存領域は PC の側にワークスペースごと、名前は HMAC) を書く。
