@@ -1,0 +1,26 @@
+[package]
+name = "nomie-store"
+version = "0.1.0"
+description = "nomie のデータのフォルダと暗号化した DB (change tauri-data-folder)"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+# sqlcipher (SQLite 3.46.1) と同梱の OpenSSL。生の鍵で開き、cipher_compatibility を 4 にする (design の Decision 8)
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde_json = "1"
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+zeroize = "1"
+# 空きの容量 (BlobSpace の freeBytes)
+fs4 = "0.13"
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

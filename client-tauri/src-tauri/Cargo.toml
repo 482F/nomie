@@ -5,6 +5,9 @@ description = "nomie"
 edition = "2024"
 rust-version = "1.92"
 
+[workspace]
+members = ["store"]
+
 [lib]
 name = "nomie_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -20,6 +23,8 @@ sha2 = "0.10"
 keyring-core = "1.1.0"
 getrandom = "0.3"
 log = "0.4"
+# データのフォルダと暗号化した DB (change tauri-data-folder)
+nomie-store = { path = "store" }
 
 # Windows の端末の ID (レジストリの MachineGuid) を読む。保管庫は資格情報マネージャー
 [target.'cfg(windows)'.dependencies]
@@ -43,3 +48,9 @@ tauri-plugin-single-instance = "2.5.5"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
 webkit2gtk = "3.1.0"
 webkit2gtk-sys = { version = "3.1.0", features = ["v2_42"] }
+
+# Argon2id はテストの debug ビルドでも速くする (固定のファイルは本当の設定で包んである)
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
