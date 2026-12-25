@@ -44,10 +44,15 @@
         "ext": [
           "nomie"
         ],
-        "name": "nomie data folder",
+        "name": "nomie.datafolder",
         "description": "nomie data folder",
         "role": "Viewer"
       }
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
   }
 }
