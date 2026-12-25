@@ -301,16 +301,22 @@ fn open_connection(path: &Path, key: &[u8], mode: OpenMode) -> Result<Option<Con
   }
   let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
   let conn = Connection::open_with_flags(path, flags)?;
-  configure(&conn, key)?;
+  configure(&conn, key, !exists)?;
   Ok(Some(conn))
 }
 
-pub fn configure(conn: &Connection, key: &[u8]) -> Result<(), DbError> {
+/// 鍵と設定を入れる。新しい DB は、WAL にする前に `auto_vacuum` を INCREMENTAL にする:
+/// WAL にすると DB の先頭を書くので、後から `PRAGMA auto_vacuum` を変えても効かない (中身の DB が消した分の場所を返せなくなる。
+/// nomie のテストを Rust の DB で流して見つけた)。中身の DB 以外も INCREMENTAL になるが、`incremental_vacuum` を呼ばなければ振る舞いは変わらない
+pub fn configure(conn: &Connection, key: &[u8], is_new: bool) -> Result<(), DbError> {
   conn.execute_batch(&format!("PRAGMA cipher_log_level = NONE; PRAGMA key = \"x'{}'\"; PRAGMA cipher_compatibility = 4;", hex(key)))?;
   match conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)) {
     Ok(_) => {}
     Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::NotADatabase => return Err(DbError::Key),
     Err(e) => return Err(e.into()),
+  }
+  if is_new {
+    conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
   }
   conn.pragma_update(None, "journal_mode", "WAL")?;
   conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;")?;
@@ -449,6 +455,16 @@ mod tests {
   }
 
   #[test]
+  fn new_databases_can_return_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let dbs = Dbs::new();
+    let id = dbs.open(&dir.path().join("a.db"), &KEY, OpenMode::Create, 1).unwrap().unwrap();
+    dbs.run(id, 1, "CREATE TABLE t (v)", &[], false).unwrap();
+    assert_eq!(dbs.all(id, 1, "PRAGMA auto_vacuum", &[], false).unwrap()[0]["auto_vacuum"], int(2));
+    dbs.close(id, 1).unwrap();
+  }
+
+  #[test]
   fn create_removes_leftover_side_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.db");
@@ -459,3 +475,4 @@ mod tests {
     dbs.close(id, 1).unwrap();
   }
 }
+
