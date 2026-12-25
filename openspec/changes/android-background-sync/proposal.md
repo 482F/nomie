@@ -20,7 +20,7 @@ PC で書いたものは、スマホでアプリを開いて、そのとき PC �
   - 端末の起動とアプリの更新の後に、設定を反映し直す
   - 同期の本体への口 `SyncEngine` を置く。今は何もしない実装 (`NotConnectedEngine`) だけで、最後に動いた時刻と結果 (`not-connected`) を記録する
   - 画面からのコマンド: 状態を読む・設定を変える・通知の許可を求める・電池の最適化の除外を求める
-- client-tauri に capability `capabilities/background-sync.json` (Android だけ) を置く (client-tauri-base の Decision 7「capability を置かない」を Android で改める)
+- client-tauri に capability `capabilities/background-sync.json` (Android だけ) を置く (閉じた change client-tauri-base の Decision 7「capability を置かない」を Android で改める)
 - client-web の外枠の一覧の画面に、Android 版だけ「アプリを閉じている間の同期」の設定を出す。`@tauri-apps/api` を足さず、Tauri がページに置く invoke を使う
 - vueutil にチェックボックス (`UiCheckbox`) と選択肢の組 (`UiRadioGroup`) を足す
 - backlog に、本体をつなぐことと、プッシュで起こすこと (FCM / UnifiedPush) を書く
