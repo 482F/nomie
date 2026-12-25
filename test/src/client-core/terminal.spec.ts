@@ -1701,8 +1701,17 @@ describe('用意のときに登録にプラグインを足す', () => {
       tag: tagPluginDef,
     })
 
+    await setup.host().close()
+    // 足す名前が無ければ、行を書きに行かない (書く文が失敗する保存先でも console.error に出ない)
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && sql.trimStart().startsWith('UPDATE')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    disposes.push(() => consoleError.mockRestore())
+
     await setup.restart({ ensurePlugins: ['tag'] })
 
+    expect(consoleError).not.toHaveBeenCalled()
+    setup.storage.failsStatementIn = () => false
     expect(await pluginsOf(setup, handle.id)).toEqual(['message', 'tag'])
   })
 
