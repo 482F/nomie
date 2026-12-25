@@ -154,6 +154,9 @@ const walk2 = (d) => {
   }
 }
 walk2(xdg)
+// tauri-driver は env を渡さないので、既定のアプリのデータも見る
+const home = join(process.env.HOME, '.local/share/net.f482.nomie')
+try { walk2(home) } catch {}
 let leaks = 0
 for (const f of app_files) {
   const c = readFileSync(f)

@@ -38,6 +38,16 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "nomie"
+        ],
+        "name": "nomie data folder",
+        "description": "nomie data folder",
+        "role": "Viewer"
+      }
+    ]
   }
 }
