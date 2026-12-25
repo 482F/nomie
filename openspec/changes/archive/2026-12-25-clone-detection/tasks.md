@@ -8,10 +8,11 @@
       呼べなければ、capability の置き方を design に足してから進める
 
       (2026-12-25: Tauri 2.13 の Linux のデバッグのビルドで、capability を置かずにページから `invoke('device_mark')` が `/etc/machine-id` の期待するハッシュを返し、一覧が出た (起動は止まらない)。`client-tauri-base` の Decision 7 の「IPC の命令を何も許さない」は、アプリのコマンドについては誤り)
-- [ ] 0.3 Tauri の PC 版のプロファイル (webview のデータのディレクトリ) を、別の場所に写して開いたときに、ワークスペースが開けるか。確かめ方: Linux のビルドで、ワークスペースを作ってからデータのディレクトリを別の HOME に写し、そこで起動して一覧に開いた項目がある。
+- [x] 0.3 Tauri の PC 版のプロファイル (webview のデータのディレクトリ) を、別の場所に写して開いたときに、ワークスペースが開けるか。確かめ方: Linux のビルドで、ワークスペースを作ってからデータのディレクトリを別の HOME に写し、そこで起動して一覧に開いた項目がある。
       開けなければ、印で見つける場面が無いので、Rust のコマンド (ユーザーが判断する点の 5) を取り下げてユーザーに報告する
 
       (2026-12-25: Linux の WebKitGTK では `createSyncAccessHandle` が無く (前の引き継ぎの問い 1)、ワークスペースを作れないので確かめられない。Windows (WebView2) で確かめる。3.3 と一緒に頼む)
+      (2026-12-25: Windows (WebView2) で、データのディレクトリを丸ごと写しに入れ替えても、ワークスペースが開いて投稿が見えた。ネイティブ対応のスレッドが確かめた)
 ## 1. 本体
 
 - [x] 1.1 `internal-tables.ts`: 登録の表に `deviceMark` を足す。`internal-tables.json` を手で直す。確かめ方: `internal-tables.spec.ts` と `db-format.spec.ts`
@@ -35,8 +36,9 @@
 - [x] 3.2 Linux のビルドで device-mark の「Linux の Tauri 版で呼ぶ」と、起動が止まらないこと (Decision 3 の `invoke` の待ち)。確かめ方: tauri-driver でページから `invoke('device_mark')` を呼び、期待するハッシュと比べ、一覧が出る。
       確かめの台本はリポジトリの外 (`/mnt/project-files/nomie-tauri/linux-check`) にあり、`pnpm run check` は Tauri をビルドしないので、Tauri の経路の後の破れは、この手で回す確かめと Windows の自動確認でしか見つからない
       (Linux では、ワークスペースを開くところは OPFS が通らないので見ていない。`invoke` の結果と起動だけ)
-- [ ] 3.3 Windows の「Windows の端末の ID」を、Windows の自動確認に 1 件足す。できれば、WebView2 のプロファイルを別の場所に写して開けるかも見る。確かめ方: Windows で回す段になったら報告に書いて、回してもらう (ユーザーが判断する点の 4)
+- [x] 3.3 Windows の「Windows の端末の ID」を、Windows の自動確認に 1 件足す。できれば、WebView2 のプロファイルを別の場所に写して開けるかも見る。確かめ方: Windows で回す段になったら報告に書いて、回してもらう (ユーザーが判断する点の 4)
 
+      (2026-12-25: Windows で `device_mark` が PowerShell で MachineGuid から求めた値と一致した。Windows で開くには、まだ pnote に無い Worker の直し (client-tauri-native・nested-worker-entry) が要り、それと組み合わせて確かめた)
 ## 4. 文書
 
 - [x] 4.1 `document/architecture.md` の「端末固有の情報をワークスペース DB に持たない」に印と振り直しを書き、「ワークスペースを開く関数とハンドル」の「actorId を作るのはここだけで、用意のときは開く口だけを呼ぶ」と `terminal.ts` の同じ趣旨のコメントを直す。`document/backlog.md` の「遅延読み込みと添付ファイル」の 1 のうち複製の検出を済みにし、パスワードの置き場所 (Tauri 版の OS の資格情報の保管庫、ブラウザ版の暗号化) は「client-tauri」と「次に作る順」の残りに移し、前の版の端末 DB は残すと決めたことと、「同じ (actor, seq) の食い違いを同期で見つける」(ユーザーが判断する点の 7 の (d)) を「同期の改善」に書く
@@ -45,4 +47,4 @@
 ## 5. 確かめる
 
 - [x] 5.1 `pnpm run check` (4 コアでは `--maxWorkers=2`)
-- [ ] 5.2 変異テスト (`--since` この change の前のコミット)
+- [x] 5.2 変異テスト (`--since` この change の前のコミット)

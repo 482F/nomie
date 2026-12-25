@@ -3,6 +3,7 @@
 //! 登録の行の印と違えば、本体が用意のときに actorId を振り直す (フォルダを別の PC に写したとき)
 
 use sha2::{Digest, Sha256};
+#[cfg(any(target_os = "linux", test))]
 use std::path::Path;
 
 /// 印の作り方の版。変えると、すべてのフォルダで 1 回だけ actorId を振り直す (データは失わない)
@@ -21,7 +22,8 @@ pub fn mark_of(id: &str) -> String {
   digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 前から順にファイルを読み、空白を除いて空でない最初の中身を返す
+/// 前から順にファイルを読み、空白を除いて空でない最初の中身を返す (Linux の端末の ID と、そのテストだけが使う)
+#[cfg(any(target_os = "linux", test))]
 pub fn read_first_id(paths: &[&Path]) -> Option<String> {
   paths.iter().find_map(|path| {
     let text = std::fs::read_to_string(path).ok()?;
