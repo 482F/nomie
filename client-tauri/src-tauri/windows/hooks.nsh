@@ -5,6 +5,13 @@
   WriteRegDWORD SHCTX "Software\Classes\nomie.datafolder" "EditFlags" 0x00100000
 !macroend
 
+; Tauri のアンインストーラは ProgID を消すが、拡張子のキー (.nomie) は空の既定値とバックアップの値を残したままにする
+; (2026-12-25 に Windows で確かめた)。ほかのアプリに割り当てられていなければ、キーごと消す
 !macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegValue SHCTX "Software\Classes\nomie.datafolder" "EditFlags"
+  ReadRegStr $0 SHCTX "Software\Classes\.nomie" ""
+  ${If} $0 == ""
+  ${OrIf} $0 == "nomie.datafolder"
+    DeleteRegKey SHCTX "Software\Classes\.nomie"
+  ${EndIf}
 !macroend

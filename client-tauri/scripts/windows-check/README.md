@@ -1,0 +1,24 @@
+# Windows の Tauri 版を確かめる (change tauri-data-folder の tasks 4.2)
+
+Linux でクロスビルドした確かめ用の版 (識別子 `net.f482.nomie.dev`、`tauri.dev.conf.json`) を、WSL から WebView2 の DevTools のプロトコル (playwright-core の `connectOverCDP`) で動かす。
+インストール済みの nomie (`net.f482.nomie`、`nomie.exe`) とは識別子も実行ファイルの名前も別にする
+(Tauri のインストーラとアンインストーラは、同じ名前の実行中のプロセスを終わらせるため)。
+
+- `win-check.mjs`: インストールしていない exe で、データのフォルダを作る → ワークスペースを作って投稿 → 2 つ目のウィンドウ →
+  `LONG_WAIT_MIN` 分待って投稿の遅れを見る (見えない本体のウィンドウが間引かれないか) → 窓を閉じてプロセスが終わり `-wal` が残らない →
+  開き直す → PC 側 (`%LOCALAPPDATA%`・`%TEMP%`・HKCU) に場所が残らない
+- `install-check.mjs`: 試しのインストーラを入れ、`.nomie` の関連付け (ProgID と `EditFlags`) を見る → 目印を ShellExecute とエクスプローラーで開く →
+  最近使ったファイルとジャンプリストに残らない → アンインストールしてキーが残らない
+- `listwin.ps1`: 残ったプロセスの窓を並べる
+
+窓を閉じるときは、見えている `Tauri Window` の窓だけに WM_CLOSE を送る (Tao の内部の窓や single-instance の窓に送ると、イベントループが壊れてプロセスが残る)。
+
+```sh
+# Linux で (MinGW のクロスビルド。nix で mingwW64 の cc・binutils・pthreads・perl・nsis・xz を入れた shell の中)
+./node_modules/.bin/tauri build --target x86_64-pc-windows-gnu --bundles nsis --config src-tauri/tauri.dev.conf.json
+# exe と WebView2Loader.dll を C:\Users\<user>\claude-proto\tdf\ に、インストーラも同じ場所に置く
+# WSL で (pinipi と tsutil を ~/claude-tdf に置く。中継サーバーは空いているポートで別に立てる)
+LONG_WAIT_MIN=15 node win-check.mjs
+node install-check.mjs
+# 終わったら、資格情報マネージャーの net.f482.nomie.dev/secret/* と %LOCALAPPDATA%\net.f482.nomie.dev を消す
+```
