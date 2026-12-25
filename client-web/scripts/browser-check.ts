@@ -859,11 +859,7 @@ const scenarios: Scenario[] = [
         'the content imported before'
       )
       const children = await call(tab, 'nomieDirectory')
-      expectEqual(
-        children,
-        ['workspaces'],
-        'the reserve file is released'
-      )
+      expectEqual(children, ['workspaces'], 'the reserve file is released')
       takeExpectedErrors(tab, ['failed to write a blob', 'QuotaExceededError'])
     },
   },
@@ -995,6 +991,41 @@ const scenarios: Scenario[] = [
           },
         ],
         'list after rewrite'
+      )
+    },
+  },
+  {
+    name: 'ブラウザ版の端末の印は unknown で、再読み込みしても actorId は変わらない',
+    server: 'dev',
+    async run(context, server) {
+      const tab = await openCheckPage(context, server, 'A')
+      const id = await openSampleWithTags(tab, ['device-mark'])
+      await closeTab(tab)
+      const reader = await openCheckPage(context, server, 'reader')
+      const [before] = (await call(reader, 'readRegistration')) as {
+        actorId: string
+        deviceMark: string
+      }[]
+      await closeTab(reader)
+      expectEqual(before?.deviceMark, 'unknown', 'device mark')
+      const reopened = await openCheckPage(context, server, 'B')
+      expectEqual(await connect(reopened), connected, 'connect after reload')
+      expectEqual(
+        (await state(reopened)).list.map(({ status }) => status),
+        ['opened'],
+        'list after reload'
+      )
+      expectEqual(
+        (await state(reopened)).list.map((entry) => entry.id),
+        [id],
+        'id after reload'
+      )
+      await closeTab(reopened)
+      const rereader = await openCheckPage(context, server, 'rereader')
+      expectEqual(
+        await call(rereader, 'readRegistration'),
+        [before],
+        'registration after reload'
       )
     },
   },

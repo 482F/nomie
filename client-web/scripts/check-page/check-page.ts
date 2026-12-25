@@ -10,6 +10,7 @@ import {
 } from '@my/util/sql-store/sqlite-wasm.ts'
 import {
   deviceValuesTableDef,
+  registrationTableDef,
   tableFormatsTableDef,
 } from '@nomie/client-core/internal-tables.ts'
 import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
@@ -427,6 +428,13 @@ const nomieCheck = {
     withDb(
       `${await onlyWorkspaceDirectory()}/local`,
       (store) => store.table(deviceValuesTableDef).select``
+    ),
+  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、登録の行の actorId と端末の印を読む */
+  readRegistration: async () =>
+    withDb(`${await onlyWorkspaceDirectory()}/local`, async (store) =>
+      (await store.table(registrationTableDef).select``).map(
+        ({ actorId, deviceMark }) => ({ actorId, deviceMark })
+      )
     ),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */
   workspaceDirectories: () => listOpfs(['nomie', 'workspaces']),

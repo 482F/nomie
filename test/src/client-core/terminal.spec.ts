@@ -908,8 +908,8 @@ describe('フォルダの読み分け', () => {
     const { setup, folder } = await openAndRewriteLocal(async (store) => {
       await store.sql`
         INSERT INTO registration
-          (actor_id, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user)
-        SELECT ${crypto.randomUUID()}, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user
+          (actor_id, device_mark, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user)
+        SELECT ${crypto.randomUUID()}, device_mark, state, position, server_url, server_pass, workspace_name, workspace_pass, plugins, user
         FROM registration
       `.execute()
     })
@@ -1476,5 +1476,177 @@ describe('別の端末の層との同期', () => {
         ).toEqual(['hello']),
       { timeout: 10_000 }
     )
+  })
+})
+
+/** フォルダの端末固有の DB の登録の行の actorId と端末の印 */
+async function registrationOf(
+  setup: Awaited<ReturnType<typeof setupFileTerminal>>,
+  folder: string
+) {
+  const store = await setup.storage.openDbFile({ localOf: folder })
+  try {
+    const [row] = await store.sql`
+      SELECT actor_id AS actorId, device_mark AS deviceMark FROM registration
+    `.fetch<{ actorId: string; deviceMark: string }>()
+    return row!
+  } finally {
+    await store.close()
+  }
+}
+
+describe('端末の印', () => {
+  /** フォルダのワークスペース DB のログにある actor の一覧 (重なりなし) */
+  async function actorsOf(
+    setup: Awaited<ReturnType<typeof setupFileTerminal>>,
+    folder: string
+  ) {
+    const store = await setup.storage.openDbFile({ workspaceOf: folder })
+    try {
+      return (
+        await store.sql`SELECT DISTINCT actor FROM operations ORDER BY actor`.fetch<{
+          actor: string
+        }>()
+      ).map(({ actor }) => actor)
+    } finally {
+      await store.close()
+    }
+  }
+
+  test('open は登録の行に端末の印を書く', async () => {
+    const setup = await setupWithFile({ deviceMark: 'device-a' })
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    expect(await registrationOf(setup, handle.id)).toMatchObject({
+      deviceMark: 'device-a',
+    })
+  })
+
+  test('別の印で用意し直すと、同じ識別子で開き、前の結果を読め、actorId は新しくなり、後の operation は新しい actorId で記録する', async () => {
+    const setup = await setupWithFile({ deviceMark: 'device-a' })
+    const { handle, plugins } = await setup.terminal.open(
+      unreachableSettings(),
+      { tag: tagPluginDef }
+    )
+    await plugins.tag.operator.saveTag('before', 'red')
+    const before = await registrationOf(setup, handle.id)
+    const consoleInfo = vi.spyOn(console, 'info').mockImplementation(() => {})
+    disposes.push(() => consoleInfo.mockRestore())
+
+    const restarted = await setup.restart({ deviceMark: 'device-b' })
+
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'opened' },
+    ])
+    const tag = restarted.get(handle.id)!.select({ tag: tagPluginDef })!.plugins
+      .tag
+    expect(await tag.core.getTagByName('before')).toMatchObject({
+      color: 'red',
+    })
+    const after = await registrationOf(setup, handle.id)
+    expect(after.deviceMark).toBe('device-b')
+    expect(after.actorId).not.toBe(before.actorId)
+    await tag.operator.saveTag('after', 'blue')
+    expect(await actorsOf(setup, handle.id)).toEqual(
+      [before.actorId, after.actorId].sort()
+    )
+  })
+
+  test('同じ印で用意し直すと、actorId は変わらない', async () => {
+    const setup = await setupWithFile({ deviceMark: 'device-a' })
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const before = await registrationOf(setup, handle.id)
+
+    await setup.restart()
+
+    expect(await registrationOf(setup, handle.id)).toEqual(before)
+  })
+
+  test('振り直しの書き換えに失敗すると、その項目はその他の失敗になり、ワークスペース DB を開かない', async () => {
+    const setup = await setupWithFile({ deviceMark: 'device-a' })
+    const settings = unreachableSettings()
+    const { handle } = await setup.terminal.open(settings, {
+      tag: tagPluginDef,
+    })
+    const before = await registrationOf(setup, handle.id)
+    await setup.host().close()
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && sql.trimStart().startsWith('UPDATE')
+
+    const restarted = await setup.restart({ deviceMark: 'device-b' })
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: handle.id,
+        status: 'failed',
+        serverUrl: settings.server.url,
+        workspaceName: settings.workspace.name,
+        reason: { kind: 'error' },
+      },
+    ])
+    expect(setup.storage.openCount(handle.id)).toBe(0)
+    setup.storage.failsStatementIn = () => false
+    expect(await registrationOf(setup, handle.id)).toEqual(before)
+  })
+})
+
+describe('写したフォルダを別の端末で使う', () => {
+  let server: RelayServer
+  beforeAll(async () => {
+    server = await startRelayServer(48705)
+  })
+  afterAll(() => server.close())
+
+  test('写した側が振り直すので、元と写しの両方が書き続けても、3 台目にすべて届く', async () => {
+    const a = await setupWithFile({ deviceMark: 'device-a' })
+    const settings = {
+      server: { url: server.url, pass: server.pass },
+      workspace: { name: crypto.randomUUID(), pass: 'pass' },
+    }
+    await a.terminal.createWorkspaceOnServer(settings)
+    const opened = await a.terminal.open(settings, { tag: tagPluginDef })
+    // まだ配っていないかもしれない operation を書いてから写す
+    await opened.plugins.tag.operator.saveTag('t1', '')
+    await opened.plugins.tag.operator.saveTag('t2', '')
+    await a.host().close()
+    const b = await setupWithFile({ deviceMark: 'device-b' })
+    await b.host().close()
+    await cp(
+      a.storage.folderPath(opened.handle.id),
+      b.storage.folderPath(opened.handle.id),
+      {
+        recursive: true,
+      }
+    )
+    const consoleInfo = vi.spyOn(console, 'info').mockImplementation(() => {})
+    disposes.push(() => consoleInfo.mockRestore())
+
+    const restartedA = await a.restart()
+    const restartedB = await b.restart()
+    const c = await setup()
+    const tagOf = (terminal: ConnectedTerminal) =>
+      terminal.get(opened.handle.id)!.select({ tag: tagPluginDef })!.plugins.tag
+    await tagOf(restartedA).operator.saveTag('froma', '')
+    await tagOf(restartedB).operator.saveTag('fromb', '')
+    const { plugins } = await c.terminal.open(settings, { tag: tagPluginDef })
+
+    for (const tag of [plugins.tag, tagOf(restartedA), tagOf(restartedB)]) {
+      await vi.waitFor(
+        async () => {
+          for (const name of ['t1', 't2', 'froma', 'fromb']) {
+            expect(await tag.core.getTagByName(name)).not.toBeNull()
+          }
+        },
+        { timeout: 10_000 }
+      )
+    }
+    const [rowA, rowB] = [
+      await registrationOf(a, opened.handle.id),
+      await registrationOf(b, opened.handle.id),
+    ]
+    expect(rowA.actorId).not.toBe(rowB.actorId)
   })
 })

@@ -720,6 +720,9 @@ export function listHandles(
     .map((entry) => (entry.status === 'opened' ? entry.handle : entry))
 }
 
+/** test の端末の層が既定で使う端末の印 */
+export const testDeviceMark = 'test-device'
+
 /**
  * 本体の端末の層 (読む範囲の検査は有効) の用意を始め、その用意の promise を境の本体の側に渡す。用意の決着は待たない。
  * `connect` で通り道をつなぎ、通り道の向こうの画面の側のつなぐ処理を返す (用意が reject した本体にもつなげる)。
@@ -727,6 +730,7 @@ export function listHandles(
  *
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
  * @param options.storage 保存先の口 (省略するとメモリ)
+ * @param options.deviceMark 端末の印 (省略すると `testDeviceMark`)
  */
 export function serveSetup(
   options: {
@@ -735,6 +739,7 @@ export function serveSetup(
     reconnect?: ReconnectOptions
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
+    deviceMark?: string
   } = {}
 ) {
   const setup = createTerminal({
@@ -743,6 +748,7 @@ export function serveSetup(
     checkReadScope: true,
     reconnect: options.reconnect,
     metering: options.metering ?? 'unknown',
+    deviceMark: options.deviceMark ?? testDeviceMark,
     blobOptions: { ...defaultBlobOptions, ...options.blobOptions },
   })
   const served = serveTerminal(setup)
@@ -789,6 +795,7 @@ export function serveSetup(
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
  * @param options.storage 保存先の口 (省略するとメモリ)
  * @param options.reconnect 接続し直す間隔と試行の上限 (省略すると既定。用意し直すときも同じ値)
+ * @param options.deviceMark 端末の印 (省略すると `testDeviceMark`。`restart` で替えられる)
  */
 export async function setupTerminal(
   options: {
@@ -797,13 +804,15 @@ export async function setupTerminal(
     reconnect?: ReconnectOptions
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
+    deviceMark?: string
   } = {}
 ) {
   const storage = options.storage ?? createMemoryStorage()
   const { reconnect, metering, blobOptions } = options
   const rest = { storage, reconnect, metering, blobOptions }
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
-  let served = serveSetup({ plugins, ...rest })
+  let deviceMark = options.deviceMark ?? testDeviceMark
+  let served = serveSetup({ plugins, deviceMark, ...rest })
   let host = await served.setup
 
   return {
@@ -815,16 +824,20 @@ export async function setupTerminal(
     /** 今の境の本体の側を終える (端末の層は閉じない) */
     end: () => served.end(),
     /**
-     * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧 (渡せば替える) で用意し直し、
+     * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧と端末の印 (渡せば替える) で用意し直し、
      * 新しい通り道の向こうの画面の側の端末の層を返す。用意し直すのに失敗したら reject する (本体は閉じたまま)
      */
     async restart(
-      restartOptions: { plugins?: readonly PluginDefinition<any>[] } = {}
+      restartOptions: {
+        plugins?: readonly PluginDefinition<any>[]
+        deviceMark?: string
+      } = {}
     ): Promise<ConnectedTerminal> {
       await host.close()
       served.closePorts()
       plugins = restartOptions.plugins ?? plugins
-      served = serveSetup({ plugins, ...rest })
+      deviceMark = restartOptions.deviceMark ?? deviceMark
+      served = serveSetup({ plugins, deviceMark, ...rest })
       host = await served.setup
       return await served.connect()
     },
@@ -848,6 +861,7 @@ export async function setupFileTerminal(
     reconnect?: ReconnectOptions
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
+    deviceMark?: string
   } & Parameters<typeof createFileStorage>[0] = {}
 ) {
   const { beforeWorkspaceStatement, ...rest } = options

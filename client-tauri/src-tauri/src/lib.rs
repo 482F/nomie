@@ -1,7 +1,10 @@
-// 画面は client-web のビルドしたものをそのまま読む。Rust の側はコマンドを持たない (design の Decision 1・7)
+// 画面は client-web のビルドしたものをそのまま読む (change client-tauri-base の design の Decision 1)。
+// Rust の側のコマンドは、端末の印を返す device_mark だけ (change clone-detection の design の Decision 4)
+mod device_mark;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let builder = tauri::Builder::default();
+  let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![device_mark::device_mark]);
   // Windows と Linux で 2 回目に起動したら、新しいウィンドウを開かずに前のウィンドウを前に出す (spec の「1 つのウィンドウ」)
   #[cfg(desktop)]
   let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

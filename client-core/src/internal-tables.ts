@@ -105,6 +105,8 @@ export const registrationTableDef = createTableDef(
   'registration',
   ({ string, integer, json }) => ({
     actorId: { type: string(), notNull: true },
+    /** 登録の行を書いたときの端末の印 (違えば用意で actorId を振り直す) */
+    deviceMark: { type: string(), notNull: true },
     state: { type: string<RegistrationState>(), notNull: true },
     position: { type: integer(), notNull: true },
     serverUrl: { type: string(), notNull: true },

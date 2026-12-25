@@ -104,7 +104,6 @@ export type Terminal = Awaited<ReturnType<typeof createTerminal>>
 type Registered = {
   /** 同じワークスペースを見分けるキー (`workspaceKey`) */
   key: string
-  actorId: string
   /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える) */
   settings: ConnectionSettings
   /** このフォルダの端末固有の DB (端末の層が持ち、`remove` と `close` で閉じる) */
@@ -136,7 +135,7 @@ type FolderRead =
 
 /**
  * 端末の層 (本体の側)。1 つの端末に登録したワークスペースを、識別子 (フォルダの ID) ごとにまとめて持つ。
- * 登録 (登録した順・接続の設定・開くプラグインの名前・actorId・ログイン中のユーザ) は、ワークスペースのフォルダの端末固有の DB に 1 行で保存し、
+ * 登録 (登録した順・接続の設定・開くプラグインの名前・actorId・登録を書いたときの端末の印・ログイン中のユーザ) は、ワークスペースのフォルダの端末固有の DB に 1 行で保存し、
  * 用意のときにフォルダの一覧からすべて開く。
  * 依存先と宣言した索引の提供者まで含めて、同じ名前の別の定義 (プラグインと提供者を通して) が一覧に含まれるなら、何も開く前に reject する。
  * 用意は、登録をすべて開こうとして、どれも決着してから resolve する。開けなかった登録と、登録を読めないフォルダは、理由を持つ「開けなかった」項目として一覧に残る。
@@ -146,12 +145,14 @@ type FolderRead =
  * @param options.storage 保存先の口
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  * @param options.metering 従量制の回線かを、どう知るか (`setMetered` で知らせるか、知る手段が無いか)
+ * @param options.deviceMark この端末の印。登録の行の印と違えば、用意で開く前に actorId を振り直す (作り方は呼ぶ側が決め、ここは文字列として比べるだけ)
  */
 export async function createTerminal({
   plugins,
   storage,
   checkReadScope,
   metering,
+  deviceMark,
   reconnect,
   blobOptions = defaultBlobOptions,
 }: {
@@ -159,6 +160,7 @@ export async function createTerminal({
   storage: TerminalStorage
   checkReadScope: boolean
   metering: Metering
+  deviceMark: string
   /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
   /** 中身 (blob) の口の時計と間隔。省略すると既定 */
@@ -234,9 +236,7 @@ export async function createTerminal({
         return { kind: 'unreadable', reason: failureOf(error) }
       }
     }
-    const noRegistration = async (
-      reason: OpenFailure
-    ): Promise<FolderRead> =>
+    const noRegistration = async (reason: OpenFailure): Promise<FolderRead> =>
       (await hasWorkspaceDb(folder))
         ? { kind: 'unreadable', reason }
         : { kind: 'leftover' }
@@ -244,8 +244,8 @@ export async function createTerminal({
       if (!local) {
         return await noRegistration({ kind: 'localMissing' })
       }
-      const rows = await local.run((store) =>
-        store.table(registrationTableDef).select``
+      const rows = await local.run(
+        (store) => store.table(registrationTableDef).select``
       )
       const [row] = rows
       if (rows.length === 1 && row!.state === 'ready') {
@@ -294,32 +294,78 @@ export async function createTerminal({
     })
   )
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-  const readyFolders = reads
-    .flatMap(({ folder, read }) =>
-      read.kind === 'ready' ? [{ folder, ...read }] : []
+  /**
+   * 登録の行の端末の印が今の印と違えば (フォルダを別の端末に写した)、開く前に actorId を新しくし、行の actorId と印を 1 つの文で書き換える。
+   * 振り直しはどの端末で起きても安全なので、違う理由は問わない (design の Decision 1)。書き換えに失敗したら、古い actorId で開かずに失敗を返す
+   */
+  async function reassignIfMoved(
+    row: RegistrationRow,
+    local: LocalDb
+  ): Promise<{ row: RegistrationRow; failure?: Error }> {
+    if (row.deviceMark === deviceMark) {
+      return { row }
+    }
+    const actorId = crypto.randomUUID()
+    try {
+      await local.run((store) =>
+        store.sql`
+          UPDATE ${registrationTable}
+          SET ${raw(registrationColumns.actorId.name)} = ${actorId},
+            ${raw(registrationColumns.deviceMark.name)} = ${deviceMark}
+        `.execute()
+      )
+    } catch (error) {
+      return {
+        row,
+        failure: new Error(
+          'failed to give the moved workspace a new actor ID',
+          {
+            cause: error,
+          }
+        ),
+      }
+    }
+    console.info('the device mark differs; the workspace gets a new actor ID')
+    return { row: { ...row, actorId, deviceMark } }
+  }
+  const readyFolders = (
+    await Promise.all(
+      reads.flatMap(({ folder, read }) =>
+        read.kind === 'ready'
+          ? [
+              reassignIfMoved(read.row, read.local).then((result) => ({
+                folder,
+                local: read.local,
+                ...result,
+              })),
+            ]
+          : []
+      )
     )
-    .sort(
-      (a, b) => a.row.position - b.row.position || compare(a.folder, b.folder)
-    )
+  ).sort(
+    (a, b) => a.row.position - b.row.position || compare(a.folder, b.folder)
+  )
   const unreadableFolders = reads
     .flatMap(({ folder, read }) =>
       read.kind === 'unreadable' ? [{ folder, reason: read.reason }] : []
     )
     .sort((a, b) => compare(a.folder, b.folder))
 
-  // 同じキーか同じ actorId の登録が 2 つあれば (正規化が変わったとき・フォルダを複製したとき)、後の登録は開かずに「その他の失敗」にする
+  // 振り直しに失敗した登録と、同じキーか同じ actorId の 2 つ目の登録 (正規化が変わったとき・同じ端末の中でフォルダを複製したとき) は、開かずに「その他の失敗」にする
   const keys = new Set<string>()
   const actorIds = new Set<string>()
-  const prepared = readyFolders.map(({ folder, row, local }) => {
+  const prepared = readyFolders.map(({ folder, row, local, failure }) => {
     const key = workspaceKey(row.serverUrl, row.workspaceName)
-    const duplicated: Error | undefined = keys.has(key)
-      ? new AlreadyOpenError()
-      : actorIds.has(row.actorId)
-        ? new Error('another registration has the same actor ID')
-        : undefined
+    const refused: Error | undefined =
+      failure ??
+      (keys.has(key)
+        ? new AlreadyOpenError()
+        : actorIds.has(row.actorId)
+          ? new Error('another registration has the same actor ID')
+          : undefined)
     keys.add(key)
     actorIds.add(row.actorId)
-    return { folder, row, local, key, duplicated }
+    return { folder, row, local, key, refused }
   })
 
   /** 中身の取り寄せの列 (端末に 1 本) */
@@ -445,9 +491,9 @@ export async function createTerminal({
 
   // 登録をすべて並行に開き、どれも決着してから登録した順に一覧に加える (加えた event は出さない)
   const results = await Promise.all(
-    prepared.map(({ folder, row, local, duplicated }) =>
-      duplicated
-        ? { reason: failureOf(duplicated) }
+    prepared.map(({ folder, row, local, refused }) =>
+      refused
+        ? { reason: failureOf(refused) }
         : openRegistered(folder, row, local)
     )
   )
@@ -456,7 +502,6 @@ export async function createTerminal({
     const common = {
       id: folder,
       key,
-      actorId: row.actorId,
       settings: settingsOf(row),
       local,
     }
@@ -492,7 +537,7 @@ export async function createTerminal({
     opening.add(key)
     try {
       await removingByKey.get(key)
-      // フォルダの ID と actorId を作るのはここだけ (新しいワークスペース DB は、必ず新しい actorId を持つ)
+      // フォルダの ID を作るのはここだけ。actorId を作るのは、ここ (新しいワークスペース DB は、必ず新しい actorId を持つ) と、用意で端末の印が違ったときの振り直しだけ
       const id = crypto.randomUUID()
       const actorId = crypto.randomUUID()
       let local: LocalDb | undefined
@@ -509,6 +554,7 @@ export async function createTerminal({
           store.table(registrationTableDef).saveAll([
             {
               actorId,
+              deviceMark,
               state: 'creating',
               position,
               serverUrl: connection.server.url,
@@ -548,7 +594,6 @@ export async function createTerminal({
       enter({
         id,
         key,
-        actorId,
         settings: connection,
         local,
         status: 'opened',
@@ -717,8 +762,20 @@ export async function createTerminal({
         const serverUrl = entry.settings.server.url
         const workspaceName = entry.settings.workspace.name
         return entry.status === 'opened'
-          ? { id, serverUrl, workspaceName, status: 'opened', handle: entry.handle }
-          : { id, serverUrl, workspaceName, status: 'failed', reason: entry.reason }
+          ? {
+              id,
+              serverUrl,
+              workspaceName,
+              status: 'opened',
+              handle: entry.handle,
+            }
+          : {
+              id,
+              serverUrl,
+              workspaceName,
+              status: 'failed',
+              reason: entry.reason,
+            }
       })
     },
     /**
