@@ -851,7 +851,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   保存先の口の形 (作る・開く (無ければ null)・消す) は、sqlite-wasm の OPFS に合うことを確かめた (2026-12-14。change `persist-client-web` の試作とブラウザでの確認。開く経路の形式の照合も sqlite-wasm で通る)。
   OPFS の DB は、tsutil の `deleteSqliteWasmOpfs` を `ifOpen: 'wait'` で呼んで消す (開いている DB は消さず、閉じられるまで待つ)。
   web 版の用意は、引き継いだタブで前の本体が DB を閉じるのを待つ。前の本体はすべての DB を 1 回の `close` でまとめて閉じるので、1 つの登録だけが長く待つ場面は無いと見て、用意はすべての登録を待つまま。
-  Tauri の本体の置き場所 (「画面と本体を分ける」) は未確認
+  Tauri の 1 つのウィンドウでは web 版と同じ置き場所で動く (2026-12-25。change `client-tauri-base`)。複数のウィンドウのための本体の置き場所 (「画面と本体を分ける」) は未確認
 - 考え直す条件: 前のタブを待って一覧が出ないことが実際に起きたとき。登録が増えて用意が目に見えて遅いと分かったとき (どちらも、用意をすぐに resolve し、項目に「開いている途中」を足す)
 - 守る仕組み: 型 (開く口の戻り値の null、`openWorkspace` の必須の `mode`、画面の側と本体の側のハンドルと画面の側の端末の層に `close` が無い (型のテスト)、
   端末固有の DB の列は、受け取る store から `transaction` と `close` を除いた型)。テスト (`test/src/client-core/workspace.spec.ts`・`terminal.spec.ts`・`terminal-channel.spec.ts`。画面の側のテストはすべて通り道を通る。
@@ -897,7 +897,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 理由: 画面に見える状態を、本体のある処理が終わった時点のものにする (本体の `close` の「除いた」と「閉じた」の間で、開いていたワークスペースが「一覧に無い」に見えない。描くときもリスナの中でも)
   - 列を通り道ごとにするのは、溜めている間につないだ通り道に、つないだときの状態に反映済みの知らせを重ねて送らないため
   - 本体の処理が `await` をまたいで出す知らせは、別のメッセージになる
-- 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認 (client-tauri が無い)。
+- 前提: Tauri で本体を置く場所 (隠したウィンドウか別のプロセス) と、ウィンドウの間の通り道を用意できること。未確認。
+  Tauri の 1 つのウィンドウで、web 版と同じくページが作る Worker に本体を置く形は、Windows の WebView2 と Android System WebView (エミュレーター) で動くことを確かめた
+  (2026-12-25。change `client-tauri-base`。`client-web/scripts/native-check.ts`)。Tauri の webview では Worker の中から `http://tauri.localhost` の Worker を直に作れないので、
+  DB の Worker は tsutil が blob: の入口 (入口の URL を import するだけ) で作り、client-web は Worker を ES module で出力する (`vite.config.ts` の `worker.format: 'es'`)。
   web 版は、PC の Chromium だけで確かめた (入れ子の Worker、ビルドしたもの、引き継ぎ、2 つのタブの競合、Worker の読み込みの失敗が `error` になること)。
   前の本体の `close` が決着すること (崩れると、引き継いだタブの一覧が出ない)。
   状態を受け取った後に本体の Worker だけが失われる場面は扱わない (待っている要求は決着しない。PC の Chromium でそうなる経路は見つかっていない)
@@ -907,8 +910,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   テスト (画面の側のテストはすべて通り道を通る。閉じた・終えた・用意の失敗の知らせと、`end` の途中に送った要求が決着すること、閉じる途中の状態がリスナに見えないこと)、
   eslint (本体の側を import できる場所を限る。web 版の本体の Worker の入口は client-web の module を import せず、どこからも import されない)、
   型 (本体の Worker の入口と client-core の `lib` に DOM を入れない)、Web Locks (本体のロックの持ち主は 1 つ。tsutil の DB ごとのロックが、同じ DB を 2 か所で開かないことを別に守る)、
-  ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らない)。通り道ごとのリスナを足していないことを確かめる仕組みは無い
-- 状態: 実装済み (change `workspace-handle` と `persist-client-web`。知らせをまとめることは change `ui-workspace`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
+  ブラウザでの確認のスクリプト (`client-web/scripts/browser-check.ts`。`check` に入らない)、ネイティブのアプリの確認のスクリプト (`native-check.ts`。`check` に入らない)。
+  通り道ごとのリスナを足していないことを確かめる仕組みは無い
+- 状態: 実装済み (change `workspace-handle` と `persist-client-web`。Tauri の 1 つのウィンドウは change `client-tauri-base`。知らせをまとめることは change `ui-workspace`。`client-core/src/terminal-channel/`、`client-core/src/errors.ts`、`client-core/src/plugin-format.ts`、`client-web/src/host.ts`・`terminal.ts`)
 
 ### 検索の実行器
 

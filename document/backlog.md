@@ -383,7 +383,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   開く関数とハンドル、端末の層、ワークスペースを 2 つ開いて中継サーバ経由で同期するテストは、change `workspace-handle` で作った (2026-12-07)
 - 複数のタブ: 決めた (2026-12-03 の explore)。Tauri 版はウィンドウを複数開けることが必須、web 版のブラウザのタブはできれば。
   DB と接続を持つ本体を 1 か所に置き、各ウィンドウの画面は通り道の向こうから使う (change `workspace-handle` で境を作った。architecture.md の「画面と本体を分ける」)。
-  web 版は当面 1 つのタブだけが使い、後から開いたタブが引き継ぐ (2026-12-14。change `persist-client-web`。architecture.md の「画面と本体を分ける」)。Tauri の本体の置き場所 (隠したウィンドウか別のプロセス) と通り道は client-tauri で決める
+  web 版は当面 1 つのタブだけが使い、後から開いたタブが引き継ぐ (2026-12-14。change `persist-client-web`。architecture.md の「画面と本体を分ける」)。Tauri の本体の置き場所 (隠したウィンドウか別のプロセス) と通り道は、複数のウィンドウを作るときに決める
+  (1 つのウィンドウで web 版と同じ置き場所に置く形は、2026-12-25 に change `client-tauri-base` で確かめた。「client-tauri」)
   - web の複数のタブを同時に使うときに足すもの: 画面の文脈 (タブ) が閉じたことの知らせ (MessagePort には閉じたことを確実に知る event が無く、本体の通り道の集合に参照が残る)、
     境の両側のコードの版の照合 (同じページ・同じ Worker の組み立てでは常に同じなので、今は照合しない)
   - 本体のロックの名前 (`nomie:host`) を変えるときは、古い版のタブと新しい版のタブが同時にあっても両方が本体を持とうとしないように、同じ名前の期間を置く
@@ -399,7 +400,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     (「同期の改善」の「読み込んでいないプラグインの operation を捨てる作りの見直し」の候補は採らない)。
     ワークスペースの ID は常駐の端末と関係なく要るので、「次に作る順」の 2 として残す
   - この運用で残る弱点 (2026-12-14 にユーザーがすべて受け入れた): web 版のデータはブラウザの保存領域 (OPFS は標準ではベストエフォート) にしか無く、
-    消されるとその端末にしか無い operation を失う (web 版は試用と割り切る。Tauri 版はファイルなので起きない。起動時にページで `navigator.storage.persist()` を求める。結果は問わず、消されうることは受け入れる。2026-12-14。change `persist-client-web`)。
+    消されるとその端末にしか無い operation を失う (web 版は試用と割り切る。Tauri 版も今は webview の OPFS に置くので同じで、アンインストールとアプリのデータの消去でも消える。ファイルか sqlcipher に移すまで (「client-tauri」)。起動時にページで `navigator.storage.persist()` を求める。結果は問わず、消されうることは受け入れる。2026-12-14。change `persist-client-web`)。
     最後の 1 件の取り逃し (「同期の改善」) は、次に欠番に気付くかつなぎ直すまで届かない。
     後からプラグインを足すと、過去の operation を持つ端末と同時に接続する必要がある (仕様)
 
@@ -612,6 +613,16 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
 
 ## client-tauri
 
+- 済み (2026-12-25。change `client-tauri-base`): client-web の画面と本体を、変えずに Windows と Android のアプリ (Tauri 2、1 つのウィンドウ、識別子 `net.f482.nomie`、データは webview の OPFS) に載せた。
+  確かめたのは、ユーザーの PC の Windows (WebView2。NSIS のインストーラで入れた) と、Android のエミュレーター (API 36、debug の APK) で、`client-web/scripts/native-check.ts` による
+- 実機の Android (2026-12-25 にユーザーが後回しにした): debug の APK (`net.f482.nomie.debug`。release と別のアプリ) をワイヤレス デバッグで入れて確かめる。
+  外から WSL の pinipi へ Tailscale でつなぐ (WSL の側は `tailscale serve` で 25891 番を tailnet に出してある。Android に Tailscale を入れ、`ws://<WSL の MagicDNS の名前>:25891` でつなぐ)
+- Android の署名 (2026-12-25 にユーザーが後回しにした): 鍵はユーザーの PC で作り、nomie 用のリポジトリ (ユーザーが用意する) の Actions の secret に入れ、release の APK を Actions でビルドして署名する。
+  pnote では Actions を動かさず、workflow も置かない。release の APK を実機で確かめる (`client-tauri-base` の tasks の 2.4 と 5.1)
+- LAN の IP の中継サーバへの `ws://` (Windows の Local Network Access、Android の平文の設定) は確かめていない (Windows は WSL の pinipi に `localhost` でつなぐ)
+- Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
+  確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
+- CSP (`client-tauri-base` の design の Decision 6)。Gradle の依存は lockfile が無く、依存の検査の外にある
 - sqlcipher で DB を暗号化する (https://github.com/tauri-apps/plugins-workspace/pull/2553)。
   ワークスペース DB だけでなく端末 DB も暗号化する (端末 DB は、ワークスペースとサーバのパスワードを平文で保存しているので、暗号化しないとそこが弱い所として残る)。
   鍵は保存先の口の実装が持つので、口の形は変えない見込み。形式の記録と照合は SQL だけを使うので、sqlcipher でも変わらない見込み (未確認。`persist-terminal` の design の Decision 1)

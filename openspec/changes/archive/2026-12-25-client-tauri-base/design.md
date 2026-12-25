@@ -41,6 +41,9 @@ Actions は、ユーザーが用意する nomie 用のリポジトリで動か�
    Windows の `http://tauri.localhost` から `ws://<LAN の IP>` につなげること (Chromium の Local Network Access)。どちらも Chromium 系なので動く見込みだが、端末の WebView の版による。
    試作で、Android と Windows の両方で一覧が出て、起動し直しても残ることを先に確かめる (tasks の 1)。
    参考: PC の Chromium で、client-web のビルドを COOP/COEP なしの `http://localhost` から開き、cross-origin isolation が無くても一覧が出ることを確かめた (2026-12-22、design の点検で)
+   2026-12-25 に確かめたこと: WebView2 (ユーザーの Windows の PC) と Android System WebView (エミュレーター、API 36。debug の APK) で、module の Worker、opfs-sahpool、FTS5 の trigram が動き、
+   一覧が出て、ワークスペースを作って投稿でき、web 版の端末と行き来し、起動し直しても残る (Windows は 2 回目の起動も)。`client-web/scripts/native-check.ts` で確かめた。
+   入れ子の Worker は、そのままでは動かなかった (Decision 2)。実機の Android、LAN の IP の中継サーバ、Web Locks の `steal` (Android の Activity の作り直し) は確かめていない
 
 ## Context
 
@@ -84,11 +87,16 @@ Actions は、ユーザーが用意する nomie 用のリポジトリで動か�
 
 本体の Worker と保存先は web 版のまま (opfs-sahpool で、端末 DB は `/nomie/terminal`、ワークスペース DB は `/nomie/workspaces/<actorId>`)。
 
-- 前提: WebView2 と Android System WebView で opfs-sahpool と入れ子の Worker が動くこと。未確認 (tasks の 1 で確かめる)
+- 前提: WebView2 と Android System WebView で opfs-sahpool と入れ子の Worker が動くこと。
+  2026-12-25 に確かめた結果: opfs-sahpool は動く。入れ子の Worker は、Worker の中から `http://tauri.localhost` の URL で Worker を作ると、script の読み込みが Tauri の配り方を通らずに失敗した
+  (同じ URL の fetch と、blob: の Worker からの import は通る)。この change を止めずに、tsutil の `openSqliteWasm` が DB の Worker を、入口の URL を import するだけの blob: の入口で作るように直した
+  (tsutil の change `sqlite-wasm-blob-entry`。2026-12-25 にユーザーが「Rust の側の sqlite に移す」案でなく、こちらを選んだ)。その前提として、client-web の Worker を ES module で出力する (`vite.config.ts` の `worker.format: 'es'`。
+  既定の iife は、出力の中の資源の URL を blob: の入口を基にして作るので壊れる)
 - 考え直す条件: どちらかで動かないと分かったとき (そのときは本体を Rust の側の sqlite に置く案に進み、境の通り道を Tauri の IPC にする。この change は止めて報告する)。
   sqlcipher を入れると決めたとき
 - 撤回で変わる範囲: 保存先の口の実装 (`host.ts` の保存先) と、その端末のデータ (移すか取り寄せ直す)。operation と通信の形式は変わらない
-- 守る仕組み: 無い (実機での確認だけ。tasks の 1 と 5)
+- 守る仕組み: ネイティブのアプリの確認のスクリプト (`client-web/scripts/native-check.ts`。`check` に入らず、Windows か Android の SDK のある環境で手で走らせる)。
+  blob: の入口が bundler に見落とされる壊れ方は、tsutil のブラウザの検査 (入口が `worker_file` の印付きの URL を import する) と、`browser-check.ts` の「ビルドした画面」でも分かる
 
 ### Decision 3: 識別子と scheme を固定する (戻せない)
 
@@ -143,10 +151,11 @@ Android の Activity が作り直されたとき (戻るキーで閉じてから
 `tauri android dev` は、画面を開発機の LAN の IP の http から読むので secure context でなく、OPFS が使えない (web 版の LAN の IP と同じ理由。実機で未確認)。
 Android は build したものを入れて確かめる。Windows の `tauri dev` は `localhost:35942` (client-web の dev サーバ) を読むので使える。
 
-### Decision 10: Rust と Android SDK は nix の devShell に入れない (戻せる)
+### Decision 10: Rust と Android SDK は既定の nix の devShell に入れない (戻せる)
 
 - 理由: Android SDK は nixpkgs で unfree で、ライセンスへの同意と数 GB の取得が要る。今の devShell (node・pnpm など) を使う作業すべてにそれを負わせない
 - 手順は readme に書く (rustup のターゲット、SDK・NDK の版、環境変数)。Claude の環境で使った版を記録する
+- 2026-12-25 に、Android のビルドとエミュレーターでの確認のための別の devShell (`nix develop .#android`。SDK・NDK・JDK 21・Android のターゲットの Rust・エミュレーターのイメージ) を足した。既定の devShell は変えていない
 
 ## Risks / Trade-offs
 
@@ -167,4 +176,7 @@ Android は build したものを入れて確かめる。Windows の `tauri dev`
 
 ## Open Questions
 
-- いちばん自信の無い点: Android の実機の WebView で、opfs-sahpool と入れ子の Worker が動くか (Decision 2)
+- いちばん自信の無い点: Android の実機の WebView で、opfs-sahpool と入れ子の Worker が動くか (Decision 2)。
+  2026-12-25: エミュレーターの System WebView では、blob: の入口の直しで動いた。実機は確かめていない (ユーザーが後回しにした。backlog の「client-tauri」)
+- Linux: Non-Goals だが、2026-12-23 に Claude の環境で Tauri を動かすために Linux 版を試し、WebKitGTK の OPFS と Storage API を `lib.rs` で入れるコードを足した。
+  WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、opfs-sahpool が使えず保存できない。コードは残し、確かめ方は後回し (backlog の「client-tauri」)
