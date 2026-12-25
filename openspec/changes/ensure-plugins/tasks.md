@@ -7,6 +7,7 @@
 ## 1. 本体
 
 - [ ] 1.1 `terminal.ts`: `createTerminal` の `ensurePlugins`。用意で足して書き、開く (Decision 1・2・3)。確かめ方: terminal の spec の「用意のときに登録にプラグインを足す」のシナリオが `test` と `test:yield` で通る
+- [ ] 1.3 ビルトインのプラグインを 1 つずつ外した登録を作り、足す一覧にビルトインのすべてを渡して用意し直すと開けることを、ビルトインの一覧を回して確かめる (新しいビルトインを足したときに、足す経路が通ることを固定する)。確かめ方: そのテストが通る
 - [ ] 1.2 test の helper (`serveSetup`・`setupTerminal` の `restart`・`setupFileTerminal`) が足す一覧を渡せる。確かめ方: 型検査と 1.1 のテスト
 
 ## 2. web 版
