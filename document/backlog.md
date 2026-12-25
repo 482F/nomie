@@ -617,7 +617,7 @@ operation の同期 (architecture.md の「同期の追いつきの方針」「c
   確かめたのは、ユーザーの PC の Windows (WebView2。NSIS のインストーラで入れた) と、Android のエミュレーター (API 36、debug の APK) で、`client-web/scripts/native-check.ts` による
 - 実機の Android: 2026-12-25 に moto g24 (Android 14) に debug の APK (`net.f482.nomie.debug`。release と別のアプリ) をワイヤレス デバッグで入れ、`native-check.ts` で一覧・作成と投稿・web 版との行き来を確かめた。
   確認スクリプトがアプリを強制停止したあとは、Android が webview の画面の処理を起動させなくなり、白い画面が続いた (入れ直すと戻った。手で閉じて開き直すのは問題ない。エミュレーターでは起きない)。
-  外から WSL の pinipi へ Tailscale でつなぐ (WSL の側は `tailscale serve` で 25891 番を tailnet に出してある。Android に Tailscale を入れ、`ws://<WSL の tailnet の IP>:25891` でつなぐ。2026-12-25 に moto g24 で Tailscale の経路を通した。端末のプライベート DNS とぶつかるので Tailscale の DNS は切り、名前でなく IP を使う)
+  外から WSL の pinipi へ Tailscale でつなぐ (WSL の側は `tailscale serve` で 25891 番を tailnet に出してある。Android に Tailscale を入れ、`ws://<WSL の tailnet の IP>:25891` でつなぐ。2026-12-25 に moto g24 の nomie から Tailscale でつながった (ユーザーが確かめた)。端末のプライベート DNS とぶつかるので Tailscale の DNS は切り、名前でなく IP を使う)
 - Android の署名 (2026-12-25 にユーザーが後回しにした): 鍵はユーザーの PC で作り、nomie 用のリポジトリ (ユーザーが用意する) の Actions の secret に入れ、release の APK を Actions でビルドして署名する。
   pnote では Actions を動かさず、workflow も置かない。release の APK を実機で確かめる (`client-tauri-base` の tasks の 2.4 と 5.1)
 - LAN の IP の中継サーバへの `ws://` (Windows の Local Network Access、Android の平文の設定) は確かめていない (Windows は WSL の pinipi に `localhost` でつなぐ)
