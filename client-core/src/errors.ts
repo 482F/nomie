@@ -86,6 +86,30 @@ export class ResultUnknownError extends Error {
   }
 }
 
+/**
+ * 保存したパスワードを読めない登録 (保管庫の秘密が変わった、など) の `changeConnection` で、読めないパスワードに null を渡したことを表すエラー。
+ * 読めないパスワードは補えないので、両方を渡す
+ */
+export class PasswordRequiredError extends Error {
+  override name = 'PasswordRequiredError'
+
+  constructor() {
+    super('the saved password cannot be read; enter both passwords')
+  }
+}
+
+/**
+ * 登録のパスワードの保管庫を使えない (起動の引数の扱いが「使えない」) ので、パスワードを書く要求 (`open`・`createWorkspaceOnServer`) を行わなかったことを表すエラー。
+ * 平文では書かない (design の Decision 5)
+ */
+export class SecretStoreUnavailableError extends Error {
+  override name = 'SecretStoreUnavailableError'
+
+  constructor() {
+    super('the secret store for the passwords is unavailable')
+  }
+}
+
 /** 本体の端末の層が閉じた (か閉じている途中な) ので、要求を行わなかったことを表すエラー */
 export class TerminalClosedError extends Error {
   override name = 'TerminalClosedError'
@@ -158,6 +182,8 @@ type ErrorFields = {
   terminalClosed: {}
   storageFull: {}
   blobsUnavailable: { reason: OpenFailure }
+  passwordRequired: {}
+  secretStoreUnavailable: {}
 }
 type ErrorKind = keyof ErrorFields
 
@@ -255,6 +281,18 @@ const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
     BlobsUnavailableError,
     ({ reason }) => ({ reason }),
     (fields) => new BlobsUnavailableError(fields)
+  ),
+  passwordRequired: entry(
+    'passwordRequired',
+    PasswordRequiredError,
+    () => ({}),
+    () => new PasswordRequiredError()
+  ),
+  secretStoreUnavailable: entry(
+    'secretStoreUnavailable',
+    SecretStoreUnavailableError,
+    () => ({}),
+    () => new SecretStoreUnavailableError()
   ),
 }
 

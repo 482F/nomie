@@ -7,6 +7,7 @@ import {
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { onScopeDispose, shallowRef } from 'vue'
 import ConnectedShell from './ConnectedShell.vue'
+import type { SecretReset } from './secret-store.ts'
 import { errorLabel } from './labels.ts'
 
 /*
@@ -14,7 +15,14 @@ import { errorLabel } from './labels.ts'
  * つないだら ConnectedShell が端末の層を部品の木に渡して route の画面を描く
  */
 
-const props = defineProps<{ terminal: Promise<ConnectedTerminal> }>()
+const props = withDefaults(
+  defineProps<{
+    terminal: Promise<ConnectedTerminal>
+    /** パスワードの保管庫の鍵を作り直す口 (アプリの組み立てが渡す。無ければ作り直すボタンを出さない) */
+    resetSecret?: SecretReset | null
+  }>(),
+  { resetSecret: null }
+)
 
 type State =
   | { status: 'connecting' }
@@ -71,6 +79,7 @@ function reload() {
     <ConnectedShell
       v-else-if="state.status === 'connected'"
       :terminal="state.terminal"
+      :reset-secret="resetSecret"
     />
     <section v-else-if="state.status === 'closed'">
       <p>

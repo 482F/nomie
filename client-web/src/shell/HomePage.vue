@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useEntries } from '../workspace/use-workspace.ts'
 import EntryItem from './EntryItem.vue'
+import SecretStoreNotice from './SecretStoreNotice.vue'
 import WorkspaceForm from './WorkspaceForm.vue'
 
 /* `#/`: 端末の登録の一覧 (登録した順)・開く・作る・外す */
@@ -11,6 +12,7 @@ const entries = useEntries()
 <template>
   <main class="home">
     <h1>ワークスペース</h1>
+    <SecretStoreNotice />
     <ul v-if="entries.length > 0" class="entries">
       <EntryItem v-for="entry in entries" :key="entry.id" :entry="entry" />
     </ul>

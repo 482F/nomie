@@ -1,3 +1,4 @@
+import type { RegistrationPasswords } from '@nomie/client-core/registration-password.ts'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
@@ -34,10 +35,7 @@ import {
   createTerminal,
   type TerminalStorage,
 } from '@nomie/client-core/terminal.ts'
-import {
-  openStatementGatedConnection,
-  openStore,
-} from './sql-store.ts'
+import { openStatementGatedConnection, openStore } from './sql-store.ts'
 
 /*
  * 本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意する。
@@ -427,12 +425,11 @@ function createTestStorage(places: Places): TestStorage {
   const openOf = (db: Record['db'], folder?: string) =>
     records.filter(
       (r) =>
-        r.db === db && (folder === undefined || r.folder === folder) && !r.closed
+        r.db === db &&
+        (folder === undefined || r.folder === folder) &&
+        !r.closed
     ).length
-  const targetOf = (
-    db: Record['db'],
-    folder: string
-  ): StatementTarget =>
+  const targetOf = (db: Record['db'], folder: string): StatementTarget =>
     db === 'local'
       ? { localOf: folder }
       : db === 'workspace'
@@ -449,11 +446,7 @@ function createTestStorage(places: Places): TestStorage {
       }
     }
 
-  async function deleteDb(
-    call: StorageCall,
-    db: Record['db'],
-    folder: string
-  ) {
+  async function deleteDb(call: StorageCall, db: Record['db'], folder: string) {
     await gate.pass({ call })
     if (openOf(db, folder) > 0) {
       throw new Error(`the ${db} DB of ${folder} is still open`)
@@ -469,7 +462,9 @@ function createTestStorage(places: Places): TestStorage {
     createdFolders: () => [...created],
     openCount: (folder) => openOf('workspace', folder),
     closeCounts: () =>
-      records.filter(({ db }) => db === 'workspace').map(({ closes }) => closes),
+      records
+        .filter(({ db }) => db === 'workspace')
+        .map(({ closes }) => closes),
     localOpenCount: (folder) => openOf('local', folder),
     blobOpenCount: (folder) => openOf('blob', folder),
     get failsToDelete() {
@@ -731,6 +726,7 @@ export const testDeviceMark = 'test-device'
  * @param options.plugins 開けるプラグインの定義の一覧 (省略するとビルトイン)
  * @param options.storage 保存先の口 (省略するとメモリ)
  * @param options.deviceMark 端末の印 (省略すると `testDeviceMark`)
+ * @param options.passwords 登録のパスワードの扱い (省略すると平文)
  * @param options.ensurePlugins 登録に足すプラグインの名前の一覧 (省略すると空)
  */
 export function serveSetup(
@@ -741,6 +737,7 @@ export function serveSetup(
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
     deviceMark?: string
+    passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
   } = {}
 ) {
@@ -751,6 +748,7 @@ export function serveSetup(
     reconnect: options.reconnect,
     metering: options.metering ?? 'unknown',
     deviceMark: options.deviceMark ?? testDeviceMark,
+    passwords: options.passwords ?? { kind: 'plain' },
     ensurePlugins: options.ensurePlugins,
     blobOptions: { ...defaultBlobOptions, ...options.blobOptions },
   })
@@ -809,6 +807,7 @@ export async function setupTerminal(
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
     deviceMark?: string
+    passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
   } = {}
 ) {
@@ -818,7 +817,14 @@ export async function setupTerminal(
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
   let deviceMark = options.deviceMark ?? testDeviceMark
   let ensurePlugins = options.ensurePlugins
-  let served = serveSetup({ plugins, deviceMark, ensurePlugins, ...rest })
+  let passwords = options.passwords
+  let served = serveSetup({
+    plugins,
+    deviceMark,
+    passwords,
+    ensurePlugins,
+    ...rest,
+  })
   let host = await served.setup
 
   return {
@@ -830,13 +836,14 @@ export async function setupTerminal(
     /** 今の境の本体の側を終える (端末の層は閉じない) */
     end: () => served.end(),
     /**
-     * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧と端末の印 (渡せば替える) で用意し直し、
+     * 本体の端末の層を閉じ、同じ保存先の口と、開けるプラグインの一覧と端末の印と登録のパスワードの扱い (渡せば替える) で用意し直し、
      * 新しい通り道の向こうの画面の側の端末の層を返す。用意し直すのに失敗したら reject する (本体は閉じたまま)
      */
     async restart(
       restartOptions: {
         plugins?: readonly PluginDefinition<any>[]
         deviceMark?: string
+        passwords?: RegistrationPasswords
         ensurePlugins?: readonly string[]
       } = {}
     ): Promise<ConnectedTerminal> {
@@ -845,7 +852,14 @@ export async function setupTerminal(
       plugins = restartOptions.plugins ?? plugins
       deviceMark = restartOptions.deviceMark ?? deviceMark
       ensurePlugins = restartOptions.ensurePlugins ?? ensurePlugins
-      served = serveSetup({ plugins, deviceMark, ensurePlugins, ...rest })
+      passwords = restartOptions.passwords ?? passwords
+      served = serveSetup({
+        plugins,
+        deviceMark,
+        passwords,
+        ensurePlugins,
+        ...rest,
+      })
       host = await served.setup
       return await served.connect()
     },
@@ -870,6 +884,7 @@ export async function setupFileTerminal(
     metering?: Metering
     blobOptions?: Partial<BlobOptions>
     deviceMark?: string
+    passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
   } & Parameters<typeof createFileStorage>[0] = {}
 ) {

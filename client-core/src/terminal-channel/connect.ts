@@ -42,6 +42,7 @@ import type {
   OpenFailure,
   Request,
   TerminalPort,
+  SecretStoreState,
 } from './type.ts'
 
 /** プラグインの定義の組 (キー → 定義) */
@@ -467,6 +468,8 @@ export async function connectTerminal(port: TerminalPort) {
   const ready = Promise.withResolvers<void>()
   /** 状態を受け取った */
   let connected = false
+  /** 登録のパスワードの保管庫の状態 (状態の知らせで受け取る) */
+  let secretStore: SecretStoreState = { status: 'available' }
   /** 状態の前に失敗の知らせを受けて reject した (以後の知らせを捨てる) */
   let failed = false
   /** 閉じた状態 */
@@ -541,6 +544,7 @@ export async function connectTerminal(port: TerminalPort) {
   ) {
     switch (notification.type) {
       case 'state':
+        secretStore = notification.secretStore
         for (const state of notification.workspaces) {
           if (state.status === 'opened') {
             addOpened(state)
@@ -660,6 +664,10 @@ export async function connectTerminal(port: TerminalPort) {
 
   return {
     addEventListener: events.addEventListener,
+    /** 登録のパスワードの保管庫の状態 (用意の後は変わらない) */
+    secretStore(): SecretStoreState {
+      return secretStore
+    },
     /** 閉じた状態か (本体の端末の層が閉じたか、境の本体の側を終えた) */
     isClosed(): boolean {
       return closed

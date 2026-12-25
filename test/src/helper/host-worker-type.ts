@@ -26,6 +26,11 @@ export type HostWorkerData = {
   droppingServer?: boolean
   /** 最初に作っておく登録 (登録した順) */
   entries?: InitialEntry[]
+  /**
+   * 登録のパスワードの扱い (省略すると平文)。`unavailable` は保管庫を使えない扱い。
+   * `changed` は、最初の登録を鍵 a で作り、本体を鍵 b で用意する (保存したパスワードを読めない項目になる)
+   */
+  secret?: 'unavailable' | 'changed'
 }
 
 /** 親への知らせ */

@@ -75,9 +75,9 @@ const webPatterns: ImportPattern[] = [
   },
 ]
 
-/** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・端末の印を本体に渡す形・定義と型) */
+/** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・端末の印と本体の起動の引数・定義と型) */
 const uiCoreModules =
-  '(terminal-channel/(connect|type)|errors|workspace-key|handle|query-language|device-mark|plugin/type)\\.ts$|plugin/(definer|builtin)/'
+  '(terminal-channel/(connect|type)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type)\\.ts$|plugin/(definer|builtin)/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {
@@ -183,6 +183,32 @@ function withUrlRules(rules: ReturnType<typeof restrictImports>) {
   } satisfies Linter.RulesRecord
 }
 
+/**
+ * restrictImports の規則に、登録のパスワードの列を表の定義から引く書き方の禁止を足す (change `os-secret-store` の design の Decision 4)。
+ * 2 列を書くのは `registration-password.ts` の `writePasswords` だけで、そこは分割代入で引くので、この selector に当たらない。
+ * 守れない: ほかのファイルでの分割代入と、列名を文字列で書いた文 (どちらもテストが行の文字列を読んで確かめる)
+ */
+function withPasswordColumnRules(rules: ReturnType<typeof restrictImports>) {
+  const message =
+    '登録のパスワードの列は registration-password.ts の writePasswords だけが書く (鍵があれば暗号文だけを書くため)。'
+  return {
+    ...rules,
+    'no-restricted-syntax': [
+      ...rules['no-restricted-syntax'],
+      {
+        selector:
+          "MemberExpression[object.name='registrationColumns'][property.name=/^(serverPass|workspacePass)$/]",
+        message,
+      },
+      {
+        selector:
+          "MemberExpression[object.property.name='columns'][property.name=/^(serverPass|workspacePass)$/]",
+        message,
+      },
+    ],
+  } satisfies Linter.RulesRecord
+}
+
 /** client-web の画面 (src) の import の規則: 上の pattern と、ページの端末の層 */
 const webSrcPatterns: ImportPattern[] = [
   ...webPatterns,
@@ -261,7 +287,7 @@ export default defineConfig([
   // 同じファイルに当たる設定では、同じ規則は後のものが前のものを置き換えるので、ファイルの組ごとに、当たる pattern をすべて並べる
   {
     files: ['client-core/**/*.ts'],
-    rules: restrictImports(corePatterns),
+    rules: withPasswordColumnRules(restrictImports(corePatterns)),
   },
   // user を指定して operator を呼ぶ内部の口は、本体のログイン (workspace.ts) だけが使う
   // (手元の operation の user をログイン中のユーザ以外にできるため)

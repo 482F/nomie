@@ -60,6 +60,28 @@ export type ConnectionSettings = {
   workspace: { name: string; pass: string }
 }
 
+/**
+ * 保存した接続の設定。パスワードの null は、保存したパスワードを読めないこと (change `os-secret-store`)。
+ * パスワードの無い設定では接続を試さない (接続の状態は段階 `password` の失敗)
+ */
+export type StoredConnection = {
+  server: { url: string; pass: string | null }
+  workspace: { name: string; pass: string | null }
+}
+
+/** 保存した設定のパスワードが両方あれば接続の設定にし、どちらかが無ければ null */
+export function connectionSettingsOf(
+  stored: StoredConnection
+): ConnectionSettings | null {
+  const { server, workspace } = stored
+  return server.pass === null || workspace.pass === null
+    ? null
+    : {
+        server: { url: server.url, pass: server.pass },
+        workspace: { name: workspace.name, pass: workspace.pass },
+      }
+}
+
 /** 保存した接続の設定の変更。パスワードの null は、保存したものを変えないこと */
 export type ConnectionChange = {
   serverUrl: string
@@ -67,8 +89,12 @@ export type ConnectionChange = {
   workspacePass: string | null
 }
 
-/** 接続中の段階 (失敗したときの段階)。`workspaceId` は、ワークスペースのログインで、保存した識別子とサーバの識別子が違った */
+/**
+ * 接続中の段階 (失敗したときの段階)。`workspaceId` は、ワークスペースのログインで、保存した識別子とサーバの識別子が違った。
+ * `password` は、保存したパスワードを読めないので接続を試さなかった
+ */
 export type ConnectionStage =
+  | 'password'
   | 'connect'
   | 'serverLogin'
   | 'workspaceLogin'
@@ -253,7 +279,8 @@ export async function openWorkspace({
     options: blobOptions,
   },
 }: {
-  connection: ConnectionSettings
+  /** 接続の設定。パスワードの無い (読めない) 設定なら、`reconnectWith` まで接続を試さない */
+  connection: StoredConnection
   plugins: readonly PluginDefinition<any>[]
   storage: () => Promise<SqlConnection>
   mode: DbOpenMode
@@ -427,13 +454,22 @@ export async function openWorkspace({
   }
 
   // 接続の状態
-  let state: ConnectionState = { status: 'connecting' }
+  /** パスワードの無い設定の失敗の状態 */
+  const passwordMissing: ConnectionState = {
+    status: 'failed',
+    stage: 'password',
+    retrying: false,
+  }
+  let state: ConnectionState =
+    connectionSettingsOf(initialSettings) === null
+      ? passwordMissing
+      : { status: 'connecting' }
   function setState(next: ConnectionState) {
     state = next
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
   // 今の接続の設定。替えるたびに新しい値にし、試行は自分が始まったときの値と同じかで、設定を替えられたかを見分ける
-  let settings: ConnectionSettings = { ...initialSettings }
+  let settings: StoredConnection = { ...initialSettings }
   // 今の試行の AbortController と、次の試行までの待ちを終える関数。閉じる処理と設定を替える処理だけが外から使う
   let currentAttempt: AbortController | undefined
   let endWait: (() => void) | undefined
@@ -447,9 +483,12 @@ export async function openWorkspace({
    * 打ち切られても、pinipi の connect の決着を待ってから終わる (導出は途中で止まらず、その間の次の connect は失敗するため)。
    * 試行が終わったあとに残る処理は無い (接続は finally で終える) ので、前の試行の後始末が次の試行の状態を書くことは無い
    */
-  async function attempt(controller: AbortController): Promise<AttemptOutcome> {
+  async function attempt(
+    controller: AbortController,
+    own: StoredConnection,
+    usable: ConnectionSettings
+  ): Promise<AttemptOutcome> {
     const { signal } = controller
-    const own = settings
     // 試行の中から状態を書く口。閉じたあとと、設定を替えられたあとは何もしない (閉じたと、次の試行の接続中を上書きしない)
     const isCurrent = () => !closing && settings === own
     const report = (next: ConnectionState) => {
@@ -485,7 +524,7 @@ export async function openWorkspace({
         reconnect.attemptTimeoutMs
       )
       try {
-        connection = await connectUntil(c2c, own, signal)
+        connection = await connectUntil(c2c, usable, signal)
         stage = 'serverLogin'
         const serverLoggedIn = await connection.loginServer()
         assertConnectionAlive()
@@ -550,13 +589,29 @@ export async function openWorkspace({
     let retries = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     for (;;) {
+      const own = settings
+      const usable = connectionSettingsOf(own)
+      if (usable === null) {
+        // パスワードの無い設定では接続を試さず、設定を替えられるか閉じるまで待つ
+        if (state !== passwordMissing) {
+          setState(passwordMissing)
+        }
+        await new Promise<void>((resolve) => {
+          endWait = resolve
+        })
+        endWait = undefined
+        if (closing) {
+          return
+        }
+        retries = 0
+        continue
+      }
       if (state.status !== 'connecting') {
         setState({ status: 'connecting' })
       }
-      const own = settings
       const controller = new AbortController()
       currentAttempt = controller
-      const outcome = await attempt(controller)
+      const outcome = await attempt(controller, own, usable)
       currentAttempt = undefined
       if (closing) {
         return

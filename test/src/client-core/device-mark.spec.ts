@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
   decideDeviceMark,
-  deviceMarkOfHostWorkerName,
-  hostWorkerName,
   unknownDeviceMark,
 } from '@nomie/client-core/device-mark.ts'
 
@@ -73,21 +71,4 @@ describe('ページが印を決める', () => {
       ).rejects.toThrow('unexpected value')
     }
   )
-})
-
-describe('本体の Worker の名前', () => {
-  test.each([[mark], [unknownDeviceMark]])('印 %s は往復する', (value) => {
-    expect(deviceMarkOfHostWorkerName(hostWorkerName(value))).toBe(value)
-  })
-
-  test.each([[''], ['nomie-host:'], [mark], ['other:x']])(
-    '読めない名前 %j は例外を投げる',
-    (name) => {
-      expect(() => deviceMarkOfHostWorkerName(name)).toThrow('unexpected name')
-    }
-  )
-
-  test('空の印では名前を作らない', () => {
-    expect(() => hostWorkerName('')).toThrow()
-  })
 })

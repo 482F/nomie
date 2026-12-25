@@ -55,6 +55,11 @@ export type OpenFailure =
   /** その他の失敗 */
   | { kind: 'error'; error: ErrorSummary }
 
+/** 登録のパスワードの保管庫の状態 (本体の端末の層の用意の後は変わらない)。使えなければ理由を持つ */
+export type SecretStoreState =
+  | { status: 'available' }
+  | { status: 'unavailable'; error: ErrorSummary }
+
 /** 画面の側に写す、開いた項目のハンドルの状態 */
 export type HandleState = {
   id: string
@@ -175,7 +180,7 @@ export type Result =
 /** 本体からの知らせ。本体で起きた順に届く */
 export type Notification =
   /** 本体の端末の層を用意できたときの、今の状態の全体 (一覧の項目。登録した順)。用意の後につないだ通り道には、つないだときに送る */
-  | { type: 'state'; workspaces: EntryState[] }
+  | { type: 'state'; workspaces: EntryState[]; secretStore: SecretStoreState }
   /**
    * 本体の端末の層の用意に失敗した (状態の代わりに送る。失敗の後につないだ通り道にも送る)。
    * 理由は、開けなかった登録の理由と同じ規則で決める (用意では `missing` は起きない)

@@ -1,5 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import {
+  importRegistrationPasswordKey,
+  type RegistrationPasswords,
+} from '@nomie/client-core/registration-password.ts'
 import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
 import { startRelayServer } from './c2c.ts'
 import type {
@@ -29,8 +33,12 @@ const data = workerData as HostWorkerData
 const plugins = Object.values(builtinPluginDefs)
 
 /** 最初の登録を作る (開いてから閉じ、`missing` の項目のワークスペース DB を、`localMissing` の項目の端末固有の DB を消す) */
-async function register(storage: TestStorage, entries: InitialEntry[]) {
-  const setup = await setupTerminal({ plugins, storage })
+async function register(
+  storage: TestStorage,
+  entries: InitialEntry[],
+  passwords: RegistrationPasswords
+) {
+  const setup = await setupTerminal({ plugins, storage, passwords })
   for (const entry of entries) {
     await setup.terminal.open(
       { server: entry.server, workspace: entry.workspace },
@@ -58,10 +66,32 @@ const relay =
 const dropping = data.droppingServer ? await startDroppingServer() : null
 const fileStorage = data.entries?.length ? await createFileStorage() : null
 const storage = fileStorage ?? createMemoryStorage()
-if (data.entries?.length) {
-  await register(storage, data.entries)
+/** 固定の秘密から作った鍵 */
+async function keyOf(byte: number): Promise<RegistrationPasswords> {
+  return {
+    kind: 'sealed',
+    key: await importRegistrationPasswordKey(
+      new Uint8Array(32).fill(byte).buffer
+    ),
+  }
 }
-const served = serveSetup({ plugins, storage })
+const passwords: RegistrationPasswords =
+  data.secret === 'unavailable'
+    ? {
+        kind: 'unavailable',
+        error: { name: 'NoStorageAccess', message: 'the keyring is locked' },
+      }
+    : data.secret === 'changed'
+      ? await keyOf(2)
+      : { kind: 'plain' }
+if (data.entries?.length) {
+  await register(
+    storage,
+    data.entries,
+    data.secret === 'changed' ? await keyOf(1) : { kind: 'plain' }
+  )
+}
+const served = serveSetup({ plugins, storage, passwords })
 // Node の MessagePort は onmessage への代入で受け取りを始める (TerminalPort の約束どおり。型は DOM の MessagePort と違う)
 served.connectPort(data.port as unknown as TerminalPort)
 

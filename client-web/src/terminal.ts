@@ -1,8 +1,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
-  decideDeviceMark,
-  hostWorkerName,
-} from '@nomie/client-core/device-mark.ts'
+  decideHostStart,
+  registrationSecretName,
+  type HostStart,
+} from '@nomie/client-core/host-start.ts'
 import { TerminalSetupFailedError } from '@nomie/client-core/errors.ts'
 import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 
@@ -12,7 +13,7 @@ import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
  * 本体の Worker との約束 (本体の側は `host.ts`):
  * - 通り道 (MessagePort) をそのまま message として渡す (transfer する)
  * - 本体の Worker は、一番外のコードの最後の文で `'started'` を送る
- * - 端末の印を Worker の名前に入れて Worker を作る (`device-mark.ts` の `hostWorkerName`)
+ * - Worker を作った直後に、通り道より前の最初のメッセージで起動の引数 (`host-start.ts`。端末の印と登録のパスワードの扱い) を送る
  */
 
 /** 保存領域の持続化を求め、結果をコンソールに出す。結果を待たず、結果によって何も変えない。呼べない環境では呼ばない */
@@ -33,13 +34,16 @@ function requestPersistentStorage() {
  */
 async function startHost() {
   requestPersistentStorage()
-  let deviceMark: string
+  let start: HostStart
   try {
-    // Tauri の PC 版なら OS の端末の ID のハッシュ。Android とブラウザは呼ばずに固定の値
-    deviceMark = await decideDeviceMark({
+    // 端末の印: Tauri の PC 版なら OS の端末の ID のハッシュ。Android とブラウザは呼ばずに固定の値。
+    // 登録のパスワード: Tauri なら保管庫の秘密から作った鍵 (読めなければ「使えない」で、アプリは起動する)。ブラウザは平文
+    start = await decideHostStart({
       tauri: isTauri(),
       android: /Android/.test(navigator.userAgent),
       invokeDeviceMark: () => invoke('device_mark'),
+      invokeSecret: () =>
+        invoke('secret_get_or_create', { name: registrationSecretName }),
     })
   } catch (error) {
     throw new TerminalSetupFailedError({
@@ -54,8 +58,9 @@ async function startHost() {
   }
   const worker = new Worker(new URL('./host.ts', import.meta.url), {
     type: 'module',
-    name: hostWorkerName(deviceMark),
   })
+  // 起動の引数は通り道より前に送る (本体は受けるまで端末の層を用意しない)
+  worker.postMessage(start)
   let started = false
   let settled = false
   worker.addEventListener('message', ({ data }: MessageEvent) => {
@@ -101,3 +106,12 @@ async function startHost() {
 }
 
 export const terminal = startHost()
+
+/**
+ * 登録のパスワードの保管庫の秘密を作り直し、成功したらページを読み込み直す (Tauri の中だけ。新しい秘密で本体を用意し直す)。
+ * 失敗したら読み込み直さずに reject する (前の秘密は消えていることがある)
+ */
+export async function resetRegistrationSecret(): Promise<void> {
+  await invoke('secret_reset', { name: registrationSecretName })
+  location.reload()
+}

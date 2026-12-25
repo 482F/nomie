@@ -4,7 +4,7 @@ import {
   SqliteWasmAlreadyExistsError,
   SqliteWasmNotFoundError,
 } from '@my/util/sql-store/sqlite-wasm.ts'
-import { deviceMarkOfHostWorkerName } from '@nomie/client-core/device-mark.ts'
+import { readHostStart, type HostStart } from '@nomie/client-core/host-start.ts'
 import { TerminalClosedError } from '@nomie/client-core/errors.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
@@ -22,11 +22,12 @@ import {
  * ページとの約束 (ページの側は `terminal.ts`):
  * - ページは、通り道 (MessagePort) をそのまま message として渡す (transfer する)。用意の前でもつなげる
  * - このファイルは、一番外のコードの最後の文で `'started'` を送る。それより前の失敗は、ページの Worker の `error` になる
- * - ページは、端末の印を Worker の名前に入れて Worker を作る (`device-mark.ts` の `hostWorkerName`)。読めない名前は、`'started'` の前に例外を投げる
+ * - ページは、Worker を作った直後に、通り道より前の最初のメッセージで起動の引数 (`host-start.ts`) を送る。
+ *   受けるまで端末の層を用意しない。形に合わなければ、用意の失敗を通り道に知らせる
  */
 
-/** 端末の印 (ページが Worker の名前で渡す) */
-const deviceMark = deviceMarkOfHostWorkerName(self.name)
+/** 起動の引数 (ページの最初のメッセージ) */
+const hostStart = Promise.withResolvers<HostStart>()
 
 /** origin で 1 つの本体のロックの名前 (保存されないが、変えるときは古い版と新しい版で同じ名前を使う期間を置く) */
 const hostLockName = 'nomie:host'
@@ -249,6 +250,7 @@ function reportFailures(handle: TerminalHandle) {
 
 /** 本体の端末の層を用意する。用意で開いた項目と、後で開いた項目の両方に、失敗の知らせのリスナを足す */
 async function setupHost() {
+  const start = await hostStart.promise
   const terminal = await createTerminal({
     plugins: Object.values(builtinPluginDefs),
     storage: opfsStorage,
@@ -256,7 +258,8 @@ async function setupHost() {
     checkReadScope: import.meta.env.DEV,
     // ブラウザには、従量制の回線かを確かに知る手段が無い
     metering: 'unknown',
-    deviceMark,
+    deviceMark: start.deviceMark,
+    passwords: start.passwords,
     // ビルトインのプラグインは、どの登録でも開く (コードの更新で足したビルトインを、今の登録にも足す)
     ensurePlugins: Object.keys(builtinPluginDefs),
   })
@@ -322,9 +325,20 @@ async function stepDown() {
   self.close()
 }
 
+let startReceived = false
 self.addEventListener('message', ({ data }: MessageEvent) => {
   if (data instanceof MessagePort) {
     served.connect(data)
+    return
+  }
+  // 最初の、通り道でないメッセージが起動の引数。2 つ目以降は無視する
+  if (!startReceived) {
+    startReceived = true
+    try {
+      hostStart.resolve(readHostStart(data))
+    } catch (error) {
+      hostStart.reject(error)
+    }
   }
 })
 

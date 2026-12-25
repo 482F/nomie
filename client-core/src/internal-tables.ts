@@ -1,3 +1,4 @@
+import type { StoredPassword } from './registration-password.ts'
 import {
   createTableDef,
   normalizeSqlText,
@@ -99,7 +100,7 @@ export type RegistrationState = 'creating' | 'ready' | 'removing'
  * tsutil の `createTableDef` は、表に 1 行を強いる制約を書けない)。
  * 項目の識別子はフォルダの ID で、行には持たない。`position` は登録した順の整数 (端末の中で比べる)。
  * `state` は作りかけと消しかけの印 (用意のときに、行を失ったフォルダと取り違えずに片付けるため)。
- * 接続の設定のパスワードは平文で持つ (起動時に自動で接続するため)。主キーは actorId (tsutil が整数の `id` の列を足さないように)
+ * 接続の設定のパスワードは、鍵があれば暗号文、無ければ平文で持つ (`registration-password.ts`。起動時に自動で接続するため)。主キーは actorId (tsutil が整数の `id` の列を足さないように)
  */
 export const registrationTableDef = createTableDef(
   'registration',
@@ -110,9 +111,9 @@ export const registrationTableDef = createTableDef(
     state: { type: string<RegistrationState>(), notNull: true },
     position: { type: integer(), notNull: true },
     serverUrl: { type: string(), notNull: true },
-    serverPass: { type: string(), notNull: true },
+    serverPass: { type: string<StoredPassword>(), notNull: true },
     workspaceName: { type: string(), notNull: true },
-    workspacePass: { type: string(), notNull: true },
+    workspacePass: { type: string<StoredPassword>(), notNull: true },
     /** 開くプラグインの名前の一覧 */
     plugins: { type: json<string[]>(), notNull: true },
     /** ログイン中のユーザ */

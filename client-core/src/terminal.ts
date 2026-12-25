@@ -8,9 +8,17 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import {
   AlreadyOpenError,
+  PasswordRequiredError,
+  SecretStoreUnavailableError,
   TerminalClosedError,
   WorkspaceClosedError,
 } from './errors.ts'
+import {
+  openPassword,
+  passwordColumns,
+  writePasswords,
+  type RegistrationPasswords,
+} from './registration-password.ts'
 import { DbMissingError } from './db-format.ts'
 import {
   createBlobDevice,
@@ -24,18 +32,20 @@ import {
 } from './internal-tables.ts'
 import { prepareLocalDb, type LocalDb } from './local-db.ts'
 import { failureOf, toErrorSummary } from './open-failure.ts'
-import type { OpenFailure } from './terminal-channel/type.ts'
+import type { OpenFailure, SecretStoreState } from './terminal-channel/type.ts'
 import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
 import { collectDefinitions } from './plugin-manager.ts'
 import type { PluginDefinition } from './plugin/type.ts'
 import {
+  createWorkspaceOnServer,
   openSqlStore,
   openWorkspace,
   type ConnectionChange,
   type ConnectionSettings,
   type OpenedWorkspace,
   type ReconnectOptions,
+  type StoredConnection,
 } from './workspace.ts'
 import { workspaceKey } from './workspace-key.ts'
 
@@ -104,8 +114,8 @@ export type Terminal = Awaited<ReturnType<typeof createTerminal>>
 type Registered = {
   /** 同じワークスペースを見分けるキー (`workspaceKey`) */
   key: string
-  /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える) */
-  settings: ConnectionSettings
+  /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える)。パスワードの null は読めない */
+  settings: StoredConnection
   /** このフォルダの端末固有の DB (端末の層が持ち、`remove` と `close` で閉じる) */
   local: LocalDb
 }
@@ -147,6 +157,7 @@ type FolderRead =
  * @param options.metering 従量制の回線かを、どう知るか (`setMetered` で知らせるか、知る手段が無いか)
  * @param options.ensurePlugins 登録に足すプラグインの名前の一覧 (省略すると空)。用意で読めた登録の名前の一覧に無ければ後ろに足して開き、開けたら登録の行に書く。足すだけで、消さない
  * @param options.deviceMark この端末の印。登録の行の印と違えば、用意で開く前に actorId を振り直す (作り方は呼ぶ側が決め、ここは文字列として比べるだけ)
+ * @param options.passwords 登録のパスワードの扱い (平文・鍵・使えない。`registration-password.ts`)
  */
 export async function createTerminal({
   plugins,
@@ -154,6 +165,7 @@ export async function createTerminal({
   checkReadScope,
   metering,
   deviceMark,
+  passwords,
   ensurePlugins = [],
   reconnect,
   blobOptions = defaultBlobOptions,
@@ -163,6 +175,7 @@ export async function createTerminal({
   checkReadScope: boolean
   metering: Metering
   deviceMark: string
+  passwords: RegistrationPasswords
   ensurePlugins?: readonly string[]
   /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
@@ -339,15 +352,50 @@ export async function createTerminal({
     console.info('the device mark differs; the workspace gets a new actor ID')
     return { row: { ...row, actorId, deviceMark } }
   }
+  /**
+   * 登録の行の接続の設定を読む。パスワードは `openPassword` で読み (読めなければ null)、鍵があって平文だった列があれば、
+   * 開く前に 2 列を暗号文に書き直す (change `os-secret-store` の design の Decision 4。書けなければコンソールに出し、次の用意でまた書く)
+   */
+  async function readSettings(
+    row: RegistrationRow,
+    local: LocalDb
+  ): Promise<StoredConnection> {
+    const server = await openPassword(passwords, row.serverPass)
+    const workspace = await openPassword(passwords, row.workspacePass)
+    if (
+      passwords.kind === 'sealed' &&
+      (server.plain || workspace.plain) &&
+      server.password !== null &&
+      workspace.password !== null
+    ) {
+      try {
+        const columns = await passwordColumns(passwords, {
+          serverPass: server.password,
+          workspacePass: workspace.password,
+        })
+        await local.run((store) => writePasswords(store, columns))
+      } catch (error) {
+        console.error(
+          'failed to seal the plain passwords of the registration',
+          error
+        )
+      }
+    }
+    return {
+      server: { url: row.serverUrl, pass: server.password },
+      workspace: { name: row.workspaceName, pass: workspace.password },
+    }
+  }
   const readyFolders = (
     await Promise.all(
       reads.flatMap(({ folder, read }) =>
         read.kind === 'ready'
           ? [
-              reassignIfMoved(read.row, read.local).then((result) => ({
+              reassignIfMoved(read.row, read.local).then(async (result) => ({
                 folder,
                 local: read.local,
                 ...result,
+                settings: await readSettings(result.row, read.local),
               })),
             ]
           : []
@@ -365,19 +413,21 @@ export async function createTerminal({
   // 振り直しに失敗した登録と、同じキーか同じ actorId の 2 つ目の登録 (正規化が変わったとき・同じ端末の中でフォルダを複製したとき) は、開かずに「その他の失敗」にする
   const keys = new Set<string>()
   const actorIds = new Set<string>()
-  const prepared = readyFolders.map(({ folder, row, local, failure }) => {
-    const key = workspaceKey(row.serverUrl, row.workspaceName)
-    const refused: Error | undefined =
-      failure ??
-      (keys.has(key)
-        ? new AlreadyOpenError()
-        : actorIds.has(row.actorId)
-          ? new Error('another registration has the same actor ID')
-          : undefined)
-    keys.add(key)
-    actorIds.add(row.actorId)
-    return { folder, row, local, key, refused }
-  })
+  const prepared = readyFolders.map(
+    ({ folder, row, local, failure, settings }) => {
+      const key = workspaceKey(row.serverUrl, row.workspaceName)
+      const refused: Error | undefined =
+        failure ??
+        (keys.has(key)
+          ? new AlreadyOpenError()
+          : actorIds.has(row.actorId)
+            ? new Error('another registration has the same actor ID')
+            : undefined)
+      keys.add(key)
+      actorIds.add(row.actorId)
+      return { folder, row, local, settings, key, refused }
+    }
+  )
 
   /** 中身の取り寄せの列 (端末に 1 本) */
   const blobDevice = createBlobDevice(storage, metering, blobOptions)
@@ -463,18 +513,11 @@ export async function createTerminal({
     handle.whenClosed().then(abort, abort)
   }
 
-  /** 登録の行の接続の設定 */
-  function settingsOf(row: RegistrationRow): ConnectionSettings {
-    return {
-      server: { url: row.serverUrl, pass: row.serverPass },
-      workspace: { name: row.workspaceName, pass: row.workspacePass },
-    }
-  }
-
   /** 登録を開く (用意のとき)。開けなければ理由を返す */
   async function openRegistered(
     folder: string,
     row: RegistrationRow,
+    settings: StoredConnection,
     local: LocalDb
   ): Promise<{ handle: OpenedWorkspace } | { reason: OpenFailure }> {
     // 登録の名前の一覧の後ろに、足す一覧の名前で無いものを渡した順で足す (足した一覧で開けなければ、行は変えない)
@@ -489,7 +532,7 @@ export async function createTerminal({
         return { reason: { kind: 'missing' } }
       }
       const handle = await openWorkspace({
-        connection: settingsOf(row),
+        connection: settings,
         plugins: defs,
         storage: async () => connection,
         mode: 'open',
@@ -527,18 +570,18 @@ export async function createTerminal({
 
   // 登録をすべて並行に開き、どれも決着してから登録した順に一覧に加える (加えた event は出さない)
   const results = await Promise.all(
-    prepared.map(({ folder, row, local, refused }) =>
+    prepared.map(({ folder, row, settings, local, refused }) =>
       refused
         ? { reason: failureOf(refused) }
-        : openRegistered(folder, row, local)
+        : openRegistered(folder, row, settings, local)
     )
   )
-  prepared.forEach(({ folder, row, local, key }, i) => {
+  prepared.forEach(({ folder, settings, local, key }, i) => {
     const result = results[i]!
     const common = {
       id: folder,
       key,
-      settings: settingsOf(row),
+      settings,
       local,
     }
     enter(
@@ -561,6 +604,11 @@ export async function createTerminal({
   ): Promise<{ id: string; handle: TerminalHandle }> {
     assertOpen()
     const defs = definitionsOf(names)
+    // パスワードを書けない (保管庫を使えない) なら、何も作らずに失敗する。暗号文は行を書く前に作る
+    const columns = await passwordColumns(passwords, {
+      serverPass: connection.server.pass,
+      workspacePass: connection.workspace.pass,
+    })
     const key = workspaceKey(connection.server.url, connection.workspace.name)
     if (
       opening.has(key) ||
@@ -594,9 +642,9 @@ export async function createTerminal({
               state: 'creating',
               position,
               serverUrl: connection.server.url,
-              serverPass: connection.server.pass,
+              serverPass: columns.serverPass,
               workspaceName: connection.workspace.name,
-              workspacePass: connection.workspace.pass,
+              workspacePass: columns.workspacePass,
               plugins: [...names],
               user: null,
             },
@@ -655,17 +703,22 @@ export async function createTerminal({
       return entry
     }
     const { key: oldKey, settings, local } = openedEntry()
+    // 読めないパスワード (null) は補えない (change `os-secret-store` の design の Decision 4)
+    const serverPass = change.serverPass ?? settings.server.pass
+    const workspacePass = change.workspacePass ?? settings.workspace.pass
+    if (serverPass === null || workspacePass === null) {
+      throw new PasswordRequiredError()
+    }
     // 名前は変えない (名前が違えば別のワークスペース)
     const next: ConnectionSettings = {
-      server: {
-        url: change.serverUrl,
-        pass: change.serverPass ?? settings.server.pass,
-      },
-      workspace: {
-        name: settings.workspace.name,
-        pass: change.workspacePass ?? settings.workspace.pass,
-      },
+      server: { url: change.serverUrl, pass: serverPass },
+      workspace: { name: settings.workspace.name, pass: workspacePass },
     }
+    // 保管庫を使えなければ、端末固有の DB に書かずにその起動の間だけ接続し直す (design の Decision 5)。書くなら暗号文を先に作る
+    const columns =
+      passwords.kind === 'unavailable'
+        ? undefined
+        : await passwordColumns(passwords, { serverPass, workspacePass })
     const key = workspaceKey(next.server.url, next.workspace.name)
     // キーが変わるなら、`open` と同じく、重なりを調べて、書き終えるまでキーを取っておく
     const moving = key !== oldKey
@@ -684,14 +737,12 @@ export async function createTerminal({
       if (moving) {
         await removingByKey.get(key)
       }
-      await local.run((store) =>
-        store.sql`
-          UPDATE ${registrationTable}
-          SET ${raw(registrationColumns.serverUrl.name)} = ${next.server.url},
-            ${raw(registrationColumns.serverPass.name)} = ${next.server.pass},
-            ${raw(registrationColumns.workspacePass.name)} = ${next.workspace.pass}
-        `.execute()
-      )
+      if (columns) {
+        // パスワードの列を書くのは `writePasswords` だけ (`registration-password.ts` の不変条件)
+        await local.run((store) =>
+          writePasswords(store, columns, next.server.url)
+        )
+      }
       // 書く間に外されていたら失敗にする
       const entry = openedEntry()
       entry.key = key
@@ -827,6 +878,26 @@ export async function createTerminal({
         return
       }
       await trackPending(unregister(entry))
+    },
+    /** 登録のパスワードの保管庫の状態 (用意の後は変わらない) */
+    secretStore(): SecretStoreState {
+      return passwords.kind === 'unavailable'
+        ? { status: 'unavailable', error: passwords.error }
+        : { status: 'available' }
+    },
+    /**
+     * サーバにワークスペースを作る (開かない)。保管庫を使えなければ、作らずに `SecretStoreUnavailableError` で失敗する
+     * (作っても登録できず、サーバにだけ残るため)
+     */
+    async createWorkspaceOnServer(
+      connection: ConnectionSettings,
+      options?: { timeoutMs?: number }
+    ): Promise<void> {
+      assertOpen()
+      if (passwords.kind === 'unavailable') {
+        throw new SecretStoreUnavailableError()
+      }
+      await createWorkspaceOnServer(connection, options)
     },
     /** この端末の回線が従量制かを知らせる。変わるたびに呼ぶ */
     setMetered(metered: boolean): void {

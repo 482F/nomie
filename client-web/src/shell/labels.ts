@@ -1,3 +1,7 @@
+import {
+  PasswordRequiredError,
+  SecretStoreUnavailableError,
+} from '@nomie/client-core/errors.ts'
 import type {
   ConnectionState,
   ErrorSummary,
@@ -28,6 +32,8 @@ function failedStageLabel(
   stage: Extract<ConnectionState, { status: 'failed' }>['stage']
 ): string {
   switch (stage) {
+    case 'password':
+      return '保存したパスワードを読めません。接続の設定で入れ直してください'
     case 'connect':
       return 'サーバに接続できません'
     case 'serverLogin':
@@ -39,8 +45,14 @@ function failedStageLabel(
   }
 }
 
-/** 失敗の名前と message */
+/** 失敗の名前と message (保管庫と、読めないパスワードの失敗は、その意味) */
 export function errorLabel(error: ErrorSummary | unknown): string {
+  if (error instanceof PasswordRequiredError) {
+    return '保存したパスワードを読めないので、サーバとワークスペースの両方のパスワードを入れてください'
+  }
+  if (error instanceof SecretStoreUnavailableError) {
+    return 'パスワードの保管庫を読めないので、ワークスペースを登録できません'
+  }
   if (error instanceof Error) {
     return `${error.name}: ${error.message}`
   }

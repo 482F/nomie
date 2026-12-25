@@ -10,7 +10,6 @@ import { isSamePluginFormat } from '../plugin-format.ts'
 import type { JsonValue } from '../plugin/type.ts'
 import { failureOf } from '../open-failure.ts'
 import type { Terminal, TerminalEntry, TerminalHandle } from '../terminal.ts'
-import { createWorkspaceOnServer } from '../workspace.ts'
 import { assertJsonValue, decodeMessage, encodeMessage } from './message.ts'
 import type {
   EntryState,
@@ -233,6 +232,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
     const state: Notification = {
       type: 'state',
       workspaces: terminal.list().map(entryStateOf),
+      secretStore: terminal.secretStore(),
     }
     send(port, {
       kind: 'notifications',
@@ -294,7 +294,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
         return { value: id }
       }
       case 'createWorkspaceOnServer':
-        await createWorkspaceOnServer(request.connection)
+        await terminal.createWorkspaceOnServer(request.connection)
         return undefined
       case 'changeConnection':
         await terminal.changeConnection(request.workspace, request.change)

@@ -4,6 +4,7 @@ import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
 import {
   AlreadyOpenError,
   ResultUnknownError,
+  SecretStoreUnavailableError,
   WorkspaceExistsError,
 } from '@nomie/client-core/errors.ts'
 import type { ConnectionSettings } from '@nomie/client-core/terminal-channel/type.ts'
@@ -60,6 +61,10 @@ const label = computed(() => (props.mode === 'open' ? '開く' : '作って開�
 
 /** 送らずに出す理由。無ければ null */
 function invalidReason(): string | null {
+  // 保管庫を読めなければ、サーバに作ることも登録もしない (作ってもサーバにだけ残る)
+  if (terminal.secretStore().status === 'unavailable') {
+    return errorLabel(new SecretStoreUnavailableError())
+  }
   if (values.name === '') {
     return 'ワークスペースの名前を入れてください'
   }

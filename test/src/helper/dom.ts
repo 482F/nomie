@@ -96,16 +96,17 @@ export async function startHost(options: Omit<HostWorkerData, 'port'> = {}) {
 
 /**
  * 画面の URL (hash の後) を `path` にしてから、外枠を router ごと mount する。端末の層のつなぐ処理 (Promise) を外枠に渡す。
- * 外枠はテストの終わり (afterEach) に外す
+ * 外枠はテストの終わり (afterEach) に外す。`options.resetSecret` は保管庫の鍵を作り直す口 (省略すると渡さない)
  */
 export async function mountShell(
   terminal: Promise<ConnectedTerminal>,
-  path = '/'
+  path = '/',
+  options: { resetSecret?: () => Promise<void> } = {}
 ) {
   window.history.replaceState(null, '', `/#${path}`)
   const router = createShellRouter(createWebHashHistory())
   const wrapper = mount(ShellRoot, {
-    props: { terminal },
+    props: { terminal, resetSecret: options.resetSecret ?? null },
     global: { plugins: [router] },
     attachTo: document.body,
   })

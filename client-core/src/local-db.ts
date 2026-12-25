@@ -27,6 +27,9 @@ export async function prepareLocalDb(
   let store: SqlStore
   try {
     store = await openSqlStore(connection)
+    // 書き換えた行の前の値 (平文のパスワードを暗号文に書き直したときの平文) を、ファイルの空いた場所に残さない
+    // (change `os-secret-store` の design の Decision 4。ジャーナルと保存先の場所の使い回しは確かめていない)
+    await store.sql`PRAGMA secure_delete = ON`.execute()
     await reconcileFormats(store, internalOwners.local, { route })
   } catch (error) {
     await connection.close()
