@@ -66,6 +66,10 @@ export type C2cHandlers = Parameters<C2cCommunicator['handle']>[0]
 export type ClientOptions = {
   /** 省略すると端末ごとにランダムに作る */
   actorId?: string
+  /** ワークスペース DB のファイル。省略するとメモリ */
+  fileName?: string
+  /** 既にある DB を開くか。省略すると作る */
+  mode?: 'create' | 'open'
   /** 差分の応答の上限の件数 */
   diffLimit?: number
   /** ally の応答を待つ時間の上限 */
@@ -228,12 +232,12 @@ export function createWorkspace(server: RelayServer) {
             init(scope) {
               // 依存されるものから順に init する
               scope
-                .init(initSqlStore, ':memory:')
+                .init(initSqlStore, options.fileName ?? ':memory:')
                 .init(initCurrentUser, { initial: options.user })
                 .init(initOperationLog, {
                   actorId,
                   // メモリ上の新しい DB
-                  mode: 'create',
+                  mode: options.mode ?? 'create',
                   diffLimit: options.diffLimit,
                 })
                 // テストでは常に読む範囲を検査する
