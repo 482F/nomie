@@ -359,6 +359,16 @@ Non-Goals:
 
 この change への影響は無い (データのフォルダの形式は変えない)。
 
+## 作ってから分かったこと・変えたこと (2026-12-25)
+
+- Rust の DB の口は、接続ごとの thread ではなく接続ごとの Mutex にした (文の順は TS の実行役が前の文の決着を待って保つので、thread の列は要らない)。Rust の側は `client-tauri/src-tauri/store` (crate `nomie-store`) に置き、Tauri に依らずに cargo test で確かめる
+- rusqlite は並べた 2 つ目の文があると断るので、SQLite に 1 つ目の文の終わりを解析させて、1 つ目だけを渡す (tsutil のほかの実装と同じ振る舞い。store の共通のテストで確かめた)
+- 中身のかたまりの base64 は message.ts ではなく、中継の両端が使う `terminal-channel/text-packet.ts` に置いた (message.ts の送る形を 1 つのテキストにする)
+- 本体の側のファイル: 共に使う組み立ては `client-web/src/host-side/run-host.ts`、Tauri の PC 版の Worker の入口は `host-side/tauri-host.ts`、本体のウィンドウのページは `tauri/host-page.ts`、画面の側は `tauri/ui-terminal.ts` と `tauri/DataFolderRoot.vue`。Rust の DB の実行役は client-core の `rust-sql.ts` (テストからも使う)
+- 振り直すフォルダは、`createTerminal` の `reassignFolders` と `onReassigned` で渡す (端末の印が違うときの振り直しと同じ所で行う)
+- WebDriver で確かめるとき (`TAURI_WEBVIEW_AUTOMATION`) だけ、ウィンドウを incognito にしない。WebKitGTK の一時の保存には WebDriver がつなげないため
+- nomie のテストは `SQL_RUST=1` で Rust の DB (Node から子のプロセスの stdio で呼ぶ) でも流せる。node:sqlite より遅いので、時間切れの既定を延ばして流す
+
 ## Risks / Trade-offs
 
 - 1 文ごとの往復の遅さ (ユーザーが判断する点の 4、いちばん自信の無い点)
