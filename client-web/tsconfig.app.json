@@ -28,5 +28,5 @@
   ],
   // 本体の Worker の入口は tsconfig.host.json で検査する (DOM を入れない)。
   // 部品が使う口 (src/workspace) と外枠 (src/shell) は tsconfig.lib.json で検査し、宣言ファイルを出す (test が import する)
-  "exclude": ["src/host.ts", "src/workspace", "src/shell", "src/ui"]
+  "exclude": ["src/host.ts", "src/host-side", "src/workspace", "src/shell", "src/ui"]
 }

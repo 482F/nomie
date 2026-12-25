@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -20,6 +21,15 @@ export default defineConfig({
   // (`import "<url>"`) で作る (Tauri の webview では Worker の中から tauri.localhost の Worker を直に作れないため)。
   // 既定の iife だと、出力の中の資源の URL が self.location (= blob: の入口) を基にして解決されて壊れる
   worker: { format: 'es' },
+  // 入口は 2 つ: 画面 (index.html) と、Tauri の PC 版の見えない本体のウィンドウ (host.html。change tauri-data-folder の design の Decision 3)
+  build: {
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        host: fileURLToPath(new URL('./host.html', import.meta.url)),
+      },
+    },
+  },
   optimizeDeps: {
     exclude: ['@sqlite.org/sqlite-wasm'],
   },

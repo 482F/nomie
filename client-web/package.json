@@ -16,10 +16,6 @@
       "types": "./dist-types/src/shell/*.vue.d.ts",
       "default": "./src/shell/*.vue"
     },
-    "./src/tauri/*.ts": {
-      "types": "./dist-types/src/tauri/*.d.ts",
-      "default": "./src/tauri/*.ts"
-    },
     "./src/ui/*.ts": {
       "types": "./dist-types/src/ui/*.d.ts",
       "default": "./src/ui/*.ts"

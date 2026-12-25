@@ -105,7 +105,10 @@ async function startHost() {
   return await connected
 }
 
-export const terminal = startHost()
+/** 本体の Worker を作ってつなぐ (ブラウザ版と Android 版。Tauri の PC 版は tauri/ui-terminal.ts) */
+export function startTerminal() {
+  return startHost()
+}
 
 /**
  * 登録のパスワードの保管庫の秘密を作り直し、成功したらページを読み込み直す (Tauri の中だけ。新しい秘密で本体を用意し直す)。

@@ -1,5 +1,5 @@
 {
-  // 本体の Worker の入口 (src/host.ts)。Window だけの API (DOM) を使わないことを型で守る (WebWorker と DOM は同時に入れられない)
+  // 本体の Worker の入口 (web 版の src/host.ts と、Tauri の PC 版と共に使う src/host-side/)。Window だけの API (DOM) を使わないことを型で守る (WebWorker と DOM は同時に入れられない)
   "extends": ["../tsconfig.base.json", "@vue/tsconfig/tsconfig.json"],
   "references": [{ "path": "../client-core" }],
   "compilerOptions": {
@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src/host.ts"]
+  "include": ["src/host.ts", "src/host-side/**/*.ts"]
 }

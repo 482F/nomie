@@ -266,9 +266,17 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
         }
       }
     }
-    let labels: Vec<String> = inner.slots.get(&slot_id).map(|s| s.ui.keys().cloned().collect()).unwrap_or_default();
+    // 画面のウィンドウは、読み直すと同じ場所を開き直せるように、場所を選んだ状態に戻す (場所は Rust の中だけ)
+    let (labels, root): (Vec<String>, Option<PathBuf>) = inner
+      .slots
+      .get(&slot_id)
+      .map(|s| (s.ui.keys().cloned().collect(), Some(s.canonical.clone())))
+      .unwrap_or_default();
     for l in labels {
       inner.window_slot.remove(&l);
+      if let Some(r) = &root {
+        inner.chosen.insert(l, r.clone());
+      }
     }
     inner.slots.remove(&slot_id);
     return;
@@ -704,9 +712,10 @@ pub fn folder_choose_path(webview: tauri::Webview, state: tauri::State<'_, State
 pub async fn folder_open(webview: tauri::Webview, app: AppHandle, passphrase: Option<String>) -> PageResult<String> {
   let label = ui_label(&webview)?;
   let path = app.state::<State>().inner.lock().unwrap().chosen.get(&label).cloned().ok_or_else(|| PageError::new("value", "no folder is chosen"))?;
-  attach(&app, &label, &path, |table| {
+  let at = path.clone();
+  attach(&app, &label, &path, move |table| {
     let secret = device_secret();
-    DataFolder::open(&path, OpenArgs { device_secret: secret.as_ref().map(|s| s.as_slice()), passphrase: passphrase.as_deref(), opened_table: Some(table) })
+    DataFolder::open(&at, OpenArgs { device_secret: secret.as_ref().map(|s| s.as_slice()), passphrase: passphrase.as_deref(), opened_table: Some(table) })
   })
   .await
 }
@@ -719,9 +728,10 @@ pub async fn folder_create(webview: tauri::Webview, app: AppHandle, name: String
     return Err(PageError::new("short-passphrase", "the passphrase needs 12 characters or more"));
   }
   let path = app.state::<State>().inner.lock().unwrap().chosen.get(&label).cloned().ok_or_else(|| PageError::new("value", "no folder is chosen"))?;
-  attach(&app, &label, &path, |table| {
+  let at = path.clone();
+  attach(&app, &label, &path, move |table| {
     let secret = device_secret();
-    DataFolder::create(&path, &name, &passphrase, secret.as_ref().map(|s| s.as_slice()), Some(table), KdfCost::default())
+    DataFolder::create(&at, &name, &passphrase, secret.as_ref().map(|s| s.as_slice()), Some(table), KdfCost::default())
   })
   .await
 }

@@ -43,7 +43,7 @@ const openedHandles = new Map<string, WorkspaceHandle>()
 /** 画面の側の端末の層につなぐ (本体の Worker を作る)。2 回目からは 1 回目の結果を返す */
 function connect(): Promise<ConnectOutcome> {
   connecting ??= import('../../src/terminal.ts')
-    .then((module) => module.terminal)
+    .then((module) => module.startTerminal())
     .then(
       (connected): ConnectOutcome => {
         terminal = connected

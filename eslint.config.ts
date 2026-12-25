@@ -77,7 +77,7 @@ const webPatterns: ImportPattern[] = [
 
 /** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・端末の印と本体の起動の引数・定義と型) */
 const uiCoreModules =
-  '(terminal-channel/(connect|type)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type)\\.ts$|plugin/(definer|builtin)/'
+  '(terminal-channel/(connect|type|text-packet)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type)\\.ts$|plugin/(definer|builtin)/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {
@@ -112,8 +112,8 @@ const checkPagePatterns: ImportPattern[] = [
   pinipiClientPattern,
 ]
 
-/** client-web の host.ts (本体の Worker の入口) を import する */
-const hostModule = '^\\.{1,2}/(.*/)?host\\.ts$'
+/** client-web の本体の側 (web 版の Worker の入口 host.ts と、Tauri の PC 版と共に使う host-side/) を import する */
+const hostModule = '^\\.{1,2}/(.*/)?(host\\.ts|host-side/.*)$'
 
 /** client-web の画面: ページの端末の層 (terminal.ts。import すると本体の Worker を作る) は、アプリを組み立てる main.ts だけが使う */
 const pageTerminalPattern: ImportPattern = {
@@ -307,7 +307,11 @@ export default defineConfig([
   },
   {
     files: ['client-web/**/*.{ts,vue}'],
-    ignores: ['client-web/src/host.ts', 'client-web/scripts/check-page/**'],
+    ignores: [
+      'client-web/src/host.ts',
+      'client-web/src/host-side/**',
+      'client-web/scripts/check-page/**',
+    ],
     rules: restrictImports([
       ...webPatterns,
       ...webUiPatterns,
@@ -324,6 +328,7 @@ export default defineConfig([
     files: ['client-web/src/**/*.{ts,vue}'],
     ignores: [
       'client-web/src/host.ts',
+      'client-web/src/host-side/**',
       'client-web/src/main.ts',
       'client-web/src/shell/url.ts',
       'client-web/src/shell/router.ts',
@@ -351,9 +356,20 @@ export default defineConfig([
     rules: restrictImports([
       ...webPatterns,
       {
-        regex: '^\\.{1,2}/',
+        regex: '^\\.{1,2}/(?!host-side/[^/]+\\.ts$)',
         message:
-          'host.ts (本体の Worker の入口) は client-web の module を import しない (ページの module を本体の Worker に入れない)。',
+          'host.ts (本体の Worker の入口) は client-web の module のうち host-side/ だけを import する (ページの module を本体の Worker に入れない)。',
+      },
+    ]),
+  },
+  {
+    files: ['client-web/src/host-side/**/*.ts'],
+    rules: restrictImports([
+      ...webPatterns,
+      {
+        regex: '^(?!\\./[^/]+\\.ts$)\\.{1,2}/',
+        message:
+          'host-side/ (本体の側) は host-side/ の中だけを import する (ページの module と、web 版のタブの引き継ぎのロックを持つ host.ts を入れない)。',
       },
     ]),
   },

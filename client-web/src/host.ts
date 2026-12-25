@@ -4,20 +4,16 @@ import {
   SqliteWasmAlreadyExistsError,
   SqliteWasmNotFoundError,
 } from '@my/util/sql-store/sqlite-wasm.ts'
-import { readHostStart, type HostStart } from '@nomie/client-core/host-start.ts'
 import { TerminalClosedError } from '@nomie/client-core/errors.ts'
-import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
-import {
-  createTerminal,
-  type TerminalHandle,
-  type TerminalStorage,
-} from '@nomie/client-core/terminal.ts'
+import type { TerminalStorage } from '@nomie/client-core/terminal.ts'
+import { startHostSide } from './host-side/run-host.ts'
 
 /*
  * 本体の Worker の入口。ページ (`terminal.ts`) が `new Worker` で作る。
- * 本体 (端末の層・境の本体の側・保存先の口) を組み立てるのはこのファイルだけで、このファイルはどこからも import されず、
- * client-web の module を import しない (eslint と tsconfig.host.json が守る)。
+ * web 版の本体 (OPFS の保存先の口とタブの引き継ぎのロック) を組み立て、残り (端末の層・境の本体の側) は host-side/run-host.ts が組み立てる
+ * (Tauri の PC 版の入口 host-side/tauri-host.ts と共に使う)。このファイルはどこからも import されず、
+ * client-web の module のうち本体の側 (host-side/) だけを import する (eslint と tsconfig.host.json が守る)。
+ * タブの引き継ぎのロック (`nomie:host`) は、このファイルだけに置く (Tauri のウィンドウはすべて同じ origin なので、2 つ目のデータのフォルダの本体がロックを奪わないように)
  *
  * ページとの約束 (ページの側は `terminal.ts`):
  * - ページは、通り道 (MessagePort) をそのまま message として渡す (transfer する)。用意の前でもつなげる
@@ -25,9 +21,6 @@ import {
  * - ページは、Worker を作った直後に、通り道より前の最初のメッセージで起動の引数 (`host-start.ts`) を送る。
  *   受けるまで端末の層を用意しない。形に合わなければ、用意の失敗を通り道に知らせる
  */
-
-/** 起動の引数 (ページの最初のメッセージ) */
-const hostStart = Promise.withResolvers<HostStart>()
 
 /** origin で 1 つの本体のロックの名前 (保存されないが、変えるときは古い版と新しい版で同じ名前を使う期間を置く) */
 const hostLockName = 'nomie:host'
@@ -235,53 +228,11 @@ const opfsStorage: TerminalStorage = {
   releaseReserve,
 }
 
-/** 失敗の知らせをコンソールに出す (接続の失敗は、開いたワークスペースが出す) */
-function reportFailures(handle: TerminalHandle) {
-  handle.addEventListener('broken', ({ detail }) => {
-    console.error('failed to consume the received operation', detail)
-  })
-  handle.addEventListener('syncFailed', ({ detail }) => {
-    console.warn('failed to communicate with the ally', detail)
-  })
-  handle.addEventListener('incompatibleAlly', ({ detail }) => {
-    console.warn('the ally has an incompatible core format', detail)
-  })
-}
-
-/** 本体の端末の層を用意する。用意で開いた項目と、後で開いた項目の両方に、失敗の知らせのリスナを足す */
-async function setupHost() {
-  const start = await hostStart.promise
-  const terminal = await createTerminal({
-    plugins: Object.values(builtinPluginDefs),
-    storage: opfsStorage,
-    // 開発時だけ、プラグインの読む範囲を検査する
-    checkReadScope: import.meta.env.DEV,
-    // ブラウザには、従量制の回線かを確かに知る手段が無い
-    metering: 'unknown',
-    deviceMark: start.deviceMark,
-    passwords: start.passwords,
-    // ビルトインのプラグインは、どの登録でも開く (コードの更新で足したビルトインを、今の登録にも足す)
-    ensurePlugins: Object.keys(builtinPluginDefs),
-  })
-  for (const entry of terminal.list()) {
-    if (entry.status === 'opened') {
-      reportFailures(entry.handle)
-    }
-  }
-  terminal.addEventListener('changed', ({ detail }) => {
-    const handle = detail.type === 'added' ? terminal.get(detail.id) : undefined
-    if (handle) {
-      reportFailures(handle)
-    }
-  })
-  return terminal
-}
-
 /**
  * 本体のロックを `steal` で取ってから端末の層を用意する (前のタブが凍結されていても本体のロックで止まらない。止まるのは DB のロックの待ちだけ)。
  * ロックを取る前に引き継がれたら、`TerminalClosedError` で reject する
  */
-const setup = new Promise<void>((resolve, reject) => {
+const locked = new Promise<void>((resolve, reject) => {
   navigator.locks
     .request(hostLockName, { steal: true }, () => {
       // 前の本体が閉じ終わるまで待つ。待つ間に引き継がれたら取り下げる (`signal`)。取ったら、この本体が閉じ終わるまで持つ
@@ -301,10 +252,13 @@ const setup = new Promise<void>((resolve, reject) => {
       reject(new TerminalClosedError())
       void stepDown()
     })
-}).then(setupHost)
+})
 
 // 用意の結果 (失敗と、引き継がれたことを含む) は、境の本体の側がつないだ通り道に知らせる
-const served = serveTerminal(setup)
+const { setup, served, receiveStart } = startHostSide({
+  storage: opfsStorage,
+  gate: locked,
+})
 
 /**
  * 引き継がれた本体を終える: 開く処理の待ちを取り下げ、用意が resolve していれば端末の層を閉じ、
@@ -325,21 +279,13 @@ async function stepDown() {
   self.close()
 }
 
-let startReceived = false
 self.addEventListener('message', ({ data }: MessageEvent) => {
   if (data instanceof MessagePort) {
     served.connect(data)
     return
   }
-  // 最初の、通り道でないメッセージが起動の引数。2 つ目以降は無視する
-  if (!startReceived) {
-    startReceived = true
-    try {
-      hostStart.resolve(readHostStart(data))
-    } catch (error) {
-      hostStart.reject(error)
-    }
-  }
+  // 最初の、通り道でないメッセージが起動の引数
+  receiveStart(data)
 })
 
 // 一番外のコードの最後の文 (これより前の失敗は、ページの Worker の error になる)

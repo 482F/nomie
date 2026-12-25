@@ -1,0 +1,387 @@
+<script setup lang="ts">
+import UiButton from '@my/vue/components/button/UiButton.vue'
+import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
+import { onMounted, onScopeDispose, shallowRef } from 'vue'
+import ShellRoot from '../shell/ShellRoot.vue'
+import type { SecretReset } from '../shell/secret-store.ts'
+import {
+  connectRelayTerminal,
+  folderCommands,
+  isFolderError,
+} from './ui-terminal.ts'
+import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
+
+/*
+ * Tauri の PC 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
+ * データのフォルダを開くまでは、選ぶ・作る・合言葉を入れる画面を出し、開いたら外枠 (ShellRoot) を中継の端末の層で描く。
+ * データのフォルダの場所は Rust だけが持ち、ここには表示の名前だけが来る
+ */
+
+defineProps<{ resetSecret: SecretReset | null }>()
+
+type Screen =
+  | { kind: 'loading' }
+  | { kind: 'choose'; message: string | null }
+  | { kind: 'passphrase'; name: string | null; message: string | null }
+  | { kind: 'create'; message: string | null }
+  | { kind: 'opened'; name: string }
+
+const screen = shallowRef<Screen>({ kind: 'loading' })
+const busy = shallowRef(false)
+const typedPath = shallowRef('')
+const passphrase = shallowRef('')
+const passphraseAgain = shallowRef('')
+const newName = shallowRef('')
+const terminal = shallowRef<ReturnType<typeof connectRelayTerminal> | null>(
+  null
+)
+
+/** 開けなかった理由の文言 */
+function failureText(error: unknown): string {
+  if (!isFolderError(error)) {
+    return `開けませんでした (${String(error)})`
+  }
+  switch (error.code) {
+    case 'no-index':
+      return 'データのフォルダではありません (workspaces.nomie がありません)。新しく作るか、別の場所を選んでください'
+    case 'not-nomie':
+      return 'nomie のデータのフォルダのファイルではありません'
+    case 'unknown-version':
+      return 'このデータのフォルダは、新しい版の nomie で作られています。nomie を更新してください'
+    case 'broken':
+      return '鍵のファイル (workspaces.nomie と .nomie-keys) が壊れているか、ありません'
+    case 'in-use':
+      return 'このデータのフォルダは、ほかで使用中です'
+    case 'closing':
+      return '前に開いていたこのデータのフォルダが、閉じ終わるのを待っています。少し待ってからもう一度開いてください'
+    case 'wrong-passphrase':
+      return '合言葉が違います'
+    case 'short-passphrase':
+      return `合言葉は ${minPassphraseLength} 文字以上にしてください`
+    case 'already-data-folder':
+      return 'この場所には、もうデータのフォルダがあります。開いてください'
+    default:
+      return `開けませんでした (${error.message})`
+  }
+}
+
+function opened(name: string) {
+  passphrase.value = ''
+  passphraseAgain.value = ''
+  terminal.value = connectRelayTerminal()
+  screen.value = { kind: 'opened', name }
+}
+
+async function run(action: () => Promise<void>) {
+  busy.value = true
+  try {
+    await action()
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 選んだ場所を開く。合言葉が要れば合言葉の画面へ */
+async function openChosen(withPassphrase: string | null) {
+  try {
+    opened(await folderCommands.open(withPassphrase))
+  } catch (error) {
+    if (isFolderError(error) && error.code === 'need-passphrase') {
+      screen.value = { kind: 'passphrase', name: null, message: null }
+    } else if (
+      isFolderError(error) &&
+      error.code === 'wrong-passphrase' &&
+      screen.value.kind === 'passphrase'
+    ) {
+      screen.value = { ...screen.value, message: failureText(error) }
+    } else {
+      screen.value = { kind: 'choose', message: failureText(error) }
+    }
+  }
+}
+
+onMounted(() =>
+  run(async () => {
+    const state = await folderCommands.state()
+    if (state.name !== null) {
+      opened(state.name)
+    } else if (state.chosen) {
+      await openChosen(null)
+    } else {
+      screen.value = { kind: 'choose', message: null }
+    }
+  })
+)
+
+function chooseAndOpen() {
+  return run(async () => {
+    if (await folderCommands.choose()) {
+      await openChosen(null)
+    }
+  })
+}
+
+function chooseForCreate() {
+  return run(async () => {
+    if (await folderCommands.choose()) {
+      newName.value = ''
+      screen.value = { kind: 'create', message: null }
+    }
+  })
+}
+
+function openTyped() {
+  return run(async () => {
+    await folderCommands.choosePath(typedPath.value)
+    await openChosen(null)
+  })
+}
+
+function createTyped() {
+  return run(async () => {
+    await folderCommands.choosePath(typedPath.value)
+    screen.value = { kind: 'create', message: null }
+  })
+}
+
+function submitPassphrase() {
+  return run(() => openChosen(passphrase.value))
+}
+
+function suggestPassphrase() {
+  passphrase.value = randomPassphrase()
+  passphraseAgain.value = passphrase.value
+}
+
+function create() {
+  return run(async () => {
+    if (passphrase.value !== passphraseAgain.value) {
+      screen.value = { kind: 'create', message: '2 つの合言葉が違います' }
+      return
+    }
+    try {
+      opened(
+        await folderCommands.create(newName.value || 'nomie', passphrase.value)
+      )
+    } catch (error) {
+      screen.value = { kind: 'create', message: failureText(error) }
+    }
+  })
+}
+
+function backToChoose() {
+  passphrase.value = ''
+  passphraseAgain.value = ''
+  screen.value = { kind: 'choose', message: null }
+}
+
+/** Ctrl+N (macOS は ⌘N) で、同じデータのフォルダのウィンドウを足す */
+function onKey(event: KeyboardEvent) {
+  if (
+    screen.value.kind === 'opened' &&
+    (event.ctrlKey || event.metaKey) &&
+    event.key.toLowerCase() === 'n'
+  ) {
+    event.preventDefault()
+    void folderCommands.openWindow()
+  }
+}
+window.addEventListener('keydown', onKey)
+onScopeDispose(() => window.removeEventListener('keydown', onKey))
+
+const defaultMessage = shallowRef<string | null>(null)
+function makeDefault() {
+  return run(async () => {
+    await folderCommands.setDefault(true)
+    defaultMessage.value = 'この PC の既定のデータのフォルダにしました'
+  })
+}
+</script>
+
+<template>
+  <div class="data-folder-root" :data-screen="screen.kind">
+    <p v-if="screen.kind === 'loading'">データのフォルダを確かめています</p>
+
+    <section v-else-if="screen.kind === 'choose'" class="data-folder-form">
+      <h1>データのフォルダ</h1>
+      <p>
+        ワークスペースは、データのフォルダに暗号化して置きます。開くフォルダか、新しく作る場所を選んでください。
+      </p>
+      <p v-if="screen.message" class="data-folder-message" role="alert">
+        {{ screen.message }}
+      </p>
+      <div class="data-folder-actions">
+        <UiButton :disabled="busy" @click="chooseAndOpen">
+          データのフォルダを開く
+        </UiButton>
+        <UiButton variant="secondary" :disabled="busy" @click="chooseForCreate">
+          新しく作る
+        </UiButton>
+      </div>
+      <UiTextField
+        v-model="typedPath"
+        label="場所を打ち込む"
+        name="data-folder-path"
+        :disabled="busy"
+      />
+      <div class="data-folder-actions">
+        <UiButton
+          variant="secondary"
+          :disabled="busy || typedPath.trim() === ''"
+          @click="openTyped"
+        >
+          打ち込んだ場所を開く
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          :disabled="busy || typedPath.trim() === ''"
+          @click="createTyped"
+        >
+          打ち込んだ場所に作る
+        </UiButton>
+      </div>
+    </section>
+
+    <form
+      v-else-if="screen.kind === 'passphrase'"
+      class="data-folder-form"
+      @submit.prevent="submitPassphrase"
+    >
+      <h1>合言葉を入れてください</h1>
+      <p>
+        この PC
+        で初めて開くデータのフォルダです。作ったときに決めた合言葉で開きます。次からは聞きません。
+      </p>
+      <p v-if="screen.message" class="data-folder-message" role="alert">
+        {{ screen.message }}
+      </p>
+      <UiTextField
+        v-model="passphrase"
+        type="password"
+        label="合言葉"
+        name="passphrase"
+        autocomplete="current-password"
+        :disabled="busy"
+      />
+      <div class="data-folder-actions">
+        <UiButton type="submit" :disabled="busy || passphrase === ''"
+          >開く</UiButton
+        >
+        <UiButton variant="secondary" :disabled="busy" @click="backToChoose">
+          戻る
+        </UiButton>
+      </div>
+    </form>
+
+    <form
+      v-else-if="screen.kind === 'create'"
+      class="data-folder-form"
+      @submit.prevent="create"
+    >
+      <h1>新しいデータのフォルダ</h1>
+      <p>
+        合言葉は、別の PC で開くときと、この PC
+        の鍵を失ったときに要ります。忘れると、データを開けなくなります。
+        {{ minPassphraseLength }} 文字以上にしてください。
+      </p>
+      <p v-if="screen.message" class="data-folder-message" role="alert">
+        {{ screen.message }}
+      </p>
+      <UiTextField
+        v-model="newName"
+        label="表示の名前"
+        name="name"
+        :disabled="busy"
+      />
+      <UiTextField
+        v-model="passphrase"
+        type="password"
+        label="合言葉"
+        name="new-passphrase"
+        autocomplete="new-password"
+        :disabled="busy"
+      />
+      <UiTextField
+        v-model="passphraseAgain"
+        type="password"
+        label="合言葉 (もう一度)"
+        name="new-passphrase-again"
+        autocomplete="new-password"
+        :disabled="busy"
+      />
+      <p
+        v-if="
+          passphrase !== '' &&
+          passphrase === passphraseAgain &&
+          passphrase.includes('-')
+        "
+        class="data-folder-suggested"
+      >
+        作った合言葉: <code>{{ passphrase }}</code> (控えておいてください)
+      </p>
+      <div class="data-folder-actions">
+        <UiButton
+          type="submit"
+          :disabled="busy || passphrase.length < minPassphraseLength"
+        >
+          作る
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          :disabled="busy"
+          @click="suggestPassphrase"
+        >
+          合言葉を作る
+        </UiButton>
+        <UiButton variant="secondary" :disabled="busy" @click="backToChoose">
+          戻る
+        </UiButton>
+      </div>
+    </form>
+
+    <template v-else-if="screen.kind === 'opened' && terminal">
+      <div class="data-folder-bar">
+        <span class="data-folder-name">{{ screen.name }}</span>
+        <UiButton variant="secondary" @click="folderCommands.openWindow()">
+          新しいウィンドウ
+        </UiButton>
+        <UiButton variant="secondary" :disabled="busy" @click="makeDefault">
+          この PC の既定にする
+        </UiButton>
+        <span v-if="defaultMessage" class="data-folder-default">{{
+          defaultMessage
+        }}</span>
+      </div>
+      <ShellRoot :terminal="terminal" :reset-secret="resetSecret" />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.data-folder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 36rem;
+  margin: 2rem auto;
+}
+.data-folder-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.data-folder-message {
+  color: var(--color-danger, #b00020);
+}
+.data-folder-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--color-border, #ddd);
+}
+.data-folder-name {
+  font-weight: bold;
+  margin-right: auto;
+}
+</style>

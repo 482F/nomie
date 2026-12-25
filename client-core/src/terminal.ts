@@ -158,6 +158,8 @@ type FolderRead =
  * @param options.ensurePlugins 登録に足すプラグインの名前の一覧 (省略すると空)。用意で読めた登録の名前の一覧に無ければ後ろに足して開き、開けたら登録の行に書く。足すだけで、消さない
  * @param options.deviceMark この端末の印。登録の行の印と違えば、用意で開く前に actorId を振り直す (作り方は呼ぶ側が決め、ここは文字列として比べるだけ)
  * @param options.passwords 登録のパスワードの扱い (平文・鍵・使えない。`registration-password.ts`)
+ * @param options.reassignFolders 端末の印によらず、用意で actorId を振り直すフォルダの ID (戻した写しを見つけた。change tauri-data-folder)
+ * @param options.onReassigned 振り直しを書き終えたフォルダを知らせる (呼ぶ側が残りの一覧から除く)。失敗はコンソールに出し、用意は続ける
  */
 export async function createTerminal({
   plugins,
@@ -169,6 +171,8 @@ export async function createTerminal({
   ensurePlugins = [],
   reconnect,
   blobOptions = defaultBlobOptions,
+  reassignFolders = new Set(),
+  onReassigned,
 }: {
   plugins: readonly PluginDefinition<any>[]
   storage: TerminalStorage
@@ -181,6 +185,8 @@ export async function createTerminal({
   reconnect?: ReconnectOptions
   /** 中身 (blob) の口の時計と間隔。省略すると既定 */
   blobOptions?: BlobOptions
+  reassignFolders?: ReadonlySet<string>
+  onReassigned?: (folder: string) => Promise<void>
 }) {
   // 依存先と宣言した索引の提供者までたどり、同じ名前の別の定義があれば失敗する
   const definitions = new Map(
@@ -323,10 +329,12 @@ export async function createTerminal({
    * 振り直しはどの端末で起きても安全なので、違う理由は問わない (design の Decision 1)。書き換えに失敗したら、古い actorId で開かずに失敗を返す
    */
   async function reassignIfMoved(
+    folder: string,
     row: RegistrationRow,
     local: LocalDb
   ): Promise<{ row: RegistrationRow; failure?: Error }> {
-    if (row.deviceMark === deviceMark) {
+    const pending = reassignFolders.has(folder)
+    if (row.deviceMark === deviceMark && !pending) {
       return { row }
     }
     const actorId = crypto.randomUUID()
@@ -349,7 +357,16 @@ export async function createTerminal({
         ),
       }
     }
-    console.info('the device mark differs; the workspace gets a new actor ID')
+    console.info(
+      pending
+        ? 'the folder may be a restored copy; the workspace gets a new actor ID'
+        : 'the device mark differs; the workspace gets a new actor ID'
+    )
+    if (pending) {
+      await onReassigned?.(folder).catch((error: unknown) => {
+        console.error('failed to record the reassigned folder', error)
+      })
+    }
     return { row: { ...row, actorId, deviceMark } }
   }
   /**
@@ -391,12 +408,14 @@ export async function createTerminal({
       reads.flatMap(({ folder, read }) =>
         read.kind === 'ready'
           ? [
-              reassignIfMoved(read.row, read.local).then(async (result) => ({
-                folder,
-                local: read.local,
-                ...result,
-                settings: await readSettings(result.row, read.local),
-              })),
+              reassignIfMoved(folder, read.row, read.local).then(
+                async (result) => ({
+                  folder,
+                  local: read.local,
+                  ...result,
+                  settings: await readSettings(result.row, read.local),
+                })
+              ),
             ]
           : []
       )

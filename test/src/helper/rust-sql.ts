@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import {
   createRustSqlConnection,
   type RustSqlTransport,
-} from '@nomie/client-web/src/tauri/rust-sql.ts'
+} from '@nomie/client-core/rust-sql.ts'
 import type { SqlConnection } from '@my/util/sql-store/interface.ts'
 
 const crateDir = join(
@@ -27,7 +27,10 @@ type Pending = {
 
 export type RustSqlServer = {
   transport: RustSqlTransport
-  open(path: string, mode: 'create' | 'open' | 'openOrCreate'): Promise<number | null>
+  open(
+    path: string,
+    mode: 'create' | 'open' | 'openOrCreate'
+  ): Promise<number | null>
   delete(path: string): Promise<void>
   stop(): void
 }

@@ -12,10 +12,7 @@ import {
 } from '@my/util/sql-store/store.suite.ts'
 import { sqlStoreI, type SqlConnection } from '@my/util/sql-store/interface.ts'
 import { openRustConnection, sharedRustSqlServer } from '../helper/rust-sql.ts'
-import {
-  decodeSqlValue,
-  encodeSqlValue,
-} from '@nomie/client-web/src/tauri/rust-sql.ts'
+import { decodeSqlValue, encodeSqlValue } from '@nomie/client-core/rust-sql.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'rust-sql-spec-'))
 afterAll(() => {
@@ -62,9 +59,7 @@ describe('Rust の DB の値の変換', () => {
       new Uint8Array([0, 255]),
       null,
     ] as const) {
-      const back = decodeSqlValue(
-        JSON.parse(JSON.stringify(encodeSqlValue(v)))
-      )
+      const back = decodeSqlValue(JSON.parse(JSON.stringify(encodeSqlValue(v))))
       expect(back).toStrictEqual(
         typeof v === 'bigint' && v <= 2n ** 53n && v >= -(2n ** 53n)
           ? Number(v)
