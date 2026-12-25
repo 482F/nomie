@@ -1,7 +1,7 @@
 //! テスト用: 暗号化した DB の口 (`Dbs`) を標準入出力の JSON の行で呼ぶ。
 //! nomie と tsutil のテストを Node から Rust の DB (sqlcipher の SQLite) で流すために使う (change tauri-data-folder の tasks 2.2・2.6)。
 //! 依頼: `{"id":1,"op":"open","path":"…","key":"<16 進>","mode":"create|open|openOrCreate"}`・`all`・`run` (`conn`・`sql`・`values`・`requireTransaction`)・`close` (`conn`)・`delete` (`path`)。
-//! 応答: `{"id":1,"ok":…}` か `{"id":1,"error":{"code":"…","message":"…"}}`。依頼ごとに thread で処理する (2 つ目の open が前の close を待てるように)
+//! 応答: `{"id":1,"ok":…}` か `{"id":1,"error":{"code":"…","message":"…"}}`。依頼は受けた順に 1 つずつ処理する (接続ごとに別の `Dbs` に開くので、待ち合うことは無い)
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -92,7 +92,6 @@ fn handle(conns: &Conns, req: &Value) -> Result<Value, DbError> {
 fn main() {
   let conns = Arc::new(Conns::default());
   let out = Arc::new(Mutex::new(std::io::stdout()));
-  let mut threads = Vec::new();
   for line in std::io::stdin().lock().lines() {
     let Ok(line) = line else { break };
     let req: Value = match serde_json::from_str(&line) {
@@ -102,8 +101,7 @@ fn main() {
         continue;
       }
     };
-    let (conns, out) = (conns.clone(), out.clone());
-    threads.push(std::thread::spawn(move || {
+    {
       let res = match handle(&conns, &req) {
         Ok(v) => json!({ "id": req["id"], "ok": v }),
         Err(e) => json!({ "id": req["id"], "error": { "code": error_code(&e), "message": e.to_string() } }),
@@ -111,9 +109,6 @@ fn main() {
       let mut o = out.lock().unwrap();
       writeln!(o, "{res}").unwrap();
       o.flush().unwrap();
-    }));
-  }
-  for t in threads {
-    let _ = t.join();
+    }
   }
 }
