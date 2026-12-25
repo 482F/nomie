@@ -16,6 +16,10 @@ export default defineConfig({
       allow: ['.', '../../tsutil', '../../vueutil'],
     },
   },
+  // Worker を ES module で出力する。tsutil の openSqliteWasm は、Worker の中から DB の Worker を blob: の入口
+  // (`import "<url>"`) で作る (Tauri の webview では Worker の中から tauri.localhost の Worker を直に作れないため)。
+  // 既定の iife だと、出力の中の資源の URL が self.location (= blob: の入口) を基にして解決されて壊れる
+  worker: { format: 'es' },
   optimizeDeps: {
     exclude: ['@sqlite.org/sqlite-wasm'],
   },
