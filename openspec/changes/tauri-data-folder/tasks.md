@@ -14,6 +14,8 @@
 - [ ] 0.4 Windows で `bundle.fileAssociations` の `.nomie` を NSIS に入れ、試作のインストーラで関連付けが入り、`start <目印>` で引数が届くこと、2 回目の起動で単一インスタンスの callback に届くことを確かめる (試作の識別子で。アンインストールで関連付けが消えることも)
 - [ ] 0.5 Android の実機で「すべてのファイルへのアクセス」の許可を求め、共有ストレージのフォルダに DB を作れること、確定 1 回の時間、`.nomie-lock` と SQLite のロックが効くことを確かめる (debug 版。ユーザーの手で許可する)。`ANDROID_ID` を Rust から読めることも
 - [ ] 0.6 OS の保管庫の口の形 (名前で読む・書く・消す) を、パスワードのスレッドと決める。Linux の Secret Service がこのクラウドの確かめの環境 (D-Bus の session と鍵の保管のデーモン) で動くか、Android の Keystore を Rust から使えるかを確かめる
+- [ ] 0.9 Android で戻るボタンで画面を閉じるとプロセスが異常終了する件 (バックグラウンド同期のスレッドが実機で見つけた。WSL の ~/git/bgsync) の原因を、そのスレッドと分担して切り分ける。
+      確かめ方: エミュレーターで戻るボタンの後もプロセスが残り、次に開いたときに DB が開ける
 - [ ] 0.7 描画のプロセスが落ちたこと (WebView2 の `ProcessFailed`、WebKitGTK の `web-process-terminated`、Android の `onRenderProcessGone`) を Rust で受け取れるかを確かめる。受け取れない環境では見つけない (ユーザーが判断する点の 7)
 
 ## 1. Rust
