@@ -3,7 +3,6 @@
  * cargo でビルドした `examples/stdio` を子のプロセスで動かし、JSON の行で依頼する (change tauri-data-folder の tasks 2.2・2.6)
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import {
@@ -53,7 +52,18 @@ export function startRustSqlServer(): RustSqlServer {
   )
   const pending = new Map<number, Pending>()
   let nextId = 0
-  createInterface({ input: child.stdout! }).on('line', (line) => {
+  // 行は \n だけで分ける (readline は U+2028 などでも分けるが、serde_json は U+2028 をそのまま書く)
+  let buffered = ''
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+    buffered += chunk
+    let end: number
+    while ((end = buffered.indexOf('\n')) >= 0) {
+      const line = buffered.slice(0, end)
+      buffered = buffered.slice(end + 1)
+      receive(line)
+    }
+  })
+  function receive(line: string) {
     const res = JSON.parse(line) as {
       id: number
       ok?: unknown
@@ -66,7 +76,7 @@ export function startRustSqlServer(): RustSqlServer {
     } else {
       p?.resolve(res.ok)
     }
-  })
+  }
   function call(req: object): Promise<unknown> {
     const id = ++nextId
     return new Promise((resolve, reject) => {

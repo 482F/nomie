@@ -260,7 +260,8 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
   let mut inner = state.inner.lock().unwrap();
   inner.chosen.remove(label);
   let Some(slot_id) = inner.window_slot.remove(label) else { return };
-  if label.starts_with("host-") {
+  // 本体のウィンドウか (Android は画面と本体を兼ねる 1 つのウィンドウ)
+  if inner.slots.get(&slot_id).is_some_and(|s| s.host_label == label) {
     // 本体のウィンドウが壊れた: 世代を終え、フォルダを閉じる
     if let Some(slot) = inner.slots.get_mut(&slot_id) {
       if let Some(g) = slot.generation.take() {
@@ -344,14 +345,17 @@ pub fn end_all_hosts(app: &AppHandle) {
 
 // ---- 呼び元の検査 (Decision 7)。ラベルと世代を Rust の関数で確かめる ----
 
-/// 本体のウィンドウのラベルか
+/// Android の 1 つのウィンドウのラベル。画面と本体を兼ねる (design の Decision 8)
+pub const MOBILE_LABEL: &str = "main";
+
+/// 本体のウィンドウのラベルか (Android は 1 つのウィンドウが本体を兼ねる)
 pub fn is_host_label(label: &str) -> bool {
-  label.strip_prefix("host-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+  (cfg!(mobile) && label == MOBILE_LABEL) || label.strip_prefix("host-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// 画面のウィンドウのラベルか
+/// 画面のウィンドウのラベルか (Android は 1 つのウィンドウが画面を兼ねる)
 pub fn is_ui_label(label: &str) -> bool {
-  label.strip_prefix("ui-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+  (cfg!(mobile) && label == MOBILE_LABEL) || label.strip_prefix("ui-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// 呼び元が、今の世代の本体のウィンドウか。そうならそのフォルダの番号
@@ -776,7 +780,8 @@ async fn attach(
     inner.next_slot += 1;
     inner.next_window += 1;
     let slot_id = inner.next_slot;
-    let host_label = format!("host-{}", inner.next_window);
+    // Android は、画面のウィンドウがそのまま本体を持つ (本体のウィンドウを作らない)
+    let host_label = if cfg!(mobile) { label.to_owned() } else { format!("host-{}", inner.next_window) };
     let mut ui = HashMap::new();
     ui.insert(label.to_owned(), UiSlot { channel: None });
     inner.slots.insert(
@@ -797,7 +802,10 @@ async fn attach(
     inner.chosen.remove(label);
     host_label
   };
-  create_host_window(app, &host_label).map_err(|e| PageError::new("internal", e))?;
+  if host_label != label {
+    create_host_window(app, &host_label).map_err(|e| PageError::new("internal", e))?;
+  }
+  #[cfg(desktop)]
   if let Some(w) = app.get_webview_window(label) {
     let _ = w.set_title(&format!("{name} - nomie"));
   }
@@ -868,6 +876,16 @@ pub async fn window_open_ui(webview: tauri::Webview, app: AppHandle) -> PageResu
   Ok(())
 }
 
+/// Android: 既定のデータのフォルダか、無ければアプリの中のフォルダを、1 つのウィンドウの選んだ場所にする
+/// (design の Decision 8。アプリを消すと消える。共有ストレージに置くのは tasks 3.3)
+#[cfg(mobile)]
+pub fn choose_mobile_folder(app: &AppHandle) {
+  let chosen = default_folder(app).or_else(|| app.path().app_local_data_dir().ok().map(|d| d.join("data-folder")));
+  if let Some(p) = chosen {
+    app.state::<State>().inner.lock().unwrap().chosen.insert(MOBILE_LABEL.to_owned(), p);
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -891,3 +909,4 @@ mod tests {
     assert_eq!(check_host("host-2", None, current, 3).unwrap_err().code, "closed");
   }
 }
+

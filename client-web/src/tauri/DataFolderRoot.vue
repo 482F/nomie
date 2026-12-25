@@ -5,6 +5,7 @@ import { onMounted, onScopeDispose, shallowRef } from 'vue'
 import ShellRoot from '../shell/ShellRoot.vue'
 import type { SecretReset } from '../shell/secret-store.ts'
 import {
+  connectLocalTerminal,
   connectRelayTerminal,
   folderCommands,
   isFolderError,
@@ -12,12 +13,18 @@ import {
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
 
 /*
- * Tauri の PC 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
- * データのフォルダを開くまでは、選ぶ・作る・合言葉を入れる画面を出し、開いたら外枠 (ShellRoot) を中継の端末の層で描く。
- * データのフォルダの場所は Rust だけが持ち、ここには表示の名前だけが来る
+ * Tauri 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
+ * データのフォルダを開くまでは、選ぶ・作る・合言葉を入れる画面を出し、開いたら外枠 (ShellRoot) を端末の層で描く。
+ * データのフォルダの場所は Rust だけが持ち、ここには表示の名前だけが来る。
+ * PC 版は見えない本体のウィンドウに中継でつなぐ。Android 版は 1 つのウィンドウが本体を兼ね (design の Decision 8)、
+ * 場所はアプリの中のフォルダを Rust が選んである (無ければ作る画面を出す)。新しいウィンドウ・ダイアログ・既定にするは無い
  */
 
 defineProps<{ resetSecret: SecretReset | null }>()
+
+const android = /Android/.test(navigator.userAgent)
+/** 文言の「この PC」 */
+const thisDevice = android ? 'この端末' : 'この PC'
 
 type Screen =
   | { kind: 'loading' }
@@ -70,7 +77,7 @@ function failureText(error: unknown): string {
 function opened(name: string) {
   passphrase.value = ''
   passphraseAgain.value = ''
-  terminal.value = connectRelayTerminal()
+  terminal.value = android ? connectLocalTerminal() : connectRelayTerminal()
   screen.value = { kind: 'opened', name }
 }
 
@@ -90,6 +97,15 @@ async function openChosen(withPassphrase: string | null) {
   } catch (error) {
     if (isFolderError(error) && error.code === 'need-passphrase') {
       screen.value = { kind: 'passphrase', name: null, message: null }
+    } else if (
+      android &&
+      isFolderError(error) &&
+      error.code === 'no-index' &&
+      withPassphrase === null
+    ) {
+      // Android: アプリの中のフォルダがまだ無い
+      newName.value = ''
+      screen.value = { kind: 'create', message: null }
     } else if (
       isFolderError(error) &&
       error.code === 'wrong-passphrase' &&
@@ -193,6 +209,7 @@ function backToChoose() {
 /** Ctrl+N (macOS は ⌘N) で、同じデータのフォルダのウィンドウを足す */
 function onKey(event: KeyboardEvent) {
   if (
+    !android &&
     screen.value.kind === 'opened' &&
     (event.ctrlKey || event.metaKey) &&
     event.key.toLowerCase() === 'n'
@@ -208,7 +225,7 @@ const defaultMessage = shallowRef<string | null>(null)
 function makeDefault() {
   return run(async () => {
     await folderCommands.setDefault(true)
-    defaultMessage.value = 'この PC の既定のデータのフォルダにしました'
+    defaultMessage.value = `${thisDevice} の既定のデータのフォルダにしました`
   })
 }
 </script>
@@ -225,7 +242,7 @@ function makeDefault() {
       <p v-if="screen.message" class="data-folder-message" role="alert">
         {{ screen.message }}
       </p>
-      <div class="data-folder-actions">
+      <div v-if="!android" class="data-folder-actions">
         <UiButton :disabled="busy" @click="chooseAndOpen">
           データのフォルダを開く
         </UiButton>
@@ -281,7 +298,7 @@ function makeDefault() {
     >
       <h1>合言葉を入れてください</h1>
       <p>
-        この PC
+        {{ thisDevice }}
         で初めて開くデータのフォルダです。作ったときに決めた合言葉で開きます。次からは聞きません。
       </p>
       <p v-if="screen.message" class="data-folder-message" role="alert">
@@ -312,7 +329,7 @@ function makeDefault() {
     >
       <h1>新しいデータのフォルダ</h1>
       <p>
-        合言葉は、別の PC で開くときと、この PC
+        合言葉は、別の端末で開くときと、{{ thisDevice }}
         の鍵を失ったときに要ります。忘れると、データを開けなくなります。
         {{ minPassphraseLength }} 文字以上にしてください。
       </p>
@@ -374,12 +391,14 @@ function makeDefault() {
     <template v-else-if="screen.kind === 'opened' && terminal">
       <div class="data-folder-bar">
         <span class="data-folder-name">{{ screen.name }}</span>
-        <UiButton variant="secondary" @click="folderCommands.openWindow()">
-          新しいウィンドウ
-        </UiButton>
-        <UiButton variant="secondary" :disabled="busy" @click="makeDefault">
-          この PC の既定にする
-        </UiButton>
+        <template v-if="!android">
+          <UiButton variant="secondary" @click="folderCommands.openWindow()">
+            新しいウィンドウ
+          </UiButton>
+          <UiButton variant="secondary" :disabled="busy" @click="makeDefault">
+            この PC の既定にする
+          </UiButton>
+        </template>
         <span v-if="defaultMessage" class="data-folder-default">{{
           defaultMessage
         }}</span>

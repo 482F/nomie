@@ -63,10 +63,10 @@ pub fn run() {
       }
       #[cfg(mobile)]
       {
-        use tauri::Manager;
+        // ページが場所を尋ねる前に選んでおく
+        data_folder::choose_mobile_folder(app.handle());
         let config = app.config().app.windows.first().cloned().expect("the main window in tauri.conf.json");
         tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
-        let _ = app.get_webview_window("main");
       }
       Ok(())
     })

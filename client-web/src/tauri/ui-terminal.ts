@@ -5,6 +5,7 @@ import {
   packetFromText,
   packetToText,
 } from '@nomie/client-core/terminal-channel/text-packet.ts'
+import { MOBILE_LABEL, startHost } from './host-runner.ts'
 
 /*
  * Tauri の PC 版の画面のウィンドウの端末の層 (change tauri-data-folder の design の Decision 4)。
@@ -42,6 +43,27 @@ export async function connectRelayTerminal() {
   const connected = connectTerminal(port)
   await invoke('relay_connect_ui', { channel })
   return await connected
+}
+
+/**
+ * Android 版の端末の層 (design の Decision 8): 1 つのウィンドウが画面と本体を兼ねる。
+ * このページで本体の Worker を作り、通り道は Rust を通さずにこのページの中で取り次ぐ (送る形は PC の中継と同じテキスト)
+ */
+export async function connectLocalTerminal() {
+  const port: TerminalPort = {
+    onmessage: null,
+    postMessage(packet: unknown) {
+      host.deliver({ t: 'msg', ui: MOBILE_LABEL, p: packetToText(packet) })
+    },
+  }
+  const host = await startHost({
+    send: (_generation, _to, text) => {
+      port.onmessage?.({ data: packetFromText(text) } as MessageEvent)
+      return Promise.resolve()
+    },
+  })
+  host.deliver({ t: 'open', ui: MOBILE_LABEL })
+  return await connectTerminal(port)
 }
 
 /** データのフォルダの、画面のウィンドウから見た状態 */

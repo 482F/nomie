@@ -1,8 +1,32 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android 版の画面のウィンドウ (本体を Worker に持つ。データのフォルダへの移行は tasks 3.3・4.3)",
+  "description": "Android 版の 1 つのウィンドウ: 画面と本体を兼ねる (design の Decision 8)。DB・データのフォルダの画面のコマンド。中継と新しいウィンドウは使わない",
   "platforms": ["android", "iOS"],
   "windows": ["main"],
-  "permissions": ["allow-device-mark", "allow-secret-get-or-create", "allow-secret-reset"]
+  "permissions": [
+    "allow-device-mark",
+    "allow-secret-get-or-create",
+    "allow-secret-reset",
+    "allow-host-hello",
+    "allow-host-closed",
+    "allow-db-open",
+    "allow-db-all",
+    "allow-db-run",
+    "allow-db-close",
+    "allow-db-delete",
+    "allow-folder-list",
+    "allow-folder-delete-if-empty",
+    "allow-space-free-bytes",
+    "allow-space-reserve",
+    "allow-space-release",
+    "allow-reassign-done",
+    "allow-folder-state",
+    "allow-folder-choose-path",
+    "allow-folder-open",
+    "allow-folder-create",
+    "allow-folder-change-passphrase",
+    "allow-folder-force-end",
+    "allow-folder-set-default"
+  ]
 }
