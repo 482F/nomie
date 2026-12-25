@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { session, S, sleep } from './wd.mjs'
-const app = 'new URL('../../src-tauri/target/debug/nomie', import.meta.url).pathname'
+const app = new URL('../../src-tauri/target/debug/nomie', import.meta.url).pathname
 const data = process.env.E2E_DATA
 const xdg = process.env.E2E_XDG
 const env = { XDG_DATA_HOME: xdg }

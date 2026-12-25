@@ -28,13 +28,15 @@ const yields = process.env['SQL_YIELD'] === '1'
  */
 const rust = process.env['SQL_RUST'] === '1'
 let rustDirectory: string | undefined
+let rustFileCount = 0
 
 function rustFileName(fileName: string) {
   if (fileName !== ':memory:') {
     return fileName
   }
   rustDirectory ??= mkdtempSync(join(tmpdir(), 'nomie-rust-sql-'))
-  return join(rustDirectory, `${crypto.randomUUID()}.db`)
+  // 乱数は使わない (fixture が乱数を決まった列に差し替えるので、名前が重なる)
+  return join(rustDirectory, `memory-${++rustFileCount}.db`)
 }
 
 function nextTask() {

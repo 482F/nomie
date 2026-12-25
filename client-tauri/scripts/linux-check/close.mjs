@@ -4,7 +4,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { session, S, sleep, wd } from './wd.mjs'
-const app = 'new URL('../../src-tauri/target/debug/nomie', import.meta.url).pathname'
+const app = new URL('../../src-tauri/target/debug/nomie', import.meta.url).pathname
 const data = process.env.E2E_DATA
 const pass = 'e2e-passphrase-123'
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a)
