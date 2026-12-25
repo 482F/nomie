@@ -76,8 +76,12 @@ type NativeApp = {
   extraChecks(): Promise<void>
   /** 保管庫の項目が OS の思った場所にあるかを確かめる (アプリは動いている) */
   checkSecretEntry(): Promise<void>
-  /** 次の起動から、保管庫の鍵を別のものにする (アプリは止まっている) */
+  /**
+   * 次の起動から、保管庫の鍵を別のものにする (アプリは止まっている)。
+   * `afterOtherKey` が `reset` なら、次の起動で保管庫を読めないと出るので、作り直して別の鍵にする
+   */
   useOtherKey(): Promise<void>
+  afterOtherKey: 'ready' | 'reset'
   /** 今の鍵の項目を、読めない形に置き換える (アプリは止まっている) */
   breakSecretEntry(): Promise<void>
   /** 確かめに使ったものを片付ける (途中で落ちても呼ぶ) */
@@ -362,6 +366,7 @@ async function windowsApp(exe: string): Promise<NativeApp> {
     async useOtherKey() {
       keyNumber++
     },
+    afterOtherKey: 'ready',
     async breakSecretEntry() {
       // cmdkey の資格情報は、長さが 32 バイトでない (文字列の UTF-16)
       await powershell(
@@ -478,7 +483,8 @@ async function androidApp(pkg: string): Promise<NativeApp> {
       log(`  ok: shared_prefs/${secretPrefs}`)
     },
     async useOtherKey() {
-      // 保管庫のファイル (SharedPreferences) を消すと、次の起動で新しい鍵が作られる
+      // 保管庫のファイル (SharedPreferences) だけを消す。Keystore の鍵は残り、crate は鍵を上書きしないので、
+      // 次の起動では保管庫を読めないと出る (作り直すと、store ごと消して新しい鍵になる)
       await adb(
         serial,
         'shell',
@@ -488,6 +494,7 @@ async function androidApp(pkg: string): Promise<NativeApp> {
         `shared_prefs/${secretPrefs}`
       )
     },
+    afterOtherKey: 'reset',
     async breakSecretEntry() {
       // 項目の値 (Keystore の鍵で暗号化した値) を読めない値に置き換える
       const xml = await adb(
@@ -665,7 +672,13 @@ async function checkSecretStore(
   await app.stop()
   await app.useOtherKey()
   page = await app.launch('app (another key)')
+  if (app.afterOtherKey === 'reset') {
+    await resetFromNotice(page)
+  }
   await waitEntryStatus(page, name, 'failed')
+  if (await page.locator('.secret-store-notice').count()) {
+    throw new Error('the notice with another key')
+  }
   const shown = await entryStatus(page, name).textContent()
   if (!shown?.includes('保存したパスワードを読めません')) {
     throw new Error(`entry status with another key: ${shown}`)
@@ -681,26 +694,32 @@ async function checkSecretStore(
   await app.stop()
   page = await app.launch('app (another key, restarted)')
   await waitEntryStatus(page, name, 'connected')
+  if (await page.locator('.secret-store-notice').count()) {
+    throw new Error('the notice after restarting with another key')
+  }
 
   log('- a broken entry: the page says so, and recreating the key fixes it')
   await app.stop()
   await app.breakSecretEntry()
   page = await app.launch('app (broken entry)')
+  // 作り直すとページを読み込み直し、保管庫を読めるので知らせは出ない。登録は新しい鍵で読めないので、パスワードを読めない段階
+  await resetFromNotice(page)
+  await waitEntryStatus(page, name, 'failed')
+  await app.checkSecretEntry()
+}
+
+/** 保管庫を読めないという知らせが出ていて、作り直すと消える (ページを読み込み直す) */
+async function resetFromNotice(page: Page) {
   const notice = page.locator('.secret-store-notice')
   await notice.waitFor({ timeout: timeoutMs })
-  if (values.verbose) {
-    log(`  notice: ${await notice.textContent()}`)
-  }
+  log(`  notice: ${(await notice.locator('p').first().textContent())?.trim()}`)
   await notice.locator('.reset-secret').click()
   await page.locator('.ui-confirm-dialog__actions button').first().click()
-  // 作り直すとページを読み込み直し、保管庫を読めるので知らせは出ない。登録は新しい鍵で読めないので、パスワードを読めない段階
   await notice.waitFor({ state: 'detached', timeout: timeoutMs })
   await page.locator('form[data-form="create"]').waitFor({ timeout: timeoutMs })
-  await waitEntryStatus(page, name, 'failed')
   if (await notice.count()) {
     throw new Error('the notice remains after recreating the key')
   }
-  await app.checkSecretEntry()
 }
 
 /** 失敗したときに、各画面のスクリーンショットとコンソールの出力を一時ディレクトリに残し、出力の最後を表示する */
