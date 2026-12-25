@@ -368,6 +368,13 @@ Non-Goals:
 - 振り直すフォルダは、`createTerminal` の `reassignFolders` と `onReassigned` で渡す (端末の印が違うときの振り直しと同じ所で行う)
 - WebDriver で確かめるとき (`TAURI_WEBVIEW_AUTOMATION`) だけ、ウィンドウを incognito にしない。WebKitGTK の一時の保存には WebDriver がつなげないため
 - nomie のテストは `SQL_RUST=1` で Rust の DB (Node から子のプロセスの stdio で呼ぶ) でも流せる。node:sqlite より遅いので、時間切れの既定を延ばして流す
+- Windows (2026-12-25 夜、ユーザーの PC。識別子 `net.f482.nomie.dev` の確かめ用の版): 作る・投稿 (0.11〜0.16 秒)・2 つ目のウィンドウ・開き直し・閉じると DB を閉じてプロセスが終わる・`%LOCALAPPDATA%`・`%TEMP%`・HKCU に場所が残らない (WebView2 の履歴にも残らない)。
+  隠した本体のウィンドウで 15 分後も投稿は遅れない (Decision 1 の前提は Windows でも成り立つ)
+- Windows では、同期のコマンドの中でウィンドウを作ると作り終わらない。`window_open_ui` を非同期のコマンドにした
+- 関連付け: 目印を ShellExecute とエクスプローラーで開くと、インストールした版がそのフォルダを開く (端末の鍵があれば合言葉は聞かない)。ProgID に `EditFlags`=0x00100000 が入り、最近使ったファイル・Recent のフォルダ・ジャンプリストに残らなかった。
+  Tauri のアンインストーラは拡張子のキー `.nomie` を空のまま残すので、hook で消す
+- Tauri のインストーラとアンインストーラは、同じ名前の実行中のプロセスを終わらせる。確かめ用の版は実行ファイルの名前も変える (`src-tauri/tauri.dev.conf.json` の `mainBinaryName`)。tasks 1.5b はこの設定ファイルで行う
+- 資格情報マネージャーの項目は、識別子ごとに 2 つ (データのフォルダの端末の鍵 `data-folder-wrap-v1` と、パスワードの `registration-passwords-v1`)
 
 ## Risks / Trade-offs
 
