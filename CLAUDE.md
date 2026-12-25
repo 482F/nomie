@@ -18,7 +18,9 @@
     user のログインの関数 `login` (部品 `currentUser`・user の `getUser`・user を指定した `register` を受け取り、`register` を記録してからログイン中のユーザを変える) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
-  - `device-mark.ts`: 端末の印 (登録の行の写しと違えば、用意で actorId を振り直す。`terminal.ts`)。ページが印を決める `decideDeviceMark` と、本体の Worker の名前の作り方と読み方 (ページと本体の両方が使う)
+  - `device-mark.ts`: 端末の印 (登録の行の写しと違えば、用意で actorId を振り直す。`terminal.ts`)。ページが印を決める `decideDeviceMark`
+  - `host-start.ts`: 本体の Worker の起動の引数 (端末の印と、登録のパスワードの持ち方)。ページが決める `decideHostStart` と、本体が最初のメッセージを読む `readHostStart`
+  - `registration-password.ts`: 登録のパスワードの 2 列の暗号文 (AES-256-GCM、鍵は OS の保管庫) と平文の読み書き。2 列に触ってよいのはここだけ (eslint の `no-restricted-syntax`)
   - `current-user.ts`: ワークスペースの DI スコープごとのログイン中のユーザの部品 (`currentUserI` / `initCurrentUser`。`get` / `set` / `changed` の event。初期値は init の引数) と、
     handle の規則 (`handlePattern` / `isValidHandle` / `assertValidUser`)。`set` は規則に合わない handle を throw する。
     pluginRuntime が依存し、公開面の operator と `can` を呼んだ時点の値を、手元の operation の user と許可の判定に使う (operationLog は読まず、記録に渡された user を同じ規則で検査する)。pluginRuntime より先に init する
@@ -97,7 +99,7 @@
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows と Android)。JavaScript のコードを持たない。
-  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドは端末の印を返す `device_mark` だけ (`src/device_mark.rs`)。Windows は単一のインスタンスのプラグインだけ)、`src-tauri/gen/android/` に Android の project。
+  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドは端末の印を返す `device_mark` (`src/device_mark.rs`) と、OS の保管庫の名前ごとの秘密を返す `secret_get_or_create`・`secret_reset` (`src/secret_store.rs`。ページには一覧の名前だけ。実物の保管庫で確かめる `examples/secret_check.rs`)。Windows は単一のインスタンスのプラグインだけ)、`src-tauri/gen/android/` に Android の project。
   識別子 (`net.f482.nomie`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
   `test/src/client-tauri/config.spec.ts` が固定する (変えると、その端末のデータが見えなくなるか、actorId が複製されうる)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く

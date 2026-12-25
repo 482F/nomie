@@ -117,6 +117,9 @@ nix develop .#android -c node client-web/scripts/native-check.ts android --seria
 ```
 
 - release の Android のアプリは webview の DevTools を開かないので、このスクリプトでは確かめられない
+- OS の保管庫 (登録のパスワードの鍵) だけを確かめるときは、`client-tauri/src-tauri` で `NOMIE_SECRET_SUFFIX=.check cargo run --example secret_check -- get registration-passwords-v1`
+  (`reset` も同じ)。`NOMIE_SECRET_SUFFIX` は項目の名前の後ろに付き、本物の項目に触れない。確かめたら、その項目を OS の保管庫から消す。
+  Linux は Secret Service が要る (gnome-keyring を `gnome-keyring-daemon --unlock --components=secrets` で、D-Bus の session の中で動かす)
 - 失敗すると、各画面のスクリーンショットとコンソールの出力を一時ディレクトリに残してパスを出す
 - WSL のミラーモードでは、WSL の一時ポートの範囲 (`/proc/sys/net/ipv4/ip_local_port_range`) を Windows のプロセスが使えないので、
   Windows の webview の DevTools は 9300〜9399 から空いている番号を使う

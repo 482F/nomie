@@ -42,6 +42,7 @@
    ほかに残すこと:
    - パスワードの暗号化と「保存しない」選択肢は、別の PoC で扱う (2026-12-14 にユーザーが決めた)。
      今はワークスペースとサーバのパスワードを、登録ごとに必ず平文で OPFS に保存する (同日にユーザーが受け入れた。ブラウザのプロファイルを読める者は、ワークスペース DB の中身も平文で読める)。
+     Tauri 版は暗号文にした (2026-12-25。change `os-secret-store`)。ブラウザ版も、鍵の置き場所を決めれば同じ形式 (`client-core/src/registration-password.ts`) に入れられる
      登録の表の列の形は保存し始めたので、変えると形式の記録が見つけて、すべてのワークスペースが登録を読めない項目になる
    - 状態を受け取った後に本体の Worker だけが失われたときの検出: 今は検出せず、待っている要求は決着しない (状態を受け取る前の Worker の `error` は、つなぐ処理の失敗にしている)。
      PC の Chromium でそうなる経路は見つかっていない (Worker の中でメモリを使い切らせると、ページごと落ちた)。2026-12-14 にユーザーが範囲から外すと決めた。
@@ -619,12 +620,14 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   pnote では Actions を動かさず、workflow も置かない。release の APK を実機で確かめる (`client-tauri-base` の tasks の 2.4 と 5.1)
 - LAN の IP の中継サーバへの `ws://` (Windows の Local Network Access、Android の平文の設定) は確かめていない (Windows は WSL の pinipi に `localhost` でつなぐ)
 - Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
+  2026-12-25 の時点では一覧は出る (端末固有の DB を保存できていない) が、ワークスペースを作ると「Backend does not support this operation」で開けない。
   確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
 - CSP (`client-tauri-base` の design の Decision 6)。Gradle の依存は lockfile が無く、依存の検査の外にある
-- パスワードの置き場所 (「遅延読み込みと添付ファイル」の 1 から移した。2026-12-25 にユーザーが、change `clone-detection` では変えないと決めた):
-  今は平文でフォルダの端末固有の DB の登録の行に入る。Tauri 版は OS の資格情報の保存先 (Windows の資格情報マネージャー、Android の Keystore) に置き、フォルダに入れない。
-  登録の行の列は残し、Tauri 版では空にして作り直しを避ける見込み。ブラウザ版は 2026-12-14 の PoC (ブランチ `claude-duet/poc-web-encryption`。pnote には無い) による。
-  考え直す条件: Tauri 版を本番として使い始めるとき
+- ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:
+  - 裏の同期 (Android) は、Rust の `secret_store::get_or_create("registration-passwords-v1")` で同じ鍵を読み、同じ形式 (`client-core/src/registration-password.ts`) で開く。Rust で開く口はまだ無い
+  - Windows と Android の実機の確認 (tasks の 4.2・4.3)。Linux は Secret Service で `get_or_create`・`reset`・ページへのコマンドと Worker への `CryptoKey` の受け渡しまで確かめた
+    (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは確かめていない)
+  - 保管庫の項目を消す口 (アンインストールでは消えない OS がある)。使う change が足す
 - sqlcipher で DB を暗号化する (https://github.com/tauri-apps/plugins-workspace/pull/2553)。
   ワークスペース DB だけでなく端末 DB も暗号化する (端末 DB は、ワークスペースとサーバのパスワードを平文で保存しているので、暗号化しないとそこが弱い所として残る)。
   鍵は保存先の口の実装が持つので、口の形は変えない見込み。形式の記録と照合は SQL だけを使うので、sqlcipher でも変わらない見込み (未確認。`persist-terminal` の design の Decision 1)

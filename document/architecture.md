@@ -366,8 +366,16 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 端末固有の保存先は他の端末に複製しない (複製すると actorId が重複し、`seq` が食い違う)
   - 写したときの備え (change `clone-detection`。2026-12-25 にユーザーが決めた): 登録の行に、登録を書いたときの端末の印の写しを持ち、用意のときに今の印と違えば、開く前に actorId を振り直して行に書く。
     印は、Tauri の PC 版は OS の端末の ID (Windows の `MachineGuid`、Linux の `/etc/machine-id`) のハッシュ (Rust のコマンド `device_mark`)、ブラウザ版と Android 版は固定の値 `unknown`。
-    ページが印を決めて、本体の Worker の名前で渡す (`client-core/src/device-mark.ts`)。振り直しはどの端末で起きても安全 (この端末が新しい端末に見え、古い actorId の operation はほかの端末のものとしてログに残る) なので、違う理由は問わない。
+    ページが印を決めて、本体の Worker への最初のメッセージ (起動の引数) で渡す (`client-core/src/device-mark.ts`・`host-start.ts`)。振り直しはどの端末で起きても安全 (この端末が新しい端末に見え、古い actorId の operation はほかの端末のものとしてログに残る) なので、違う理由は問わない。
     見つけるのは Tauri の PC 版のデータを別の PC に写した場合だけで、ほかの写し方と巻き戻しは見つけない (backlog の「同期の改善」)
+- パスワード (change `os-secret-store`。2026-12-25 にユーザーが決めた): 登録の行のサーバとワークスペースのパスワードの 2 列は、Tauri 版では暗号文
+  (AES-256-GCM、接頭辞 `nomie-secret:v1:`) を持ち、鍵 (32 バイト) は OS の保管庫 (Windows の資格情報マネージャー、Linux の Secret Service、Android の Keystore) に置く。
+  ブラウザ版は平文のまま (backlog の「client-web」)。
+  - 保管庫は Rust の `secret_store` (`client-tauri/src-tauri/src/secret_store.rs`) が名前ごとの秘密として持ち、Rust から直接呼べる (画面の無い裏の同期のため)。
+    ページへは一覧の名前 (今は `registration-passwords-v1`) だけをコマンド `secret_get_or_create`・`secret_reset` で出す
+  - ページが鍵を読んで `CryptoKey` (取り出せない) にし、起動の引数で本体に渡す。暗号と 2 列の読み書きは `client-core/src/registration-password.ts` だけが行う (lint で守る)
+  - 保管庫を読めないとき: 本体は用意でき、読めない登録はつながらずに段階 `password` で止まる。新しい登録と接続の設定の保存はしない。画面は理由と「保管庫の鍵を作り直す」を出す
+  - 平文の行 (前の版) は用意のときに暗号文に書き直す。端末固有の DB は `secure_delete` を入れる
 - ワークスペースごとの userId (ログイン中のユーザ) もワークスペース DB に保存せず、ログイン中のユーザの部品 (`currentUser`) に初期値として渡す。
   保存はアプリ (端末の層) が行い、`changed` の event で変化を知る。
 - 未適用の印はワークスペース DB のログに持つ。「どの端末か」ではなく、そのワークスペース DB のテーブルがログをどこまで反映しているかを表す状態で、
