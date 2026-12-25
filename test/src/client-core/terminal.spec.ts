@@ -1544,6 +1544,9 @@ describe('端末の印', () => {
     expect(await tag.core.getTagByName('before')).toMatchObject({
       color: 'red',
     })
+    expect(consoleInfo).toHaveBeenCalledWith(
+      'the device mark differs; the workspace gets a new actor ID'
+    )
     const after = await registrationOf(setup, handle.id)
     expect(after.deviceMark).toBe('device-b')
     expect(after.actorId).not.toBe(before.actorId)
