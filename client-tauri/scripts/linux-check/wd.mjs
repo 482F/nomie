@@ -8,13 +8,17 @@ export async function wd(method, path, body) {
   })
   const json = await res.json()
   if (json.value && json.value.error) {
-    throw new Error(`${method} ${path}: ${json.value.error}: ${json.value.message}`)
+    throw new Error(
+      `${method} ${path}: ${json.value.error}: ${json.value.message}`
+    )
   }
   return json.value
 }
 export async function session(app, env = {}) {
   const v = await wd('POST', '/session', {
-    capabilities: { alwaysMatch: { 'tauri:options': { application: app, env } } },
+    capabilities: {
+      alwaysMatch: { 'tauri:options': { application: app, env } },
+    },
   })
   return v.sessionId
 }
@@ -22,14 +26,29 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export function S(sid) {
   const p = (x) => `/session/${sid}${x}`
   const api = {
-    exec: (script, args = []) => wd('POST', p('/execute/sync'), { script, args }),
-    execAsync: (script, args = []) => wd('POST', p('/execute/async'), { script, args }),
+    exec: (script, args = []) =>
+      wd('POST', p('/execute/sync'), { script, args }),
+    execAsync: (script, args = []) =>
+      wd('POST', p('/execute/async'), { script, args }),
     handles: () => wd('GET', p('/window/handles')),
     switchTo: (handle) => wd('POST', p('/window'), { handle }),
-    find: (css) => wd('POST', p('/element'), { using: 'css selector', value: css }),
-    click: async (css) => wd('POST', p(`/element/${Object.values(await api.find(css))[0]}/click`), {}),
-    type: async (css, text) => wd('POST', p(`/element/${Object.values(await api.find(css))[0]}/value`), { text }),
-    text: () => wd('POST', p('/execute/sync'), { script: 'return document.body.innerText', args: [] }),
+    find: (css) =>
+      wd('POST', p('/element'), { using: 'css selector', value: css }),
+    click: async (css) =>
+      wd(
+        'POST',
+        p(`/element/${Object.values(await api.find(css))[0]}/click`),
+        {}
+      ),
+    type: async (css, text) =>
+      wd('POST', p(`/element/${Object.values(await api.find(css))[0]}/value`), {
+        text,
+      }),
+    text: () =>
+      wd('POST', p('/execute/sync'), {
+        script: 'return document.body.innerText',
+        args: [],
+      }),
     title: () => wd('GET', p('/title')),
     async waitText(t, ms = 20000) {
       const end = Date.now() + ms
