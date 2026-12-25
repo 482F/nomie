@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-folder-force-end"
+description = "Enables the folder_force_end command without any pre-configured scope."
+commands.allow = ["folder_force_end"]
+
+[[permission]]
+identifier = "deny-folder-force-end"
+description = "Denies the folder_force_end command without any pre-configured scope."
+commands.deny = ["folder_force_end"]

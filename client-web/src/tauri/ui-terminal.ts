@@ -71,6 +71,8 @@ export const folderCommands = {
     invoke<string>('folder_create', { name, passphrase }),
   changePassphrase: (passphrase: string) =>
     invoke<void>('folder_change_passphrase', { passphrase }),
+  /** 閉じる途中で止まった、選んだ場所のフォルダの本体を終える */
+  forceEnd: () => invoke<void>('folder_force_end'),
   setDefault: (on: boolean) => invoke<void>('folder_set_default', { on }),
   openWindow: () => invoke<void>('window_open_ui'),
 }

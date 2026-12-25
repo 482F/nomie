@@ -38,6 +38,7 @@ pub fn run() {
       data_folder::folder_open,
       data_folder::folder_create,
       data_folder::folder_change_passphrase,
+      data_folder::folder_force_end,
       data_folder::folder_set_default,
       data_folder::window_open_ui,
     ]);

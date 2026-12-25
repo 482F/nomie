@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
   "folder_open",
   "folder_create",
   "folder_change_passphrase",
+  "folder_force_end",
   "folder_set_default",
   "window_open_ui",
 ];

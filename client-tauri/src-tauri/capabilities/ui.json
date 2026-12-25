@@ -13,6 +13,7 @@
     "allow-folder-open",
     "allow-folder-create",
     "allow-folder-change-passphrase",
+    "allow-folder-force-end",
     "allow-folder-set-default",
     "allow-window-open-ui",
     "allow-secret-reset"

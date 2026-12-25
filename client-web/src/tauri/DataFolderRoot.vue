@@ -22,6 +22,8 @@ defineProps<{ resetSecret: SecretReset | null }>()
 type Screen =
   | { kind: 'loading' }
   | { kind: 'choose'; message: string | null }
+  /** 前に開いていた同じフォルダが、閉じ終わるのを待っている */
+  | { kind: 'closing' }
   | { kind: 'passphrase'; name: string | null; message: string | null }
   | { kind: 'create'; message: string | null }
   | { kind: 'opened'; name: string }
@@ -94,10 +96,23 @@ async function openChosen(withPassphrase: string | null) {
       screen.value.kind === 'passphrase'
     ) {
       screen.value = { ...screen.value, message: failureText(error) }
+    } else if (isFolderError(error) && error.code === 'closing') {
+      screen.value = { kind: 'closing' }
     } else {
       screen.value = { kind: 'choose', message: failureText(error) }
     }
   }
+}
+
+function retryOpen() {
+  return run(() => openChosen(null))
+}
+
+function forceEnd() {
+  return run(async () => {
+    await folderCommands.forceEnd()
+    await openChosen(null)
+  })
 }
 
 onMounted(() =>
@@ -238,6 +253,23 @@ function makeDefault() {
           @click="createTyped"
         >
           打ち込んだ場所に作る
+        </UiButton>
+      </div>
+    </section>
+
+    <section v-else-if="screen.kind === 'closing'" class="data-folder-form">
+      <h1>前の終了を待っています</h1>
+      <p>
+        このデータのフォルダを前に開いていたウィンドウが、閉じ終わっていません。少し待ってからもう一度開くか、前の本体を終えてから開いてください
+        (終えると、そのとき書きかけだった変更は失われることがあります)。
+      </p>
+      <div class="data-folder-actions">
+        <UiButton :disabled="busy" @click="retryOpen">もう一度開く</UiButton>
+        <UiButton variant="secondary" :disabled="busy" @click="forceEnd">
+          前の本体を終えて開く
+        </UiButton>
+        <UiButton variant="secondary" :disabled="busy" @click="backToChoose">
+          戻る
         </UiButton>
       </div>
     </section>

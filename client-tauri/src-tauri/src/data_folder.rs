@@ -804,6 +804,29 @@ async fn attach(
   Ok(name)
 }
 
+/// 閉じる途中で止まったデータのフォルダの本体を終える (「前の終了を待っています」の強制終了。design のユーザーが判断する点の 6)。
+/// 終えるのは、選んだ場所のフォルダの本体の世代だけ。接続を閉じ、本体のウィンドウを壊してロックを放す
+#[tauri::command]
+pub fn folder_force_end(webview: tauri::Webview, app: AppHandle, state: tauri::State<'_, State>) -> PageResult<()> {
+  let label = ui_label(&webview)?;
+  let host = {
+    let mut inner = state.inner.lock().unwrap();
+    let path = inner.chosen.get(&label).cloned().ok_or_else(|| PageError::new("value", "no folder is chosen"))?;
+    let canon = canonical(&nomie_store::folder::root_of(&path));
+    let Some(id) = inner.slots.iter().find(|(_, s)| s.canonical == canon && s.closing).map(|(id, _)| *id) else {
+      return Ok(());
+    };
+    let slot = inner.slots.get_mut(&id).expect("slot");
+    end_generation(&state.dbs, slot);
+    slot.host_label.clone()
+  };
+  // 本体のウィンドウを壊すと、on_window_destroyed がフォルダを閉じてロックを放す
+  if let Some(w) = app.get_webview_window(&host) {
+    let _ = w.destroy();
+  }
+  Ok(())
+}
+
 /// 開いたデータのフォルダの合言葉を変える
 #[tauri::command]
 pub async fn folder_change_passphrase(webview: tauri::Webview, app: AppHandle, passphrase: String) -> PageResult<()> {
