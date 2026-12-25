@@ -16,7 +16,7 @@
       ファイルの選択のダイアログに `FOS_DONTADDTORECENT` を付けたとき `ComDlg32` の MRU に残るか、Linux の GTK のダイアログが `recently-used.xbel` に書くかを確かめる。
       リムーバブルディスク (USB メモリ、exFAT) のデータのフォルダを開いたまま抜いたとき、Rust が気づいてファイルを閉じ、差し直して開き直せるかを確かめる
 - [ ] 0.5 Android の実機で「すべてのファイルへのアクセス」の許可を求め、共有ストレージのフォルダに DB を作れること、確定 1 回の時間、`.nomie-lock` と SQLite のロックが効くことを確かめる (debug 版。ユーザーの手で許可する)。`ANDROID_ID` を Rust から読めることも
-- [ ] 0.6 パスワードのスレッドと決める: 保管庫の口でこの change の秘密 `data-folder-wrap-v1` を使うこと、向こうの「作り直す」がこの秘密を消さないこと、確かめの環境の分け方 (識別子か `NOMIE_SECRET_SUFFIX` か)、パスワードの列の鍵をフォルダの鍵から導くこと (ユーザーが選んだら)。Linux の Secret Service がこのクラウドの確かめの環境 (D-Bus の session と鍵の保管のデーモン) で動くか、Android の Keystore を Rust から使えるかを確かめる
+- [ ] 0.6 パスワードのスレッドと決める: 保管庫の口でこの change の秘密 `data-folder-wrap-v1` を使うこと、向こうの「作り直す」がこの秘密を消さないこと、確かめの環境の分け方 (識別子か `NOMIE_SECRET_SUFFIX` か)。Linux の Secret Service がこのクラウドの確かめの環境 (D-Bus の session と鍵の保管のデーモン) で動くか、Android の Keystore を Rust から使えるかを確かめる
 - [ ] 0.9 Android で戻るボタンで画面を閉じるとプロセスが異常終了する件 (バックグラウンド同期のスレッドが実機で見つけた。WSL の ~/git/bgsync) の原因を、そのスレッドと分担して切り分ける。
       確かめ方: エミュレーターで戻るボタンの後もプロセスが残り、次に開いたときに DB が開ける
 - [ ] 0.7 描画のプロセスが落ちたこと (WebView2 の `ProcessFailed`、WebKitGTK の `web-process-terminated`、Android の `onRenderProcessGone`) を Rust で受け取れるかを確かめる。受け取れない環境では見つけない (ユーザーが判断する点の 7)
