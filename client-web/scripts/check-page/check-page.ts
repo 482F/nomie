@@ -216,6 +216,12 @@ const nomieCheck = {
     openedHandles.set(handle.id, handle)
     return handle.id
   },
+  /** 見本のワークスペースを tag の定義だけで開き (message を一度も読み込まない)、識別子を返す */
+  async openSampleTagOnly() {
+    const { handle } = await connected().open(sample, { tag: tagPluginDef })
+    openedHandles.set(handle.id, handle)
+    return handle.id
+  },
   /** 見本のワークスペースを開き、失敗の名前を返す (開ければ null) */
   tryOpenSample: () => errorName(() => connected().open(sample, sampleDefs)),
   /** タグを、それぞれの結果を待たずに続けて保存してから、すべてを待つ */
@@ -429,11 +435,11 @@ const nomieCheck = {
       `${await onlyWorkspaceDirectory()}/local`,
       (store) => store.table(deviceValuesTableDef).select``
     ),
-  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、登録の行の actorId と端末の印を読む */
+  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、登録の行の actorId・端末の印・開くプラグインの名前を読む */
   readRegistration: async () =>
     withDb(`${await onlyWorkspaceDirectory()}/local`, async (store) =>
       (await store.table(registrationTableDef).select``).map(
-        ({ actorId, deviceMark }) => ({ actorId, deviceMark })
+        ({ actorId, deviceMark, plugins }) => ({ actorId, deviceMark, plugins })
       )
     ),
   /** OPFS の `/nomie/workspaces` の子の名前 (無ければ null) */

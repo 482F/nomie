@@ -145,6 +145,7 @@ type FolderRead =
  * @param options.storage 保存先の口
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  * @param options.metering 従量制の回線かを、どう知るか (`setMetered` で知らせるか、知る手段が無いか)
+ * @param options.ensurePlugins 登録に足すプラグインの名前の一覧 (省略すると空)。用意で読めた登録の名前の一覧に無ければ後ろに足して開き、開けたら登録の行に書く。足すだけで、消さない
  * @param options.deviceMark この端末の印。登録の行の印と違えば、用意で開く前に actorId を振り直す (作り方は呼ぶ側が決め、ここは文字列として比べるだけ)
  */
 export async function createTerminal({
@@ -153,6 +154,7 @@ export async function createTerminal({
   checkReadScope,
   metering,
   deviceMark,
+  ensurePlugins = [],
   reconnect,
   blobOptions = defaultBlobOptions,
 }: {
@@ -161,6 +163,7 @@ export async function createTerminal({
   checkReadScope: boolean
   metering: Metering
   deviceMark: string
+  ensurePlugins?: readonly string[]
   /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
   /** 中身 (blob) の口の時計と間隔。省略すると既定 */
@@ -177,6 +180,14 @@ export async function createTerminal({
     [...definitions].map(([name, def]) => [name, describePluginFormat(def)])
   )
   const events = createTypedEventTarget<TerminalEvents>()
+  // 足す一覧の名前は、開けるプラグインの一覧に無ければ、何も開く前に失敗する (アプリの組み立ての誤り)
+  for (const name of ensurePlugins) {
+    if (!definitions.has(name)) {
+      throw new Error(
+        `plugin '${name}' to ensure is not in the plugins that can be opened`
+      )
+    }
+  }
 
   /** 名前の一覧の定義。開けるプラグインの一覧に無い名前があれば例外を投げる */
   function definitionsOf(names: readonly string[]) {
@@ -466,8 +477,13 @@ export async function createTerminal({
     row: RegistrationRow,
     local: LocalDb
   ): Promise<{ handle: OpenedWorkspace } | { reason: OpenFailure }> {
+    // 登録の名前の一覧の後ろに、足す一覧の名前で無いものを渡した順で足す (足した一覧で開けなければ、行は変えない)
+    const names = [
+      ...row.plugins,
+      ...ensurePlugins.filter((name) => !row.plugins.includes(name)),
+    ]
     try {
-      const defs = definitionsOf(row.plugins)
+      const defs = definitionsOf(names)
       const connection = await storage.openWorkspaceDb(folder)
       if (connection === null) {
         return { reason: { kind: 'missing' } }
@@ -483,9 +499,29 @@ export async function createTerminal({
         reconnect,
         blobs: blobsOf(folder, local),
       })
+      if (names.length !== row.plugins.length) {
+        await savePlugins(local, names)
+      }
       return { handle }
     } catch (error) {
       return { reason: failureOf(error) }
+    }
+  }
+
+  /** 足した一覧で開けたことを登録の行に書く。書けなければコンソールに出すだけ (開く組は毎回の用意で決めるので、次の用意でまた書く) */
+  async function savePlugins(local: LocalDb, names: readonly string[]) {
+    try {
+      await local.run((store) =>
+        store.sql`
+          UPDATE ${registrationTable}
+          SET ${raw(registrationColumns.plugins.name)} = ${JSON.stringify(names)}
+        `.execute()
+      )
+    } catch (error) {
+      console.error(
+        'failed to save the plugins added to the registration',
+        error
+      )
     }
   }
 

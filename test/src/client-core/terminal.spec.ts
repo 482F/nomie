@@ -1653,3 +1653,176 @@ describe('写したフォルダを別の端末で使う', () => {
     expect(rowA.actorId).not.toBe(rowB.actorId)
   })
 })
+
+describe('用意のときに登録にプラグインを足す', () => {
+  /** フォルダの端末固有の DB の登録の行の、開くプラグインの名前の一覧 */
+  async function pluginsOf(
+    setup: Awaited<ReturnType<typeof setupFileTerminal>>,
+    folder: string
+  ) {
+    const store = await setup.storage.openDbFile({ localOf: folder })
+    try {
+      const [row] = await store.sql`SELECT plugins FROM registration`.fetch<{
+        plugins: string
+      }>()
+      return JSON.parse(row!.plugins) as string[]
+    } finally {
+      await store.close()
+    }
+  }
+
+  test('足りない名前を足して開き、開けたら登録の行に書く', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const restarted = await setup.restart({ ensurePlugins: ['message'] })
+
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'opened' },
+    ])
+    const { plugins } = restarted
+      .get(handle.id)!
+      .select({ message: messagePluginDef })!
+    await plugins.message.operator.post('added', [])
+    expect(
+      (await plugins.message.core.getTimeline({ limit: 10 })).map(
+        ({ text }) => text
+      )
+    ).toEqual(['added'])
+    expect(await pluginsOf(setup, handle.id)).toEqual(['tag', 'message'])
+  })
+
+  test('足す名前が既にあれば、登録の行の名前の一覧は変わらない', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      message: messagePluginDef,
+      tag: tagPluginDef,
+    })
+
+    await setup.restart({ ensurePlugins: ['tag'] })
+
+    expect(await pluginsOf(setup, handle.id)).toEqual(['message', 'tag'])
+  })
+
+  test('登録の行を書けなければ、足した一覧で開いたまま console.error に出し、行は変えない', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    await setup.host().close()
+    setup.storage.failsStatementIn = (db, _, sql) =>
+      db === 'local' && sql.trimStart().startsWith('UPDATE')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    disposes.push(() => consoleError.mockRestore())
+
+    const restarted = await setup.restart({ ensurePlugins: ['message'] })
+
+    expect(
+      restarted.get(handle.id)!.select({ message: messagePluginDef })
+    ).not.toBeNull()
+    expect(consoleError).toHaveBeenCalledWith(
+      'failed to save the plugins added to the registration',
+      expect.objectContaining({
+        message: expect.stringContaining('the statement failed'),
+      })
+    )
+    setup.storage.failsStatementIn = () => false
+    expect(await pluginsOf(setup, handle.id)).toEqual(['tag'])
+  })
+
+  test('足したプラグインで開けなければ、その項目は開けなかった項目になり、行は変えない', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const restarted = await setup.restart({
+      plugins: [...Object.values(builtinPluginDefs), clashPluginDef],
+      ensurePlugins: ['clash'],
+    })
+
+    expect(restarted.list()).toMatchObject([
+      { id: handle.id, status: 'failed' },
+    ])
+    expect(await pluginsOf(setup, handle.id)).toEqual(['tag'])
+  })
+
+  test('開けるプラグインの一覧に無い名前を足すと、用意に失敗する', async () => {
+    const served = serve({ ensurePlugins: ['nothing'] })
+    await expect(served.setup).rejects.toThrow(
+      "plugin 'nothing' to ensure is not in the plugins that can be opened"
+    )
+  })
+
+  test.each(Object.keys(builtinPluginDefs))(
+    'ビルトインの %s を除いて開いた登録に、ビルトインのすべてを足して開ける',
+    async (missing) => {
+      const setup = await setupWithFile()
+      const defs = Object.fromEntries(
+        Object.entries(builtinPluginDefs).filter(([name]) => name !== missing)
+      )
+      const { handle } = await setup.terminal.open(unreachableSettings(), defs)
+
+      const restarted = await setup.restart({
+        ensurePlugins: Object.keys(builtinPluginDefs),
+      })
+
+      expect(restarted.list()).toMatchObject([
+        { id: handle.id, status: 'opened' },
+      ])
+      expect(restarted.get(handle.id)!.select(builtinPluginDefs)).not.toBeNull()
+      expect((await pluginsOf(setup, handle.id)).sort()).toEqual(
+        Object.keys(builtinPluginDefs).sort()
+      )
+    }
+  )
+})
+
+describe('足したプラグインの過去の operation', () => {
+  let server: RelayServer
+  beforeAll(async () => {
+    server = await startRelayServer(48706)
+  })
+  afterAll(() => server.close())
+
+  test('ほかの端末が書いた、足したプラグインの operation を受け取る', async () => {
+    const a = await setup()
+    const b = await setupWithFile()
+    const settings = {
+      server: { url: server.url, pass: server.pass },
+      workspace: { name: crypto.randomUUID(), pass: 'pass' },
+    }
+    await a.terminal.createWorkspaceOnServer(settings)
+    const opened = await a.terminal.open(settings, {
+      tag: tagPluginDef,
+      message: messagePluginDef,
+    })
+    const tagOnly = await b.terminal.open(settings, { tag: tagPluginDef })
+    await opened.plugins.message.operator.post('before', [])
+    await opened.plugins.tag.operator.saveTag('t1', '')
+    await vi.waitFor(
+      async () =>
+        expect(
+          await tagOnly.plugins.tag.core.getTagByName('t1')
+        ).not.toBeNull(),
+      { timeout: 10_000 }
+    )
+
+    const restarted = await b.restart({ ensurePlugins: ['message'] })
+
+    const message = restarted
+      .get(tagOnly.handle.id)!
+      .select({ message: messagePluginDef })!.plugins.message
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await message.core.getTimeline({ limit: 10 })).map(
+            ({ text }) => text
+          )
+        ).toEqual(['before']),
+      { timeout: 10_000 }
+    )
+  })
+})

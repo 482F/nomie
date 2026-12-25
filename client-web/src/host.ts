@@ -257,6 +257,8 @@ async function setupHost() {
     // ブラウザには、従量制の回線かを確かに知る手段が無い
     metering: 'unknown',
     deviceMark,
+    // ビルトインのプラグインは、どの登録でも開く (コードの更新で足したビルトインを、今の登録にも足す)
+    ensurePlugins: Object.keys(builtinPluginDefs),
   })
   for (const entry of terminal.list()) {
     if (entry.status === 'opened') {
