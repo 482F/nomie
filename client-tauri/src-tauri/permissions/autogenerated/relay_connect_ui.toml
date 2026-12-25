@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-relay-connect-ui"
+description = "Enables the relay_connect_ui command without any pre-configured scope."
+commands.allow = ["relay_connect_ui"]
+
+[[permission]]
+identifier = "deny-relay-connect-ui"
+description = "Denies the relay_connect_ui command without any pre-configured scope."
+commands.deny = ["relay_connect_ui"]

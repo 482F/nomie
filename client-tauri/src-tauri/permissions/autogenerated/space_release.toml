@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-space-release"
+description = "Enables the space_release command without any pre-configured scope."
+commands.allow = ["space_release"]
+
+[[permission]]
+identifier = "deny-space-release"
+description = "Denies the space_release command without any pre-configured scope."
+commands.deny = ["space_release"]

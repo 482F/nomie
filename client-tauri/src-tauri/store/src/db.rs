@@ -177,7 +177,8 @@ impl Dbs {
       return Err(DbError::NotInTransaction);
     }
     let params = values.iter().map(from_json).collect::<Result<Vec<_>, _>>()?;
-    let mut stmt = c.prepare(sql)?;
+    // 並べて渡した 2 つ目以降の文は実行しない (tsutil のほかの実装と同じ)。rusqlite は残りがあると断るので、1 つ目だけを渡す
+    let mut stmt = c.prepare(first_statement(c, sql))?;
     let names: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
     let mut out = Vec::new();
@@ -266,6 +267,22 @@ impl Dbs {
     self.freed.notify_all();
     r
   }
+}
+
+/// 最初の文だけの範囲。SQLite に解析させて、残りの始まりを決める (解析できなければ全体を返し、prepare に誤りを出させる)
+fn first_statement<'a>(conn: &Connection, sql: &'a str) -> &'a str {
+  use rusqlite::ffi;
+  let Ok(len) = std::os::raw::c_int::try_from(sql.len()) else { return sql };
+  let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
+  let mut tail: *const std::os::raw::c_char = std::ptr::null();
+  // SAFETY: handle は開いた接続のもの。文の長さを渡すので、sql は NUL で終わらなくてよい。作った文はすぐに片付ける
+  let rc = unsafe { ffi::sqlite3_prepare_v2(conn.handle(), sql.as_ptr().cast(), len, &mut stmt, &mut tail) };
+  unsafe { ffi::sqlite3_finalize(stmt) };
+  if rc != ffi::SQLITE_OK || tail.is_null() {
+    return sql;
+  }
+  let offset = (tail as usize).saturating_sub(sql.as_ptr() as usize);
+  if offset == 0 || offset > sql.len() || !sql.is_char_boundary(offset) { sql } else { &sql[..offset] }
 }
 
 /// 開いて鍵と設定を入れ、鍵が合うことを確かめる

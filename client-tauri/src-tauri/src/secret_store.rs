@@ -331,9 +331,15 @@ pub async fn secret_get_or_create(name: String) -> std::result::Result<tauri::ip
 }
 
 /// ページに出すコマンド: 名前の秘密を作り直して返す
+/// 作り直した後は、すべてのデータのフォルダの本体の世代を終える (画面は「開き直す」を出し、開き直した本体は新しい鍵で用意する。
+/// change tauri-data-folder の design の Decision 7)
 #[tauri::command]
-pub async fn secret_reset(name: String) -> std::result::Result<tauri::ipc::Response, String> {
-  run_for_page(name, reset).await
+pub async fn secret_reset(app: tauri::AppHandle, name: String) -> std::result::Result<tauri::ipc::Response, String> {
+  let result = run_for_page(name, reset).await;
+  if result.is_ok() {
+    crate::data_folder::end_all_hosts(&app);
+  }
+  result
 }
 
 /// 名前を検査し、保管庫の処理を非同期の実行環境の外で行う (panic も誤りにする)

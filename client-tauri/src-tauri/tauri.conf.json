@@ -18,7 +18,8 @@
         "height": 750,
         "resizable": true,
         "fullscreen": false,
-        "useHttpsScheme": false
+        "useHttpsScheme": false,
+        "create": false
       }
     ],
     "security": {

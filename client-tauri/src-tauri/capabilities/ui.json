@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ui",
+  "description": "画面のウィンドウ (PC 版): 中継・データのフォルダの画面・新しいウィンドウ・保管庫の鍵の作り直し",
+  "platforms": ["linux", "windows", "macOS"],
+  "windows": ["ui-*"],
+  "permissions": [
+    "allow-relay-connect-ui",
+    "allow-relay-send-ui",
+    "allow-folder-state",
+    "allow-folder-choose",
+    "allow-folder-choose-path",
+    "allow-folder-open",
+    "allow-folder-create",
+    "allow-folder-change-passphrase",
+    "allow-folder-set-default",
+    "allow-window-open-ui",
+    "allow-secret-reset"
+  ]
+}

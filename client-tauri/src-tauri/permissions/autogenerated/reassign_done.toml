@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reassign-done"
+description = "Enables the reassign_done command without any pre-configured scope."
+commands.allow = ["reassign_done"]
+
+[[permission]]
+identifier = "deny-reassign-done"
+description = "Denies the reassign_done command without any pre-configured scope."
+commands.deny = ["reassign_done"]

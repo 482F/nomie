@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-folder-delete-if-empty"
+description = "Enables the folder_delete_if_empty command without any pre-configured scope."
+commands.allow = ["folder_delete_if_empty"]
+
+[[permission]]
+identifier = "deny-folder-delete-if-empty"
+description = "Denies the folder_delete_if_empty command without any pre-configured scope."
+commands.deny = ["folder_delete_if_empty"]

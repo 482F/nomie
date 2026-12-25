@@ -23,6 +23,8 @@ sha2 = "0.10"
 keyring-core = "1.1.0"
 getrandom = "0.3"
 log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # データのフォルダと暗号化した DB (change tauri-data-folder)
 nomie-store = { path = "store" }
 
@@ -41,6 +43,8 @@ ndk-context = "0.1"
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+# データのフォルダを選ぶダイアログ (Rust から開く。JS の権限は与えない)
+tauri-plugin-dialog = "2"
 
 # Linux の WebKitGTK は OPFS (File System API) と navigator.storage (Storage API) を既定で切っているので、ウィンドウの設定で入れる (lib.rs)
 [target.'cfg(target_os = "linux")'.dependencies]

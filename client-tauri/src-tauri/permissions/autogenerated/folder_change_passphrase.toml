@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-folder-change-passphrase"
+description = "Enables the folder_change_passphrase command without any pre-configured scope."
+commands.allow = ["folder_change_passphrase"]
+
+[[permission]]
+identifier = "deny-folder-change-passphrase"
+description = "Denies the folder_change_passphrase command without any pre-configured scope."
+commands.deny = ["folder_change_passphrase"]

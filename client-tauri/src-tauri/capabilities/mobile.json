@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Android 版の画面のウィンドウ (本体を Worker に持つ。データのフォルダへの移行は tasks 3.3・4.3)",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["allow-device-mark", "allow-secret-get-or-create", "allow-secret-reset"]
+}

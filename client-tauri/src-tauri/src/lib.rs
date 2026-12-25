@@ -1,77 +1,80 @@
 // 画面は client-web のビルドしたものをそのまま読む (change client-tauri-base の design の Decision 1)。
-// Rust の側のコマンドは、端末の印を返す device_mark (change clone-detection の design の Decision 4) と、
-// 保管庫の秘密を返す secret_get_or_create・secret_reset (change os-secret-store の design の Decision 1)
+// PC 版は、データのフォルダごとに見えない本体のウィンドウ (host.html) を作り、DB は Rust が持つ (change tauri-data-folder)。
+// Android 版は、今は 1 つの画面のウィンドウ (main) の Worker が本体を持つ (データのフォルダへの移行は tasks 3.3・4.3)
+mod data_folder;
+#[cfg(desktop)]
+mod dialog;
 mod device_mark;
 pub mod secret_store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
-    device_mark::device_mark,
-    secret_store::secret_get_or_create,
-    secret_store::secret_reset
-  ]);
-  // Windows と Linux で 2 回目に起動したら、新しいウィンドウを開かずに前のウィンドウを前に出す (spec の「1 つのウィンドウ」)
+  let builder = tauri::Builder::default()
+    .manage(data_folder::State::default())
+    .invoke_handler(tauri::generate_handler![
+      device_mark::device_mark,
+      secret_store::secret_get_or_create,
+      secret_store::secret_reset,
+      data_folder::host_hello,
+      data_folder::host_closed,
+      data_folder::db_open,
+      data_folder::db_all,
+      data_folder::db_run,
+      data_folder::db_close,
+      data_folder::db_delete,
+      data_folder::folder_list,
+      data_folder::folder_delete_if_empty,
+      data_folder::space_free_bytes,
+      data_folder::space_reserve,
+      data_folder::space_release,
+      data_folder::reassign_done,
+      data_folder::relay_connect_host,
+      data_folder::relay_connect_ui,
+      data_folder::relay_send_host,
+      data_folder::relay_send_ui,
+      data_folder::folder_state,
+      data_folder::folder_choose,
+      data_folder::folder_choose_path,
+      data_folder::folder_open,
+      data_folder::folder_create,
+      data_folder::folder_change_passphrase,
+      data_folder::folder_set_default,
+      data_folder::window_open_ui,
+    ]);
+  // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
   #[cfg(desktop)]
-  let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-    use tauri::Manager;
-    if let Some(window) = app.get_webview_window("main") {
-      let _ = window.unminimize();
-      let _ = window.show();
-      let _ = window.set_focus();
-    }
-  }));
+  let builder = builder
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+      data_folder::on_second_instance(app, args);
+    }));
   builder
-    .setup(|_app| {
+    .setup(|app| {
       // 保管庫の項目を引く識別子。store はここで作らない (作る失敗をアプリの異常終了にしないため。secret_store の doc)
-      secret_store::init(&_app.config().identifier);
-      #[cfg(target_os = "linux")]
+      secret_store::init(&app.config().identifier);
+      #[cfg(desktop)]
+      {
+        // 起動の引数に目印のパスがあればそれを、無ければ使う人が決めた既定のデータのフォルダを開く。どちらも無ければ選ぶ画面
+        let handle = app.handle().clone();
+        let arg = std::env::args().skip(1).map(std::path::PathBuf::from).find(|p| p.exists());
+        let chosen = arg.or_else(|| data_folder::default_folder(&handle));
+        data_folder::create_ui_window(&handle, None, chosen)?;
+      }
+      #[cfg(mobile)]
       {
         use tauri::Manager;
-        if let Some(window) = _app.get_webview_window("main") {
-          linux::enable_storage_features(&window)?;
-        }
+        let config = app.config().app.windows.first().cloned().expect("the main window in tauri.conf.json");
+        tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+        let _ = app.get_webview_window("main");
       }
       Ok(())
     })
+    .on_window_event(|window, event| {
+      use tauri::Manager;
+      if let tauri::WindowEvent::Destroyed = event {
+        data_folder::on_window_destroyed(window.app_handle(), window.label());
+      }
+    })
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
-}
-
-#[cfg(target_os = "linux")]
-mod linux {
-  use std::ffi::CStr;
-  use webkit2gtk::glib::translate::ToGlibPtr;
-  use webkit2gtk::WebViewExt;
-
-  /// WebKitGTK で既定では切られている機能のうち、本体の保存先 (OPFS の opfs-sahpool。同期の AccessHandle を使う) と `navigator.storage` に要るもの
-  const FEATURES: [&str; 3] = ["FileSystem", "AccessHandle", "StorageAPI"];
-
-  /// 機能を入れてからページを読み直す (設定は次に読むページから効く)。どれかが見つからなければ失敗にする
-  pub fn enable_storage_features(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    window.with_webview(|webview| {
-      let view = webview.inner();
-      let Some(settings) = WebViewExt::settings(&view) else {
-        panic!("WebKitGTK のウィンドウの設定を読めない");
-      };
-      let mut enabled = Vec::new();
-      unsafe {
-        let list = webkit2gtk_sys::webkit_settings_get_all_features();
-        for i in 0..webkit2gtk_sys::webkit_feature_list_get_length(list) {
-          let feature = webkit2gtk_sys::webkit_feature_list_get(list, i);
-          let id = CStr::from_ptr(webkit2gtk_sys::webkit_feature_get_identifier(feature));
-          let id = id.to_string_lossy();
-          if FEATURES.contains(&id.as_ref()) {
-            webkit2gtk_sys::webkit_settings_set_feature_enabled(settings.to_glib_none().0, feature, 1);
-            enabled.push(id.into_owned());
-          }
-        }
-        webkit2gtk_sys::webkit_feature_list_unref(list);
-      }
-      for f in FEATURES {
-        assert!(enabled.iter().any(|e| e == f), "WebKitGTK に機能 {f} が無い");
-      }
-      view.reload();
-    })
-  }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-closed"
+description = "Enables the host_closed command without any pre-configured scope."
+commands.allow = ["host_closed"]
+
+[[permission]]
+identifier = "deny-host-closed"
+description = "Denies the host_closed command without any pre-configured scope."
+commands.deny = ["host_closed"]

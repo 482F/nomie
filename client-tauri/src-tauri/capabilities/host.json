@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "host",
+  "description": "データのフォルダの見えない本体のウィンドウ (PC 版): DB・中継・起動の引数のコマンド",
+  "platforms": ["linux", "windows", "macOS"],
+  "windows": ["host-*"],
+  "permissions": [
+    "allow-device-mark",
+    "allow-secret-get-or-create",
+    "allow-host-hello",
+    "allow-host-closed",
+    "allow-db-open",
+    "allow-db-all",
+    "allow-db-run",
+    "allow-db-close",
+    "allow-db-delete",
+    "allow-folder-list",
+    "allow-folder-delete-if-empty",
+    "allow-space-free-bytes",
+    "allow-space-reserve",
+    "allow-space-release",
+    "allow-reassign-done",
+    "allow-relay-connect-host",
+    "allow-relay-send-host"
+  ]
+}

@@ -1,4 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openRustConnection } from './rust-sql.ts'
 import * as di from '@my/util/di/injectable.ts'
 import {
   createSqlConnection,
@@ -17,6 +21,22 @@ import { createNodeSqliteStore } from '@my/util/sql-store/node-sqlite.ts'
  */
 const yields = process.env['SQL_YIELD'] === '1'
 
+/**
+ * `SQL_RUST=1` のとき、node:sqlite の代わりに Rust の DB (Tauri 版の sqlcipher の SQLite 3.46.1。helper/rust-sql.ts) で開く
+ * (change tauri-data-folder の tasks 2.6。テストの node:sqlite と版の違う SQLite でも、同じ振る舞いになることを見る)。
+ * メモリ上の DB は一時のファイルにする
+ */
+const rust = process.env['SQL_RUST'] === '1'
+let rustDirectory: string | undefined
+
+function rustFileName(fileName: string) {
+  if (fileName !== ':memory:') {
+    return fileName
+  }
+  rustDirectory ??= mkdtempSync(join(tmpdir(), 'nomie-rust-sql-'))
+  return join(rustDirectory, `${crypto.randomUUID()}.db`)
+}
+
 function nextTask() {
   return new Promise<void>((resolve) => setImmediate(resolve))
 }
@@ -29,6 +49,19 @@ export function openConnection(
   fileName: string,
   before?: () => Promise<void>
 ): SqlConnection {
+  if (rust) {
+    return openRustConnection(
+      rustFileName(fileName),
+      before === undefined && !yields
+        ? undefined
+        : async () => {
+            await before?.()
+            if (yields) {
+              await nextTask()
+            }
+          }
+    )
+  }
   if (before === undefined && !yields) {
     return createNodeSqliteStore(fileName)
   }

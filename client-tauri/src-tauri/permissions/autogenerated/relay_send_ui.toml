@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-relay-send-ui"
+description = "Enables the relay_send_ui command without any pre-configured scope."
+commands.allow = ["relay_send_ui"]
+
+[[permission]]
+identifier = "deny-relay-send-ui"
+description = "Denies the relay_send_ui command without any pre-configured scope."
+commands.deny = ["relay_send_ui"]

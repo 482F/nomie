@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-space-reserve"
+description = "Enables the space_reserve command without any pre-configured scope."
+commands.allow = ["space_reserve"]
+
+[[permission]]
+identifier = "deny-space-reserve"
+description = "Denies the space_reserve command without any pre-configured scope."
+commands.deny = ["space_reserve"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-relay-connect-host"
+description = "Enables the relay_connect_host command without any pre-configured scope."
+commands.allow = ["relay_connect_host"]
+
+[[permission]]
+identifier = "deny-relay-connect-host"
+description = "Denies the relay_connect_host command without any pre-configured scope."
+commands.deny = ["relay_connect_host"]
