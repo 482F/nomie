@@ -1,0 +1,7 @@
+{
+  "$schema": "./node_modules/@mizchi/mutator/schema/mutator.config.schema.json",
+  "include": ["client-core/src/**/*.ts"],
+  "vitestConfig": "test/vitest.config.ts",
+  "typecheckTsconfig": "tsconfig.mutants.json",
+  "concurrency": 1
+}

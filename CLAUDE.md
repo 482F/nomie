@@ -163,11 +163,15 @@
       検査は `test/src/client-core/plugin/builtin/generated-convergence.spec.ts`。固定ファイルは無い
     - 広げて探すときは `CONVERGENCE_SEQUENCE_SEED=1000 CONVERGENCE_SEQUENCES=200 CONVERGENCE_STEPS=200 pnpm --filter @nomie/test exec vitest run builtin/generated-convergence` のように、最初の seed・列の数・手順の数を渡す
     - 落ちたら、同じ違反を出す環境変数と、縮めた手順と operation の一覧が出る。テストを緩めずに原因を調べ、手順を手書きの fixture に写して回帰のテストにする
-  - `test/src/script/mutate.ts` で、変異テストができる (対象の行に、検査を外す・throw を消す・await を外すなどの変異を 1 つずつ入れてテストを走らせ、
-    どのテストも落ちなかった変異を一覧にする)。作業ツリーは変えず、一時ディレクトリの複製の上で走る。
-    `node test/src/script/mutate.ts --since <ref>` で ref から変えた client-core の行だけ、ファイルを渡すとその全体が対象。
-    型検査に通らない変異は先に除き (件数だけを出す)、残りは、その箇所を実行する spec だけを走らせる。
-    始めに全テストを 2 回走らせて、どの spec がどの箇所を実行するかを記録する (他のテストの実行と同時には走らせない)
+  - `pnpm run mutate --since <ref>` で、変異テストができる (@mizchi/mutator。設定は `mutator.config.json`)。ref から変えた client-core の箇所に、条件を反転する・await を外す・文を消す・値を変えるなどの変異を 1 つずつ入れてテストを走らせ、
+    どのテストも落ちなかった変異を一覧にする。作業ツリーは変えず、Vite の変換の中でメモリ上で変異させる。`--since` を省くと client-core の全体 (9000 件ほどあり、時間がかかる)。
+    型検査に通らない変異は先に除き (`tsconfig.mutants.json`)、残りは、その箇所を実行するテストだけを走らせる。結果は `.mutator/` にキャッシュし、変えていない箇所は走らせ直さない
+    - そのままと 1 拍待つ条件 (`SQL_YIELD=1`) で 2 回走る。2 回目は、どのファイルにも当たらない exclude を足して、別のキャッシュと別の報告 (`.mutator/report-sql-yield`) にする
+      (同じキャッシュだと、条件が変わるたびに全部走り直すため)。両方で生き残った変異が、気付けない変異
+    - 1 つずつ走らせる (`concurrency: 1`)。spec ごとにポートを固定しているので、並べるとポートがぶつかり、変異と関係なく落ちたテストを「見つかった」と数える
+    - 届かないもの: dom の spec が worker_threads の Worker で動かす本体の側 (Node の型の除去で直接読み、Vite を通らない) には変異が入らない。そこでしか通らない箇所は、生き残りか not reached に見える
+    - 生き残りは 3 つに分かれる: not detected (実行するが、どのテストも落ちない)、not infected (実行するが、値が変わる入力で実行していない)、not reached (実行するテストが無い)。
+      ログだけの呼び出し (`console.*` など) は変異させない。等価な変異は `pnpm exec mutator accept <key> --reason <理由>` で `mutator.accepted.json` に記録する
 - `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
@@ -270,7 +274,7 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
    - design を作ったら `design-critic` サブエージェントに読ませ (`../CLAUDE.md` の「設計の点検」)、
      指摘への対応と合わせてユーザーに見せて、確認を待つ
 3. 承認されたら `openspec-apply-change` で実装する。テストを書き、`pnpm run check` を通す
-   - client-core を変えたら、`node test/src/script/mutate.ts --since <着手したときのコミット>` を走らせる。
+   - client-core を変えたら、`pnpm run mutate --since <着手したときのコミット>` を走らせる。
      生き残った変異ごとに、spec のシナリオか architecture.md の判断に当たる振る舞いならテストを足し (内部の関数を直接見るテストにしない)、
      そうでなければ理由 (届かない防御、結果の変わらない変異) を完了の報告に書く。生き残りを消すために検査や分岐を削らない
    - design の前提が崩れたら、回避せずに止めて報告する (`../CLAUDE.md` の「実装の途中で止める」)

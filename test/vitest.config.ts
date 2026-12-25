@@ -14,6 +14,8 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        // mutator は nomie のルートを root にして vitest を起動するので、include の基準をこのディレクトリに固定する
+        root: import.meta.dirname,
         test: {
           name: 'node',
           include: ['src/**/*.spec.ts'],
@@ -24,6 +26,8 @@ export default defineConfig({
       },
       {
         extends: true,
+        // mutator は nomie のルートを root にして vitest を起動するので、include の基準をこのディレクトリに固定する
+        root: import.meta.dirname,
         test: {
           name: 'dom',
           include: ['src/**/*.dom.spec.ts'],
