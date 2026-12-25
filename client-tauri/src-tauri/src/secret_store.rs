@@ -234,11 +234,13 @@ mod os {
 mod os {
   use super::*;
 
+  const STORE_FILENAME: &str = "nomie-secrets";
+
   /// store の設定。crate の既定に任せずに明示する (store に保存され、開くときと消すときに照合されるので、crate の既定が変わると開けなくなる)
   fn configuration() -> HashMap<&'static str, &'static str> {
     HashMap::from([
       ("name", "nomie-secrets"),
-      ("filename", "nomie-secrets"),
+      ("filename", STORE_FILENAME),
       ("divider", "\u{FEFF}@\u{FEFF}"),
       ("user-auth-required", "false"),
     ])
@@ -249,9 +251,55 @@ mod os {
     Ok(android_native_keyring_store::Store::new_with_configuration(&configuration())?)
   }
 
-  /// store (SharedPreferences のファイルと Keystore の鍵) ごと消す。同じプロセスで使った store は crate が消さない
+  /// store (SharedPreferences のファイルと Keystore の鍵) ごと消す。同じプロセスで使った store は crate が消さない。
+  /// ファイルが無いと crate は何も消さないが、Keystore の鍵だけが残っていると、crate は鍵を上書きせずに store を作れない
+  /// (「Encryption key already exists」)。そのときは残った鍵を消す (鍵の別名はファイル名。crate の `create_key`)
   pub fn delete_store() -> Result<bool> {
-    Ok(android_native_keyring_store::Store::delete(&configuration())?)
+    if android_native_keyring_store::Store::delete(&configuration())? {
+      return Ok(true);
+    }
+    delete_left_key(STORE_FILENAME)
+  }
+
+  /// Keystore (`AndroidKeyStore`) の別名の鍵を消す。消したら真
+  fn delete_left_key(alias: &str) -> Result<bool> {
+    use jni::objects::{JObject, JValue};
+    let failure = |error: jni::errors::Error| SecretError::Store(KeyringError::PlatformFailure(Box::new(error)));
+    let context = ndk_context::android_context();
+    // SAFETY: ndk-context は、tao が onCreate で入れたプロセスの JavaVM を返す (crate の android_context と同じ)
+    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(failure)?;
+    let mut env = vm.attach_current_thread().map_err(failure)?;
+    let result = (|| -> jni::errors::Result<bool> {
+      let provider = env.new_string("AndroidKeyStore")?;
+      let keystore = env
+        .call_static_method(
+          "java/security/KeyStore",
+          "getInstance",
+          "(Ljava/lang/String;)Ljava/security/KeyStore;",
+          &[JValue::Object(&provider)],
+        )?
+        .l()?;
+      env.call_method(
+        &keystore,
+        "load",
+        "(Ljava/security/KeyStore$LoadStoreParameter;)V",
+        &[JValue::Object(&JObject::null())],
+      )?;
+      let name = env.new_string(alias)?;
+      let contains = env
+        .call_method(&keystore, "containsAlias", "(Ljava/lang/String;)Z", &[JValue::Object(&name)])?
+        .z()?;
+      if contains {
+        log::warn!("deleting the Keystore key {alias:?} left without its store file");
+        env.call_method(&keystore, "deleteEntry", "(Ljava/lang/String;)V", &[JValue::Object(&name)])?;
+      }
+      Ok(contains)
+    })();
+    if env.exception_check().unwrap_or(false) {
+      let _ = env.exception_describe();
+      let _ = env.exception_clear();
+    }
+    result.map_err(failure)
   }
 
   pub fn modifiers(_service: &str, _name: &str) -> Modifiers {

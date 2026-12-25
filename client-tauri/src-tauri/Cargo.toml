@@ -29,6 +29,9 @@ windows-native-keyring-store = "1.1.0"
 # Android の保管庫 (Keystore で暗号化した SharedPreferences)
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "2.0.0"
+# 保管庫のファイルが失われて Keystore の鍵だけが残ったときに、その鍵を消す (src/secret_store.rs)。android-native-keyring-store と同じ版
+jni = "0.21"
+ndk-context = "0.1"
 
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
