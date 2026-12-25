@@ -76,7 +76,9 @@ LAN を流れる中継サーバとの通信は暗号化されない (サーバ�
 
 ### build native apps
 
-`client-tauri` は、client-web のビルドしたものを Tauri 2 のアプリにする (Windows と Android)。Rust と Android SDK は `nix develop` に入っていないので、別に入れる。
+`client-tauri` は、client-web のビルドしたものを Tauri 2 のアプリにする (Windows と Android)。Rust と Android SDK は `nix develop` (default) に入っていない。
+Android は `nix develop .#android` に、下の版の Android SDK・NDK・JDK 21・Rust (Android の target つき)・エミュレータのイメージ (API 36) が入る。
+nix を使わないときは、別に入れる:
 
 - Rust (rustup)。Android は `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`
 - Android: Java 17 以上、Android SDK (platform-tools、platforms;android-36、build-tools;36.1.0、ndk;30.0.16248370 で確かめた。SDK のライセンスへの同意が要る)。
@@ -96,6 +98,28 @@ pnpm tauri android build --apk --target aarch64   # Android (署名していな�
   versionCode (`tauri.conf.json` の `version` から作られる) も下げない
 - Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)
 - Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読むので、OPFS が使えない)
+- `nix develop .#android` の SDK は nix store にあって書き込めないので、Gradle が足りない版 (build-tools など) を自分で入れようとして失敗したら、`flake.nix` の `android` に足す
+
+### check native apps
+
+ビルドしたアプリを実際の webview で動かし、一覧が出る・中継サーバにワークスペースを作って投稿する・web 版の端末と投稿が行き来する・起動し直しても残る
+(Windows はあわせて 2 回目の起動) を、webview の DevTools 越しに画面を操作して確かめる。中継サーバは毎回メモリだけのものを立てる。
+
+```sh
+# Windows (WSL のミラーモードから。Windows で nomie を閉じておく。データは一時フォルダに置き、インストールしたアプリのデータには触れない)
+nix develop -c node client-web/scripts/native-check.ts windows --exe 'C:\...\client-tauri\src-tauri\target\release\nomie.exe'
+
+# Android (debug の APK。識別子に .debug が付く別のアプリで、始める前と後にそのデータを消す)
+nix develop .#android -c pnpm --filter @nomie/client-tauri tauri android build --debug --apk --target aarch64 x86_64
+nix develop .#android -c client-tauri/scripts/android-emulator.sh start   # エミュレータ。実機なら adb で接続しておく
+nix develop .#android -c node client-web/scripts/native-check.ts android --serial emulator-5584 \
+  --apk client-tauri/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+- release の Android のアプリは webview の DevTools を開かないので、このスクリプトでは確かめられない
+- 失敗すると、各画面のスクリーンショットとコンソールの出力を一時ディレクトリに残してパスを出す
+- WSL のミラーモードでは、WSL の一時ポートの範囲 (`/proc/sys/net/ipv4/ip_local_port_range`) を Windows のプロセスが使えないので、
+  Windows の webview の DevTools は 9300〜9399 から空いている番号を使う
 
 ### add workspace
 

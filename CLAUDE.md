@@ -196,7 +196,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   - 悪意があると報告された版は `MAL-` で始まる ID で出る。脆弱性 (`GHSA-` など) も一緒に出て、どちらがあっても非 0 で終わる
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
-- client-tauri のビルドは readme の「build native apps」。Rust と Android SDK は nix の devShell に入っていない。
+- client-tauri のビルドは readme の「build native apps」。Rust と Android SDK は default の devShell に入っていない (Android は `nix develop .#android`)。
+  ビルドしたアプリの確認は readme の「check native apps」 (`client-web/scripts/native-check.ts`。webview の DevTools 越しに画面を操作する)。
   Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読み、secure context でないので OPFS が使えない)。build した APK を入れて確かめる
 - `pnpm run scan:deps` は `client-tauri/src-tauri/Cargo.lock` も調べる。Rust の crate には 7 日の待ちが効かず、Gradle の依存は lockfile が無いので調べられない
 - 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる

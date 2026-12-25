@@ -85,8 +85,8 @@ function freePort() {
   })
 }
 
-/** localhost:port に TCP でつながるか */
-function canConnect(port: number) {
+/** localhost:port に TCP でつながるか (WSL のミラーモードでは Windows の待ち受けにもつながる) */
+export function canConnect(port: number) {
   return new Promise<boolean>((resolve) => {
     const socket = createConnection({ host: 'localhost', port })
     socket.once('connect', () => {
