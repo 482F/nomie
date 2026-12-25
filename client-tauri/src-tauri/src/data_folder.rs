@@ -198,17 +198,23 @@ pub fn create_ui_window(app: &AppHandle, slot: Option<u64>, chosen: Option<PathB
   WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
     .title(title)
     .inner_size(1000.0, 750.0)
-    .incognito(true)
+    .incognito(incognito())
     .use_https_scheme(false)
     .build()?;
   Ok(label)
+}
+
+/// ウィンドウを incognito (WebView2 の InPrivate、WebKitGTK の一時の保存) で開くか。webview の保存領域に何も残さない (spec の「PC に位置を残さない」)。
+/// WebDriver で確かめるとき (tauri-driver が `TAURI_WEBVIEW_AUTOMATION` を渡す) だけは開かない: WebKitGTK の一時の保存は、操作を許す保存とは別になり、WebDriver がつなげないため
+fn incognito() -> bool {
+  std::env::var("TAURI_WEBVIEW_AUTOMATION").as_deref() != Ok("true")
 }
 
 fn create_host_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
   WebviewWindowBuilder::new(app, label, WebviewUrl::App("host.html".into()))
     .title("nomie host")
     .visible(false)
-    .incognito(true)
+    .incognito(incognito())
     .use_https_scheme(false)
     .build()?;
   Ok(())
@@ -386,7 +392,10 @@ pub fn host_hello(webview: tauri::Webview, state: tauri::State<'_, State>) -> Pa
   let generation = inner.next_generation;
   let slot_id = *inner.window_slot.get(&label).ok_or_else(|| PageError::new("closed", "no data folder"))?;
   let slot = inner.slots.get_mut(&slot_id).ok_or_else(|| PageError::new("closed", "no data folder"))?;
-  end_generation(&state.dbs, slot);
+  // 前の世代があれば終える (ページを読み直したか落ちた)。初めての世代では、先につないだ画面に閉じたことを知らせない
+  if slot.generation.is_some() {
+    end_generation(&state.dbs, slot);
+  }
   slot.generation = Some(generation);
   Ok(HostHello { generation, reassign: slot.reassign.clone() })
 }

@@ -108,7 +108,7 @@ export function sharedRustSqlServer(): RustSqlServer {
 /** ファイルを開くか作り、tsutil の接続にする (同期的に返し、開く前の文は開くまで待つ) */
 export function openRustConnection(
   path: string,
-  beforeCall?: () => Promise<void>
+  beforeCall?: (sql: string) => Promise<void>
 ): SqlConnection {
   const server = sharedRustSqlServer()
   const opening = server.open(path, 'openOrCreate').then((id) => {

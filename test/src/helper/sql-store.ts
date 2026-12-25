@@ -85,6 +85,14 @@ export function openStatementGatedConnection(
   fileName: string,
   beforeStatement: (sql: string) => Promise<void>
 ): SqlConnection {
+  if (rust) {
+    return openRustConnection(rustFileName(fileName), async (sql) => {
+      await beforeStatement(sql)
+      if (yields) {
+        await nextTask()
+      }
+    })
+  }
   const db = new DatabaseSync(fileName, { enableForeignKeyConstraints: true })
   function assertTransaction(requireTransaction: boolean) {
     if (requireTransaction && !db.isTransaction) {

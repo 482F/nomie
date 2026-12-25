@@ -112,21 +112,24 @@ function decodeRows(rows: unknown[]): { [column in string]: unknown }[] {
 /**
  * 開いた (か、開いている途中の) Rust の接続を、tsutil の接続にする。
  * `opening` が決着するまで文を送らない (同期的に接続を返す呼び手のため)。
- * `beforeCall` は文を送る直前に待つ関数 (テスト。tsutil の node-sqlite の同じ名前の引数と同じ)
+ * `beforeCall` は文を送る直前に、その文を受け取って待つ関数 (テスト)
  */
 export function createRustSqlConnection(
   transport: RustSqlTransport,
   opening: Promise<number> | number,
-  { beforeCall }: { beforeCall?: () => Promise<void> } = {}
+  { beforeCall }: { beforeCall?: (sql: string) => Promise<void> } = {}
 ): SqlConnection {
   const id = Promise.resolve(opening)
   /** 前の文の決着を待ってから次を送る */
   let previous: Promise<unknown> = id.catch(() => undefined)
-  function inCallOrder<T>(execute: (connection: number) => Promise<T>) {
+  function inCallOrder<T>(
+    sql: string,
+    execute: (connection: number) => Promise<T>
+  ) {
     const result = previous
       .then(() => id)
       .then(async (c) => {
-        await beforeCall?.()
+        await beforeCall?.(sql)
         return execute(c)
       })
     previous = Promise.allSettled([result])
@@ -134,7 +137,7 @@ export function createRustSqlConnection(
   }
   return createSqlConnection({
     all(sql, values, { requireTransaction }) {
-      return inCallOrder(async (c) =>
+      return inCallOrder(sql, async (c) =>
         decodeRows(
           await transport.all(
             c,
@@ -146,7 +149,7 @@ export function createRustSqlConnection(
       )
     },
     run(sql, values, { requireTransaction }) {
-      return inCallOrder((c) =>
+      return inCallOrder(sql, (c) =>
         transport.run(c, sql, values.map(encodeSqlValue), requireTransaction)
       )
     },

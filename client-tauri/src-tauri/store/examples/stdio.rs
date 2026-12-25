@@ -5,6 +5,8 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nomie_store::db::{DbError, Dbs, OpenMode};
@@ -28,7 +30,21 @@ pub fn error_code(e: &DbError) -> &'static str {
   }
 }
 
-fn handle(dbs: &Dbs, req: &Value) -> Result<Value, DbError> {
+/// テストは node:sqlite と同じく、同じファイルを同時に 2 つ開くことがある (DB のファイルを直接読む)。
+/// アプリの「同じ DB を 2 つ開かない」(`Dbs` の待ち) はここでは使わず、接続ごとに別の `Dbs` に開く
+#[derive(Default)]
+struct Conns {
+  next: AtomicU64,
+  map: Mutex<HashMap<u64, (Arc<Dbs>, u64)>>,
+}
+
+impl Conns {
+  fn get(&self, id: u64) -> Result<(Arc<Dbs>, u64), DbError> {
+    self.map.lock().unwrap().get(&id).cloned().ok_or(DbError::Closed)
+  }
+}
+
+fn handle(conns: &Conns, req: &Value) -> Result<Value, DbError> {
   let conn = || req["conn"].as_u64().unwrap_or(0);
   let values = || req["values"].as_array().cloned().unwrap_or_default();
   let sql = || req["sql"].as_str().unwrap_or("").to_owned();
@@ -41,18 +57,40 @@ fn handle(dbs: &Dbs, req: &Value) -> Result<Value, DbError> {
         _ => OpenMode::OpenOrCreate,
       };
       let key = decode_hex(req["key"].as_str().unwrap_or(""));
-      Ok(json!(dbs.open(&PathBuf::from(req["path"].as_str().unwrap_or("")), &key, mode, OWNER)?))
+      let dbs = Arc::new(Dbs::new());
+      match dbs.open(&PathBuf::from(req["path"].as_str().unwrap_or("")), &key, mode, OWNER)? {
+        None => Ok(Value::Null),
+        Some(inner) => {
+          let id = conns.next.fetch_add(1, Ordering::SeqCst) + 1;
+          conns.map.lock().unwrap().insert(id, (dbs, inner));
+          Ok(json!(id))
+        }
+      }
     }
-    "all" => Ok(Value::Array(dbs.all(conn(), OWNER, &sql(), &values(), tx())?)),
-    "run" => dbs.run(conn(), OWNER, &sql(), &values(), tx()).map(|_| Value::Null),
-    "close" => dbs.close(conn(), OWNER).map(|_| Value::Null),
-    "delete" => dbs.delete(&PathBuf::from(req["path"].as_str().unwrap_or(""))).map(|_| Value::Null),
+    "all" => {
+      let (dbs, c) = conns.get(conn())?;
+      Ok(Value::Array(dbs.all(c, OWNER, &sql(), &values(), tx())?))
+    }
+    "run" => {
+      let (dbs, c) = conns.get(conn())?;
+      dbs.run(c, OWNER, &sql(), &values(), tx()).map(|_| Value::Null)
+    }
+    "close" => {
+      let entry = conns.map.lock().unwrap().remove(&conn());
+      match entry {
+        Some((dbs, c)) => dbs.close(c, OWNER).map(|_| Value::Null),
+        None => Ok(Value::Null),
+      }
+    }
+    "delete" => nomie_store::db::remove_db_files(&PathBuf::from(req["path"].as_str().unwrap_or("")))
+      .map(|_| Value::Null)
+      .map_err(DbError::Io),
     op => Err(DbError::Value(format!("unknown op {op}"))),
   }
 }
 
 fn main() {
-  let dbs = Arc::new(Dbs::new());
+  let conns = Arc::new(Conns::default());
   let out = Arc::new(Mutex::new(std::io::stdout()));
   let mut threads = Vec::new();
   for line in std::io::stdin().lock().lines() {
@@ -64,9 +102,9 @@ fn main() {
         continue;
       }
     };
-    let (dbs, out) = (dbs.clone(), out.clone());
+    let (conns, out) = (conns.clone(), out.clone());
     threads.push(std::thread::spawn(move || {
-      let res = match handle(&dbs, &req) {
+      let res = match handle(&conns, &req) {
         Ok(v) => json!({ "id": req["id"], "ok": v }),
         Err(e) => json!({ "id": req["id"], "error": { "code": error_code(&e), "message": e.to_string() } }),
       };
