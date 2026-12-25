@@ -858,11 +858,12 @@ pub fn folder_set_default(webview: tauri::Webview, app: AppHandle, state: tauri:
   write_default_folder(&app, Some(&root))
 }
 
-/// 同じデータのフォルダの画面のウィンドウを足す
+/// 同じデータのフォルダの画面のウィンドウを足す。
+/// 非同期のコマンドにする (Windows では、同期のコマンドの中でウィンドウを作ると、作り終わらずに止まる。2026-12-25 に Windows で確かめた)
 #[tauri::command]
-pub fn window_open_ui(webview: tauri::Webview, app: AppHandle, state: tauri::State<'_, State>) -> PageResult<()> {
+pub async fn window_open_ui(webview: tauri::Webview, app: AppHandle) -> PageResult<()> {
   let label = ui_label(&webview)?;
-  let slot = state.inner.lock().unwrap().window_slot.get(&label).copied();
+  let slot = app.state::<State>().inner.lock().unwrap().window_slot.get(&label).copied();
   create_ui_window(&app, slot, None).map_err(|e| PageError::new("internal", e))?;
   Ok(())
 }
