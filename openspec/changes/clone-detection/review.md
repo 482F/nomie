@@ -2,84 +2,52 @@
 
 ## 結論
 
-ユーザーの判断が要る。勧める案 7 の (b) と (a) が効くという前提が、今の同期の作りでは成り立たない。同じ (actor, seq) の 2 つの operation は同期でやりとりされないので、`seqConflict` はほとんど出ず、(b) の振り直しも、相手の方が自分の actorId の `seq` を多く持つときにしか起きない (試して確かめた)。
-ユーザーは、実際より大きい効き目を見て 7 を選ぶことになる。terminal の spec の (b) のシナリオも、このままでは通らない。
+直してから進める。戻せない判断 (登録の表の列と作り直し) と振り直しの前提は確かめられていて、前回の指摘 (`invoke` の失敗を黙って `unknown` に落とすこと、印が揺れる環境、backlog のパスワードの項目) は design に入っている。
+ただし、「用意し直しても登録したときの actorId を使う」という既存の要件 (`workspace-handle`) と architecture.md の判断を、この change は直す対象に入れていない。Android の起動の経路も変わるのに、その分岐はどこでも確かめない。
 
 ## 指摘
 
-### 7 の (a)・(b) の効き目が、summary で差分を求める今の同期では成り立たない。spec のシナリオ「巻き戻したログで開いた端末がつながる」は通らない
+### 既存の要件と確定した判断が「用意では actorId を作らない」と言っていて、この change の直す対象に入っていない
 
 - 根拠:
-  - 差分は summary (plugin・actor ごとに、1 から欠けずに持っている `seq` の最大値) で求める。相手は、要求した側の summary より大きい `seq` だけを返す (`client-core/src/operation-log.ts:478-517` の `getOperationsAfter`、`operation-sync.ts:283-317` の `fetchFrom`)。配るのは手元で書いた operation だけ (`operation-sync.ts:440-448`)。
-    だから、2 つの端末が同じ (actor, seq) に別の operation を持つとき、その `seq` 以下の operation は取り寄せでやりとりされない。`seqConflict` (`plugin-runtime.ts:584-586`) が出るのは、配布 (`operate`) が受け取る側の既にある `seq` と重なった場合だけ
-  - 試した (リポジトリの外の使い捨てのテスト。`test/src/helper/c2c.ts` の `createWorkspace` を使う。`test` と `SQL_YIELD=1` の両方で同じ結果):
-    1. 巻き戻し: a (X) が t1 を書き、写しを取り、t2 を書いて c に届ける。a を止め、写しから同じ X で開き、つながる前に t3 を書き、つないでから t4 を書く。
-       結果: c は t2・t4 を持ち t3 を持たない。写しから開いた端末は t3・t4 を持ち t2 を持たない。どちらの summary も `{ X: 3 }`。`seqConflict` は 0 件。写しから開いた端末に X の operation は 1 件も届かないので、(b) の「自分の actorId の、手元に無い operation を受け取る」も起きない。
-       これは specs/terminal/spec.md の「巻き戻したログで開いた端末がつながる」と同じ手順で、THEN の「a は `seqConflict` と `actorReassigned` を出し、最後の operator の operation は新しい actorId で `seq` 1」にならない
-    2. 見つけ損ねた写し: a と b が同じ X で、つながる前にそれぞれ 1 つ書く。a、b の順に c とつなぐ。
-       結果: a と c は a の分だけ、b は b の分だけを持ち、3 台とも summary は `{ X: 2 }`。`seqConflict` は 0 件。その後 a が書いた分は b に届く (このとき (b) なら b が振り直す)
-  - (b) が振り直すのは、つながった相手 (または配布の元) が、自分の actorId の `seq` を自分より先まで持つときだけ。つながる前に書いた数が、失った数 (巻き戻し) や相手が書いた数 (写し) 以上なら、つながっても何も起きない。
-    巻き戻しでは、その後の書き込みは失った範囲の先なので新しい重なりは生じないが、写しでは、相手が次に書いて届くまで重なり続ける
-- 確かさ: 確かめた (コードと、上の 2 つの実行)
-- 放置した場合:
-  - design.md:15 (ユーザーが判断する点 1 の帰結「7 を (b) にすれば、つながった時点で止まり」)、design.md:27 (7 の (a)「黙った食い違いが、気づける食い違いになる」)、7 の (b) の「原因を問わず、ほかの端末とつながった時点で止まる」、design.md:62 (Goals「同じ (actor, seq) ができたら、気づける」)、design.md:163 (Risks「`seqConflict` の知らせで気づける」) は、どれもよくある順で成り立たない。
-    ユーザーはこれを見て (b) を選び、つながる前に書いた分は、(a) でも (b) でも黙って食い違ったまま戻らない
-  - tasks 1.5 で spec のシナリオが通らず、CLAUDE.md の「実装の途中で止める」に当たる
-  - 気づけるようにするには、同じ (actor, seq) の中身が違うことを見つける仕組みが同期に要る。それは `getOperationsAfter` の要求か応答の形を変える (通信の形式で、戻せない) ので、選ぶならユーザーが判断する点に載せる
+  - `openspec/specs/workspace-handle/spec.md:16`「用意し直して開いた登録は、登録したときの actorId を使う」。印が違うと振り直す (この change の terminal の要件) ので、条件なしのこの文は成り立たなくなる。change の `specs/` に `workspace-handle` の差分が無い
+  - `document/architecture.md:818-820`「actorId を作るのはここだけで、用意のときは開く口だけを呼ぶ」(端末の層の「登録 (`open`)」の項)。tasks 4.1 が直すのは「端末固有の情報をワークスペース DB に持たない」の節 (`architecture.md:361-377`) だけで、818-820 は残る
+  - コードのコメントにも同じ文がある (`client-core/src/terminal.ts:495`「フォルダの ID と actorId を作るのはここだけ」)
+- 確かさ: 確かめた (上の行を読んだ。`specs/` の差分は terminal・web-host・device-mark だけ)
+- 放置した場合: archive の後、`workspace-handle` の要件と terminal の要件が食い違ったまま残る。次の change を書く人 (と点検) が「用意で actorId は変わらない」を前提にして設計しうる。直し方: `workspace-handle` の「ワークスペースを開く」を MODIFIED に足し (印が同じときに限る、と書く)、4.1 に 818-820 とコメントを入れる
 
-### tasks の先頭に、7 の前提を確かめるタスクが無い
-
-- 根拠: tasks.md の 0 は、Decision 1 の振り直し (0.1、試作で確かめ済み)、capability (0.2)、プロファイルの写し (0.3) だけ。7 の (b) を勧める根拠 (自分の operation が戻ってくれば見つけられる) は試作で確かめておらず、1.5 で初めて試す。0.1 の試作 `test/src/client-core/actor-reassign.proto.spec.ts` の 3 つ目のテストも、3 台目が片方しか持たないことだけを見ていて、`seqConflict` が出るかは見ていない
-- 確かさ: 確かめた
-- 放置した場合: 前の指摘のとおり、承認を得た後の実装の途中で前提が崩れる。CLAUDE.md の「確かめられる前提は、判断を求める前に確かめる」に反する
-
-### proposal が design と食い違い、7 の (b) を含まない
+### 「どの環境に `device_mark` があるか」が Rust と JavaScript の 2 か所に書かれ、外れると Android が起動しなくなる。Android を確かめるタスクが無い
 
 - 根拠:
-  - proposal.md:17・29・46 は、ブラウザ版と Android 版の印を「OPFS のフォルダの外 (`/nomie/device`) に置く乱数」とし、Capabilities の web-host に「OPFS の置き場所に `/nomie/device` を足す」と書く。design.md:11 と specs/device-mark/spec.md は固定の値 `unknown`。
-    specs/web-host/spec.md の「OPFS の保存先」は MODIFIED に載っているが、`openspec/specs/web-host/spec.md` の同じ要件と一字一句同じ (比べて確かめた)
-  - proposal の What Changes と Impact に、7 の (b) (実行中の actorId の振り直し、`seqConflict`・`actorReassigned` をハンドルの event にする、`operation-log.ts`・`plugin-runtime.ts`・`workspace.ts` の変更、登録に書く口を端末の層からハンドルに渡す) が無い
-  - design.md:11 は固定の値に「(承認済み。乱数のファイルの案から変えた…)」と書く。ユーザーが承認したのは乱数のファイルの案 (proposal.md:29) で、固定の値は承認の後に変えたもの (design.md:5)
+  - Decision 4: Rust は `device_mark` を「PC 版だけに登録する」(`#[cfg(desktop)]` の見込み)。Decision 3: ページは `isTauri()` が真で `navigator.userAgent` に `Android` が無いときだけ `invoke` し、reject は `TerminalSetupFailedError`
+  - 同じ判断 (コマンドがある環境) を、Rust のビルドの条件とページの UA の文字列の一致の 2 か所に書く。CLAUDE.md「1 つの判断は 1 箇所に閉じる」「文字列の一致での結びつき…を避ける」
+  - 2 つが外れたとき (UA の判定が外れる、Rust の登録の条件が変わる、WSL で進んでいる client-tauri の作業と合わせるときに登録が変わる) は、未登録のコマンドの `invoke` が reject し、アプリが起動しない。今の作りでは Android の起動にこの失敗の経路は無い
+  - tasks 0.2・3.2 は Linux、3.3 は Windows だけ。Android のビルドで起動するかを見るタスクが無い。`@tauri-apps/api` を client-web に足す影響も Android では見ない
+- 確かさ: 2 か所に書くことと、Android のタスクが無いことは確かめた。Android の WebView の UA に `Android` が入らないことがあるかは推測 (ふつうは入る見込み)
+- 放置した場合: どちらかが変わった最初の起動で、Android 版が `TerminalSetupFailedError` で開かなくなる。実機の確認は後回しにされているので、気づくのはユーザーが APK を入れたとき
+
+### 検出が効く唯一の経路 (Tauri の PC 版) の、ページ → Worker の名前 → 本体の受け渡しを落とす確かめがリポジトリに無い
+
+- 根拠:
+  - ブラウザでの確認 (tasks 2.3) はページの本物の経路を通る (`client-web/scripts/check-page/check-page.ts:44` が `src/terminal.ts` を import する) が、期待値は `unknown`。本体が Worker の名前を読まずに `unknown` を渡しても、ページが常に `unknown` を入れても通る
+  - device-mark の「名前の往復」は module の単体のテストで、ページと本体がそれを使っているかは見ない
+  - 前回の指摘を受けて足した「`invoke` の reject → `TerminalSetupFailedError`」と「結果が null → `unknown`」には、シナリオもタスクも無い (spec の要件の文だけ)
+  - 変異テスト (tasks 5.2) は client-core の行だけを対象にする (`nomie/CLAUDE.md:166-168`)。`host.ts`・ページの `terminal.ts`・Rust は対象外
+  - Tauri の経路を見るのは、リポジトリの外の使い捨ての台本 (`/mnt/project-files/nomie-tauri/linux-check/check.mjs` の 1 行目) と Windows の自動確認だけ。tasks 3.2 にはそう書いてあるが、「ユーザーが判断する点」には無い
 - 確かさ: 確かめた
-- 放置した場合: ユーザーが proposal を読んで承認する範囲と、実装する範囲が違う。固定の値への変更は戻せる判断だが、承認されたものとして通る
-
-### (b) では、ほかの端末が送る operation で、この端末の actorId を何度でも振り直させられる
-
-- 根拠: architecture.md:48 は「メンバーの中の悪意のある ally (actor や seq の偽装を含む) は許容する」。(b) の条件 (actor が今の actorId で、ログに同じ `id` が無い) は、受け取った側では偽装と区別できない (specs/terminal/spec.md の ADDED の要件)。1 件ごとに新しい actorId が登録に書かれ、summary の項目がプラグインごとに 1 つ増え、以後の同期で送り続ける
-- 確かさ: 仕組みは確かめた。偽装する ally が現れるかは推測
-- 放置した場合: データは失わないが、summary が際限なく増えうる。architecture.md の「許容する」の範囲に、この影響が書かれていない
-
-### 知らせの出し先が、Tauri の release のビルドでは見えない見込み
-
-- 根拠: design の Decision 7 は、`seqConflict` と `actorReassigned` を web 版の本体のコンソールに出すだけ。`client-tauri/src-tauri/Cargo.toml` の `tauri` は features が空で、Tauri 2 は release のビルドで開発者ツールを開けない (Tauri の文書の記憶)
-- 確かさ: 推測 (release のビルドで確かめていない)
-- 放置した場合: 写しが起きうる唯一の場面 (Tauri の PC 版) で、知らせは誰にも見えない。1 つ目の指摘と合わせ、(a) の効き目はさらに小さい
-
-### 「Android は写す手段が無い」は、確かめていない前提に乗る
-
-- 根拠: design.md:14 は「Android は保存場所をバックアップと機種変更の移行から外してある (change `client-tauri-base` の Decision 8) ので、写す手段が無い」と書く。その Decision 8 (`openspec/changes/client-tauri-base/design.md:136,139`) は「未確認」「実際に外れるかは確かめない」と書いている。Android の印は固定の値なので、写されれば検出は (b) だけに頼る
-- 確かさ: 前提が未確認であることは確かめた。機種変更のアプリが規則を無視するかは推測
-- 放置した場合: 未確認の前提が、確かめた事実として「見つけられない」の一覧の外に置かれる
-
-### 端末の層の項目が actorId の写しを持ち、(b) の後は古くなる
-
-- 根拠: `client-core/src/terminal.ts:107` の `Registered.actorId` は、用意と `open` で行の値を写す (434・459・551 行目)。今はどこからも読まれていない (`grep` で確かめた)。(b) は実行中に登録の行とログの actorId を変えるが、この写しは変えない
-- 確かさ: 確かめた
-- 放置した場合: 今は害が無い。後でこの値を読む処理を足すと、古い actorId で動く。直し方: 読まれていない写しを消す
+- 放置した場合: 後の変更で PC 版の印が `unknown` になっても、`pnpm run check` も browser-check も通る。検出は黙って止まる (止まる最初の起動で、PC 版のフォルダがすべて 1 回振り直す)
 
 ## ユーザーが判断すべきなのに、design に載っていない点
 
-- つながる前に書いた重なりは、(a) でも (b) でも知らされない。(b) が止めるのは、相手の後の書き込みが届いてからの新しい重なりだけ (1 つ目の指摘)。7 をこの帰結で出し直す必要がある
-- 重なりを本当に見つけるなら、同期の要求か応答の形 (通信の形式。戻せない) を変えることになる。変えないなら、そう決めたことを載せる
-- 固定の値 `unknown` への変更は承認の後の変更で、承認されていない (3 つ目の指摘)
-- (b) で、ほかの端末がこの端末の actorId を振り直させられること (4 つ目の指摘)
+- 検出が効く唯一の経路 (Tauri の PC 版) が、リポジトリの中のどの確かめにも守られず、手で回す Linux の確かめと Windows の自動確認だけに頼ること (3 つ目の指摘)。tasks 3.2 にだけ書かれている
+- Android 版に、この change で新しい起動の失敗の経路 (UA の判定が外れると開かない) が入ること (2 つ目の指摘)
 
 ## 確かめられなかったこと
 
-- Tauri 2 が、capability を置かないときにアプリのコマンドを許すか (tasks 0.2。ビルドしていない)
-- WebKitGTK・WebView2 のプロファイルを別の PC に写したときに、OPFS のデータが開けるか (tasks 0.3)
-- Tauri の release のビルドでコンソールが見えないこと (5 つ目の指摘)
-- Android のバックアップと機種変更の移行から実際に外れているか
+- Tauri 2 (Cargo.lock は 2.13.1) で、capability もアプリの manifest も置かずにアプリのコマンドを呼べるか (tasks 0.2。crate の source がこの環境に無く、ビルドもしていない)
+- WebKitGTK・WebView2 のプロファイルを写したときに、OPFS のデータが開けるか (tasks 0.3 は Linux だけ。Windows は 3.3 の「できれば」で、Windows の分のコマンドと `winreg` の根拠はこれに乗る)
+- Android の WebView の UA と、Android で `invoke` が決着するか
 - Windows の `MachineGuid` が大きな更新や修復で変わらないか
-- 上の 2 つの実行は c2c の helper (ワークスペース DB のファイルを写す) で行い、端末の層 (端末固有の DB と中身の DB を含むフォルダ) を通していない。結果は同期の作りだけで決まるので、端末の層を通しても変わらない見込み (推測)
-- テストの全体は走らせていない
+- 試作のテスト `test/src/client-core/actor-reassign.proto.spec.ts` は、`--project node` で 3 件とも通ることを確かめた (`SQL_YIELD=1` は今回は走らせていない)。テストの全体は走らせていない
+- Vite 7.3.8 は、Worker の options の `name` が静的な値でなくても、`type: 'module'` が字面なら受け付ける (`vite/dist/node/chunks/config.js` の `parseWorkerOptions` → `extractWorkerTypeFromAst`)。ビルドして確かめてはいない
+- client-web の画面が import できる client-core の module は eslint の許す一覧 (`eslint.config.ts:80`) で縛られていて、新しい `device-mark.ts` を足す必要がある (tasks に無いが、lint が落とすので実装で表に出る)

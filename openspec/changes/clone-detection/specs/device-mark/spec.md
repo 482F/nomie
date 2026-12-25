@@ -1,33 +1,40 @@
 ## ADDED Requirements
 
-### Requirement: web 版の本体が印を作る
+### Requirement: web 版のページが印を本体に渡す
 
-client-web のページは、本体の Worker を作る前に、Tauri の中で動いていれば OS の端末の ID を読み (「Tauri の PC 版は OS の端末の ID を渡す」)、Worker の名前に `{"machineId": <ID か null>}` の JSON を入れて Worker を作 SHALL る。
-本体は Worker の名前を読み、端末の ID があれば、`nomie-device-mark-v1:` とその ID をつないだ UTF-8 の SHA-256 の 16 進を端末の印にする (OS の ID をそのまま保存しない)。
-無いか、名前を読めなければ、端末の印は固定の値 `unknown` である。
+client-web のページは、本体の Worker を作る前に端末の印を決め、Worker の名前に入れて Worker を作 SHALL る。本体は Worker の名前から印を読んで、端末の層に渡す。
+Tauri の PC 版 (Tauri の中で動いていて Android でない) なら、印は Rust のコマンド `device_mark` の結果で、結果が無ければ固定の値 `unknown` である。それ以外 (ブラウザ版と Android 版) は `unknown` である。
+`device_mark` の呼び出しが失敗したら、ページはつなぐ処理を `TerminalSetupFailedError` で失敗にする。
+本体は、読めない Worker の名前を例外にする (「起動した」の前なので、ページのつなぐ処理は `TerminalSetupFailedError` で失敗する)。
 
 #### Scenario: ブラウザ版の印
 
 - **WHEN** ブラウザでページを開いてワークスペースを開く
 - **THEN** 端末固有の DB の登録の行の端末の印は `unknown` で、ページを再読み込みしても actorId は変わらない
 
-### Requirement: Tauri の PC 版は OS の端末の ID を渡す
+#### Scenario: 名前の往復
 
-client-tauri の Rust の側は、OS の端末の ID を返すコマンド `machine_id` を持 SHALL つ。Windows はレジストリの `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography` の `MachineGuid`、
-Linux は `/etc/machine-id` か、無ければ `/var/lib/dbus/machine-id` の空白を除いた中身で、読めないか空なら、無いことを返す。Android では無いことを返す。
-ページは、Tauri の中で動いているとき、このコマンドの結果を本体に渡す。コマンドが失敗したら、無いことにしてコンソールに出す。
+- **WHEN** 印から Worker の名前を作り、その名前を読む
+- **THEN** 読んだ印は元の印と等しく、印の形でない名前を読むと例外を投げる
+
+### Requirement: Tauri の PC 版は OS の端末の ID から印を作る
+
+client-tauri の Rust の側は、PC 版で、OS の端末の ID のハッシュを返すコマンド `device_mark` を持 SHALL つ。
+OS の端末の ID は、Windows はレジストリの `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography` の `MachineGuid`、
+Linux は `/etc/machine-id` か、無ければ `/var/lib/dbus/machine-id` の空白を除いた中身で、読めないか空なら、コマンドは無いことを返す。
+返す値は、`nomie-device-mark-v1:` と ID をつないだ UTF-8 の SHA-256 の 16 進で、生の ID は返さない。
 
 #### Scenario: Linux の端末の ID
 
-- **WHEN** `/etc/machine-id` に値のある Linux で、client-tauri の Rust の `machine_id` を呼ぶ
-- **THEN** 結果は `/etc/machine-id` の空白を除いた中身である
+- **WHEN** 値のあるファイルを `/etc/machine-id` の代わりに渡して、Rust の印を作る関数を呼ぶ
+- **THEN** 結果は `nomie-device-mark-v1:` とファイルの空白を除いた中身をつないだものの SHA-256 の 16 進で、ファイルが無いか空なら無いことを返す
 
-#### Scenario: Linux の Tauri 版の印
+#### Scenario: Linux の Tauri 版で呼ぶ
 
-- **WHEN** Linux で client-tauri を起動してワークスペースを開く
-- **THEN** 端末固有の DB の登録の行の端末の印は、`nomie-device-mark-v1:` と `/etc/machine-id` の中身をつないだものの SHA-256 の 16 進である
+- **WHEN** Linux で client-tauri を起動し、ページから `device_mark` を呼ぶ
+- **THEN** 結果は `nomie-device-mark-v1:` と `/etc/machine-id` の中身をつないだものの SHA-256 の 16 進で、ワークスペースを開ける
 
 #### Scenario: Windows の端末の ID
 
-- **WHEN** Windows で client-tauri の Rust の `machine_id` を呼ぶ
-- **THEN** 結果はレジストリの `MachineGuid` の値である
+- **WHEN** Windows で client-tauri を起動し、ページから `device_mark` を呼ぶ
+- **THEN** 結果は `nomie-device-mark-v1:` とレジストリの `MachineGuid` の値をつないだものの SHA-256 の 16 進である
