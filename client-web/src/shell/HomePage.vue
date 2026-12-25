@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useEntries } from '../workspace/use-workspace.ts'
+import BackgroundSyncSettings from './BackgroundSyncSettings.vue'
 import EntryItem from './EntryItem.vue'
 import WorkspaceForm from './WorkspaceForm.vue'
 
@@ -23,5 +24,6 @@ const entries = useEntries()
       <h2>サーバに作って開く</h2>
       <WorkspaceForm mode="create" navigate />
     </section>
+    <BackgroundSyncSettings />
   </main>
 </template>

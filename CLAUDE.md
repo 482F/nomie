@@ -88,7 +88,7 @@
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue` (接続の設定を変える `ConnectionForm.vue`)・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
-    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
+    `LoginDialog.vue`、`NotFoundPage.vue`、`BackgroundSyncSettings.vue` (Android 版だけの裏での同期の設定。振る舞いは `use-background-sync.ts`、ネイティブの側との口と答えの検査は `background-sync.ts`。口は `main.ts` が provide し、無ければ何も描かない)、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
   - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
@@ -96,7 +96,10 @@
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows と Android)。JavaScript のコードを持たない。
-  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドなし。Windows は単一のインスタンスのプラグインだけ)、`src-tauri/gen/android/` に Android の project。
+  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドなし。Windows は単一のインスタンスのプラグイン、Android は裏での同期のプラグインだけ)、`src-tauri/gen/android/` に Android の project。
+  `plugins/background-sync/` は Android の裏での同期の外側のプラグイン (crate `tauri-plugin-background-sync`。処理は `android/` の Kotlin にあり、画面は `plugin:background-sync|<コマンド>` で直接呼ぶ。
+  定期は WorkManager、常時は specialUse のフォアグラウンドサービス、設定は SharedPreferences。同期の本体への口 `SyncEngine` はまだ何もしない。capability は `src-tauri/capabilities/background-sync.json`)。
+  Kotlin の単体テストは、Android のビルドを一度通してから `gen/android` で `./gradlew :tauri-plugin-background-sync:testDebugUnitTest` (モジュールは Tauri の CLI が作る `tauri.settings.gradle` が足す)。
   識別子 (`net.f482.nomie`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
   `test/src/client-tauri/config.spec.ts` が固定する (変えると、その端末のデータが見えなくなるか、actorId が複製されうる)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く

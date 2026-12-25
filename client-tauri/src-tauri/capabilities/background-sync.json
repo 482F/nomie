@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "background-sync",
+  "description": "Android 版の画面が、裏での同期の設定と状態を読み書きし、通知と電池の最適化の除外を求める",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["background-sync:default"]
+}

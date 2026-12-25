@@ -1,4 +1,5 @@
-// 画面は client-web のビルドしたものをそのまま読む。Rust の側はコマンドを持たない (design の Decision 1・7)
+// 画面は client-web のビルドしたものをそのまま読む。Rust の側はコマンドを持たない (design の Decision 1・7)。
+// Android の裏での同期のコマンドは plugins/background-sync の Kotlin にある
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let builder = tauri::Builder::default();
@@ -12,6 +13,9 @@ pub fn run() {
       let _ = window.set_focus();
     }
   }));
+  // Android だけ: 裏での同期の外側。画面は plugin:background-sync のコマンドを Kotlin に直接送る (capabilities/background-sync.json で許す)
+  #[cfg(target_os = "android")]
+  let builder = builder.plugin(tauri_plugin_background_sync::init());
   builder
     .setup(|_app| {
       #[cfg(target_os = "linux")]
