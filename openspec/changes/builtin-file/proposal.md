@@ -8,11 +8,11 @@
 ## What Changes
 
 - ビルトインのプラグイン `file` を足す。`keepAll()` を使う最初のプラグイン
-  - ファイルの record: 名前・種類 (MIME)・大きさ・中身 (blob)・小さなプレビュー (画像だけ。body に入れる荒いサムネイル)・画像の幅と高さ
+  - ファイルの record: 名前・種類 (MIME)・大きさ・元の更新日時・中身 (blob)。中身のバイト列から取れない情報だけを持ち、元と同じファイルに戻せるようにする
+  - プレビュー・サムネイル・EXIF は持たない (後で作る image か media のプラグインが扱う。2026-12-25 のユーザーの指示)
   - 足すときに 1 つの record に付けられ、後から任意の record に付け外しできる (record の ID はただの文字列。tag の付け外しと同じ形。message は file を知らない)
   - 消す: 足した人だけ。ファイルの record を消し、中身を使う record から外す (中身は blob の規則で 7 日後に各端末から消える)
-- 中身の読み取り (プレビューと画像の大きさ) は、ファイルを足す端末で operator を呼ぶ前に 1 回だけ行い、operator の引数で渡す。consume は blob を読まない
-  - 画像のプレビューを作る処理は、画面の側 (client-web) に置く (ブラウザの画像の口を使う)。client-core は受け取ったプレビューを検査して記録するだけ
+- consume は blob を読まない。名前・種類・更新日時は、足す端末の画面が File から取って operator に渡す
 - message の `post` の body は変えない (版を上げると、upcaster がまだ無いので今のワークスペースが開けない)
 - `builtinPluginDefs` に足すので、今の登録にも、次の起動で足される (change `ensure-plugins`)
 
@@ -29,5 +29,4 @@
 ## Impact
 
 - `client-core/src/plugin/builtin/file/` (新しい)、`plugin/builtin/index.ts`、形式の固定ファイル (`file/format.json`)
-- client-web: 画像のプレビューを作る関数 (画面の部品はまだ作らない。次の change)
 - test: file プラグインのテスト、収束のテスト、ビルトインの形式の固定

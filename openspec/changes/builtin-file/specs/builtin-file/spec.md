@@ -2,25 +2,27 @@
 
 ### Requirement: ファイルを足す
 
-ビルトインの file プラグインは、ファイルの record (名前・種類・大きさ・中身の blob の番号・プレビュー・画像の幅と高さ・付ける record の ID か null) を足す operator を持 SHALL つ。
+ビルトインの file プラグインは、ファイルの record (名前・種類・大きさ・元の更新日時・中身の blob の番号・付ける record の ID か null) を足す operator を持 SHALL つ。
+登録日時は `add` の作成時刻とし、足した人とともに表に持つ。
 付ける record の ID があれば、同じ operation でその record に付ける。
 中身の番号は body の `lazy` の項目に入れ、consume で索引の提供者 `blobRefs` にその record の中身として登録する。
-プレビューは、`data:image/jpeg;base64,` で始まる 4096 文字以下の文字列か null で、違えば operator は例外を投げ、ほかの端末から届いた operation は拒否する (ignored)。
+大きさが 0 以上の整数でなければ operator は例外を投げ、ほかの端末から届いた operation は拒否する (ignored)。
+名前と種類は検査しない。file はプレビューや画像の情報を持たない。
 
 #### Scenario: 足したファイルを読む
 
 - **WHEN** 中身を入れて番号を得て、その番号で `add` を呼ぶ
-- **THEN** `getFile` で名前・種類・大きさ・番号・プレビューを読め、`blobRefs` にその番号がある
+- **THEN** `getFile` で名前・種類・大きさ・更新日時・番号・足した人・登録日時を読め、`blobRefs` にその番号がある
 
-#### Scenario: 上限ちょうどのプレビュー
+#### Scenario: 負の大きさを拒む
 
-- **WHEN** ちょうど 4096 文字のプレビューで `add` を呼び、別に、ちょうど 4096 文字のプレビューの `add` の operation をほかの端末から受け取る
-- **THEN** どちらも記録されて applied になり、プレビューはそのまま残る
-
-#### Scenario: 大きすぎるプレビューを拒む
-
-- **WHEN** 4097 文字のプレビューで `add` を呼び、別に、4097 文字のプレビューの `add` の operation をほかの端末から受け取る
+- **WHEN** 大きさ -1 で `add` を呼び、別に、大きさ -1 の `add` の operation をほかの端末から受け取る
 - **THEN** operator は例外を投げて operation は記録されず、受け取った operation は ignored になる
+
+#### Scenario: 元と同じファイルに戻す
+
+- **WHEN** 名前・種類・更新日時を持つ File の中身を入れて `add` し、ほかの端末で中身を取って、`getFile` の値と中身のかたまりから File を作る
+- **THEN** 作った File の名前・種類・更新日時・バイト列は、元の File と同じである
 
 #### Scenario: ほかの端末に届く
 
@@ -50,13 +52,13 @@ record の存在は検査しない。付け外しは誰でもできる。付け�
 ### Requirement: 消す
 
 file プラグインは、ファイルを消す operator を持 SHALL つ。消せるのはファイルを足した人 (`add` の user) だけで、ほかの人の `remove` は拒否する (ignored)。
-消したファイルは「消した」印だけを残し、名前とプレビューを表から消し、`blobRefs` から外し、どの record の `getAttached` にも出ず、検索にも出ない。
+消したファイルは「消した」印と、足した人と登録日時だけを残し、中身の列 (名前・種類・大きさ・更新日時・番号) を表から消し、`blobRefs` から外し、どの record の `getAttached` にも出ず、検索にも出ない。
 消したファイルへの付け外しは後勝ちのまま組に記録するが、読む口には出ない。中身は、blob の土台の「中身を消す条件」で各端末から消える (同じ中身を使うほかの record があれば消えない)。
 
 #### Scenario: 消したファイル
 
 - **WHEN** record に付けたファイルを消す
-- **THEN** `getFile` は ID と消した印だけを返し (名前・種類・大きさ・中身の番号・プレビュー・幅と高さは無い)、`getAttached` にも検索にも出ず、`blobRefs` にその番号が無い
+- **THEN** `getFile` は ID と消した印だけを返し (名前・種類・大きさ・更新日時・中身の番号は無い)、`getAttached` にも検索にも出ず、`blobRefs` にその番号が無い
 
 #### Scenario: 前の add が後から届く
 
@@ -81,17 +83,3 @@ file プラグインは、端末の部分に `keepAll()` を使 SHALL う (使�
 
 - **WHEN** 端末 a がファイルを足し、従量制でない回線の端末 b がつながる
 - **THEN** b はその中身を手元に置き、開ける
-
-### Requirement: 画像のプレビューを作る
-
-client-web は、File から、画像なら長い辺を 64 px にした JPEG (品質 0.6) の data URL のプレビューと、向き (EXIF) を当てた後の元の幅と高さを作る関数を持 SHALL つ。読めない画像と画像でないファイルは、プレビューと幅と高さを null にする。4096 文字を超えたプレビューは null にする。
-
-#### Scenario: 画像のプレビュー
-
-- **WHEN** ブラウザで 1000×500 の PNG からプレビューを作る
-- **THEN** プレビューは `data:image/jpeg;base64,` で始まる 4096 文字以下の文字列で、幅は 1000、高さは 500 である
-
-#### Scenario: 画像でないファイル
-
-- **WHEN** テキストのファイルからプレビューを作る
-- **THEN** プレビューと幅と高さは null である
