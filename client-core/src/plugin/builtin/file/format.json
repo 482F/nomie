@@ -1,0 +1,71 @@
+{
+  "bodies": {
+    "add": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "blob": { "kind": "lazy" },
+          "created": { "kind": "nullable", "of": { "kind": "integer" } },
+          "fileId": { "kind": "string" },
+          "lastModified": { "kind": "integer" },
+          "name": { "kind": "string" },
+          "recordId": { "kind": "nullable", "of": { "kind": "string" } },
+          "size": { "kind": "integer" }
+        }
+      }
+    },
+    "attach": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "fileId": { "kind": "string" },
+          "recordId": { "kind": "string" }
+        }
+      }
+    },
+    "detach": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "fileId": { "kind": "string" },
+          "recordId": { "kind": "string" }
+        }
+      }
+    },
+    "remove": {
+      "1": { "kind": "object", "entries": { "fileId": { "kind": "string" } } }
+    }
+  },
+  "tables": {
+    "files": {
+      "types": {
+        "added_at": "integer",
+        "added_by": "string",
+        "blob": "string",
+        "created": "integer",
+        "id": "string",
+        "lamport": "integer",
+        "last_modified": "integer",
+        "name": "string",
+        "operation_id": "string",
+        "removed": "boolean",
+        "size": "integer"
+      },
+      "sql": [
+        "CREATE TABLE \"t\"(\"added_at\" INTEGER NOT NULL,\"added_by\" TEXT,\"blob\" TEXT,\"created\" INTEGER,\"id\" TEXT PRIMARY KEY NOT NULL,\"lamport\" INTEGER NOT NULL,\"last_modified\" INTEGER,\"name\" TEXT,\"operation_id\" TEXT NOT NULL,\"removed\" INTEGER NOT NULL CHECK(\"removed\" IN(0,1)),\"size\" INTEGER)STRICT"
+      ]
+    },
+    "file_records": {
+      "types": {
+        "attached": "boolean",
+        "file_id": "string",
+        "lamport": "integer",
+        "operation_id": "string",
+        "record_id": "string"
+      },
+      "sql": [
+        "CREATE TABLE \"t\"(\"attached\" INTEGER NOT NULL CHECK(\"attached\" IN(0,1)),\"file_id\" TEXT NOT NULL,\"lamport\" INTEGER NOT NULL,\"operation_id\" TEXT NOT NULL,\"record_id\" TEXT NOT NULL,PRIMARY KEY(\"record_id\",\"file_id\"),FOREIGN KEY(\"file_id\")REFERENCES \"files\"(\"id\"))STRICT"
+      ]
+    }
+  }
+}

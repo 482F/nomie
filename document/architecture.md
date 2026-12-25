@@ -543,7 +543,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### 大きい中身は blob にしてログの外に置く
 
 - ファイルや画像などの大きい中身は、内容から導いたハッシュを ID にした blob にして、ログの外に置く。
-  operation の body には参照とプレビュー (画像の荒いサムネイル、mp3 のタイトル・アーティストなど) を入れ、読み込む前はプレビューを出す。
+  operation の body には参照と、中身から取れない情報 (file では名前と日時) を入れる。
+  サムネイルや曲名など、中身から読み取れる情報は、file ではなく後で作る image か media のプラグインが扱う (2026-12-25 のユーザーの指示)。
 - body を持たない operation は作らない (consume できず、端末ごとにテーブルが変わるため)。ログの形式は変わらない。
 - 番号は `b1-` + 64 桁の 16 進。256 KiB ずつのかたまりのハッシュと大きさを並べた manifest の SHA-256。同じ中身はどの端末でも同じ番号になり、かたまりごとに検証して、ally を替えて再開できる。
   operation の body に残るので変えられない (変えるときは印を `b2-` にして足す。書式は `client-core/src/blob/blob-id.ts` にだけ書く)
@@ -567,7 +568,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 「Wi-Fi のとき」は「従量制でない回線のとき」と読む。知る手段の無い環境 (web 版) は、従量制でないとみなす。
 - 列は 2 本: ログの列と、中身の DB の列。ログの列の中から中身の DB の列に入ってよく、逆は待ち合って止まる (`blob/blob-db.ts`)。
 - consumer に blob を読む口を渡さない。そのため、blob の中身の全文索引は consume では作れない。
-- 状態: 土台は実装済み (2026-12-24。change `blob-store`。`client-core/src/blob/`)。使うプラグインと画面はまだ無い (backlog の「遅延読み込みと添付ファイル」)。
+- file プラグイン (`client-core/src/plugin/builtin/file/`): 中身のバイト列から取れない情報 (名前・元の更新日時・元の作成日時 (取れるときだけ)) と中身の番号を持ち、元と同じファイルに戻せる。
+  種類 (MIME) は拡張子から決め (`file/media-type.ts`)、body に持たない。任意の record への付け外しは tag と同じ形。消せるのは足した人だけで、中身の列を空にし、中身を使わなくなる (名前と日時はログに残る)。
+  同じ ID の `add` が重なれば前のものを残し、前のものが後から届いたら作り直す (足した人は `remove` の allow が読む事実)。手元に置く既定は `keepAll()`
+- 状態: 土台は実装済み (2026-12-24。change `blob-store`。`client-core/src/blob/`)。file プラグインも実装済み (2026-12-25。change `builtin-file`)。画面と image / media のプラグインはまだ無い (backlog の「遅延読み込みと添付ファイル」)。
   確かめていない: 実機 (Android・Windows の Tauri)、実際の無線の回線、数十 GB。
 
 ### 使い始めと形式の変更
@@ -1133,7 +1137,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 表示は contribution (badge / accent / action) で足し、message は相手を知らない。
   contribution は表示中の ID をまとめて受け取り (`decorate(recordIds) -> Map`)、CSS ではなく意味 (`accent: 'todo'` など) を返す。
 - 比べた案: message に外から書けるバッジの属性 (他のプラグインのデータを変えることになり、consume で自分のリポジトリだけを書くことと合わない)。
-- 状態: 未実装。
+- 状態: 付け外しは tag と file が実装済み (file はファイルを任意の record に付ける。change `builtin-file`)。contribution は未実装。
 
 ### ルーティングと URL
 

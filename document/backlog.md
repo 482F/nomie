@@ -530,14 +530,19 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    パスワードの置き場所は「client-tauri」に移した。前の版の端末 DB (`/nomie/terminal`。平文のパスワードを含む) は、残すと 2026-12-25 にユーザーが決めた (起動時に消す処理は足さない)
 2. ~~登録にプラグインを足す口~~ (済み。2026-12-25。change `ensure-plugins`): 用意のときに、ビルトインのすべての名前のうち登録に無いものを足して開く。足したプラグインの過去の operation は、つながったときの取り寄せで届く。
    外す口と、ユーザーが選んで入れる口は作っていない (将来の余地は ensure-plugins の design に書いた)
-3. **file プラグイン**: `keepAll` を使う最初のプラグイン。ファイルの record (名前・種類・大きさ・中身・小さなプレビュー) と、record への付け外し。message の `post` の body は変えない
-   (版を上げると、upcaster がまだ無いので既存のワークスペースが開けない)。決めること: プレビューの大きさと形式、message を消したときに添付も消すか
+3. ~~file プラグイン~~ (済み。2026-12-25。change `builtin-file`。architecture.md の「大きい中身は blob にしてログの外に置く」): ファイルの record (名前・大きさ・元の更新日時・元の作成日時 (取れるときだけ)・中身) と、任意の record への付け外し、足した人だけが消せる。
+   中身のバイト列から取れない情報だけを持ち、元と同じファイルに戻せる。種類 (MIME) は持たず、拡張子から決める。message の `post` の body は変えず、message を消しても添付は消さない
    - ファイルはメッセージの一形態にはしない (メッセージにすると物理削除ができなくなる)
-   - 受けた中身の読み取り (プレビューや曲名など) は、中身を足した端末で operator を呼ぶ前に 1 回だけ行い、結果を operator の引数で渡す (consume は blob を読まない)。
-     プラグイン固有の処理 (mp3 の解析を wasm か rust で、など) は、UI プラグインが要る interface を宣言し、アプリの組み立て (client-web / client-tauri) が登録時に実装を渡す
 4. **画面**: 添付の選択と D&D、timeline と note での表示、取り方の設定、進み具合、まとめて読み込む・消すボタン (チャンネルの画面ができるまでは検索の結果に置く)
+   - ファイルの名前の検索 (本文の索引 `text` に名前を載せる)。message を消すときに添付も消すかを、確かめのダイアログで選べるようにするか
+   - 保存の口: 名前に `/` や `..` などがあっても保存先の外に出さない。ブラウザのダウンロードは日時を付けられない。Tauri 版で元の更新日時と作成日時を付けられるか、作成日時を取れる入り口 (Tauri のファイルの選択) を作れるかを確かめる
+   - Android の webview で File の `lastModified` に何が入るかを確かめる
    - Tauri の画面も webview なので、D&D は HTML5 の D&D で受ければ File で扱える見込み (Tauri のウィンドウの設定による。未確認)
 5. **Tauri の従量制の判定** (→ 「client-tauri」)
+6. **image か media のプラグイン**: サムネイル・EXIF・曲名などを扱う (2026-12-25 のユーザーの指示: file はサムネイルや EXIF を持たない)。file のファイルを参照する
+   - 中身の読み取り (サムネイルや曲名など) は、中身を足した端末で operator を呼ぶ前に 1 回だけ行い、結果を operator の引数で渡す (consume は blob を読まない)。
+     プラグイン固有の処理 (mp3 の解析を wasm か rust で、など) は、UI プラグインが要る interface を宣言し、アプリの組み立て (client-web / client-tauri) が登録時に実装を渡す
+   - 決めること: サムネイルの大きさと形式と置き場所 (body に入れるか、blob にするか)。file の change で測った値: 長い辺 64 px の JPEG (品質 0.6) の data URL は、写真で約 2,200 文字・図で約 1,500 文字・乱雑な画素で 3,247 文字 (Chromium)
 
 考え直すかもしれないこと:
 
@@ -552,11 +557,11 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 ## 他のビルトインプラグイン
 
-- reaction / file。message は reaction と file に依存する
+- reaction。file は済み (「遅延読み込みと添付ファイル」の 3)。message は file に依存しない (付け外しは file の側に持つ)
   - リアクションは reaction プラグイン経由で `records_reactions` テーブルに保存し、`@has:reaction:` で検索できるようにする
   - リアクションは、ファイルと同じ構造 (登録した絵文字を参照する) にもできるが、特別扱いした方が良さそう
   - 付け外しの連打は画面でまとめる (architecture.md の「UI 側のプラグインと描画用プラグイン」)
-  - 未決: 依存の向き (message → reaction / file) を、汎用的な機能を contribution で足す形 (「任意の record に使える汎用的な機能」) と合わせて見直すか
+  - 未決: 依存の向き (message → reaction) を、汎用的な機能を contribution で足す形 (「任意の record に使える汎用的な機能」) と合わせて見直すか
 - user の退会 (一覧から外す)。change `builtin-user` の範囲外にした。外したあとに遅れて届いた `register` で戻らないよう、行を残して印を付ける形
   (tag の付け外しと同じ) と、退会したユーザの message の表示を決める
 - 任意の record に使える汎用的な機能 (TODO、バッジなど)。形は architecture.md の「任意の record に使える汎用的な機能」
