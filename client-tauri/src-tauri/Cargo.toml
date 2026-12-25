@@ -16,10 +16,19 @@ tauri-build = { version = "2.8.1", features = [] }
 tauri = { version = "2.13.1", features = [] }
 # 端末の印 (OS の端末の ID のハッシュ。src/device_mark.rs)
 sha2 = "0.10"
+# 保管庫の口 (src/secret_store.rs。change os-secret-store の design の Decision 1)。OS ごとの保管庫は下の target ごとの依存
+keyring-core = "1.1.0"
+getrandom = "0.3"
+log = "0.4"
 
-# Windows の端末の ID (レジストリの MachineGuid) を読む
+# Windows の端末の ID (レジストリの MachineGuid) を読む。保管庫は資格情報マネージャー
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+windows-native-keyring-store = "1.1.0"
+
+# Android の保管庫 (Keystore で暗号化した SharedPreferences)
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0.0"
 
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -27,5 +36,7 @@ tauri-plugin-single-instance = "2.5.5"
 
 # Linux の WebKitGTK は OPFS (File System API) と navigator.storage (Storage API) を既定で切っているので、ウィンドウの設定で入れる (lib.rs)
 [target.'cfg(target_os = "linux")'.dependencies]
+# 保管庫は Secret Service (zbus の実装。2.0.0 は 12/23 公開で新しすぎるので 1.0 系)
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
 webkit2gtk = "3.1.0"
 webkit2gtk-sys = { version = "3.1.0", features = ["v2_42"] }

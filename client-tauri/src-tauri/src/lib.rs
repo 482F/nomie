@@ -1,10 +1,16 @@
 // 画面は client-web のビルドしたものをそのまま読む (change client-tauri-base の design の Decision 1)。
-// Rust の側のコマンドは、端末の印を返す device_mark だけ (change clone-detection の design の Decision 4)
+// Rust の側のコマンドは、端末の印を返す device_mark (change clone-detection の design の Decision 4) と、
+// 保管庫の秘密を返す secret_get_or_create・secret_reset (change os-secret-store の design の Decision 1)
 mod device_mark;
+pub mod secret_store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![device_mark::device_mark]);
+  let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+    device_mark::device_mark,
+    secret_store::secret_get_or_create,
+    secret_store::secret_reset
+  ]);
   // Windows と Linux で 2 回目に起動したら、新しいウィンドウを開かずに前のウィンドウを前に出す (spec の「1 つのウィンドウ」)
   #[cfg(desktop)]
   let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -17,6 +23,8 @@ pub fn run() {
   }));
   builder
     .setup(|_app| {
+      // 保管庫の項目を引く識別子。store はここで作らない (作る失敗をアプリの異常終了にしないため。secret_store の doc)
+      secret_store::init(&_app.config().identifier);
       #[cfg(target_os = "linux")]
       {
         use tauri::Manager;
