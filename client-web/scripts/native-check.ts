@@ -352,7 +352,8 @@ async function windowsApp(exe: string): Promise<NativeApp> {
       const listed = await powershell(
         `cmdkey /list:${psString(secretTarget(currentSuffix()))} | Out-String`
       )
-      if (!listed.includes(secretTarget(currentSuffix()))) {
+      // 出力の見出しにも名前が出るので、2 回以上 (見出しと項目) で、ある
+      if (occurrences(listed, secretTarget(currentSuffix())) < 2) {
         throw new Error(`no credential: ${listed}`)
       }
       log(`  ok: the credential ${secretTarget(currentSuffix())}`)
@@ -386,7 +387,7 @@ async function windowsApp(exe: string): Promise<NativeApp> {
         const left = await powershell(
           `cmdkey /list:${psString(secretTarget(suffix))} | Out-String`
         ).catch(() => '')
-        if (left.includes(secretTarget(suffix))) {
+        if (occurrences(left, secretTarget(suffix)) >= 2) {
           console.error(
             `failed to delete the credential ${secretTarget(suffix)}`
           )
@@ -394,6 +395,10 @@ async function windowsApp(exe: string): Promise<NativeApp> {
       }
     },
   }
+}
+
+function occurrences(text: string, part: string) {
+  return text.split(part).length - 1
 }
 
 function exeName(exe: string) {
