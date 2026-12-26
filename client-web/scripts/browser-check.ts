@@ -10,6 +10,9 @@
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BrowserContext, Dialog, Page } from 'playwright'
 import {
@@ -553,6 +556,107 @@ async function openOtherTerminal(
     workspacePass
   )
   return { tab, id, close: () => otherContext.close() }
+}
+
+/** 確かめ用のユーザーのプラグインの写し (ビルドしたものの替わりに手で書いた入口。core はテーブルを 1 つ持ち、ui は件数と style の付いた要素を描く) */
+const samplePlugin = {
+  'nomie-plugin.json': JSON.stringify({
+    name: 'f482.sample',
+    version: '1',
+    apiVersion: 1,
+    core: 'core.js',
+    ui: 'ui.js',
+    style: 'ui.css',
+  }),
+  'core.js': `
+import { definePlugin, createTableDef } from '@nomie/plugin-api'
+const items = createTableDef('f482__items', ({ string }) => ({ url: { type: string(), notNull: true } }), { primaryKey: ['url'] })
+export const sample = definePlugin()
+  .name('f482.sample')
+  .table({ items })
+  .schema(({ string }) => ({ add: { version: 1, body: { url: string() } } }))
+  .repository({
+    read: ({ store }) => ({ urls: async () => (await store.table(items).select\`ORDER BY url\`).map((row) => row.url) }),
+    write: ({ store }) => ({ save: (url) => store.table(items).saveAll([{ url }]) }),
+  })
+  .consumer(({ repo }) => ({ add: async (_meta, body) => { await repo.save(body.url) } }))
+  .operation(() => ({ add: (url) => [{ url }] }))
+  .core(({ repo }) => ({ getUrls: () => repo.urls() }))
+  .define()
+export const plugins = [sample]
+`,
+  // ui は core の入口を import できない (入口ごとにビルドする) ので、同じ定義を書く
+  'ui.js': `
+import { defineUi } from '@nomie/ui-api'
+import { definePlugin, createTableDef } from '@nomie/plugin-api'
+import { defineComponent, h } from 'vue'
+const items = createTableDef('f482__items', ({ string }) => ({ url: { type: string(), notNull: true } }), { primaryKey: ['url'] })
+const sample = definePlugin()
+  .name('f482.sample')
+  .table({ items })
+  .schema(({ string }) => ({ add: { version: 1, body: { url: string() } } }))
+  .repository({ read: () => ({}), write: () => ({}) })
+  .consumer(() => ({ add: async () => {} }))
+  .operation(() => ({ add: (url) => [{ url }] }))
+  .core(() => ({ getUrls: () => [] }))
+  .define()
+const ui = defineUi().name('f482.sample').plugins({ sample }).screens({ list: { params: [] } }).define()
+const List = defineComponent({
+  setup() {
+    const state = ui.useWatch(async ({ sample }) => (await sample.core.getUrls()).length)
+    return () => h('p', { class: 'f482-sample-count' }, state.value.status === 'ready' ? 'urls: ' + state.value.value : state.value.status)
+  },
+})
+export const uiPlugins = [ui.implement({ list: List })]
+`,
+  'ui.css': '.f482-sample-count { color: rgb(1, 2, 3); }',
+}
+
+/**
+ * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み、つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
+ * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
+ */
+async function useUserPlugin(context: BrowserContext, server: RunningServer) {
+  const folder = await mkdtemp(join(tmpdir(), 'nomie-plugin-'))
+  try {
+    for (const [name, text] of Object.entries(samplePlugin)) {
+      await writeFile(join(folder, name), text)
+    }
+    const tab = await openTab(context, `${server.url}#/plugins`, 'plugins')
+    const { page } = tab
+    await page.getByText('写しはまだありません').waitFor({ timeout: timeoutMs })
+    await page
+      .locator('.ui-folder-picker input[type="file"]')
+      .first()
+      .setInputFiles(folder)
+    await page
+      .getByText('f482.sample を取り込みました')
+      .waitFor({ timeout: timeoutMs })
+
+    await page.goto(`${server.url}#/`)
+    const form = page.locator('form[data-form="local"]')
+    await form.locator('input[name="name"]').fill('try')
+    await form.getByRole('button', { name: '作って開く' }).click()
+    await page.waitForURL(/#\/w\/~/, { timeout: timeoutMs })
+    const segment = currentHash(tab).split('/')[2]
+
+    await page.goto(`${server.url}#/plugins`)
+    await page.getByRole('button', { name: '使う' }).click()
+    await page.getByText('次の起動で足す').waitFor({ timeout: timeoutMs })
+    await page.getByRole('button', { name: '再読み込み' }).click()
+    await page.getByText('使用中').waitFor({ timeout: timeoutMs })
+
+    await page.goto(`${server.url}#/w/${segment}/try/f482.sample/list`)
+    const count = page.locator('.f482-sample-count')
+    await count.getByText('urls: 0').waitFor({ timeout: timeoutMs })
+    expectEqual(
+      await count.evaluate((element) => getComputedStyle(element).color),
+      'rgb(1, 2, 3)',
+      'the style of the copy'
+    )
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 }
 
 const scenarios: Scenario[] = [
@@ -1856,10 +1960,24 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'ユーザーのプラグイン (dev)',
+    server: 'dev',
+    async run(context, server) {
+      await useUserPlugin(context, server)
+    },
+  },
+  {
     name: 'ビルドした画面',
     server: 'preview',
     async run(context, server, relay) {
       await openFromForm(context, server, relay)
+    },
+  },
+  {
+    name: 'ユーザーのプラグイン (ビルドした画面と CSP)',
+    server: 'preview',
+    async run(context, server) {
+      await useUserPlugin(context, server)
     },
   },
 ]
