@@ -221,6 +221,33 @@ function onKey(event: KeyboardEvent) {
 window.addEventListener('keydown', onKey)
 onScopeDispose(() => window.removeEventListener('keydown', onKey))
 
+/** 開いたフォルダの合言葉を変える欄 (外枠を描いたまま出す) */
+const changing = shallowRef(false)
+const changeMessage = shallowRef<string | null>(null)
+function startChange() {
+  passphrase.value = ''
+  passphraseAgain.value = ''
+  changeMessage.value = null
+  changing.value = true
+}
+function changePassphrase() {
+  return run(async () => {
+    if (passphrase.value !== passphraseAgain.value) {
+      changeMessage.value = '2 つの合言葉が違います'
+      return
+    }
+    try {
+      await folderCommands.changePassphrase(passphrase.value)
+      changing.value = false
+      passphrase.value = ''
+      passphraseAgain.value = ''
+      defaultMessage.value = '合言葉を変えました'
+    } catch (error) {
+      changeMessage.value = failureText(error)
+    }
+  })
+}
+
 const defaultMessage = shallowRef<string | null>(null)
 function makeDefault() {
   return run(async () => {
@@ -399,10 +426,76 @@ function makeDefault() {
             この PC の既定にする
           </UiButton>
         </template>
+        <UiButton variant="secondary" :disabled="busy" @click="startChange">
+          合言葉を変える
+        </UiButton>
         <span v-if="defaultMessage" class="data-folder-default">{{
           defaultMessage
         }}</span>
       </div>
+      <form
+        v-if="changing"
+        class="data-folder-form data-folder-change"
+        data-form="change-passphrase"
+        @submit.prevent="changePassphrase"
+      >
+        <p>
+          新しい合言葉は、別の端末で開くときと、{{ thisDevice }}
+          の鍵を失ったときに要ります。前の合言葉は使えなくなります。
+          {{ minPassphraseLength }} 文字以上にしてください。
+        </p>
+        <p v-if="changeMessage" class="data-folder-message" role="alert">
+          {{ changeMessage }}
+        </p>
+        <UiTextField
+          v-model="passphrase"
+          type="password"
+          label="新しい合言葉"
+          name="changed-passphrase"
+          autocomplete="new-password"
+          :disabled="busy"
+        />
+        <UiTextField
+          v-model="passphraseAgain"
+          type="password"
+          label="新しい合言葉 (もう一度)"
+          name="changed-passphrase-again"
+          autocomplete="new-password"
+          :disabled="busy"
+        />
+        <p
+          v-if="
+            passphrase !== '' &&
+            passphrase === passphraseAgain &&
+            passphrase.includes('-')
+          "
+          class="data-folder-suggested"
+        >
+          作った合言葉: <code>{{ passphrase }}</code> (控えておいてください)
+        </p>
+        <div class="data-folder-actions">
+          <UiButton
+            type="submit"
+            :disabled="busy || passphrase.length < minPassphraseLength"
+          >
+            変える
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            :disabled="busy"
+            @click="suggestPassphrase"
+          >
+            合言葉を作る
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            :disabled="busy"
+            @click="changing = false"
+          >
+            やめる
+          </UiButton>
+        </div>
+      </form>
       <ShellRoot :terminal="terminal" :reset-secret="resetSecret" />
     </template>
   </div>

@@ -4,6 +4,7 @@
 DB のファイルが暗号化されている → アプリのデータにデータのフォルダの場所が残らない (`full.mjs`)。
 続けて、保管庫が変わると合言葉を聞く → 画面のウィンドウから本体のコマンドを呼べない → 画面を読み直しても使える →
 最後のウィンドウを閉じると DB を閉じて `-wal` が残らない (`close.mjs`)。
+2 つのデータのフォルダを同時に開いて混ざらない、合言葉を変える (`two.mjs`)。変えた合言葉で開け、前の合言葉は退ける (`passphrase.mjs`。新しい保管庫で流す)。
 
 `flake.nix` は WebKitGTK・Xvfb・D-Bus・gnome-keyring (Secret Service)・openbox (ウィンドウを閉じるのに要る) を入れる shell。
 nomie の flake には入れていない (Linux 版は確かめるためだけに使う)。tauri-driver は `cargo install tauri-driver --locked` で入れる。
@@ -17,6 +18,8 @@ nix develop -c bash -c 'cd ../../src-tauri && cargo build --features tauri/custo
 rm -rf /tmp/e2e && mkdir -p /tmp/e2e/xdg
 nix develop -c env E2E_DATA=/tmp/e2e/data-marker-XYZ E2E_XDG=/tmp/e2e/xdg ./run.sh full.mjs
 nix develop -c env E2E_DATA=/tmp/e2e/data-marker-XYZ ./run.sh close.mjs
+nix develop -c env E2E_DATA=/tmp/e2e/data-marker-XYZ E2E_XDG=/tmp/e2e/xdg ./run.sh two.mjs
+nix develop -c env E2E_DATA=/tmp/e2e/data-marker-XYZ E2E_XDG=/tmp/e2e/xdg2 ./run.sh passphrase.mjs
 ```
 
 - WebDriver で動かすときだけ、ウィンドウを incognito にしない (WebKitGTK の一時の保存には WebDriver がつなげない。`data_folder.rs` の `incognito`)
