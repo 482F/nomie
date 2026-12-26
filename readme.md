@@ -96,11 +96,26 @@ pnpm tauri android build --apk --target aarch64   # Android (署名していな�
   nixpkgs の xz の lib を `LD_LIBRARY_PATH` に足すと動く
 - Android の release の APK は、同じ鍵で署名しないと上書きのインストールができない。鍵を替えるとアンインストールが要り、アンインストールはアプリのデータ (登録とワークスペース DB) を消す。
   versionCode (`tauri.conf.json` の `version` から作られる) も下げない
-- Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)
+- Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)。
+  確かめのためのビルドは `--config src-tauri/tauri.dev.conf.json` で識別子・名前・実行ファイルの名前を変える
+  (インストールした版と単一のインスタンス・設定・保管庫を共有しない。Tauri のインストーラは同じ名前の実行中のプロセスを終わらせるので、実行ファイルの名前も変える)
+- Windows の exe とインストーラは、Linux から MinGW でクロスビルドできる (`--target x86_64-pc-windows-gnu`。`client-tauri/scripts/windows-check/README.md`)
 - Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読むので、OPFS が使えない)
 - `nix develop .#android` の SDK は nix store にあって書き込めないので、Gradle が足りない版 (build-tools など) を自分で入れようとして失敗したら、`flake.nix` の `android` に足す
 
+### data folder (Tauri)
+
+Tauri 版のデータは、目印 `workspaces.nomie` のあるデータのフォルダに置く (change `tauri-data-folder`)。
+フォルダの中のワークスペースの DB は sqlcipher で暗号化し、フォルダごとの鍵を、端末の鍵 (OS の保管庫) と合言葉 (12 文字以上) で包んで目印と写し (`.nomie-keys`) に置く。
+PC にはフォルダの場所を残さない (既定のフォルダに決めたときだけ残す)。Windows は目印を開くとそのフォルダの窓を開く。Android の既定のフォルダはアプリの中。
+
+- Linux の Tauri で確かめる: `client-tauri/scripts/linux-check/README.md` (tauri-driver で、作る・投稿・2 つ目のウィンドウ・開き直し・閉じる・2 つのフォルダ・合言葉を変える)
+- Windows: `client-tauri/scripts/windows-check/README.md`、Android のエミュレーター: `client-tauri/scripts/android-check/README.md`
+- nomie のテストを Rust の DB (sqlcipher) でも流す: `SQL_RUST=1 pnpm test` (遅いので、時間切れを延ばして流す)。Rust の側は `cd client-tauri/src-tauri && cargo test -p nomie-store`
+
 ### check native apps
+
+(`tauri-data-folder` の前の形のための台本。データのフォルダの画面には合わせていない。データのフォルダは上の「data folder (Tauri)」の台本で確かめる)
 
 ビルドしたアプリを実際の webview で動かし、一覧が出る・中継サーバにワークスペースを作って投稿する・web 版の端末と投稿が行き来する・起動し直しても残る
 (Windows はあわせて 2 回目の起動)・登録のパスワードの鍵の OS の保管庫 (鍵を替えたときと、項目が壊れたとき。Windows は確認用の名前の項目を使って最後に消す) を、webview の DevTools 越しに画面を操作して確かめる。中継サーバは毎回メモリだけのものを立てる。

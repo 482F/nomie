@@ -98,9 +98,12 @@
     `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
-- `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows と Android)。JavaScript のコードを持たない。
-  `src-tauri/` に Tauri の設定と Rust の入口 (コマンドは端末の印を返す `device_mark` (`src/device_mark.rs`) と、OS の保管庫の名前ごとの秘密を返す `secret_get_or_create`・`secret_reset` (`src/secret_store.rs`。ページには一覧の名前だけ。実物の保管庫で確かめる `examples/secret_check.rs`)。Windows は単一のインスタンスのプラグインだけ)、`src-tauri/gen/android/` に Android の project。
-  識別子 (`net.f482.nomie`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
+- `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows・Android。確かめのために Linux も)。JavaScript のコードを持たない。
+  `src-tauri/` に Tauri の設定と Rust の入口: 端末の印 (`src/device_mark.rs`)、OS の保管庫 (`src/secret_store.rs`)、データのフォルダ (`src/data_folder.rs`。DB のコマンド・本体と画面のウィンドウ・中継・ラベルと世代の検査。change `tauri-data-folder`)。
+  データのフォルダの形式・暗号・sqlcipher の DB は crate `src-tauri/store` (`nomie-store`。Tauri に依らず `cargo test -p nomie-store`)。
+  PC 版は、データのフォルダごとに見えない本体のウィンドウ (`host-N`、`client-web/host.html`) を作り、画面のウィンドウ (`ui-N`) とは Rust が中継する。Android 版は 1 つのウィンドウ (`main`) が画面と本体を兼ねる。
+  権限は `capabilities/` の host・ui・mobile と `build.rs` のコマンドの一覧で分ける。`src-tauri/gen/android/` に Android の project。
+  識別子 (`net.f482.nomie`。確かめのための版は `tauri.dev.conf.json` で `net.f482.nomie.dev`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
   `test/src/client-tauri/config.spec.ts` が固定する (変えると、その端末のデータが見えなくなるか、actorId が複製されうる)
 - `test/` (`@nomie/test`): vitest のテスト。`test/src/` 以下に対象のパス構成に合わせて `*.spec.ts` を置く
   - `test/vitest.config.ts` に project が 2 つある: `node` (`*.dom.spec.ts` を除くすべて。node の環境。setup の `helper/node-environment.ts` が、DOM の環境で動いたら例外を投げる) と
@@ -200,7 +203,8 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
 - `pnpm exec prettier --check <path>` で整形を確認する (変更したファイルだけを整形する。無関係なファイルの整形差分を混ぜない)
 - 画面は `pnpm --filter @nomie/client-web run dev`
 - client-tauri のビルドは readme の「build native apps」。Rust と Android SDK は default の devShell に入っていない (Android は `nix develop .#android`)。
-  ビルドしたアプリの確認は readme の「check native apps」 (`client-web/scripts/native-check.ts`。webview の DevTools 越しに画面を操作する)。
+  データのフォルダの確認は readme の「data folder (Tauri)」 (Linux は tauri-driver、Windows と Android は WSL から webview の DevTools 越し)。
+  前の形 (データのフォルダより前) の確認は readme の「check native apps」 (`client-web/scripts/native-check.ts`)。
   Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読み、secure context でないので OPFS が使えない)。build した APK を入れて確かめる
 - `pnpm run scan:deps` は `client-tauri/src-tauri/Cargo.lock` も調べる。Rust の crate には 7 日の待ちが効かず、Gradle の依存は lockfile が無いので調べられない
 - 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる
