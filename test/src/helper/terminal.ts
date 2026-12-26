@@ -739,6 +739,7 @@ export function serveSetup(
     deviceMark?: string
     passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
+    ensurePluginsByFolder?: ReadonlyMap<string, readonly string[]>
   } = {}
 ) {
   const setup = createTerminal({
@@ -750,6 +751,7 @@ export function serveSetup(
     deviceMark: options.deviceMark ?? testDeviceMark,
     passwords: options.passwords ?? { kind: 'plain' },
     ensurePlugins: options.ensurePlugins,
+    ensurePluginsByFolder: options.ensurePluginsByFolder,
     blobOptions: { ...defaultBlobOptions, ...options.blobOptions },
   })
   const served = serveTerminal(setup)
@@ -845,6 +847,8 @@ export async function setupTerminal(
         deviceMark?: string
         passwords?: RegistrationPasswords
         ensurePlugins?: readonly string[]
+        /** フォルダごとに足すプラグインの名前 (その用意し直しだけに渡す) */
+        ensurePluginsByFolder?: ReadonlyMap<string, readonly string[]>
       } = {}
     ): Promise<ConnectedTerminal> {
       await host.close()
@@ -858,6 +862,7 @@ export async function setupTerminal(
         deviceMark,
         passwords,
         ensurePlugins,
+        ensurePluginsByFolder: restartOptions.ensurePluginsByFolder,
         ...rest,
       })
       host = await served.setup

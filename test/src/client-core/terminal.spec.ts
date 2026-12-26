@@ -11,6 +11,7 @@ import {
 import {
   AlreadyOpenError,
   FormatMismatchError,
+  LocalWorkspaceError,
   TerminalClosedError,
   TerminalSetupFailedError,
 } from '@nomie/client-core/errors.ts'
@@ -1788,6 +1789,140 @@ describe('用意のときに登録にプラグインを足す', () => {
       )
     }
   )
+})
+
+describe('フォルダごとに足すプラグイン', () => {
+  async function pluginsOf(
+    setup: Awaited<ReturnType<typeof setupFileTerminal>>,
+    folder: string
+  ) {
+    const store = await setup.storage.openDbFile({ localOf: folder })
+    try {
+      const [row] = await store.sql`SELECT plugins FROM registration`.fetch<{
+        plugins: string
+      }>()
+      return JSON.parse(row!.plugins) as string[]
+    } finally {
+      await store.close()
+    }
+  }
+
+  test('フォルダごとに足す', async () => {
+    const setup = await setupWithFile()
+    const first = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+    const second = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const restarted = await setup.restart({
+      ensurePluginsByFolder: new Map([[first.handle.id, ['message']]]),
+    })
+
+    expect(
+      restarted.get(first.handle.id)!.select({ message: messagePluginDef })
+    ).not.toBeNull()
+    expect(await pluginsOf(setup, first.handle.id)).toEqual(['tag', 'message'])
+    expect(await pluginsOf(setup, second.handle.id)).toEqual(['tag'])
+  })
+
+  test('フォルダごとの名前が開けるプラグインに無い', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.open(unreachableSettings(), {
+      tag: tagPluginDef,
+    })
+
+    const restarted = await setup.restart({
+      ensurePluginsByFolder: new Map([[handle.id, ['f482.bookmark']]]),
+    })
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: handle.id,
+        status: 'failed',
+        reason: { kind: 'missingPlugins', names: ['f482.bookmark'] },
+      },
+    ])
+    expect(await pluginsOf(setup, handle.id)).toEqual(['tag'])
+  })
+})
+
+describe('サーバにつながないワークスペース', () => {
+  test('作って用意し直す', async () => {
+    const setup = await setupWithFile()
+    const { handle, plugins } = await setup.terminal.openLocal('試し', {
+      tag: tagPluginDef,
+    })
+    expect(handle.getConnection().status).toBe('local')
+    await handle.login('alice', 'Alice')
+    await plugins.tag.operator.saveTag('local-tag', 'red')
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list()).toMatchObject([
+      {
+        id: handle.id,
+        status: 'opened',
+        serverUrl: null,
+        workspaceName: '試し',
+        local: true,
+      },
+    ])
+    const reopened = restarted.get(handle.id)!
+    expect(reopened.getConnection().status).toBe('local')
+    const { plugins: again } = reopened.select({ tag: tagPluginDef })!
+    expect((await again.tag.core.getTagByName('local-tag'))?.name).toBe(
+      'local-tag'
+    )
+  })
+
+  test('同じ名前を 2 つ', async () => {
+    const setup = await setupWithFile()
+    await setup.terminal.openLocal('試し', { tag: tagPluginDef })
+    await setup.terminal.openLocal('試し', { tag: tagPluginDef })
+    expect(setup.terminal.list()).toHaveLength(2)
+  })
+
+  test('接続の設定を変えられない', async () => {
+    const setup = await setupWithFile()
+    const { handle } = await setup.terminal.openLocal('試し', {
+      tag: tagPluginDef,
+    })
+    await expect(
+      setup.terminal.changeConnection(handle.id, {
+        serverUrl: 'ws://localhost:1',
+        serverPass: 'pass',
+        workspacePass: 'pass',
+      })
+    ).rejects.toBeInstanceOf(LocalWorkspaceError)
+    expect(setup.terminal.list()).toMatchObject([{ local: true, serverUrl: null }])
+  })
+
+  test('local の URL で開く', async () => {
+    const setup = await setupWithFile()
+    await expect(
+      setup.terminal.open(
+        {
+          server: { url: 'local://x', pass: 'pass' },
+          workspace: { name: 'w', pass: 'pass' },
+        },
+        { tag: tagPluginDef }
+      )
+    ).rejects.toBeInstanceOf(LocalWorkspaceError)
+    expect(setup.terminal.list()).toEqual([])
+  })
+
+  test('保管庫を使えなくても作れる', async () => {
+    const setup = await setupWithFile({
+      passwords: {
+        kind: 'unavailable',
+        error: { name: 'Error', message: 'no store' },
+      },
+    })
+    await setup.terminal.openLocal('試し', { tag: tagPluginDef })
+    expect(setup.terminal.list()).toMatchObject([{ status: 'opened', local: true }])
+  })
 })
 
 describe('足したプラグインの過去の operation', () => {
