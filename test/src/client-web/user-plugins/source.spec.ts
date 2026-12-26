@@ -175,6 +175,15 @@ describe('GitHub から集める', () => {
     ).rejects.toThrow(message)
   })
 
+  test('無い ref は名前を出して断る', async () => {
+    await expect(
+      fetchGithubSource(
+        { owner: 'a', repo: 'b', ref: 'main' },
+        fakeFetch().fetcher
+      )
+    ).rejects.toThrow('a/b has no branch, tag or commit named main')
+  })
+
   test('取れなければ断る', async () => {
     await expect(
       fetchGithubSource(

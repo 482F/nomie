@@ -130,13 +130,22 @@ export async function fetchGithubSource(
         default_branch: string
       }
     ).default_branch
-  const commit = (
-    (await (
-      await get(
-        `https://api.github.com/repos/${repoPath}/commits/${encodeURIComponent(ref)}`
-      )
-    ).json()) as { sha: string }
-  ).sha
+  const commitUrl = `https://api.github.com/repos/${repoPath}/commits/${encodeURIComponent(ref)}`
+  const commitResponse = await fetcher(commitUrl, {
+    headers: { Accept: 'application/vnd.github+json' },
+  })
+  // 無い ref は 422 (ブランチ・タグ・commit のどれにも当たらない) か 404
+  if (commitResponse.status === 422 || commitResponse.status === 404) {
+    throw new InvalidPluginError(
+      `${source.owner}/${source.repo} has no branch, tag or commit named ${ref}`
+    )
+  }
+  if (!commitResponse.ok) {
+    throw new InvalidPluginError(
+      `failed to fetch ${commitUrl}: ${commitResponse.status}`
+    )
+  }
+  const commit = ((await commitResponse.json()) as { sha: string }).sha
   const tree = (await (
     await get(
       `https://api.github.com/repos/${repoPath}/git/trees/${commit}?recursive=1`

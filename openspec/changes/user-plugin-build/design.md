@@ -34,9 +34,9 @@
 
 - esbuild-wasm はビルドしたものに約 15 MB の wasm を足す (アプリの起動では取らない)
 - esbuild と vite の出力は同じでない (手元のビルドと nomie の中のビルドで、写しの中身の sha が違う)。どちらも同じ取り込みの確かめを通る
-- GitHub の取得は、この環境から api.github.com に届かず、偽の応答のテストでしか確かめていない
+- GitHub の取得は、2026-12-26 にユーザーの WSL で、ビルドした画面 (CSP 付き) から本物の公開リポジトリで確かめた: 既定のブランチ・木・raw の中身の取得まで通り、manifest が無いことで止まった (nomie のプラグインの形の公開リポジトリが無いので、取り込みの最後までは確かめていない)
 
 ## 確かめていない前提
 
-- 本物の GitHub からの取り込み (api.github.com の CORS は文書による。raw.githubusercontent.com の CORS は 2026-12-26 に curl で確かめた)
+- 本物の GitHub からの取り込みの最後まで (プラグインの形の公開リポジトリができてから。取得までは WSL で確かめた)
 - Firefox・Safari での esbuild-wasm (Chromium だけ確かめた)
