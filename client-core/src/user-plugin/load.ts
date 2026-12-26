@@ -85,7 +85,9 @@ export function createPluginLoader({
       try {
         ;[imports] = parse(text)
       } catch (error) {
-        throw new InvalidPluginError(`failed to parse the module: ${String(error)}`)
+        throw new InvalidPluginError(
+          `failed to parse the module: ${String(error)}`
+        )
       }
       const replacements: { start: number; end: number; text: string }[] = []
       for (const entry of imports) {

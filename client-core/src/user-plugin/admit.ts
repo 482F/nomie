@@ -1,7 +1,4 @@
-import {
-  sqlTableName,
-  type TableDef,
-} from '@my/util/sql-store/interface.ts'
+import { sqlTableName, type TableDef } from '@my/util/sql-store/interface.ts'
 import { isPluginDefinition } from '../plugin/definer/index.ts'
 import { collectDefinitions } from '../plugin-manager.ts'
 import type { PluginDefinition } from '../plugin/type.ts'
@@ -20,7 +17,11 @@ import {
 
 /** 読み込みを試した写し */
 export type LoadedCopy =
-  | { name: string; manifest: PluginManifest; module: { [name in string]?: unknown } }
+  | {
+      name: string
+      manifest: PluginManifest
+      module: { [name in string]?: unknown }
+    }
   | { name: string; error: unknown }
 
 /** 写しの結果 */

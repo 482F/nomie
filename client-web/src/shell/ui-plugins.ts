@@ -1,3 +1,7 @@
+import {
+  authorOf,
+  InvalidPluginError,
+} from '@nomie/client-core/user-plugin/manifest.ts'
 import type { UiPlugin } from '../ui/define-ui.ts'
 import { chatUiPlugin } from '../ui/chat/index.ts'
 import { chatUi, messagesQuery } from '../ui/chat/ui.ts'
@@ -35,8 +39,77 @@ export function registerUiPlugins(
   return registry
 }
 
-/** 外枠の UI プラグインの登録 */
-export const uiPlugins = registerUiPlugins([chatUiPlugin, noteUiPlugin])
+/** 値が UI プラグイン (名前・組・画面の部品) の形か */
+function isUiPlugin(value: unknown): value is UiPlugin {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const { name, plugins, components } = value as { [key in string]?: unknown }
+  return (
+    typeof name === 'string' &&
+    typeof plugins === 'object' &&
+    plugins !== null &&
+    typeof components === 'object' &&
+    components !== null
+  )
+}
+
+/**
+ * 写しの ui の入口の `uiPlugins` を、UI プラグインの配列として読む。形が違えば InvalidPluginError
+ */
+export function uiPluginsOf(module: {
+  [name in string]?: unknown
+}): UiPlugin[] {
+  const plugins = module['uiPlugins']
+  if (!Array.isArray(plugins) || !plugins.every(isUiPlugin)) {
+    throw new InvalidPluginError(
+      "the ui entry must export 'uiPlugins', an array of UI plugins made by defineUi of @nomie/ui-api"
+    )
+  }
+  return plugins
+}
+
+/**
+ * 写し (`copyName` は `<作者>.<名前>`) の UI プラグインを登録に加える (change user-plugins の spec の ui-plugin の「登録」)。
+ * どれかの名前が写しの作者の `<作者>.<名前>` でないか (空と予約語もこれで断る)、登録か写しの中で重なれば、1 つも加えずに InvalidPluginError
+ */
+export function addCopyUiPlugins(
+  registry: Map<string, UiPlugin>,
+  copyName: string,
+  plugins: readonly UiPlugin[]
+): void {
+  const author = authorOf(copyName)
+  const names = new Set<string>()
+  for (const plugin of plugins) {
+    if (authorOf(plugin.name) !== author) {
+      throw new InvalidPluginError(
+        `the UI plugin ${JSON.stringify(plugin.name)} of ${copyName} must be named ${author}.<name>`
+      )
+    }
+    if (registry.has(plugin.name) || names.has(plugin.name)) {
+      throw new InvalidPluginError(
+        `the name of a UI plugin is duplicated: ${plugin.name}`
+      )
+    }
+    names.add(plugin.name)
+  }
+  for (const plugin of plugins) {
+    registry.set(plugin.name, plugin)
+  }
+}
+
+const registry = new Map(registerUiPlugins([chatUiPlugin, noteUiPlugin]))
+
+/** 外枠の UI プラグインの登録 (ビルトインと、mount の前に `addUserUiPlugins` で加えた写しのもの) */
+export const uiPlugins: ReadonlyMap<string, UiPlugin> = registry
+
+/** 写しの UI プラグインを外枠の登録に加える。mount の前にだけ呼ぶ (main.ts。登録は reactive でない) */
+export function addUserUiPlugins(
+  copyName: string,
+  plugins: readonly UiPlugin[]
+): void {
+  addCopyUiPlugins(registry, copyName, plugins)
+}
 
 /** 既定の画面 (`#/w/<server>/<ws>` はここに置き換える。一覧の項目の link もここに移る) */
 export const defaultScreen: ScreenTarget = chatUi.target('timeline', {

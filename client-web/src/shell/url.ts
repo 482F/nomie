@@ -13,6 +13,7 @@ import type { RecordType } from './record-types.ts'
 /** route の名前 */
 export const routeNames = {
   home: 'home',
+  plugins: 'plugins',
   screen: 'screen',
   record: 'record',
   notFound: 'notFound',

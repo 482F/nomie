@@ -77,7 +77,9 @@ describe('写しを本体に入れる前に照らし合わせる', () => {
       manifest: manifestOf('f482.other'),
       module: (await loadCopy('f482.bookmark')).module,
     }
-    expect(admitUserPlugins(builtins, [copy]).results.get('f482.other')).toMatchObject({
+    expect(
+      admitUserPlugins(builtins, [copy]).results.get('f482.other')
+    ).toMatchObject({
       status: 'failed',
     })
   })
@@ -99,9 +101,22 @@ describe('写しを本体に入れる前に照らし合わせる', () => {
     const copy: LoadedCopy = {
       name: 'f482.bookmark',
       manifest: manifestOf('f482.bookmark'),
-      module: { plugins: [{ ...definePlugin().name('f482.bookmark').schema(() => ({})).consumer(() => ({})).operation(() => ({})).define() }] },
+      module: {
+        plugins: [
+          {
+            ...definePlugin()
+              .name('f482.bookmark')
+              .schema(() => ({}))
+              .consumer(() => ({}))
+              .operation(() => ({}))
+              .define(),
+          },
+        ],
+      },
     }
-    expect(admitUserPlugins(builtins, [copy]).results.get('f482.bookmark')).toMatchObject({
+    expect(
+      admitUserPlugins(builtins, [copy]).results.get('f482.bookmark')
+    ).toMatchObject({
       status: 'failed',
     })
   })
@@ -121,7 +136,9 @@ describe('同じ版で body を変えたかを比べる', () => {
   test('版を上げずに body を変えた版', async () => {
     const before = (await loadCopy('f482.bookmark')).module['plugins'] as never
     const after = (
-      await loadCopy('f482.bookmark', { body: '{ url: string(), title: string() }' })
+      await loadCopy('f482.bookmark', {
+        body: '{ url: string(), title: string() }',
+      })
     ).module['plugins'] as never
     expect(findSameVersionChanges(before, after)).toStrictEqual([
       { plugin: 'f482.bookmark', type: 'add' },
@@ -132,7 +149,10 @@ describe('同じ版で body を変えたかを比べる', () => {
   test('版を上げれば通る', async () => {
     const before = (await loadCopy('f482.bookmark')).module['plugins'] as never
     const after = (
-      await loadCopy('f482.bookmark', { version: 2, body: '{ url: string(), title: string() }' })
+      await loadCopy('f482.bookmark', {
+        version: 2,
+        body: '{ url: string(), title: string() }',
+      })
     ).module['plugins'] as never
     expect(findSameVersionChanges(before, after)).toStrictEqual([])
   })

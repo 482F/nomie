@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
 import { useEntries } from '../workspace/use-workspace.ts'
 import EntryItem from './EntryItem.vue'
+import LocalWorkspaceForm from './LocalWorkspaceForm.vue'
 import SecretStoreNotice from './SecretStoreNotice.vue'
 import WorkspaceForm from './WorkspaceForm.vue'
+import { routeNames } from './url.ts'
 
 /* `#/`: 端末の登録の一覧 (登録した順)・開く・作る・外す */
 
@@ -25,5 +28,15 @@ const entries = useEntries()
       <h2>サーバに作って開く</h2>
       <WorkspaceForm mode="create" navigate />
     </section>
+    <section>
+      <h2>サーバにつながずに作って開く (試す用)</h2>
+      <p>この端末だけに置きます。プラグインを試すのに使い、要らなくなったら外します</p>
+      <LocalWorkspaceForm />
+    </section>
+    <p>
+      <RouterLink class="plugins-link" :to="{ name: routeNames.plugins }">
+        プラグイン
+      </RouterLink>
+    </p>
   </main>
 </template>

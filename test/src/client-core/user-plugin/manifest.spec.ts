@@ -5,7 +5,10 @@ import {
   parseManifest,
   tablePrefixOf,
 } from '@nomie/client-core/user-plugin/manifest.ts'
-import { builtinIndexDefs, builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import {
+  builtinIndexDefs,
+  builtinPluginDefs,
+} from '@nomie/client-core/plugin/builtin/index.ts'
 import { sqlTableName, type TableDef } from '@my/util/sql-store/interface.ts'
 
 const valid = {

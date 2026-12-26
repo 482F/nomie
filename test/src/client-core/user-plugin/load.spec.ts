@@ -35,7 +35,9 @@ describe('共有のモジュールへ書き換えて読み込む', () => {
     // 評価されたら大域に印を残す
     const marker = Symbol.for(`nomie.test.evaluated.${crypto.randomUUID()}`)
     await expect(
-      loader.load(`${text}\nglobalThis[Symbol.for(${JSON.stringify(marker.description)})] = true`)
+      loader.load(
+        `${text}\nglobalThis[Symbol.for(${JSON.stringify(marker.description)})] = true`
+      )
     ).rejects.toThrow(InvalidPluginError)
     expect((globalThis as { [key: symbol]: unknown })[marker]).toBeUndefined()
   })

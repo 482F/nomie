@@ -6,6 +6,7 @@ import {
 } from '@my/util/sql-store/sqlite-wasm.ts'
 import { TerminalClosedError } from '@nomie/client-core/errors.ts'
 import type { TerminalStorage } from '@nomie/client-core/terminal.ts'
+import { importBlobModule } from '@nomie/client-core/user-plugin/blob-module.ts'
 import { createOpfsShelfStorage } from '@nomie/client-core/user-plugin/opfs-storage.ts'
 import { createPluginShelf } from '@nomie/client-core/user-plugin/shelf.ts'
 import { startHostSide } from './host-side/run-host.ts'
@@ -263,12 +264,7 @@ const { setup, served, receiveStart } = startHostSide({
   // ユーザーのプラグインの写しは OPFS の /nomie/plugins に置き、blob: の URL で評価する (change user-plugins の design の Decision 2・4)
   userPlugins: {
     shelf: createPluginShelf(createOpfsShelfStorage()),
-    importModule: async (text) =>
-      (await import(
-        /* @vite-ignore */ URL.createObjectURL(
-          new Blob([text], { type: 'text/javascript' })
-        )
-      )) as object,
+    importModule: importBlobModule,
   },
 })
 

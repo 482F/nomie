@@ -342,6 +342,10 @@ function createHandle(state: HandleState, requester: BlobRequester) {
       assertOpen,
       blobsEvents.addEventListener
     ),
+    /** 読み込んだプラグイン (依存先を含む) の名前 (写し) */
+    getPluginNames(): string[] {
+      return [...plugins.keys()]
+    },
     /** ログイン中のユーザ (写し) */
     getUser(): string | null {
       return user

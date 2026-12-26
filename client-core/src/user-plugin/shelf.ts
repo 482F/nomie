@@ -113,21 +113,24 @@ export type CopyFiles = {
   files: ReadonlyMap<string, Uint8Array>
 }
 
+/** manifest のファイルの中身を読む。JSON でないか、形や規則に合わなければ `InvalidPluginError` */
+export function parseManifestData(data: Uint8Array): PluginManifest {
+  let json: JsonValue
+  try {
+    json = parseJson(data)
+  } catch {
+    throw new InvalidPluginError(`${manifestFileName} is not JSON`)
+  }
+  return parseManifest(json)
+}
+
 /** 取り込むファイル (manifest を含む、ファイル名 → 中身) から、manifest と入口のファイルを取り出す。足りなければ `InvalidPluginError` */
-export function copyFilesOf(
-  files: ReadonlyMap<string, Uint8Array>
-): CopyFiles {
+export function copyFilesOf(files: ReadonlyMap<string, Uint8Array>): CopyFiles {
   const manifestData = files.get(manifestFileName)
   if (manifestData === undefined) {
     throw new InvalidPluginError(`${manifestFileName} is missing`)
   }
-  let json: JsonValue
-  try {
-    json = parseJson(manifestData)
-  } catch {
-    throw new InvalidPluginError(`${manifestFileName} is not JSON`)
-  }
-  const manifest = parseManifest(json)
+  const manifest = parseManifestData(manifestData)
   const entries = new Map<string, Uint8Array>()
   for (const file of filesOf(manifest)) {
     const data = files.get(file)
@@ -192,7 +195,10 @@ export function createPluginShelf(storage: ShelfStorage) {
     for (const entry of await storage.list([name])) {
       if (!keep.has(entry)) {
         await storage.remove([name, entry]).catch((error: unknown) => {
-          console.error('failed to remove an old version of a plugin copy', error)
+          console.error(
+            'failed to remove an old version of a plugin copy',
+            error
+          )
         })
       }
     }
@@ -270,7 +276,12 @@ export function createPluginShelf(storage: ShelfStorage) {
           await storage.write([name, version, file], data)
         }
       }
-      const changed = [...new Set([...Object.keys(files), ...Object.keys(current?.files ?? {})])]
+      const changed = [
+        ...new Set([
+          ...Object.keys(files),
+          ...Object.keys(current?.files ?? {}),
+        ]),
+      ]
         .filter((file) => current?.files[file] !== files[file])
         .toSorted()
       const previous =

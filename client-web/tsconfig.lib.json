@@ -20,6 +20,7 @@
     "src/shell/**/*.ts",
     "src/shell/**/*.vue",
     "src/ui/**/*.ts",
-    "src/ui/**/*.vue"
+    "src/ui/**/*.vue",
+    "src/user-plugins/**/*.ts"
   ]
 }

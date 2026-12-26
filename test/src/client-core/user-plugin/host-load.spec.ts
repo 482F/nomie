@@ -25,7 +25,10 @@ async function install(
   shelf: PluginShelf,
   name: string,
   entries: Record<string, string>,
-  { core = 'core.js', ui = null }: { core?: string | null; ui?: string | null } = {}
+  {
+    core = 'core.js',
+    ui = null,
+  }: { core?: string | null; ui?: string | null } = {}
 ) {
   const files = copyFiles(
     { name, version: '1', apiVersion: 1, core, ui },

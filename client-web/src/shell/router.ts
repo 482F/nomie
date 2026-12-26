@@ -1,6 +1,7 @@
 import { createRouter, type RouterHistory } from 'vue-router'
 import HomePage from './HomePage.vue'
 import NotFoundPage from './NotFoundPage.vue'
+import PluginsPage from './PluginsPage.vue'
 import WorkspacePage from './WorkspacePage.vue'
 import { defaultScreen, findRecordScreen } from './ui-plugins.ts'
 import { routeNames, screenLocation } from './url.ts'
@@ -14,6 +15,7 @@ export function createShellRouter(history: RouterHistory) {
     history,
     routes: [
       { path: '/', name: routeNames.home, component: HomePage },
+      { path: '/plugins', name: routeNames.plugins, component: PluginsPage },
       {
         path: '/w/:server/:ws',
         redirect: (to) =>

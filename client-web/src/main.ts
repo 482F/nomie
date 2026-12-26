@@ -1,26 +1,46 @@
 import { isTauri } from '@tauri-apps/api/core'
+import { importBlobModule } from '@nomie/client-core/user-plugin/blob-module.ts'
 import { createApp } from 'vue'
 import { createWebHashHistory } from 'vue-router'
 import './style.css'
 import { createShellRouter } from './shell/router.ts'
 import ShellRoot from './shell/ShellRoot.vue'
+import { addUserUiPlugins } from './shell/ui-plugins.ts'
 import DataFolderRoot from './tauri/DataFolderRoot.vue'
 import { resetRegistrationSecret, startTerminal } from './terminal.ts'
+import { userPluginsEnabled } from './user-plugins/enabled.ts'
+import {
+  addStyleElement,
+  loadPageUserPlugins,
+} from './user-plugins/page-load.ts'
+import { pageShelf, setPageLoadResults } from './user-plugins/page-state.ts'
 
 // アプリをすぐに作って描き、端末の層をつなぐ処理を外枠に渡す (つなぐ間と失敗の表示は外枠が出す)
 // 保管庫の鍵を作り直す口は Tauri の中だけ (ブラウザ版は平文で、保管庫を使わない)
 // Tauri 版は、データのフォルダを開いてから端末の層につなぐ (change tauri-data-folder。PC は見えない本体のウィンドウ、Android はこのページの Worker)。
-// ブラウザ版は、このページの Worker が OPFS の本体を持つ
+// ブラウザ版は、このページの Worker が OPFS の本体を持つ。
+// ブラウザ版は、本体の用意を始めてから、mount の前にユーザーのプラグインの写しの ui を読む (change user-plugins。URL の `safe` で開いたら読まない)
 const router = createShellRouter(createWebHashHistory())
 if (isTauri()) {
   createApp(DataFolderRoot, { resetSecret: resetRegistrationSecret })
     .use(router)
     .mount('#app')
 } else {
-  createApp(ShellRoot, {
-    terminal: startTerminal(),
-    resetSecret: null,
-  })
+  const terminal = startTerminal()
+  if (userPluginsEnabled()) {
+    setPageLoadResults(
+      await loadPageUserPlugins({
+        shelf: pageShelf(),
+        importModule: importBlobModule,
+        register: addUserUiPlugins,
+        addStyle: addStyleElement,
+      }).catch((error: unknown) => {
+        console.error('failed to load the user plugins in the page', error)
+        return new Map()
+      })
+    )
+  }
+  createApp(ShellRoot, { terminal, resetSecret: null })
     .use(router)
     .mount('#app')
 }

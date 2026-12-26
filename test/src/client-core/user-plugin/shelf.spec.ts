@@ -5,7 +5,10 @@ import {
   createPluginShelf,
   manifestFileName,
 } from '@nomie/client-core/user-plugin/shelf.ts'
-import { copyFiles, createMemoryShelfStorage } from '../../helper/user-plugin.ts'
+import {
+  copyFiles,
+  createMemoryShelfStorage,
+} from '../../helper/user-plugin.ts'
 
 const manifest = {
   name: 'f482.bookmark',
@@ -30,14 +33,19 @@ async function install(
   )
 }
 
-function text(copy: Awaited<ReturnType<ReturnType<typeof createPluginShelf>['read']>>, file: string) {
+function text(
+  copy: Awaited<ReturnType<ReturnType<typeof createPluginShelf>['read']>>,
+  file: string
+) {
   return decoder.decode(copy.files.get(file))
 }
 
 describe('写しの置き場所', () => {
   test('取り込んで一覧に出す', async () => {
     const shelf = createPluginShelf(createMemoryShelfStorage().storage)
-    expect(await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })).toStrictEqual({
+    expect(
+      await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
+    ).toStrictEqual({
       name: 'f482.bookmark',
       changed: ['core.js', 'ui.js'],
     })
@@ -54,7 +62,9 @@ describe('写しの置き場所', () => {
   test('取り込み直して違いを返す', async () => {
     const shelf = createPluginShelf(createMemoryShelfStorage().storage)
     await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
-    expect(await install(shelf, { 'core.js': 'a', 'ui.js': 'c' })).toMatchObject({
+    expect(
+      await install(shelf, { 'core.js': 'a', 'ui.js': 'c' })
+    ).toMatchObject({
       changed: ['ui.js'],
     })
     expect(text(await shelf.read('f482.bookmark'), 'ui.js')).toBe('c')
@@ -65,7 +75,9 @@ describe('写しの置き場所', () => {
     const shelf = createPluginShelf(storage)
     await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
     failWriteOf.add('f482.bookmark/current.json')
-    await expect(install(shelf, { 'core.js': 'x', 'ui.js': 'y' })).rejects.toThrow()
+    await expect(
+      install(shelf, { 'core.js': 'x', 'ui.js': 'y' })
+    ).rejects.toThrow()
     expect(text(await shelf.read('f482.bookmark'), 'core.js')).toBe('a')
   })
 
@@ -95,7 +107,9 @@ describe('写しの置き場所', () => {
       await install(shelf, { 'core.js': version, 'ui.js': 'b' }, version)
     }
     const [entry] = await shelf.list()
-    expect(entry?.record.previous.map(({ manifestVersion }) => manifestVersion)).toStrictEqual(['4', '3', '2'])
+    expect(
+      entry?.record.previous.map(({ manifestVersion }) => manifestVersion)
+    ).toStrictEqual(['4', '3', '2'])
     expect((await storage.list(['f482.bookmark'])).toSorted()).toHaveLength(
       // 今の版と前の版 3 つと current.json
       5
@@ -105,7 +119,9 @@ describe('写しの置き場所', () => {
   test('同じ中身を取り込み直す', async () => {
     const shelf = createPluginShelf(createMemoryShelfStorage().storage)
     await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
-    expect(await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })).toMatchObject({
+    expect(
+      await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
+    ).toMatchObject({
       changed: [],
     })
     expect(text(await shelf.read('f482.bookmark'), 'core.js')).toBe('a')
@@ -117,15 +133,23 @@ describe('写しの置き場所', () => {
     const { storage, files } = createMemoryShelfStorage()
     const shelf = createPluginShelf(storage)
     await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
-    const corePath = [...files.keys()].find((path) => path.endsWith('/core.js'))!
+    const corePath = [...files.keys()].find((path) =>
+      path.endsWith('/core.js')
+    )!
     files.set(corePath, new TextEncoder().encode('tampered'))
-    await expect(shelf.read('f482.bookmark')).rejects.toThrow(InvalidPluginError)
+    await expect(shelf.read('f482.bookmark')).rejects.toThrow(
+      InvalidPluginError
+    )
   })
 
   test('使うワークスペースと読み込みの結果を書く。取り込み直しても使うワークスペースは残る', async () => {
     const shelf = createPluginShelf(createMemoryShelfStorage().storage)
     await install(shelf, { 'core.js': 'a', 'ui.js': 'b' })
-    await shelf.setWorkspaces('f482.bookmark', ['folder-1', 'folder-1', 'folder-2'])
+    await shelf.setWorkspaces('f482.bookmark', [
+      'folder-1',
+      'folder-1',
+      'folder-2',
+    ])
     await shelf.writeStatus('f482.bookmark', { status: 'admitted' })
     await install(shelf, { 'core.js': 'c', 'ui.js': 'b' })
     const [entry] = await shelf.list()
