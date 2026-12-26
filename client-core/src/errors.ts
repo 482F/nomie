@@ -105,7 +105,9 @@ export class LocalWorkspaceError extends Error {
   override name = 'LocalWorkspaceError'
 
   constructor() {
-    super('a workspace that does not connect to a server has no connection settings')
+    super(
+      'a workspace that does not connect to a server has no connection settings'
+    )
   }
 }
 

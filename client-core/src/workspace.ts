@@ -28,10 +28,7 @@ import {
   WorkspaceClosedError,
   WorkspaceExistsError,
 } from './errors.ts'
-import {
-  isLocalConnection,
-  type LocalConnection,
-} from './local-workspace.ts'
+import { isLocalConnection, type LocalConnection } from './local-workspace.ts'
 import { failureOf, toErrorSummary } from './open-failure.ts'
 import { readWorkspaceId, saveWorkspaceId } from './internal-tables.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'

@@ -155,7 +155,9 @@ describe('つながないワークスペースの URL', () => {
   test('区間は ~<フォルダの ID> で、URL から当てる', () => {
     const local = localEntry('w', 'folder-1')
     expect(segmentOf(local)).toBe('~folder-1')
-    expect(findWorkspace([local], { server: '~folder-1', ws: 'w' })).toStrictEqual({
+    expect(
+      findWorkspace([local], { server: '~folder-1', ws: 'w' })
+    ).toStrictEqual({
       kind: 'found',
       entry: local,
     })

@@ -224,9 +224,7 @@ const removeUsers = computed(() =>
       @confirm="confirmed"
       @cancel="confirming = null"
     >
-      {{
-        confirming.copy.name
-      }}
+      {{ confirming.copy.name }}
       を前の版に戻します。戻るのはコードだけで、書いた operation は残ります
     </UiConfirmDialog>
     <UiConfirmDialog

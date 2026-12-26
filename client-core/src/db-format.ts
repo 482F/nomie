@@ -141,7 +141,11 @@ function versionsOf(bodies: Json): Map<string, number> {
 /** 記録と今の形式で、版が等しいのに body のスキーマが違う type (change user-plugins の design の Decision 9) */
 function sameVersionChangedTypes(recorded: Json, current: Json): string[] {
   const entryOf = (bodies: Json, type: string) => {
-    if (typeof bodies !== 'object' || bodies === null || Array.isArray(bodies)) {
+    if (
+      typeof bodies !== 'object' ||
+      bodies === null ||
+      Array.isArray(bodies)
+    ) {
       return undefined
     }
     const entry = bodies[type]
@@ -454,7 +458,10 @@ export async function reconcileFormats(
         (type) => !versions.has(type)
       )
       // 同じ版で body が違う type は、今の版の operation も古いとみなす (作り直しの replay で今のスキーマに合わない)
-      for (const type of sameVersionChangedTypes(recordedBodies, currentBodies)) {
+      for (const type of sameVersionChangedTypes(
+        recordedBodies,
+        currentBodies
+      )) {
         versions.set(type, (versions.get(type) ?? 0) + 1)
       }
       if (

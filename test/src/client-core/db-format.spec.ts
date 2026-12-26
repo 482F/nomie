@@ -629,8 +629,7 @@ describe('形式の違う DB を開かない', () => {
         },
       }))
       .operation(() => ({
-        add: (id: string) =>
-          withTitle ? [{ id, title: 'title' }] : [{ id }],
+        add: (id: string) => (withTitle ? [{ id, title: 'title' }] : [{ id }]),
       }))
       .define()
   }
@@ -651,7 +650,10 @@ describe('形式の違う DB を開かない', () => {
       {
         id: handle.id,
         status: 'failed',
-        reason: { kind: 'formatChanged', owner: { kind: 'plugin', name: 'body' } },
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'plugin', name: 'body' },
+        },
       },
     ])
   })

@@ -1896,7 +1896,9 @@ describe('サーバにつながないワークスペース', () => {
         workspacePass: 'pass',
       })
     ).rejects.toBeInstanceOf(LocalWorkspaceError)
-    expect(setup.terminal.list()).toMatchObject([{ local: true, serverUrl: null }])
+    expect(setup.terminal.list()).toMatchObject([
+      { local: true, serverUrl: null },
+    ])
   })
 
   test('local の URL で開く', async () => {
@@ -1921,7 +1923,9 @@ describe('サーバにつながないワークスペース', () => {
       },
     })
     await setup.terminal.openLocal('試し', { tag: tagPluginDef })
-    expect(setup.terminal.list()).toMatchObject([{ status: 'opened', local: true }])
+    expect(setup.terminal.list()).toMatchObject([
+      { status: 'opened', local: true },
+    ])
   })
 })
 

@@ -30,7 +30,9 @@ const entries = useEntries()
     </section>
     <section>
       <h2>サーバにつながずに作って開く (試す用)</h2>
-      <p>この端末だけに置きます。プラグインを試すのに使い、要らなくなったら外します</p>
+      <p>
+        この端末だけに置きます。プラグインを試すのに使い、要らなくなったら外します
+      </p>
       <LocalWorkspaceForm />
     </section>
     <p>

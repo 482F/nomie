@@ -654,7 +654,10 @@ export async function createTerminal({
     // フォルダの ID を作るのはここだけ。actorId を作るのは、ここ (新しいワークスペース DB は、必ず新しい actorId を持つ) と、用意で端末の印が違ったときの振り直しだけ
     const id = crypto.randomUUID()
     const actorId = crypto.randomUUID()
-    if (!isLocalConnection(connection) && isLocalServerUrl(connection.server.url)) {
+    if (
+      !isLocalConnection(connection) &&
+      isLocalServerUrl(connection.server.url)
+    ) {
       throw new LocalWorkspaceError()
     }
     // パスワードを書けない (保管庫を使えない) なら、何も作らずに失敗する。暗号文は行を書く前に作る。つながない登録はパスワードの無い印を書く

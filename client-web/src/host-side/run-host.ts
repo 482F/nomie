@@ -76,7 +76,10 @@ async function setupTerminal(
 }
 
 /** ユーザーのプラグインの写しの置き場所と、module のテキストを評価する関数 (web 版の入口が渡す) */
-export type UserPluginSource = { shelf: PluginShelf; importModule: ImportModule }
+export type UserPluginSource = {
+  shelf: PluginShelf
+  importModule: ImportModule
+}
 
 /**
  * 本体を組み立てる。起動の引数 (ページの最初の、通り道でないメッセージ) を `receiveStart` で受け、`gate` が resolve してから端末の層を用意する。
