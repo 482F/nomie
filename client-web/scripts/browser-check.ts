@@ -650,7 +650,10 @@ async function useUserPlugin(context: BrowserContext, server: RunningServer) {
     const count = page.locator('.f482-sample-count')
     await count.getByText('urls: 0').waitFor({ timeout: timeoutMs })
     expectEqual(
-      await count.evaluate((element) => getComputedStyle(element).color),
+      // 式は文字列で渡す (このファイルは DOM の型を持たない)
+      await page.evaluate(
+        "getComputedStyle(document.querySelector('.f482-sample-count')).color"
+      ),
       'rgb(1, 2, 3)',
       'the style of the copy'
     )

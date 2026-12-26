@@ -583,6 +583,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### プラグインは信頼するコードとし、規約は仕組みで守る
 
 - プラグインの作者はユーザだけなので、プラグインは信頼するコードとして扱い、隔離しない。
+  ユーザーのプラグイン (手元のフォルダか https から取り込む写し。下の「ユーザーのプラグイン」) も、ビルトインと同じ力で本体とページの文脈で動く (権限の仕組みは作らない)。
 - そのぶん、規約は型・テスト・実行時の検査で守る (作者が自分だけでも忘れる前提)。規約と、それを守る仕組み:
   - body は JSON で往復できる値だけ: m1 と、手元の body の JSON の往復 (「operation の形式の版」)。型もスキーマから導く
   - body の形を変えない: m1 + m2
@@ -609,6 +610,36 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は実装済み (change `derived-index-writer`。
   `client-core/src/plugin/definer/define-index.ts`、`client-core/src/plugin/store.ts` の `createIndexWriteStore`)。
   収束のテストは実装済み (change `convergence-test`。`test/src/helper/convergence.ts`)。
+
+### ユーザーのプラグイン
+
+- 手元のフォルダ (ビルドしたもの) か https の `nomie-plugin.json` の URL から、写しを端末に取り込んで動かす (change `user-plugins`。2 段目・3 段目は backlog)。
+  - 写しの形: `nomie-plugin.json` (`name` は `<作者>.<名前>`、`version`、`apiVersion`、`core`・`ui`・`style` のファイル名か null) と、入口の 1 ファイルずつ。
+    core の入口は `plugins` (定義の配列) を、ui の入口は `uiPlugins` を名前付きで export する
+  - 共有のモジュール: 写しが import できるのは `@nomie/plugin-api` (本体とページ。`client-core/src/plugin-api.ts`)、`@nomie/ui-api` (ページだけ。`client-web/src/ui/plugin-api.ts`。vueutil の部品の再 export を含む)、`vue`・`vue-router` (ページだけ) の指定子だけ。
+    読み込み (`client-core/src/user-plugin/load.ts`) は es-module-lexer で指定子を、大域の表 (`Symbol.for('nomie.shared-modules')`) から名前空間を再 export する module の URL に書き換え、blob: の module として評価する
+    (Worker は import map を持たないので使わない)。ほかの指定子・相対・URL・文字列でない動的な import は評価の前に断る
+  - 写しの置き場所: web 版は OPFS の `/nomie/plugins/<名前>/<版のハッシュ>/` (ワークスペースのフォルダの外)。版は中身のハッシュで、前の版を 3 つまで残して戻せる (戻るのはコードだけ)。
+    `current.json` に今の版・取り込み元・使うワークスペースを、`status.json` に本体の読み込みの結果を置く (`client-core/src/user-plugin/shelf.ts`)
+  - 本体は用意の前にだけ写しの core を読み、ビルトインと照らし合わせて (`admit.ts`。名前の規則・`definePlugin` で作った定義か・重なり) 通ったものを開けるプラグインに加える。
+    写しの失敗で用意全体を失敗させない (結果を `status.json` に書く)。使うワークスペースに選んだフォルダには、用意のときにその名前を足し、
+    入っていない写しを使う登録は開けなかった登録 (`missingPlugins`) にする。読み込みは 10 秒で失敗にする。URL に `?safe` を付けて開くと、本体もページも写しを読まない
+  - 取り込む (プラグインの画面 `#/plugins`) ときに、ページで core を読み込んで同じ照らし合わせと、前の版との形式の比べ (同じ版で body のスキーマを変えていないか) をする。
+    開くときにも、同じ版で body を変えた定義と、記録にある既存の operation があれば、形式の違う DB として開かない (`db-format.ts`)
+  - 試す用のワークスペース: サーバの URL を `local://<フォルダの ID>` にした登録 (DB の形式は変えない)。接続を始めず、URL の区間は `~<フォルダの ID>`。
+    プラグインの試しを本物のワークスペースで行わないため
+  - 手本は別のリポジトリ `nomie-plugin-sample` (ブックマーク)。nomie の隣に置き、nomie のソースと test の helper をそのまま使って型・テスト (端末の層をメモリの DB で用意する・形式の固定)・ビルドをする
+  - Tauri 版は写しの置き場所を持たず、写しを読まない (backlog)
+- 守る仕組み: 入口の名前の固定のテスト (`test/src/client-core/user-plugin/api.spec.ts`・`test/src/client-web/user-plugins/api.spec.ts`。名前を消したら `apiVersion` を上げるかを決める)、
+  読み込み・照らし合わせ・置き場所・取り込み・画面のテスト、browser-check の「ユーザーのプラグイン」(dev とビルドしたもの。blob: の module・共有のモジュール・CSP)
+
+### web 版の CSP
+
+- web 版のビルドしたもの (`vite build`) だけに、CSP の meta を入れる (`client-web/csp.ts`。vite の plugin が入れる)。dev サーバ (HMR の inline の script) と Tauri 版 (Tauri の CLI が `TAURI_ENV_PLATFORM` を渡す) には入れない
+- 目的は、本文や後の Markdown の描画からの注入を止めること。プラグインは本体とページの文脈で動くので、CSP はプラグインを縛らない。
+  blob: (写しと再 export の module・DB の Worker の入口)、`'wasm-unsafe-eval'` (sqlite-wasm)、`connect-src` の https:・wss:・ws: (中継サーバと写しの取得)、`style-src` の `'unsafe-inline'` (Vue の style の束縛と写しの style) を許す
+- 守る仕組み: 中身と入れる条件のテスト (`test/src/client-web/csp.spec.ts`)、違反をページの console.error に出す (browser-check のビルドしたもののシナリオが落ちる。browser-check は `check` に入らない)
+- Tauri 版の CSP は別に決める (backlog)
 
 ### プラグインの 3 つの面
 
@@ -776,7 +807,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     core に宣言した提供者のテーブルを許さないのは、索引の行は提供者を宣言した全プラグインが書くので、許すと依存が「触ったプラグインと推移的な依存先」で足りなくなるため
   - テーブル名の一意性: `getPlugins` は、プラグインと索引の提供者をまたいでテーブル名が重なる場合と、ログの `operations` と重なる場合をエラーにし、何も加えない。
     テーブル名に持ち主の接頭辞は付けない (案 P1)。`EXPLAIN` で求めたテーブル名から持ち主を pluginManager の登録で引ければ足り、それには一意性だけが要る
-  - 接頭辞の規則 (案 P2) は、プラグインの作者がユーザだけである前提で採らなかった。描画用プラグインの動的な読み込みで他人のプラグインを入れる想定が出たら考え直す
+  - 接頭辞の規則 (案 P2) は、ビルトインには採らなかった (プラグインの作者がユーザだけである前提)。
+    ユーザーのプラグインには、名前の名前空間として部分的に採った (change `user-plugins`): プラグインの名前は `<作者>.<名前>`、テーブルの SQL の名前は `<作者>__` で始める
+    (ビルトインの名前は `.` を、テーブル名は `__` を含まないので重ならない)。後でビルトインに同じ名前を足して、過去の operation が新しいビルトインに渡ることを防ぐため
   - 採らなかった案: SQLite の authorizer (tsutil の `createTagStore` がキャッシュした文の 2 回目の実行で呼ばれない。文のキャッシュを止めると本番の速さに響く)、
     (2026-11-19: tsutil の sql-store の作り直しで、実装は文を呼び出しのたびに準備するようになり、キャッシュは無くなった。この理由の前提が変わったので、authorizer を考え直す余地がある)
     生 SQL の字面からテーブル名を拾う (サブクエリ・`WITH`・別名で漏れる)。書き込みは、書く側の store が既に定義の同一性で限っている
@@ -1181,8 +1214,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     Firefox・Safari・スマートフォンと実際の IME では確かめていない
   - 読み直しの時間 (2026-12-15、headless chromium・sqlite-wasm・OPFS、1,000 件): 最新の 51 件が 7〜22 ms、500 件の範囲が 28〜53 ms (2 回走らせ、5 回ずつ読んだ値)。
     検索に替えた後 (2026-12-22、同じ条件。別の計算機なので前の数とは比べられない): 最新の 51 件が 16〜38 ms、500 件の範囲 (古い件の有無と新着の数も引く) が、message の一覧で 65〜71 ms、全件に付いたタグの検索で 75〜85 ms
-- 描画用プラグインは、まずビルド時に import する。plugin-dir / endpoint からの動的な読み込みは後回し
-  (Vue と client-core を本体と共有させる仕組み (import map など) が要る)。
+- ビルトインの UI プラグインはビルド時に import する。ユーザーのプラグインの写しの ui は、ページが mount の前に読み込んで、ビルトインの後に登録に加える
+  (下の「ユーザーのプラグイン」。名前が `<作者>.<名前>` でない・重なる写しは加えずに、その写しの失敗とする)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
 - note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
   本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
@@ -1190,4 +1223,5 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     本文の保存を待たずにその場で operator を呼び、呼んでいる間は重ねて呼ばない (連打をまとめる汎用の composable は未実装)。付けたタグは watch の読み直しで並ぶ (change `note-tags`)
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
 - 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`)、note の画面のタグの付け外し (change `note-tags`) は実装済み。
-  使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、描画用プラグインの動的な読み込み、付け外しの composable は未実装。
+  ユーザーのプラグインの写しの ui の読み込み (change `user-plugins`) は web 版だけ実装済み。
+  使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、付け外しの composable は未実装。

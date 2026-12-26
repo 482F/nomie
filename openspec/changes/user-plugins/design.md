@@ -33,8 +33,9 @@
 
 承認済みの案から変えた点 (どれも戻せる):
 
-- 型だけのパッケージと `@nomie/plugin-testing` は作らず、プラグインのリポジトリから nomie のソースと test の helper を `link:` で使う (作者が自分だけのうちは二重の手入れになる。公開リポジトリへの切り替えのときに考え直す)
-- フォルダの取り込みは `<input webkitdirectory>` で写しを取り、File System Access で覚えて見張ることは後で足す (どのブラウザでも同じに動く形を先に)
+- 型だけのパッケージと `@nomie/plugin-testing` は作らず、プラグインのリポジトリから nomie のソースと test の helper を使う (作者が自分だけのうちは二重の手入れになる。公開リポジトリへの切り替えのときに考え直す)。
+  作ってみて、`link:` の依存でなく、nomie の隣に置いたリポジトリの相対のパス (vite の alias と tsconfig の paths) にした (nomie の依存をそのまま使え、vue の実体を 1 つにする設定だけで済む)
+- フォルダの取り込みは `<input webkitdirectory>` で写しを取り、File System Access で覚えて見張ることは後で足す (どのブラウザでも同じに動く形を先に)。フォルダを選ぶボタンは vueutil の部品 (`UiFolderPicker`) にした
 - CSP を web 版だけにし、本番でも `ws:` を許す (上の 9)
 - 既存のワークスペースの写しから使い捨てを作ることは、この change で作らない (DB を開いたまま写す口が保存先ごとに要る)
 - `ui.css` は、manifest の `style` (ファイル名か null) として入れる (Decision 1)

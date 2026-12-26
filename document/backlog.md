@@ -602,8 +602,16 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - ~~本体の用意の失敗と、後から開いたタブに引き継がれたことの画面での扱い~~ (済み。2026-12-15、change `ui-shell`: 外枠が全体を差し替えて、用意の失敗 (形式の変化なら変わった持ち主と戻し方) か、
   別のタブが使い始めたことと再読み込みのボタンを出す)
 - スタイル: 色の変数の定義と利用。i18n
-- 描画用プラグインの動的な読み込み: plugin-dir / plugin-endpoint を設定して取得・適用する。
-  Vue と client-core を本体と共有させる仕組み (import map など) が要る。まずはビルド時に import する
+- ユーザーのプラグイン: 1 段目 (ビルドしたものをフォルダか https から取り込む、試す用のワークスペース、プラグインの画面、web 版の CSP) は済み (2026-12-26。change `user-plugins`。
+  architecture.md の「ユーザーのプラグイン」「web 版の CSP」。手本は別のリポジトリ `nomie-plugin-sample`)。残り:
+  - 2 段目: nomie の中でビルドする (esbuild-wasm か @rolldown/browser を、使うときにだけ読み込む。どちらも 15〜19 MB)。手元のフォルダのソースを File System Access API で読む (Chromium だけ)
+  - 3 段目: GitHub のリポジトリを nomie の中で取得する。raw.githubusercontent.com と api.github.com は CORS を許す (2026-12-26 に調べた。codeload と git の口は許さない。isomorphic-git は CORS の中継が要る)
+  - Tauri 版の写しの置き場所 (データのフォルダの中) と、Tauri の CSP。今の Tauri 版は写しを読まず、プラグインの画面は「まだ使えない」と出す
+  - 写しを使う登録から名前を外す口 (今は写しを消すと、それを使う登録はこの端末で開けなくなる)。今あるワークスペースを写して試す用を作る口
+  - apiVersion を上げるとき (共有のモジュールの名前を消すとき) の扱い。型の変化は入口の名前の固定のテストで落とせない
+  - 写しが `@my/util` などをまとめてビルドしたことは、読み込みでは見分けられない (定義が `definePlugin` で作ったものでなければ断るので、多くはそこで落ちる)
+  - 端末ごとに別の版の写しを入れたときの、同じワークスペースでの形式の食い違い (同じ版で body を変えないことは取り込みと開くときに確かめるが、版の違う写しが混ざる)
+  - 写しの UI プラグインが使うプラグインを読み込んでいないワークスペースでは「このワークスペースでは使えません」と出る (ビルトインと同じ)
   - 他の type について、関連登録や関連検索のボタン・フォームを追加できる導線も欲しい (contribution の action で足せそう)
   - 最終的には mp3 プレイヤーや画像ビューア、タイマーなども含められるかもしれない (本質はデータの保存・共有と描画)
 - record 単位の変更の購読 (`useRecord(table, id)`): 遅くなってから最適化として足す
@@ -622,7 +630,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
   2026-12-25 の時点では一覧は出る (端末固有の DB を保存できていない) が、ワークスペースを作ると「Backend does not support this operation」で開けない。
   確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
-- CSP (`client-tauri-base` の design の Decision 6)。Gradle の依存は lockfile が無く、依存の検査の外にある
+- CSP (`client-tauri-base` の design の Decision 6)。web 版のビルドしたものの CSP は済み (2026-12-26。change `user-plugins`。architecture.md の「web 版の CSP」)。Tauri 版の値はそれを元に決める。
+  Gradle の依存は lockfile が無く、依存の検査の外にある
 - ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:
   - 裏の同期 (Android) は、Rust の `secret_store::get_or_create("registration-passwords-v1")` で同じ鍵を読み、同じ形式 (`client-core/src/registration-password.ts`) で開く。Rust で開く口はまだ無い
   - 確かめたのは Windows (WSL 経由の native-check)、Android のエミュレーター、Linux の Secret Service (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは除く)。
