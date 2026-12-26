@@ -1,3 +1,4 @@
+import { isPlainObject } from '@my/util/json/index.ts'
 import type { JsonValue } from '../plugin/type.ts'
 import {
   filesOf,
@@ -96,11 +97,9 @@ async function versionOf(files: { [file in string]: string }): Promise<string> {
   return (await sha256(encoder.encode(lines))).slice(0, 32)
 }
 
-function isRecord(value: JsonValue): value is CopyRecord & JsonValue {
+function isRecord(value: unknown): value is CopyRecord {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
+    isPlainObject(value) &&
     typeof value['version'] === 'string' &&
     typeof value['files'] === 'object' &&
     Array.isArray(value['previous']) &&

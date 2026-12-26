@@ -1,3 +1,4 @@
+import { isPlainObject } from '@my/util/json/index.ts'
 import type { JsonValue } from '../plugin/type.ts'
 
 /*
@@ -51,7 +52,7 @@ function isFileName(value: string): boolean {
 }
 
 function fileOrNull(
-  object: { readonly [key in string]?: JsonValue },
+  object: { readonly [key in string]: unknown },
   key: 'core' | 'ui' | 'style'
 ): string | null {
   const value = object[key]
@@ -66,7 +67,7 @@ function fileOrNull(
 
 /** JSON の値を manifest として読む。形や規則に合わなければ `InvalidPluginError` を投げる */
 export function parseManifest(value: JsonValue): PluginManifest {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new InvalidPluginError('the manifest is not an object')
   }
   const { name, version, apiVersion } = value
