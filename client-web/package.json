@@ -45,6 +45,8 @@
     "@pinipi/client": "link:../../pinipi/client",
     "@pinipi/server": "link:../../pinipi/server",
     "@tauri-apps/api": "2.13.0",
+    "@vue/compiler-sfc": "3.5.47",
+    "esbuild-wasm": "0.28.2",
     "vue": "^3.5.47",
     "vue-router": "^4.6.5"
   },

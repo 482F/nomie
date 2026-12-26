@@ -19,6 +19,7 @@
     "@types/node": "^24.10.1",
     "@vitejs/plugin-vue": "^6.0.4",
     "@vue/test-utils": "^2.6.0",
+    "esbuild-wasm": "0.28.2",
     "happy-dom": "^21.0.4",
     "vitest": "^4.1.12"
   }

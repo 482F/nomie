@@ -12,6 +12,13 @@ import type {
 } from '@nomie/client-core/user-plugin/shelf.ts'
 import { computed, shallowRef } from 'vue'
 import {
+  fetchGithubSource,
+  githubLabel,
+  parseGithubSource,
+  readSourceFolder,
+  type SourceFiles,
+} from '../user-plugins/build/source.ts'
+import {
   fetchCopyFiles,
   importCopy,
   readFolderFiles,
@@ -34,6 +41,8 @@ const props = defineProps<{
   pageResults: ReadonlyMap<string, CopyResult> | null
   /** 再読み込み (テストでは差し替える) */
   reload: () => void
+  /** ソースから写しのファイルをビルドする (アプリは esbuild-wasm をその場で読み込む) */
+  buildSource: (files: SourceFiles) => Promise<Map<string, Uint8Array>>
 }>()
 
 const workspaces = useEntries()
@@ -43,6 +52,7 @@ const message = shallowRef<string | null>(null)
 const busy = shallowRef(false)
 const changed = shallowRef(false)
 const manifestUrl = shallowRef('')
+const githubRepo = shallowRef('')
 /** 確かめのダイアログを出している操作 */
 const confirming = shallowRef<{
   kind: 'rollback' | 'remove'
@@ -108,6 +118,30 @@ function importUrl() {
   })
 }
 
+function buildFolder(files: File[]) {
+  void act(async () => {
+    const folder = await readSourceFolder(files)
+    return await install(await props.buildSource(folder.files), {
+      kind: 'sourceFolder',
+      label: folder.label,
+    })
+  })
+}
+
+function buildGithub(text: string) {
+  void act(async () => {
+    const source = parseGithubSource(text)
+    const { files, commit } = await fetchGithubSource(source)
+    const result = await install(await props.buildSource(files), {
+      kind: 'github',
+      repo: githubLabel(source),
+      commit,
+    })
+    githubRepo.value = ''
+    return result
+  })
+}
+
 function reimportUrl(url: string) {
   void act(async () =>
     install(await fetchCopyFiles(url), { kind: 'https', url })
@@ -169,7 +203,16 @@ function setWorkspace(copy: ShelfEntry, id: string, use: boolean) {
 }
 
 function sourceLabel(source: CopySource) {
-  return source.kind === 'folder' ? `フォルダ ${source.label}` : source.url
+  switch (source.kind) {
+    case 'folder':
+      return `フォルダ ${source.label}`
+    case 'https':
+      return source.url
+    case 'sourceFolder':
+      return `ソースのフォルダ ${source.label} (nomie でビルド)`
+    case 'github':
+      return `GitHub ${source.repo} (${source.commit.slice(0, 7)}。nomie でビルド)`
+  }
 }
 
 function resultLabel(result: CopyResult | null | undefined) {
@@ -213,6 +256,29 @@ const removeUsers = computed(() =>
         </UiButton>
       </form>
     </section>
+    <section>
+      <h2>ソースから作って取り込む</h2>
+      <p>
+        nomie-plugin.json (public/ か根) と src/core.ts・src/ui.ts
+        のあるソースを、nomie の中でビルドします。import できるのは相対のパスと
+        nomie の共有のモジュールだけです。初めてのビルドは、ビルドの道具 (約 15
+        MB) を読み込みます
+      </p>
+      <UiFolderPicker :disabled="busy" @pick="buildFolder">
+        ソースのフォルダから作る
+      </UiFolderPicker>
+      <form class="github-form" @submit.prevent="buildGithub(githubRepo)">
+        <UiTextField
+          v-model="githubRepo"
+          label="GitHub のリポジトリ (owner/repo か owner/repo@ref)"
+          name="githubRepo"
+        />
+        <UiButton type="submit" :disabled="busy || githubRepo === ''">
+          GitHub から作る
+        </UiButton>
+      </form>
+    </section>
+    <p v-if="busy" class="plugins-busy">作業しています</p>
     <p v-if="message" class="plugins-message">{{ message }}</p>
     <p v-if="changed" class="reload-notice">
       写しを変えました。再読み込みで反映します
@@ -270,6 +336,22 @@ const removeUsers = computed(() =>
             >
               取り込み直す
             </UiButton>
+            <UiButton
+              v-else-if="copy.record.source.kind === 'github'"
+              variant="secondary"
+              :disabled="busy"
+              @click="buildGithub(copy.record.source.repo)"
+            >
+              GitHub から作り直す
+            </UiButton>
+            <UiFolderPicker
+              v-else-if="copy.record.source.kind === 'sourceFolder'"
+              variant="secondary"
+              :disabled="busy"
+              @pick="buildFolder"
+            >
+              ソースのフォルダを選んで作り直す
+            </UiFolderPicker>
             <UiFolderPicker
               v-else
               variant="secondary"

@@ -31,6 +31,10 @@ export type ShelfStorage = {
 export type CopySource =
   | { kind: 'folder'; label: string }
   | { kind: 'https'; url: string }
+  /** 手元のソースのフォルダを nomie の中でビルドした */
+  | { kind: 'sourceFolder'; label: string }
+  /** GitHub のリポジトリ (`<owner>/<repo>[@<ref>]`) のソースを nomie の中でビルドした。`commit` は取った commit の sha */
+  | { kind: 'github'; repo: string; commit: string }
 
 /** 今の版の記録 */
 export type CopyRecord = {

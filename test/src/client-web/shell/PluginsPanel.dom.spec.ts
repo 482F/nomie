@@ -31,6 +31,7 @@ const manifest = (version: string) =>
 function folder(files: Record<string, string>) {
   return Object.entries(files).map(([name, text]) => ({
     webkitRelativePath: `dist/${name}`,
+    size: encoder.encode(text).length,
     arrayBuffer: async () => encoder.encode(text).buffer,
   })) as unknown as File[]
 }
@@ -45,7 +46,13 @@ afterEach(() => {
 })
 
 async function mountPanel(
-  options: { loaded?: boolean; terminal?: ConnectedTerminal } = {}
+  options: {
+    loaded?: boolean
+    terminal?: ConnectedTerminal
+    buildSource?: (
+      files: ReadonlyMap<string, Uint8Array>
+    ) => Promise<Map<string, Uint8Array>>
+  } = {}
 ) {
   const terminal = options.terminal ?? (await (await startHost()).terminal)
   const memory = createMemoryShelfStorage()
@@ -61,16 +68,20 @@ async function mountPanel(
           loaded: options.loaded ?? true,
           pageResults: null,
           reload,
+          buildSource:
+            options.buildSource ??
+            (() => Promise.reject(new Error('no build in this test'))),
         })
     },
   })
   const wrapper = mount(Root, { attachTo: document.body })
   wrappers.push(wrapper)
   await flushPromises()
-  const pick = async (files: Record<string, string>) => {
+  /** フォルダを選ぶ (`index` は画面の UiFolderPicker の順。0 は「フォルダから取り込む」、1 は「ソースのフォルダから作る」) */
+  const pick = async (files: Record<string, string>, index = 0) => {
     wrapper
-      .findComponent({ name: 'UiFolderPicker' })
-      .vm.$emit('pick', folder(files))
+      .findAllComponents({ name: 'UiFolderPicker' })
+      [index]!.vm.$emit('pick', folder(files))
     // 取り込む間はフォルダのボタンを押せない (busy)。押せるようになったら終わり
     const picker = () => wrapper.find('.ui-folder-picker button')
     await nextTick()
@@ -216,5 +227,74 @@ describe('プラグインの画面', () => {
   test('写しを読んでいない起動ではそう出す', async () => {
     const { wrapper } = await mountPanel({ loaded: false })
     expect(wrapper.find('.safe-mode').exists()).toBe(true)
+  })
+
+  test('ソースのフォルダから作って取り込む', async () => {
+    const built: string[][] = []
+    const { wrapper, pick } = await mountPanel({
+      buildSource: async (files) => {
+        built.push([...files.keys()])
+        return new Map([
+          ['nomie-plugin.json', encoder.encode(manifest('1'))],
+          ['core.js', encoder.encode(coreEntry())],
+        ])
+      },
+    })
+    await pick(
+      {
+        'public/nomie-plugin.json': manifest('1'),
+        'src/core.ts': 'x',
+        'readme.md': 'r',
+      },
+      1
+    )
+    expect(built).toStrictEqual([['public/nomie-plugin.json', 'src/core.ts']])
+    await waitUntil(() => copyNames(wrapper).length === 1)
+    expect(wrapper.find('li[data-copy]').text()).toContain(
+      'ソースのフォルダ dist (nomie でビルド) から'
+    )
+  })
+
+  test('GitHub から作って取り込み、作り直す', async () => {
+    const sha = '0123456789abcdef'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === 'https://api.github.com/repos/a/b/commits/main'
+          ? Response.json({ sha })
+          : url.startsWith('https://api.github.com/repos/a/b/git/trees/')
+            ? Response.json({ truncated: false, tree: [] })
+            : new Response(null, { status: 404 })
+      )
+    )
+    let version = 1
+    const { wrapper } = await mountPanel({
+      buildSource: async () =>
+        new Map([
+          ['nomie-plugin.json', encoder.encode(manifest(String(version)))],
+          ['core.js', encoder.encode(coreEntry())],
+        ]),
+    })
+    await wrapper.find('input[name="githubRepo"]').setValue('a/b@main')
+    await wrapper.find('form.github-form').trigger('submit')
+    await waitUntil(() => copyNames(wrapper).length === 1)
+    expect(wrapper.find('li[data-copy]').text()).toContain(
+      'GitHub a/b@main (0123456。nomie でビルド) から'
+    )
+    version = 2
+    await buttonOf(wrapper, 'GitHub から作り直す').trigger('click')
+    await waitUntil(() =>
+      wrapper.find('li[data-copy] h3').text().endsWith(' 2')
+    )
+  })
+
+  test('作れなければ理由を出す', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.find('input[name="githubRepo"]').setValue('not a repo')
+    await wrapper.find('form.github-form').trigger('submit')
+    await waitUntil(() => wrapper.find('.plugins-message').exists())
+    expect(wrapper.find('.plugins-message').text()).toContain(
+      'not a GitHub repository'
+    )
   })
 })

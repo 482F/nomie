@@ -44,6 +44,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ['@sqlite.org/sqlite-wasm'],
+    // esbuild-wasm は ESM の版 (esm/browser.js) を直に使い、wasm を ?url で読む (束ねると dev で ?url が壊れる)
+    exclude: ['@sqlite.org/sqlite-wasm', 'esbuild-wasm'],
   },
 })

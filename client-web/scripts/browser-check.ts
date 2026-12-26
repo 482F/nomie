@@ -10,9 +10,9 @@
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BrowserContext, Dialog, Page } from 'playwright'
 import {
@@ -616,18 +616,61 @@ export const uiPlugins = [ui.implement({ list: List })]
  * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み、つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
  * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
  */
-async function useUserPlugin(context: BrowserContext, server: RunningServer) {
+/** nomie の中でビルドする、確かめ用のソース (samplePlugin と同じプラグイン。SFC の scoped の style と、集めない node_modules を含む) */
+const sampleSource = {
+  'public/nomie-plugin.json': samplePlugin['nomie-plugin.json'],
+  'src/core.ts': samplePlugin['core.js'],
+  'src/ui-decl.ts': `
+import { defineUi } from '@nomie/ui-api'
+import { sample } from './core'
+export const ui = defineUi().name('f482.sample').plugins({ sample }).screens({ list: { params: [] } }).define()
+`,
+  'src/ui.ts': `
+import { ui } from './ui-decl'
+import List from './List.vue'
+export const uiPlugins = [ui.implement({ list: List })]
+`,
+  'src/List.vue': `<script setup lang="ts">
+import { ui } from './ui-decl'
+const state = ui.useWatch(async ({ sample }) => (await sample.core.getUrls()).length)
+</script>
+
+<template>
+  <p class="f482-sample-count">{{ state.status === 'ready' ? 'urls: ' + state.value : state.status }}</p>
+</template>
+
+<style scoped>
+.f482-sample-count { color: rgb(1, 2, 3); }
+</style>
+`,
+  'node_modules/vue/index.js': 'throw new Error("must not be read")',
+}
+
+/**
+ * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み (`source` ならソースを nomie の中でビルドして)、
+ * つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
+ * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP、esbuild-wasm を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
+ */
+async function useUserPlugin(
+  context: BrowserContext,
+  server: RunningServer,
+  from: 'built' | 'source' = 'built'
+) {
   const folder = await mkdtemp(join(tmpdir(), 'nomie-plugin-'))
   try {
-    for (const [name, text] of Object.entries(samplePlugin)) {
+    const files: Record<string, string> =
+      from === 'built' ? samplePlugin : sampleSource
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(folder, name)), { recursive: true })
       await writeFile(join(folder, name), text)
     }
     const tab = await openTab(context, `${server.url}#/plugins`, 'plugins')
     const { page } = tab
     await page.getByText('写しはまだありません').waitFor({ timeout: timeoutMs })
+    // 0 番目は「フォルダから取り込む」、1 番目は「ソースのフォルダから作る」
     await page
       .locator('.ui-folder-picker input[type="file"]')
-      .first()
+      .nth(from === 'built' ? 0 : 1)
       .setInputFiles(folder)
     await page
       .getByText('f482.sample を取り込みました')
@@ -1970,6 +2013,13 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'ユーザーのプラグインを nomie の中でビルドする (dev)',
+    server: 'dev',
+    async run(context, server) {
+      await useUserPlugin(context, server, 'source')
+    },
+  },
+  {
     name: 'ビルドした画面',
     server: 'preview',
     async run(context, server, relay) {
@@ -1981,6 +2031,13 @@ const scenarios: Scenario[] = [
     server: 'preview',
     async run(context, server) {
       await useUserPlugin(context, server)
+    },
+  },
+  {
+    name: 'ユーザーのプラグインを nomie の中でビルドする (ビルドした画面と CSP)',
+    server: 'preview',
+    async run(context, server) {
+      await useUserPlugin(context, server, 'source')
     },
   },
 ]

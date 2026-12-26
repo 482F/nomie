@@ -6,10 +6,25 @@ import {
   userPluginsEnabled,
 } from '../user-plugins/enabled.ts'
 import { pageLoadResults, pageShelf } from '../user-plugins/page-state.ts'
+import { buildCopy } from '../user-plugins/build/build.ts'
+import {
+  loadCompileSfc,
+  loadEsbuild,
+} from '../user-plugins/build/esbuild-browser.ts'
+import type { SourceFiles } from '../user-plugins/build/source.ts'
 import PluginsPanel from './PluginsPanel.vue'
 import { routeNames } from './url.ts'
 
 /* `#/plugins`: 端末のユーザーのプラグイン (Tauri 版は写しの置き場所を持たない) */
+
+/** ソースをビルドする (esbuild-wasm と SFC のコンパイラは、初めてのときにだけ読み込む) */
+async function buildSource(files: SourceFiles) {
+  const [esbuild, compileSfc] = await Promise.all([
+    loadEsbuild(),
+    loadCompileSfc(),
+  ])
+  return await buildCopy({ files, esbuild, compileSfc })
+}
 
 function reload() {
   window.location.reload()
@@ -29,6 +44,7 @@ function reload() {
       :loaded="userPluginsEnabled()"
       :page-results="pageLoadResults()"
       :reload="reload"
+      :build-source="buildSource"
     />
     <p v-else>この版 (アプリ) では、まだユーザーのプラグインを使えません</p>
   </main>
