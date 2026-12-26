@@ -449,7 +449,13 @@ describe('同じワークスペースを 2 つ開かない', () => {
     const blocked = plugins.blocking.core.block()
     await blocking.reached
     const events: string[] = []
-    const closing = terminal.remove(handle.id).then(() => events.push('closed'))
+    // 外すことの resolve (フォルダを消し終えるまで) ではなく、前のハンドルが閉じたことと比べる
+    handle.addEventListener('connectionChanged', ({ detail }) => {
+      if (detail.state.status === 'closed') {
+        events.push('closed')
+      }
+    })
+    const closing = terminal.remove(handle.id)
     await roundTrip(terminal)
 
     const first = terminal
@@ -474,10 +480,14 @@ describe('同じワークスペースを 2 つ開かない', () => {
     const settings = unreachableSettings()
     const first = await terminal.open(settings, { tag: tagPluginDef })
     const events: string[] = []
+    // 外すことの resolve (フォルダを消し終えるまで) ではなく、前のハンドルが閉じたことと比べる
+    first.handle.addEventListener('connectionChanged', ({ detail }) => {
+      if (detail.state.status === 'closed') {
+        events.push('closed')
+      }
+    })
 
-    const closing = terminal
-      .remove(first.handle.id)
-      .then(() => events.push('closed'))
+    const closing = terminal.remove(first.handle.id)
     const second = await terminal
       .open(settings, { tag: tagPluginDef })
       .then((opened) => {
@@ -685,6 +695,72 @@ describe('登録の永続化と起動時に開く', () => {
   })
 })
 
+describe('登録した順', () => {
+  /** 以後に作る UUID を、作るたびに小さくなる値にする (フォルダの ID の順が登録した順の逆になる)。戻す関数を返す */
+  function descendingUuids() {
+    let n = 0
+    const spy = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+      const head = (0xffffffff - n++).toString(16).padStart(8, '0')
+      return `${head}-0000-4000-8000-000000000000`
+    })
+    return () => spy.mockRestore()
+  }
+
+  test('用意し直した後に開いたワークスペースは、前の登録の後に並び、もう一度用意し直しても登録した順で、フォルダの ID の順によらない', async () => {
+    const setup = await setupWithFile()
+    const restore = descendingUuids()
+    const first = await setup.terminal.open(unreachableSettings('first'), {
+      tag: tagPluginDef,
+    })
+    const second = await setup.terminal.open(unreachableSettings('second'), {
+      tag: tagPluginDef,
+    })
+    const restarted = await setup.restart()
+    const third = await restarted.open(unreachableSettings('third'), {
+      tag: tagPluginDef,
+    })
+    restore()
+    const ids = [first.handle.id, second.handle.id, third.handle.id]
+    expect([...ids].sort()).toEqual([...ids].reverse())
+
+    const again = await setup.restart()
+
+    expect(again.list().map(({ id }) => id)).toEqual(ids)
+  })
+
+  test('登録を読めない項目は、フォルダの一覧の順によらず、フォルダの ID の順に並ぶ', async () => {
+    const setup = await setupWithFile()
+    const ids: string[] = []
+    for (const name of ['a', 'b', 'c']) {
+      const { handle } = await setup.terminal.open(unreachableSettings(name), {
+        tag: tagPluginDef,
+      })
+      ids.push(handle.id)
+    }
+    await setup.host().close()
+    for (const id of ids) {
+      const store = await setup.storage.openDbFile({ localOf: id })
+      try {
+        await rewriteFormatRecord(store, registrationsOwner, (format) => ({
+          ...format,
+          changed: true,
+        }))
+      } finally {
+        await store.close()
+      }
+    }
+    // フォルダの一覧を、フォルダの ID の逆の順で返す
+    const { storage } = setup
+    const listFolders = storage.listFolders
+    storage.listFolders = async () =>
+      (await listFolders.call(storage)).sort().reverse()
+
+    const restarted = await setup.restart()
+
+    expect(restarted.list().map(({ id }) => id)).toEqual([...ids].sort())
+  })
+})
+
 describe('ログイン中のユーザの保存の失敗', () => {
   test('ログイン中のユーザを登録に保存するのに失敗すると、console.error に出し、ログインは成功する', async () => {
     const setup = await setupWithFile()
@@ -881,6 +957,44 @@ describe('フォルダの読み分け', () => {
     expect(restarted.list()).toEqual([])
     expect(await setup.storage.folderExists(folder)).toBe(false)
   })
+
+  test.each(['端末固有の DB が無い', '登録の行が無い'] as const)(
+    '%s フォルダで、ワークスペース DB があるかを調べられなくても、用意は失敗せず、そのフォルダは登録を読めない項目になる',
+    async (kind) => {
+      const { setup, folder } = await openAndRewriteLocal(
+        kind === '登録の行が無い'
+          ? async (store) => {
+              await store.sql`DELETE FROM registration`.execute()
+            }
+          : undefined
+      )
+      if (kind === '端末固有の DB が無い') {
+        await setup.storage.deleteDbFile({ localOf: folder })
+      }
+      const { storage } = setup
+      const openWorkspaceDb = storage.openWorkspaceDb
+      storage.openWorkspaceDb = async (target) => {
+        if (target === folder) {
+          throw new Error('cannot open the workspace DB')
+        }
+        return await openWorkspaceDb.call(storage, target)
+      }
+
+      const restarted = await setup.restart()
+
+      expect(restarted.list()).toMatchObject([
+        {
+          id: folder,
+          status: 'failed',
+          reason: {
+            kind: 'error',
+            error: { message: 'cannot open the workspace DB' },
+          },
+        },
+      ])
+      expect(await storage.folderExists(folder)).toBe(true)
+    }
+  )
 
   test('登録の行が無く、ワークスペース DB があるフォルダは消さず、登録を読めない項目になる', async () => {
     const { setup, folder } = await openAndRewriteLocal(async (store) => {
@@ -1315,6 +1429,32 @@ describe('用意の結果を通り道の向こうに知らせる', () => {
       reason: { kind: 'error', error: { message: 'cannot list the folders' } },
     })
   })
+
+  test.each([
+    {
+      reason: { kind: 'formatChanged', owner: registrationsOwner },
+      description: `the format of ${registrationsOwner.kind} '${registrationsOwner.name}' has changed`,
+    },
+    { reason: { kind: 'missing' }, description: 'the DB is missing' },
+    {
+      reason: { kind: 'localMissing' },
+      description: 'the local DB of the workspace folder is missing',
+    },
+    {
+      reason: {
+        kind: 'error',
+        error: { name: 'Error', message: 'cannot list the folders' },
+      },
+      description: 'Error: cannot list the folders',
+    },
+  ] as const)(
+    'TerminalSetupFailedError の文言は、原因の種類 ($reason.kind) を表す',
+    ({ reason, description }) => {
+      expect(new TerminalSetupFailedError({ reason }).message).toBe(
+        `failed to set up the terminal: ${description}`
+      )
+    }
+  )
 
   test('用意が reject した後につないだ通り道も、TerminalSetupFailedError で reject する', async () => {
     const served = serve({ storage: storageFailingToList() })

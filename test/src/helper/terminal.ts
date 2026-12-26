@@ -358,6 +358,9 @@ export type TestSpace = {
   failsStatement: (sql: string) => boolean
 }
 
+/** 偽の時計 (`vi.useFakeTimers`) に差し替えられる前の setTimeout (接続の閉じ終わりを、偽の時計を進めなくても知らせる) */
+const realSetTimeout = globalThis.setTimeout
+
 /** DB の種類ごとの、場所の口 */
 type Places = {
   listFolders(): Promise<string[]>
@@ -402,7 +405,11 @@ function createTestStorage(places: Places): TestStorage {
   let failsToDelete: TestStorage['failsToDelete'] = () => false
   let failsStatementIn: TestStorage['failsStatementIn'] = () => false
 
-  /** 接続の close を数え、閉じ終わりを記録する */
+  /**
+   * 接続の close を数え、閉じ終わりを記録する。
+   * 閉じ終わりは 1 つ後のマクロタスクにする: node:sqlite は同期的に閉じるが、本番の保存先 (Worker の sqlite-wasm、Rust) は閉じ終わりを後から知らせる。
+   * 閉じ終わりを待たずに次へ進むコード (消す・開き直す・resolve する) を、テストで見つけるため
+   */
   function track(
     db: Record['db'],
     folder: string,
@@ -413,7 +420,9 @@ function createTestStorage(places: Places): TestStorage {
     const close = connection.close
     connection.close = () => {
       record.closes++
-      const closing = close()
+      const closing = close().then(
+        () => new Promise<void>((resolve) => realSetTimeout(resolve, 0))
+      )
       const settle = () => {
         record.closed = true
       }

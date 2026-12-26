@@ -10,9 +10,11 @@
     "test:yield": "SQL_YIELD=1 pnpm --filter @nomie/test run test",
     "lint": "eslint",
     "check": "r=0; pnpm run type-check || r=1; pnpm run test || r=1; pnpm run test:yield || r=1; pnpm run lint || r=1; exit $r",
+    "mutate": "f() { mutator \"$@\" && SQL_YIELD=1 mutator --exclude 'client-core/src/**/*.sql-yield' --report-dir .mutator/report-sql-yield \"$@\"; }; f",
     "scan:deps": "osv-scanner scan source --lockfile=pnpm-lock.yaml --lockfile=client-tauri/src-tauri/Cargo.lock"
   },
   "devDependencies": {
+    "@mizchi/mutator": "^0.5.9",
     "@vue/eslint-config-prettier": "^10.2.0",
     "@vue/eslint-config-typescript": "^14.6.0",
     "eslint": "^9.39.2",

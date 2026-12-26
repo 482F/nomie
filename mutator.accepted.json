@@ -1,0 +1,26 @@
+{
+  "13noc41xtf0": {
+    "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
+    "where": "client-core/src/terminal.ts:296:59 a > b -> false"
+  },
+  "1fhvcjl8nw5": {
+    "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",
+    "where": "client-core/src/terminal.ts:296:46 a < b -> a <= b"
+  },
+  "1s5t5yzrop8": {
+    "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
+    "where": "client-core/src/terminal.ts:296:59 a > b -> a <= b"
+  },
+  "2bd7i3u57mi": {
+    "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",
+    "where": "client-core/src/terminal.ts:296:59 a > b -> a >= b"
+  },
+  "2bo2hphg763": {
+    "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",
+    "where": "client-core/src/terminal.ts:296:59 a > b -> true"
+  },
+  "ujibhnrdi": {
+    "reason": "createWorkspaceDb の await: 受けた値は async の関数 (openWorkspace の storage) が返すだけなので、Promise のまま返しても同じ。失敗も同じ try の中で受ける",
+    "where": "client-core/src/terminal.ts:523:20 await storage.createWorkspaceDb(id) -> storage.createWorkspaceDb(id)"
+  }
+}

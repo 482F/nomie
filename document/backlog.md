@@ -110,7 +110,7 @@ nomie に残っていた、pinipi が応答待ちを reject しないことを�
 ## 守る仕組みの監査 (2026-11-16)
 
 architecture.md の判断と CLAUDE.md の規約について、守る仕組み (型・lint・実行時の検査・テスト) が実在して違反を落とすかを確かめた。
-方法: client-core の核に変異 (検査を外す、throw を消す、await を外す、比較を反転する) を 1 つずつ入れてテストが落ちるかを見る (`test/src/script/mutate.ts`)、
+方法: client-core の核に変異 (検査を外す、throw を消す、await を外す、比較を反転する) を 1 つずつ入れてテストが落ちるかを見る (当時の `test/src/script/mutate.ts`。2026-12-25 に @mizchi/mutator の `pnpm run mutate` に置き換えた)、
 規約ごとに違反するコードを書いて lint と型検査が落ちるかを見る、コードを読む。
 このとき入れた仕組み: 1 拍待つ条件でのテスト (`pnpm run test:yield`)、収束のテストの `forge` (ignored になる operation)、変異テストのスクリプト (CLAUDE.md)。
 
@@ -648,12 +648,27 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 ## 変異テスト
 
-- `@mizchi/mutator` を試す (2026-12-24 にユーザーが頼んだ。https://zenn.dev/mizchi/articles/mutation-test-quality)。
-  差分だけを対象にする・型検査に通らない変異を先に除く・結果をキャッシュする、変異テストの道具。
-  - 前提: Vitest 5 以上と Node 24 以上が要る (記事による)。nomie は Vitest 4 系なので、先に Vitest を 5 に上げる
-  - 見ること: 同じ変更に `test/src/script/mutate.ts` (2026-12-24 に、箇所を実行する spec だけを走らせる形に直した) と両方を走らせて、
-    掛かる時間と、見つかる変異の種類を比べる。1 拍待つ条件 (`SQL_YIELD=1`) と、`worker_threads` の Worker で動く本体の側の変異も扱えるか
-  - 採るなら `mutate.ts` を消す。同じ役目のものを 2 つ持たない
+2026-12-25 に、自作の `test/src/script/mutate.ts` を @mizchi/mutator (`pnpm run mutate`、CLAUDE.md) に置き換えた (ユーザーの判断)。
+比べた結果 (workspace-folder の実装 `777a140` を `--since ee9100d`、4 コアのクラウド): mutate.ts は 93 件を 32 分で生き残り 22 件。
+mutator は 166 件を 2 つの条件で計 33 分、両方で生き残り 39 件 (27 行)。mutate.ts の生き残りは、ログの行と `return await` (等価) を除いて mutator も拾い、
+ほかに 12 行 (登録の並び順、次の position、`blobDevice.close()` を消すこと、await の抜け、エラーの文言など) を見つけた。変えずに走らせ直すと 4 秒。
+Vitest を 5 に上げた (コードの変更は無かった)。mutator 0.5.12 以降は Vitest 4 でも動くが、公開から 7 日の決まりで、入れた日は 0.5.9 (Vitest 5 が要る) までしか選べなかった。
+
+- workspace-folder の生き残り (`pnpm run mutate --since ee9100d`) は、2026-12-26 にテストを足して大半を埋めた (`claude-duet/test-leftovers`)。
+  テストの保存先の接続は、閉じ終わりを 1 つ後のマクロタスクで知らせる (`test/src/helper/terminal.ts` の `track`。本番の保存先は閉じ終わりを後から知らせるので)。
+  これで、閉じ終わりを待つ `await` の変異 (`terminal.ts` 216・278・539・645・764) が見つかるようになった。
+  ほかに、登録した順 (302・340)、読めない項目の並び (304)、閉じた後の中身の端末の列 (762)、`return await noRegistration` (245・260。try の中なので、外すと用意が失敗する。
+  前の「結果の変わらない変異」という判断は誤りだった)、捨てる途中に閉じたとき (`workspace-blobs.ts` 704)、捨てた後の再開 (678)、閉じたハンドルの捨てる口 (`terminal-channel/blobs.ts` 195)、`errors.ts` の文言 (113・120)。
+  結果の変わらない変異は `mutator.accepted.json` に理由を書いた (`terminal.ts` 296 の比較 5 件、523)。
+  残り (テストが無い。順に): `workspace-blobs.ts` の作り直しの `opened?.store.stop()` (702。止めないと、閉じた DB にかたまりを消し続けてエラーを出す見込み)、
+  閉じるときの `await refreshing` (692)、端末固有の値を書いてからの `device.resume()` の await (279。SQL_YIELD では見つかる)、閉じた後の `valuesOf` の検査 (288。画面の側からは届かない防御)、
+  外し終えたキーの後始末 (`terminal.ts` 654・655。消さなくても残るのは決着した Promise で、新しい外す処理の後始末を消さない条件は、競合を作るテストが要る)。
+  前の引き継ぎの残り (`terminal.ts` 625、`plugin-runtime.ts` 298・308) は、まだ mutator で走らせ直していない
+- dom の spec が worker_threads の Worker で動かす本体の側に、変異が届かない (Node の型の除去で直接読み、Vite を通らない)。
+  そこでしか通らない箇所があるかは調べていない。Worker の側も Vite (vite-node など) を通して読めば届く見込み (未確認)
+- spec ごとに固定のポート (48700 番台) を使うので、mutator を並べて走らせられない (2 つ並べると 11 分に縮むが、ポートがぶつかって 3 件を誤って「見つかった」と数えた)。
+  中継サーバを空いているポート (0) で開き、実際のポートをテストに渡す形にすれば並べられる
+- mutator は 0.x で、版がよく変わる (8 日で 5 版)。上げるときは、同じ変更で生き残りの数が変わらないかを見る
 
 ## 公開リポジトリへの切り替え
 
