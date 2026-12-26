@@ -22,7 +22,7 @@
 - [ ] 0.6 パスワードのスレッドと決める: 保管庫の口でこの change の秘密 `data-folder-wrap-v1` を使うこと、向こうの「作り直す」がこの秘密を消さないこと、確かめの環境の分け方 (識別子か `NOMIE_SECRET_SUFFIX` か)。Linux の Secret Service がこのクラウドの確かめの環境 (D-Bus の session と鍵の保管のデーモン) で動くか、Android の Keystore を Rust から使えるかを確かめる (2026-12-25: パスワードの change の上に作り、その保管庫の口 `get_or_create` を Rust から呼ぶ。Linux は gnome-keyring で動いた。向こうのスレッドとの取り決めは残る)
 - [ ] 0.9 Android で戻るボタンで (2026-12-26: エミュレーターでは落ちなかった。プロセスは残り、DB の接続も閉じられず -wal が残る。確定した分は残る) 画面を閉じるとプロセスが異常終了する件 (バックグラウンド同期のスレッドが実機で見つけた。WSL の ~/git/bgsync) の原因を、そのスレッドと分担して切り分ける。
       確かめ方: エミュレーターで戻るボタンの後もプロセスが残り、次に開いたときに DB が開ける
-- [ ] 0.10 tauri-driver で、隠した本体のウィンドウを含む複数のウィンドウを選んで操作し、選んだウィンドウから `invoke` できることを Linux で確かめる (4.1 の足場)。できなければ、4.1 の確かめ方を design に書き直す (2026-12-25: tauri-driver で隠した本体のウィンドウを含む 3 つのウィンドウを選べた。incognito のウィンドウには WebDriver がつなげないので、WebDriver のときだけ incognito にしない。ウィンドウを閉じるのは wmctrl)
+- [x] 0.10 tauri-driver で、隠した本体のウィンドウを含む複数のウィンドウを選んで操作し、選んだウィンドウから `invoke` できることを Linux で確かめる (4.1 の足場)。できなければ、4.1 の確かめ方を design に書き直す (2026-12-25: tauri-driver で隠した本体のウィンドウを含む 3 つのウィンドウを選べた。incognito のウィンドウには WebDriver がつなげないので、WebDriver のときだけ incognito にしない。ウィンドウを閉じるのは wmctrl)
 - [ ] 0.7 描画のプロセスが落ちたこと (WebView2 の `ProcessFailed`、WebKitGTK の `web-process-terminated`、Android の `onRenderProcessGone`) を Rust で受け取れるかを確かめる。受け取れない環境では見つけない (ユーザーが判断する点の 7)
 
 ## 1. Rust
