@@ -16,6 +16,10 @@
       "types": "./dist-types/src/shell/*.vue.d.ts",
       "default": "./src/shell/*.vue"
     },
+    "./csp.ts": {
+      "types": "./dist-types/csp.d.ts",
+      "default": "./csp.ts"
+    },
     "./src/user-plugins/*.ts": {
       "types": "./dist-types/src/user-plugins/*.d.ts",
       "default": "./src/user-plugins/*.ts"

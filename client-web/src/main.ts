@@ -20,6 +20,14 @@ import { pageShelf, setPageLoadResults } from './user-plugins/page-state.ts'
 // Tauri 版は、データのフォルダを開いてから端末の層につなぐ (change tauri-data-folder。PC は見えない本体のウィンドウ、Android はこのページの Worker)。
 // ブラウザ版は、このページの Worker が OPFS の本体を持つ。
 // ブラウザ版は、本体の用意を始めてから、mount の前にユーザーのプラグインの写しの ui を読む (change user-plugins。URL の `safe` で開いたら読まない)
+// CSP の違反をコンソールのエラーにする (web 版のビルドしたものだけが CSP を持つ。browser-check は console.error で失敗する)
+document.addEventListener('securitypolicyviolation', (event) => {
+  console.error(
+    `CSP violation: ${event.violatedDirective} ${event.blockedURI}`,
+    event.sourceFile,
+    event.lineNumber
+  )
+})
 const router = createShellRouter(createWebHashHistory())
 if (isTauri()) {
   createApp(DataFolderRoot, { resetSecret: resetRegistrationSecret })

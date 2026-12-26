@@ -1,10 +1,23 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { cspApplies, cspMetaTag } from './csp.ts'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // web 版のビルドしたものだけに CSP の meta を入れる (csp.ts)
+    {
+      name: 'nomie-csp',
+      apply: (_, { command }) =>
+        cspApplies({
+          command,
+          tauriPlatform: process.env['TAURI_ENV_PLATFORM'],
+        }),
+      transformIndexHtml: () => [cspMetaTag()],
+    },
+  ],
   server: {
     // OPFS は origin ごとなので、web 版の登録は localhost:35942 に置く。番号が使えなければ別の番号に移らずに起動しない
     port: 35942,
