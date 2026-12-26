@@ -46,7 +46,7 @@ async function logout() {
       <h1 class="workspace-name">{{ handle.workspaceName }}</h1>
       <span class="workspace-server">{{ serverUrl }}</span>
       <span
-        v-if="status.connection"
+        v-if="status.connection && status.connection.status !== 'local'"
         class="connection"
         :data-connection="status.connection.status"
       >

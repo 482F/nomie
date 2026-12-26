@@ -63,7 +63,7 @@ async function remove() {
       {{ openFailureLabel(entry.reason) }}
     </span>
     <span
-      v-else-if="status.connection"
+      v-else-if="status.connection && status.connection.status !== 'local'"
       class="entry-status"
       :data-status="status.connection.status"
     >

@@ -20,7 +20,8 @@ export function connectionLabel(state: ConnectionState): string {
     case 'disconnected':
       return `接続が切れました${retryingSuffix}`
     case 'local':
-      return 'サーバにつながないワークスペースです'
+      // 一覧と外枠は、つながない項目の接続の状態を出さない (サーバの欄に「サーバにつながない」と出す)
+      return 'つながない'
     case 'closed':
       return '閉じました'
     case 'failed':
