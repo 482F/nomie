@@ -600,6 +600,71 @@ describe('形式の違う DB を開かない', () => {
     })
   })
 
+  /** `add` の版が 1 の、body に `title` を持つか持たないかだけが違うプラグイン (版を上げずに body を変えたもの) */
+  function defineBodyPlugin(withTitle: boolean) {
+    const notes = createTableDef('bodyNotes', ({ string }) => ({
+      id: { type: string(), notNull: true },
+    }))
+    return definePlugin()
+      .name('body')
+      .table({ notes })
+      .repository({
+        write: ({ store }) => ({
+          save: (id: string) =>
+            store.table(notes).saveAll([{ id: notes.columns.id.as(id) }]),
+        }),
+      })
+      .schema(({ string }) => ({
+        add: {
+          version: 1,
+          body: {
+            id: string(),
+            ...(withTitle ? { title: string() } : {}),
+          } as { id: ReturnType<typeof string> },
+        },
+      }))
+      .consumer(({ repo }) => ({
+        async add(_meta, { id }) {
+          await repo.save(id)
+        },
+      }))
+      .operation(() => ({
+        add: (id: string) =>
+          withTitle ? [{ id, title: 'title' }] : [{ id }],
+      }))
+      .define()
+  }
+
+  test('版を上げずに body を変える', async () => {
+    const before = defineBodyPlugin(false)
+    const setup = await setupWithFile({ plugins: [before] })
+    const { handle, plugins } = await setup.terminal.open(
+      unreachableSettings(),
+      { body: before }
+    )
+    await plugins.body.operator.add('a')
+    await setup.host().close()
+
+    const restarted = await setup.restart({ plugins: [defineBodyPlugin(true)] })
+
+    expect(statusesOf(restarted)).toEqual([
+      {
+        id: handle.id,
+        status: 'failed',
+        reason: { kind: 'formatChanged', owner: { kind: 'plugin', name: 'body' } },
+      },
+    ])
+  })
+
+  test('版を上げずに body を変えても operation が無ければ作り直す', async () => {
+    const before = defineBodyPlugin(false)
+    const { setup, id } = await openAndClose([before], { body: before })
+
+    const restarted = await setup.restart({ plugins: [defineBodyPlugin(true)] })
+
+    expect(statusesOf(restarted)).toEqual([{ id, status: 'opened' }])
+  })
+
   test('addNote を持つ item の定義で addItem と addNote を呼んだワークスペースを、addNote を持たない item の定義で用意し直すと、形式の変化 (item) で開けない', async () => {
     const setup = await setupWithFile({ plugins: [itemPluginDef] })
     const { handle, plugins } = await setup.terminal.open(
