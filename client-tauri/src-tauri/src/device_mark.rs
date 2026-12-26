@@ -10,7 +10,7 @@ use std::path::Path;
 const PREFIX: &str = "nomie-device-mark-v1:";
 
 /// OS の端末の ID の印。ページが本体の Worker の名前で本体に渡す。読めなければ null (ページは固定の値 `unknown` にする)。
-/// どの環境にも登録し、PC 版 (Windows・Linux) 以外は常に無いことを返す
+/// どの環境にも登録し、Windows・Linux・Android 以外は常に無いことを返す
 #[tauri::command]
 pub fn device_mark() -> Option<String> {
   machine_id().map(|id| mark_of(&id))
@@ -52,7 +52,41 @@ fn machine_id() -> Option<String> {
   (!id.is_empty()).then(|| id.to_owned())
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// Android は `Settings.Secure.ANDROID_ID` (アプリの署名の鍵と端末の利用者ごとの値。工場出荷の状態に戻すと変わる)。
+/// change tauri-data-folder の design のユーザーが判断する点の 9 (共有ストレージのフォルダを別の端末で開けるようになるので、Android も印を持つ)
+#[cfg(target_os = "android")]
+fn machine_id() -> Option<String> {
+  use jni::objects::{JObject, JString, JValue};
+  let context = ndk_context::android_context();
+  // SAFETY: ndk-context は、tao が onCreate で入れたプロセスの JavaVM と Context を返す (secret_store.rs と同じ)
+  let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.ok()?;
+  let mut env = vm.attach_current_thread().ok()?;
+  let activity = unsafe { JObject::from_raw(context.context().cast()) };
+  let result = (|| -> jni::errors::Result<Option<String>> {
+    let resolver = env.call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+    let key = env.new_string("android_id")?;
+    let id = env
+      .call_static_method(
+        "android/provider/Settings$Secure",
+        "getString",
+        "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+        &[JValue::Object(&resolver), JValue::Object(&key)],
+      )?
+      .l()?;
+    if id.is_null() {
+      return Ok(None);
+    }
+    Ok(Some(env.get_string(&JString::from(id))?.into()))
+  })();
+  if env.exception_check().unwrap_or(false) {
+    let _ = env.exception_clear();
+  }
+  let id = result.ok().flatten()?;
+  let id = id.trim();
+  (!id.is_empty()).then(|| id.to_owned())
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
 fn machine_id() -> Option<String> {
   None
 }

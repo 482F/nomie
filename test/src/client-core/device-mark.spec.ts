@@ -19,14 +19,14 @@ describe('ページが印を決める', () => {
     ).toBe(unknownDeviceMark)
   })
 
-  test('Android の Tauri では呼ばずに unknown', async () => {
+  test('Android の Tauri でもコマンドの結果 (ANDROID_ID の印)', async () => {
     expect(
       await decideDeviceMark({
         tauri: true,
         android: true,
-        invokeDeviceMark: never,
+        invokeDeviceMark: () => Promise.resolve(mark),
       })
-    ).toBe(unknownDeviceMark)
+    ).toBe(mark)
   })
 
   test('PC 版の Tauri ではコマンドの結果', async () => {

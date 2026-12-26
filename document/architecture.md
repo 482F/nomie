@@ -365,7 +365,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     ログを失ったまま同じ actorId を使うと、配布済みの operation と `seq` が重複するため
   - 端末固有の保存先は他の端末に複製しない (複製すると actorId が重複し、`seq` が食い違う)
   - 写したときの備え (change `clone-detection`。2026-12-25 にユーザーが決めた): 登録の行に、登録を書いたときの端末の印の写しを持ち、用意のときに今の印と違えば、開く前に actorId を振り直して行に書く。
-    Tauri 版のデータのフォルダは、フォルダを開いた回数を PC の表と比べて、写したか戻したフォルダの actorId を振り直す (change `tauri-data-folder`。Android の印は未着手)。
+    Tauri 版のデータのフォルダは、フォルダを開いた回数を PC の表と比べて、写したか戻したフォルダの actorId を振り直す (change `tauri-data-folder`)。Android の印は `ANDROID_ID` のハッシュにした (同じ change。実機ではまだ確かめていない)。
     印は、Tauri の PC 版は OS の端末の ID (Windows の `MachineGuid`、Linux の `/etc/machine-id`) のハッシュ (Rust のコマンド `device_mark`)、ブラウザ版と Android 版は固定の値 `unknown`。
     ページが印を決めて、本体の Worker への最初のメッセージ (起動の引数) で渡す (`client-core/src/device-mark.ts`・`host-start.ts`)。振り直しはどの端末で起きても安全 (この端末が新しい端末に見え、古い actorId の operation はほかの端末のものとしてログに残る) なので、違う理由は問わない。
     見つけるのは Tauri の PC 版のデータを別の PC に写した場合だけで、ほかの写し方と巻き戻しは見つけない (backlog の「同期の改善」)

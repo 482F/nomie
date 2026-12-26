@@ -54,7 +54,7 @@ describe('扱いを決める', () => {
     const start = await decideHostStart({
       tauri: true,
       android: true,
-      invokeDeviceMark: never,
+      invokeDeviceMark: async () => null,
       invokeSecret,
     })
     expect(start.passwords).toMatchObject({
