@@ -8,12 +8,20 @@ import {
 } from '@my/util/sql-store/interface.ts'
 import {
   AlreadyOpenError,
+  LocalWorkspaceError,
   PasswordRequiredError,
   SecretStoreUnavailableError,
   TerminalClosedError,
   WorkspaceClosedError,
 } from './errors.ts'
 import {
+  isLocalConnection,
+  isLocalServerUrl,
+  localServerUrlOf,
+  type LocalConnection,
+} from './local-workspace.ts'
+import {
+  noPasswordColumns,
   openPassword,
   passwordColumns,
   writePasswords,
@@ -88,14 +96,19 @@ export type TerminalHandle = Omit<OpenedWorkspace, 'close' | 'reconnectWith'>
 export type TerminalEntry = { id: string } & (
   | {
       status: 'opened'
-      serverUrl: string
+      /** サーバの URL。つながない項目は null */
+      serverUrl: string | null
       workspaceName: string
+      /** サーバにつながない項目か */
+      local: boolean
       handle: TerminalHandle
     }
   | {
       status: 'failed'
+      /** サーバの URL。つながない項目と、登録を読めない項目は null */
       serverUrl: string | null
       workspaceName: string | null
+      local: boolean
       reason: OpenFailure
     }
 )
@@ -114,8 +127,8 @@ export type Terminal = Awaited<ReturnType<typeof createTerminal>>
 type Registered = {
   /** 同じワークスペースを見分けるキー (`workspaceKey`) */
   key: string
-  /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える)。パスワードの null は読めない */
-  settings: StoredConnection
+  /** 保存した接続の設定 (`changeConnection` が、`key` と一緒に替える)。パスワードの null は読めない。つながない登録はサーバの設定を持たない */
+  settings: StoredConnection | LocalConnection
   /** このフォルダの端末固有の DB (端末の層が持ち、`remove` と `close` で閉じる) */
   local: LocalDb
 }
@@ -156,6 +169,7 @@ type FolderRead =
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  * @param options.metering 従量制の回線かを、どう知るか (`setMetered` で知らせるか、知る手段が無いか)
  * @param options.ensurePlugins 登録に足すプラグインの名前の一覧 (省略すると空)。用意で読めた登録の名前の一覧に無ければ後ろに足して開き、開けたら登録の行に書く。足すだけで、消さない
+ * @param options.ensurePluginsByFolder フォルダごとに足すプラグインの名前 (省略すると空)。足し方は `ensurePlugins` と同じで、その後ろに足す
  * @param options.deviceMark この端末の印。登録の行の印と違えば、用意で開く前に actorId を振り直す (作り方は呼ぶ側が決め、ここは文字列として比べるだけ)
  * @param options.passwords 登録のパスワードの扱い (平文・鍵・使えない。`registration-password.ts`)
  * @param options.reassignFolders 端末の印によらず、用意で actorId を振り直すフォルダの ID (戻した写しを見つけた。change tauri-data-folder)
@@ -169,6 +183,7 @@ export async function createTerminal({
   deviceMark,
   passwords,
   ensurePlugins = [],
+  ensurePluginsByFolder = new Map(),
   reconnect,
   blobOptions = defaultBlobOptions,
   reassignFolders = new Set(),
@@ -181,6 +196,8 @@ export async function createTerminal({
   deviceMark: string
   passwords: RegistrationPasswords
   ensurePlugins?: readonly string[]
+  /** フォルダの ID → そのフォルダの登録に足すプラグインの名前の一覧 (ユーザーのプラグイン)。開けるプラグインの一覧に無い名前は、その登録を「入っていないプラグイン」にする */
+  ensurePluginsByFolder?: ReadonlyMap<string, readonly string[]>
   /** 開くワークスペースの、接続し直す間隔と試行の上限。省略すると既定 */
   reconnect?: ReconnectOptions
   /** 中身 (blob) の口の時計と間隔。省略すると既定 */
@@ -376,7 +393,11 @@ export async function createTerminal({
   async function readSettings(
     row: RegistrationRow,
     local: LocalDb
-  ): Promise<StoredConnection> {
+  ): Promise<StoredConnection | LocalConnection> {
+    // つながない登録は、パスワードの無い印を読まない (文字列での判定は、登録の行の読み書きの 1 か所)
+    if (isLocalServerUrl(row.serverUrl)) {
+      return { local: { name: row.workspaceName } }
+    }
     const server = await openPassword(passwords, row.serverPass)
     const workspace = await openPassword(passwords, row.workspacePass)
     if (
@@ -536,14 +557,21 @@ export async function createTerminal({
   async function openRegistered(
     folder: string,
     row: RegistrationRow,
-    settings: StoredConnection,
+    settings: StoredConnection | LocalConnection,
     local: LocalDb
   ): Promise<{ handle: OpenedWorkspace } | { reason: OpenFailure }> {
-    // 登録の名前の一覧の後ろに、足す一覧の名前で無いものを渡した順で足す (足した一覧で開けなければ、行は変えない)
+    // 登録の名前の一覧の後ろに、足す一覧とフォルダごとの名前で無いものを渡した順で足す (足した一覧で開けなければ、行は変えない)
     const names = [
-      ...row.plugins,
-      ...ensurePlugins.filter((name) => !row.plugins.includes(name)),
+      ...new Set([
+        ...row.plugins,
+        ...ensurePlugins,
+        ...(ensurePluginsByFolder.get(folder) ?? []),
+      ]),
     ]
+    const missing = names.filter((name) => !definitions.has(name))
+    if (missing.length > 0) {
+      return { reason: { kind: 'missingPlugins', names: missing } }
+    }
     try {
       const defs = definitionsOf(names)
       const connection = await storage.openWorkspaceDb(folder)
@@ -618,17 +646,33 @@ export async function createTerminal({
    * 行を使える状態にする。途中で失敗したら、開いたものを閉じてフォルダを消す
    */
   async function register(
-    connection: ConnectionSettings,
+    connection: ConnectionSettings | LocalConnection,
     names: readonly string[]
   ): Promise<{ id: string; handle: TerminalHandle }> {
     assertOpen()
     const defs = definitionsOf(names)
-    // パスワードを書けない (保管庫を使えない) なら、何も作らずに失敗する。暗号文は行を書く前に作る
-    const columns = await passwordColumns(passwords, {
-      serverPass: connection.server.pass,
-      workspacePass: connection.workspace.pass,
-    })
-    const key = workspaceKey(connection.server.url, connection.workspace.name)
+    // フォルダの ID を作るのはここだけ。actorId を作るのは、ここ (新しいワークスペース DB は、必ず新しい actorId を持つ) と、用意で端末の印が違ったときの振り直しだけ
+    const id = crypto.randomUUID()
+    const actorId = crypto.randomUUID()
+    if (!isLocalConnection(connection) && isLocalServerUrl(connection.server.url)) {
+      throw new LocalWorkspaceError()
+    }
+    // パスワードを書けない (保管庫を使えない) なら、何も作らずに失敗する。暗号文は行を書く前に作る。つながない登録はパスワードの無い印を書く
+    const row = isLocalConnection(connection)
+      ? {
+          serverUrl: localServerUrlOf(id),
+          workspaceName: connection.local.name,
+          ...noPasswordColumns(),
+        }
+      : {
+          serverUrl: connection.server.url,
+          workspaceName: connection.workspace.name,
+          ...(await passwordColumns(passwords, {
+            serverPass: connection.server.pass,
+            workspacePass: connection.workspace.pass,
+          })),
+        }
+    const key = workspaceKey(row.serverUrl, row.workspaceName)
     if (
       opening.has(key) ||
       [...entries.values()].some(
@@ -640,9 +684,6 @@ export async function createTerminal({
     opening.add(key)
     try {
       await removingByKey.get(key)
-      // フォルダの ID を作るのはここだけ。actorId を作るのは、ここ (新しいワークスペース DB は、必ず新しい actorId を持つ) と、用意で端末の印が違ったときの振り直しだけ
-      const id = crypto.randomUUID()
-      const actorId = crypto.randomUUID()
       let local: LocalDb | undefined
       let handle: OpenedWorkspace | undefined
       try {
@@ -660,10 +701,7 @@ export async function createTerminal({
               deviceMark,
               state: 'creating',
               position,
-              serverUrl: connection.server.url,
-              serverPass: columns.serverPass,
-              workspaceName: connection.workspace.name,
-              workspacePass: columns.workspacePass,
+              ...row,
               plugins: [...names],
               user: null,
             },
@@ -722,6 +760,10 @@ export async function createTerminal({
       return entry
     }
     const { key: oldKey, settings, local } = openedEntry()
+    // つながない登録は接続の設定を持たない。`local://` の URL には変えない
+    if (isLocalConnection(settings) || isLocalServerUrl(change.serverUrl)) {
+      throw new LocalWorkspaceError()
+    }
     // 読めないパスワード (null) は補えない (change `os-secret-store` の design の Decision 4)
     const serverPass = change.serverPass ?? settings.server.pass
     const workspacePass = change.workspacePass ?? settings.workspace.pass
@@ -832,6 +874,16 @@ export async function createTerminal({
       return trackPending(register(connection, names))
     },
     /**
+     * サーバにつながないワークスペース (change user-plugins) を、名前とプラグインの名前の一覧で登録して開く。
+     * 同じ名前を幾つでも登録できる。ほかは `open` と同じ
+     */
+    openLocal(
+      name: string,
+      names: readonly string[]
+    ): Promise<{ id: string; handle: TerminalHandle }> {
+      return trackPending(register({ local: { name } }, names))
+    },
+    /**
      * 開いた項目の保存した接続の設定 (サーバの URL と 2 つのパスワード) を変え、新しい設定で接続し直す。
      * 端末固有の DB に書けたら、一覧のサーバの URL を替えて `updated` を出し、接続の状態を接続中にしてから resolve する。接続の結果は待たない。
      * 続けて呼んだ変更は 1 つずつ順に行う。書けなければ何も変えずに失敗する。
@@ -861,17 +913,23 @@ export async function createTerminal({
             id,
             serverUrl: null,
             workspaceName: null,
+            local: false,
             status: 'failed',
             reason: entry.reason,
           }
         }
-        const serverUrl = entry.settings.server.url
-        const workspaceName = entry.settings.workspace.name
+        const { settings } = entry
+        const local = isLocalConnection(settings)
+        const serverUrl = local ? null : settings.server.url
+        const workspaceName = local
+          ? settings.local.name
+          : settings.workspace.name
         return entry.status === 'opened'
           ? {
               id,
               serverUrl,
               workspaceName,
+              local,
               status: 'opened',
               handle: entry.handle,
             }
@@ -879,6 +937,7 @@ export async function createTerminal({
               id,
               serverUrl,
               workspaceName,
+              local,
               status: 'failed',
               reason: entry.reason,
             }

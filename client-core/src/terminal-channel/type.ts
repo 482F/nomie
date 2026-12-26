@@ -52,6 +52,8 @@ export type OpenFailure =
   | { kind: 'missing' }
   /** フォルダに端末固有の DB が無い (空の DB を含む。ワークスペース DB はある) */
   | { kind: 'localMissing' }
+  /** 開くプラグインの名前の一覧に、開けるプラグインの一覧に無い名前がある (ユーザーのプラグインの写しを消した、など) */
+  | { kind: 'missingPlugins'; names: string[] }
   /** その他の失敗 */
   | { kind: 'error'; error: ErrorSummary }
 
@@ -63,8 +65,11 @@ export type SecretStoreState =
 /** 画面の側に写す、開いた項目のハンドルの状態 */
 export type HandleState = {
   id: string
-  serverUrl: string
+  /** つながない項目 (change user-plugins) は null */
+  serverUrl: string | null
   workspaceName: string
+  /** サーバにつながない項目か */
+  local: boolean
   /** 読み込んだプラグイン (開いた後は変わらない) */
   plugins: LoadedPluginInfo[]
   user: string | null
@@ -81,6 +86,7 @@ export type EntryState =
       serverUrl: string | null
       /** 登録を読めない項目は null */
       workspaceName: string | null
+      local: boolean
       reason: OpenFailure
     }
 
@@ -89,6 +95,11 @@ export type Request =
   | {
       type: 'open'
       connection: ConnectionSettings
+      plugins: { name: string; format: PluginFormat }[]
+    }
+  | {
+      type: 'openLocal'
+      name: string
       plugins: { name: string; format: PluginFormat }[]
     }
   | { type: 'createWorkspaceOnServer'; connection: ConnectionSettings }
@@ -201,7 +212,7 @@ export type Notification =
    */
   | { type: 'removed'; workspace: string }
   /** 開いた項目の接続の設定を変えた (パスワードは知らせない) */
-  | { type: 'updated'; workspace: string; serverUrl: string }
+  | { type: 'updated'; workspace: string; serverUrl: string | null }
   | { type: 'changed'; workspace: string; plugins: string[] }
   | {
       type: 'userChanged'

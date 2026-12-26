@@ -169,6 +169,17 @@ export async function passwordColumns(
   }
 }
 
+/**
+ * サーバにつながない登録 (change user-plugins) の 2 列に書く、パスワードの無い印。パスワードではないので、暗号文にも平文にもしない
+ * (つながない登録は保管庫を使えなくても作れ、用意で 2 列を読まない)
+ */
+export function noPasswordColumns(): PasswordColumns {
+  return {
+    serverPass: '' as StoredPassword,
+    workspacePass: '' as StoredPassword,
+  }
+}
+
 const registrationTable = raw(sqlTableName(registrationTableDef))
 const { serverUrl, serverPass, workspacePass } = registrationTableDef.columns
 

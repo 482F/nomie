@@ -1,3 +1,4 @@
+import { isLocalServerUrl } from '@nomie/client-core/local-workspace.ts'
 import { isSameWorkspaceName } from '@nomie/client-core/workspace-key.ts'
 import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
 import type { RecordType } from './record-types.ts'
@@ -5,7 +6,8 @@ import type { RecordType } from './record-types.ts'
 /*
  * 画面の URL (architecture.md の「ルーティングと URL」)。部品は URL を文字列で組み立てず、ここの関数が返す route の名前と params を使う
  * (文字列の符号化は vue-router に任せる。eslint が、このファイルと router.ts の外で `/w/` で始まる文字列を禁じる)。
- * `#/w/<server>/<ws>/<UI プラグイン>/<画面>`: `<server>` はサーバの URL から scheme を落とした文字列、`<ws>` はワークスペースの名前
+ * `#/w/<server>/<ws>/<UI プラグイン>/<画面>`: `<server>` はサーバの URL から scheme を落とした文字列、`<ws>` はワークスペースの名前。
+ * サーバにつながない項目 (change user-plugins) の `<server>` は `~<フォルダの ID>` (`~` はホスト名の先頭に来ない)
  */
 
 /** route の名前 */
@@ -23,20 +25,40 @@ export type ScreenTarget = {
   query?: LocationQueryRaw
 }
 
-/** 一覧の項目のうち、URL に使うもの。登録を読めない項目は、どちらも null */
-type EntryAddress = { serverUrl: string | null; workspaceName: string | null }
-
-/** サーバの URL と名前のある項目 (登録を読めた項目) */
-export type Addressed<Entry> = Entry & {
-  serverUrl: string
-  workspaceName: string
+/** 一覧の項目のうち、URL に使うもの。登録を読めない項目は、サーバの URL も名前も null。つながない項目は、サーバの URL が null */
+type EntryAddress = {
+  id: string
+  serverUrl: string | null
+  workspaceName: string | null
+  local: boolean
 }
 
-/** サーバの URL と名前のある項目か (登録を読めない項目は、URL にも探す対象にもならない) */
+/** URL にできる項目 (登録を読めた項目。つながない項目か、サーバの URL のある項目) */
+export type Addressed<Entry> = Entry & {
+  workspaceName: string
+} & ({ local: true } | { local: false; serverUrl: string })
+
+/** URL にできる項目か (登録を読めない項目は、URL にも探す対象にもならない) */
 export function isAddressed<Entry extends EntryAddress>(
   entry: Entry
 ): entry is Addressed<Entry> {
-  return entry.serverUrl !== null && entry.workspaceName !== null
+  return (
+    entry.workspaceName !== null && (entry.local || entry.serverUrl !== null)
+  )
+}
+
+const localSegmentPrefix = '~'
+
+/** URL のサーバの区間が、つながない項目のものか */
+export function isLocalSegment(segment: string): boolean {
+  return segment.startsWith(localSegmentPrefix)
+}
+
+/** 項目の URL のサーバの区間 */
+export function segmentOf(entry: Addressed<EntryAddress>): string {
+  return entry.local
+    ? `${localSegmentPrefix}${entry.id}`
+    : serverSegment(entry.serverUrl)
 }
 
 /** サーバの URL から scheme (`^[a-z][a-z0-9+.-]*://`) を落とした区間。scheme が無ければそのまま */
@@ -46,6 +68,9 @@ export function serverSegment(serverUrl: string): string {
 
 /** サーバの URL として送れない理由 (scheme の後が空)。送れるなら null。接続の設定を入れるフォームが使う */
 export function serverUrlProblem(serverUrl: string): string | null {
+  if (isLocalServerUrl(serverUrl)) {
+    return 'local:// はサーバにつながないワークスペースの印なので、サーバの URL に使えません'
+  }
   return serverSegment(serverUrl) === ''
     ? 'サーバの URL を入れてください'
     : null
@@ -89,14 +114,10 @@ export function recordLocation(
 
 /** 項目の画面の route (既定の画面は shell/ui-plugins.ts の `defaultScreen`。url.ts は UI プラグインを import しない) */
 export function workspaceLocation(
-  entry: { serverUrl: string; workspaceName: string },
+  entry: Addressed<EntryAddress>,
   target: ScreenTarget
 ): RouteLocationRaw {
-  return screenLocation(
-    serverSegment(entry.serverUrl),
-    entry.workspaceName,
-    target
-  )
+  return screenLocation(segmentOf(entry), entry.workspaceName, target)
 }
 
 /** 項目に画面への link を置けるか (登録を読めた項目で、サーバの区間と名前がともに空でない。空の区間は URL にできない) */
@@ -104,9 +125,7 @@ export function canLink<Entry extends EntryAddress>(
   entry: Entry
 ): entry is Addressed<Entry> {
   return (
-    isAddressed(entry) &&
-    serverSegment(entry.serverUrl) !== '' &&
-    entry.workspaceName !== ''
+    isAddressed(entry) && segmentOf(entry) !== '' && entry.workspaceName !== ''
   )
 }
 
@@ -118,7 +137,8 @@ export type FindResult<Entry> =
 
 /**
  * URL の区間と名前から登録を探す。サーバの区間と名前がともに合う項目、無ければ名前だけが合う項目を求め、
- * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる。登録を読めない項目は探さない
+ * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる。登録を読めない項目は探さない。
+ * つながない項目は、区間 (`~<フォルダの ID>`) と名前がともに合うときだけ当てる (名前だけでは当てない)
  */
 export function findWorkspace<Entry extends EntryAddress>(
   entries: readonly Entry[],
@@ -127,10 +147,15 @@ export function findWorkspace<Entry extends EntryAddress>(
   const named = entries
     .filter(isAddressed)
     .filter((entry) => isSameWorkspaceName(entry.workspaceName, address.ws))
-  const exact = named.filter(
-    (entry) => serverSegment(entry.serverUrl) === address.server
-  )
-  const candidates = exact.length > 0 ? exact : named
+  if (isLocalSegment(address.server)) {
+    const local = named.find(
+      (entry) => entry.local && segmentOf(entry) === address.server
+    )
+    return local ? { kind: 'found', entry: local } : { kind: 'none' }
+  }
+  const servers = named.filter((entry) => !entry.local)
+  const exact = servers.filter((entry) => segmentOf(entry) === address.server)
+  const candidates = exact.length > 0 ? exact : servers
   const [first] = candidates
   if (first === undefined) {
     return { kind: 'none' }

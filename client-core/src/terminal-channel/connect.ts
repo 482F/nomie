@@ -108,14 +108,18 @@ export type WorkspaceHandle = ReturnType<typeof createHandle>['handle']
 export type WorkspaceEntry = { id: string } & (
   | {
       status: 'opened'
-      serverUrl: string
+      /** つながない項目は null */
+      serverUrl: string | null
       workspaceName: string
+      /** サーバにつながない項目か (change user-plugins) */
+      local: boolean
       handle: WorkspaceHandle
     }
   | {
       status: 'failed'
       serverUrl: string | null
       workspaceName: string | null
+      local: boolean
       reason: OpenFailure
     }
 )
@@ -454,7 +458,8 @@ export async function connectTerminal(port: TerminalPort) {
     string,
     | {
         status: 'opened'
-        serverUrl: string
+        serverUrl: string | null
+        local: boolean
         replica: ReturnType<typeof createHandle>
       }
     | { status: 'failed'; state: Extract<EntryState, { status: 'failed' }> }
@@ -508,10 +513,41 @@ export async function connectTerminal(port: TerminalPort) {
     requestChunk: async (request, bytes) => (await post(request, bytes)).bytes,
   }
 
+  /** 開く要求を送り、開いた項目のハンドルと、渡した定義の組の公開面を返す (`open` と `openLocal`) */
+  async function openWith<const Defs extends PluginDefs>(
+    target:
+      | { type: 'open'; connection: ConnectionSettings }
+      | { type: 'openLocal'; name: string },
+    defs: Defs
+  ): Promise<{ handle: WorkspaceHandle } & Selected<Defs>> {
+    const value = await request({
+      ...target,
+      plugins: Object.values(defs).map((def) => ({
+        name: def.name,
+        format: describePluginFormat(def),
+      })),
+    })
+    if (typeof value !== 'string') {
+      throw new Error('invalid response of open')
+    }
+    // added の知らせは応答より先に届く。無ければ、応答までの間に外した
+    const entry = entries.get(value)
+    if (entry?.status !== 'opened') {
+      throw new WorkspaceClosedError()
+    }
+    const { handle } = entry.replica
+    const selected = handle.select(defs)
+    if (!selected) {
+      throw new Error('the opened plugins are not loaded')
+    }
+    return { handle, ...selected }
+  }
+
   function addOpened(state: HandleState) {
     entries.set(state.id, {
       status: 'opened',
       serverUrl: state.serverUrl,
+      local: state.local,
       replica: createHandle(state, requester),
     })
   }
@@ -681,28 +717,16 @@ export async function connectTerminal(port: TerminalPort) {
       defs: Defs
     ): Promise<{ handle: WorkspaceHandle } & Selected<Defs>> {
       assertJsonValue(connection)
-      const value = await request({
-        type: 'open',
-        connection,
-        plugins: Object.values(defs).map((def) => ({
-          name: def.name,
-          format: describePluginFormat(def),
-        })),
-      })
-      if (typeof value !== 'string') {
-        throw new Error('invalid response of open')
-      }
-      // added の知らせは応答より先に届く。無ければ、応答までの間に外した
-      const entry = entries.get(value)
-      if (entry?.status !== 'opened') {
-        throw new WorkspaceClosedError()
-      }
-      const { handle } = entry.replica
-      const selected = handle.select(defs)
-      if (!selected) {
-        throw new Error('the opened plugins are not loaded')
-      }
-      return { handle, ...selected }
+      return await openWith({ type: 'open', connection }, defs)
+    },
+    /**
+     * サーバにつながないワークスペース (change user-plugins) を、名前とプラグインの定義の組で登録して開く。ほかは `open` と同じ
+     */
+    async openLocal<const Defs extends PluginDefs>(
+      name: string,
+      defs: Defs
+    ): Promise<{ handle: WorkspaceHandle } & Selected<Defs>> {
+      return await openWith({ type: 'openLocal', name }, defs)
     },
     /** サーバにワークスペースを作る (本体で行う)。開かない */
     async createWorkspaceOnServer(connection: ConnectionSettings) {
@@ -718,14 +742,22 @@ export async function connectTerminal(port: TerminalPort) {
     list(): WorkspaceEntry[] {
       return [...entries.values()].map((entry): WorkspaceEntry => {
         if (entry.status === 'failed') {
-          const { id, serverUrl, workspaceName, reason } = entry.state
-          return { id, serverUrl, workspaceName, status: 'failed', reason }
+          const { id, serverUrl, workspaceName, local, reason } = entry.state
+          return {
+            id,
+            serverUrl,
+            workspaceName,
+            local,
+            status: 'failed',
+            reason,
+          }
         }
         const { handle } = entry.replica
         return {
           id: handle.id,
           serverUrl: entry.serverUrl,
           workspaceName: handle.workspaceName,
+          local: entry.local,
           status: 'opened',
           handle,
         }

@@ -51,7 +51,10 @@ async function remove() {
     <span v-else class="entry-name" data-unreadable>
       登録を読めないワークスペース
     </span>
-    <span class="entry-server">{{ entry.serverUrl }}</span>
+    <span v-if="entry.local" class="entry-server" data-local>
+      サーバにつながない (試す用)
+    </span>
+    <span v-else class="entry-server">{{ entry.serverUrl }}</span>
     <span
       v-if="entry.status === 'failed'"
       class="entry-status"
@@ -66,7 +69,7 @@ async function remove() {
     >
       {{ connectionLabel(status.connection) }}
     </span>
-    <template v-if="entry.status === 'opened'">
+    <template v-if="entry.status === 'opened' && entry.serverUrl !== null">
       <UiButton
         v-if="!editing"
         variant="secondary"
@@ -75,7 +78,12 @@ async function remove() {
       >
         接続の設定
       </UiButton>
-      <ConnectionForm v-else :entry="entry" @close="editing = false" />
+      <ConnectionForm
+        v-else
+        :entry="entry"
+        :server-url="entry.serverUrl"
+        @close="editing = false"
+      />
     </template>
     <UiButton
       v-if="!confirming"

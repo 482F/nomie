@@ -410,6 +410,7 @@ describe('同じワークスペースを 2 つ開かない', () => {
         id: handle.id,
         serverUrl: settings.server.url,
         workspaceName: settings.workspace.name,
+        local: false,
         status: 'failed',
         reason: { kind: 'missing' },
       },
@@ -728,6 +729,7 @@ describe('開けなかった登録', () => {
         id: handle.id,
         serverUrl: settings.server.url,
         workspaceName: settings.workspace.name,
+        local: false,
         status: 'failed',
         reason: { kind: 'missing' },
       },
@@ -764,7 +766,7 @@ describe('開けなかった登録', () => {
     }
   })
 
-  test('開けるプラグインから無くなった名前を含む登録は、その他の失敗で開けない', async () => {
+  test('開けるプラグインから無くなった名前を含む登録は、入っていないプラグインで開けない', async () => {
     const setup = await setupWithFile({
       plugins: Object.values(builtinPluginDefs),
     })
@@ -778,10 +780,7 @@ describe('開けなかった登録', () => {
       {
         id: handle.id,
         status: 'failed',
-        reason: {
-          kind: 'error',
-          error: { message: expect.stringContaining("plugin 'message'") },
-        },
+        reason: { kind: 'missingPlugins', names: ['message'] },
       },
     ])
   })
@@ -940,6 +939,7 @@ describe('フォルダの読み分け', () => {
         id: folder,
         serverUrl: null,
         workspaceName: null,
+        local: false,
         status: 'failed',
         reason: { kind: 'localMissing' },
       },
@@ -1291,6 +1291,7 @@ describe('用意の結果を通り道の向こうに知らせる', () => {
         id: handle.id,
         serverUrl: null,
         workspaceName: null,
+        local: false,
         status: 'failed',
         reason: { kind: 'formatChanged', owner: registrationsOwner },
       },

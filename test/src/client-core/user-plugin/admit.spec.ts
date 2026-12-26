@@ -31,7 +31,7 @@ function manifestOf(name: string): PluginManifest {
 async function loadCopy(
   name: string,
   options: Parameters<typeof coreEntry>[0] = {}
-): Promise<LoadedCopy> {
+): Promise<Extract<LoadedCopy, { module: unknown }>> {
   const module = await createHostLoader().load(coreEntry({ name, ...options }))
   return { name, manifest: manifestOf(name), module }
 }

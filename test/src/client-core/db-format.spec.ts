@@ -856,6 +856,7 @@ describe('形式の違う DB を開かない', () => {
         id,
         serverUrl: null,
         workspaceName: null,
+        local: false,
         status: 'failed',
         reason: {
           kind: 'formatChanged',

@@ -19,6 +19,8 @@ export function connectionLabel(state: ConnectionState): string {
       return '接続しました'
     case 'disconnected':
       return `接続が切れました${retryingSuffix}`
+    case 'local':
+      return 'サーバにつながないワークスペースです'
     case 'closed':
       return '閉じました'
     case 'failed':
@@ -76,6 +78,8 @@ export function openFailureLabel(reason: OpenFailure): string {
       return 'ワークスペースのデータが見つからないので開けません'
     case 'localMissing':
       return 'この端末の登録のデータが見つからないので開けません'
+    case 'missingPlugins':
+      return `この端末に入っていないプラグインを使うので開けません (${reason.names.join(', ')})`
     case 'error':
       return `開けません (${errorLabel(reason.error)})`
   }
