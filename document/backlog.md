@@ -398,7 +398,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     (「同期の改善」の「読み込んでいないプラグインの operation を捨てる作りの見直し」の候補は採らない)。
     ワークスペースの ID は常駐の端末と関係なく要るので、「次に作る順」の 2 として残す
   - この運用で残る弱点 (2026-12-14 にユーザーがすべて受け入れた): web 版のデータはブラウザの保存領域 (OPFS は標準ではベストエフォート) にしか無く、
-    消されるとその端末にしか無い operation を失う (web 版は試用と割り切る。Tauri 版も今は webview の OPFS に置くので同じで、アンインストールとアプリのデータの消去でも消える。ファイルか sqlcipher に移すまで (「client-tauri」)。起動時にページで `navigator.storage.persist()` を求める。結果は問わず、消されうることは受け入れる。2026-12-14。change `persist-client-web`)。
+    消されるとその端末にしか無い operation を失う (web 版は試用と割り切る。Tauri 版はデータのフォルダの sqlcipher に移した (change `tauri-data-folder`。Android の既定のフォルダはアプリの中なので、アンインストールで消える)。起動時にページで `navigator.storage.persist()` を求める。結果は問わず、消されうることは受け入れる。2026-12-14。change `persist-client-web`)。
     最後の 1 件の取り逃し (「同期の改善」) は、次に欠番に気付くかつなぎ直すまで届かない。
     後からプラグインを足すと、過去の operation を持つ端末と同時に接続する必要がある (仕様)
 
@@ -618,23 +618,27 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   外から WSL の pinipi へ Tailscale でつなぐ (WSL の側は `tailscale serve` で 25891 番を tailnet に出してある。Android に Tailscale を入れ、`ws://<WSL の tailnet の IP>:25891` でつなぐ。2026-12-25 に moto g24 の nomie から Tailscale でつながった (ユーザーが確かめた)。端末のプライベート DNS とぶつかるので Tailscale の DNS は切り、名前でなく IP を使う)
 - Android の署名 (2026-12-25 にユーザーが後回しにした): 鍵はユーザーの PC で作り、nomie 用のリポジトリ (ユーザーが用意する) の Actions の secret に入れ、release の APK を Actions でビルドして署名する。
   pnote では Actions を動かさず、workflow も置かない。release の APK を実機で確かめる (`client-tauri-base` の tasks の 2.4 と 5.1)
-- LAN の IP の中継サーバへの `ws://` (Windows の Local Network Access、Android の平文の設定) は確かめていない (Windows は WSL の pinipi に `localhost` でつなぐ)
+- LAN の IP の中継サーバへの `ws://` (Windows の Local Network Access、Android の平文の設定) は確かめていない (Windows は WSL の pinipi に `localhost` でつなぐ)。
+  問題が起きるまで対応しない (2026-12-25 のユーザーの判断。中継サーバは、のちに VPS の `wss://` でつなぐ想定)
 - Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
   2026-12-25 の時点では一覧は出る (端末固有の DB を保存できていない) が、ワークスペースを作ると「Backend does not support this operation」で開けない。
   確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
-- CSP (`client-tauri-base` の design の Decision 6)。Gradle の依存は lockfile が無く、依存の検査の外にある
+- CSP (`client-tauri-base` の design の Decision 6): ユーザーのプラグインの読み込みを作るときに一緒に考える (2026-12-25 のユーザーの判断)。Gradle の依存は lockfile が無く、依存の検査の外にある
 - ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:
   - 裏の同期 (Android) は、Rust の `secret_store::get_or_create("registration-passwords-v1")` で同じ鍵を読み、同じ形式 (`client-core/src/registration-password.ts`) で開く。Rust で開く口はまだ無い
   - 確かめたのは Windows (WSL 経由の native-check)、Android のエミュレーター、Linux の Secret Service (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは除く)。
     Android の実機と、本番の (release の) アプリは確かめていない
   - 保管庫の項目を消す口 (アンインストールでは消えない OS がある)。使う change が足す
-- sqlcipher で DB を暗号化する (https://github.com/tauri-apps/plugins-workspace/pull/2553)。
-  ワークスペース DB だけでなく端末 DB も暗号化する (端末 DB は、ワークスペースとサーバのパスワードを平文で保存しているので、暗号化しないとそこが弱い所として残る)。
-  鍵は保存先の口の実装が持つので、口の形は変えない見込み。形式の記録と照合は SQL だけを使うので、sqlcipher でも変わらない見込み (未確認。`persist-terminal` の design の Decision 1)
-- 本体 (端末の層) を置く場所と、ウィンドウの間の通り道を決める (architecture.md の「画面と本体を分ける」の前提。未確認)。
-  候補は隠したウィンドウ (見えない webview の JS と timer が間引かれないかが未確認) と、別のプロセス (Node などで本体を動かし、ウィンドウとは localhost の WebSocket でつなぐ。
-  実行環境を同梱する大きさ、node:sqlite で sqlcipher が使えないこと、通り道の保護 (起動ごとのトークンや Origin の検査) を払う)。
-  通り道の開け閉めが繰り返されるので、画面の文脈が閉じたことの知らせを通り道のメッセージに足し、本体が落ちたことの検出を決める
+- ~~sqlcipher で DB を暗号化する~~・~~本体を置く場所とウィンドウの間の通り道~~ (作った。2026-12-26。change `tauri-data-folder`、未 push):
+  データは目印 `workspaces.nomie` のあるデータのフォルダに、フォルダごとの鍵の sqlcipher で置く (鍵は端末の鍵と合言葉で包む)。
+  PC 版は、データのフォルダごとに見えない本体のウィンドウを作り、画面のウィンドウとは Rust が中継する。Android 版は 1 つのウィンドウが画面と本体を兼ねる。
+  Windows では `.nomie` を関連付け、目印を開くとそのフォルダの窓を開く。確かめたのは Linux (tauri-driver)・Windows (ユーザーの PC。識別子 `net.f482.nomie.dev` の版)・Android のエミュレーター。残したこと:
+  - Android の実機と aarch64 のビルド、Android の共有ストレージのフォルダ (「すべてのファイルへのアクセス」の許可)
+  - Android の戻るボタン: エミュレーターでは落ちず、プロセスと DB の接続が残る (実機では異常終了した。裏の同期のスレッドと切り分ける)
+  - 通り道が閉じたときの、その通り道が始めた処理の取り消し (`tauri-data-folder` の tasks 2.4)、既定のデータのフォルダを外す画面
+- サービスの画面の窓 (`tauri-data-folder` の design の Decision 10。2026-12-25 にユーザーが決めた): Tauri の中で既存のサービスにログインし、独自のプラグインの挙動を載せる窓。
+  PC 版だけ (Android 版は今のところ作らない。確定ではない)。nomie 自身の窓は incognito のまま、サービスの窓は PC の側の WebView の保存領域をワークスペースごとに分けて持つ
+  (保存領域の名前はワークスペースの ID の HMAC。PC にデータのフォルダの場所を残さない)。作るのは、プラグインの読み込みを作るとき
 
 - 従量制の回線かの判定 (添付ファイルの取り寄せが使う。画面の側から `setMetered` で知らせる)
   - Android: `NET_CAPABILITY_NOT_METERED` を見る小さなプラグイン (Kotlin) を書く

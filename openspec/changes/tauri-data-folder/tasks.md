@@ -75,9 +75,9 @@
 ## 5. 文書
 
 - [ ] 5.1 architecture.md の「画面と本体を分ける」の前提 (Tauri の置き場所)、「ワークスペースを開く関数とハンドル」の前提、「端末固有の情報をワークスペース DB に持たない」の印 (Android も印を持つ、戻した写しを見つける) とパスワード (Tauri 版は DB ごと暗号化) を、確かめた結果で書き直す
-- [ ] 5.2 backlog の「client-tauri」: 済んだ項目、CSP はユーザーのプラグインの読み込みのときに考える、LAN の `ws://` は問題が起きるまで対応しない (どちらも 2026-12-25 のユーザーの判断)
+- [x] 5.2 backlog の「client-tauri」: 済んだ項目、CSP はユーザーのプラグインの読み込みのときに考える、LAN の `ws://` は問題が起きるまで対応しない (どちらも 2026-12-25 のユーザーの判断)
 - [ ] 5.3 readme と CLAUDE.md (データのフォルダ、Linux の Tauri の確かめ方)
 - [ ] 5.6 web-host の spec の「本体の側を import するのは本体の Worker の入口だけ」と「MessagePort でつなぐ」を、host.ts を分けた形と Tauri の通り道に合わせて差分に書く
 - [ ] 5.5 パスワードの change を元にしたら、device-mark の spec の差分をその差分 (起動の引数で印を渡す) の上で書き直す
 - [ ] 5.4 tauri-app の spec の差分を、元にした client-tauri-native の spec に合わせて直す (「1 つのウィンドウ」と「保存先は web-host に従う」を、この change の要件に置き換える)
-- [ ] 5.7 backlog の client-tauri に、サービスの画面の窓 (design の Decision 10: PC 版だけ、保存領域は PC の側にワークスペースごと、名前は HMAC) を書く。
+- [x] 5.7 backlog の client-tauri に、サービスの画面の窓 (design の Decision 10: PC 版だけ、保存領域は PC の側にワークスペースごと、名前は HMAC) を書く。
