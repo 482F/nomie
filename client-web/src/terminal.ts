@@ -6,6 +6,7 @@ import {
 } from '@nomie/client-core/host-start.ts'
 import { TerminalSetupFailedError } from '@nomie/client-core/errors.ts'
 import { connectTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
+import { userPluginsEnabled } from './user-plugins/enabled.ts'
 
 /*
  * 画面の側の端末の層。本体の Worker (`host.ts`) を作り、MessageChannel の片方を渡してつなぐ。
@@ -44,6 +45,7 @@ async function startHost() {
       invokeDeviceMark: () => invoke('device_mark'),
       invokeSecret: () =>
         invoke('secret_get_or_create', { name: registrationSecretName }),
+      userPlugins: userPluginsEnabled(),
     })
   } catch (error) {
     throw new TerminalSetupFailedError({
