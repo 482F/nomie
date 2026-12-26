@@ -1,0 +1,35 @@
+package net.f482.nomie.media
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
+
+/** 予約の時刻に AlarmManager から呼ばれる。正確なアラームからは、裏でもフォアグラウンドサービスを始めてよい */
+class AlarmReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != ACTION_FIRE) return
+    val alarm = AlarmStore(context).alarm()
+    Log.i(TAG, "alarm fired (saved=${alarm?.atMillis})")
+    AlarmStore(context).saveAlarm(null)
+    ContextCompat.startForegroundService(
+      context,
+      Intent(context, AlarmService::class.java)
+        .setAction(AlarmService.ACTION_RING)
+        .putExtra(AlarmService.EXTRA_SOUND, alarm?.sound),
+    )
+  }
+
+  companion object {
+    const val ACTION_FIRE = "net.f482.nomie.media.FIRE"
+  }
+}
+
+/** 起動の後・アプリの更新の後・時刻の変更・権限の変化で、予約を入れ直す。予約のある間だけ有効にする (AlarmScheduler) */
+class RescheduleReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    Log.i(TAG, "reschedule on ${intent.action}")
+    AlarmScheduler.restore(context)
+  }
+}

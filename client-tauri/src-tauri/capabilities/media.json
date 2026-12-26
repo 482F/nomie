@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "media",
+  "description": "Android 版の画面が、裏で鳴らす音の試作 (アラームと裏の再生) を操作する",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["media:default"]
+}
