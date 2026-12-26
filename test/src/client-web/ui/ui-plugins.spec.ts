@@ -1,9 +1,11 @@
 import type { RecordType } from '@nomie/client-web/src/shell/record-types.ts'
 import {
+  addCopyUiPlugins,
   defaultScreen,
   findRecordScreen,
   registerUiPlugins,
   uiPlugins,
+  uiPluginsOf,
   type RecordScreen,
 } from '@nomie/client-web/src/shell/ui-plugins.ts'
 import type { UiPlugin } from '@nomie/client-web/src/ui/define-ui.ts'
@@ -12,6 +14,56 @@ import { describe, expect, test } from 'vitest'
 function plugin(name: string): UiPlugin {
   return { name, plugins: {}, components: {} }
 }
+
+describe('写しの UI プラグイン', () => {
+  test('ビルトインの後に加える', () => {
+    const registry = new Map(registerUiPlugins([plugin('chat')]))
+    const a = plugin('f482.a')
+    const b = plugin('f482.b')
+    addCopyUiPlugins(registry, 'f482.bookmark', [a, b])
+    expect([...registry.keys()]).toStrictEqual(['chat', 'f482.a', 'f482.b'])
+    expect(registry.get('f482.a')).toBe(a)
+  })
+
+  test.each([
+    ['ビルトインと重なる', ['chat'], 'must be named f482.<name>'],
+    ['作者が違う', ['g.a'], 'must be named f482.<name>'],
+    ['空', [''], 'must be named f482.<name>'],
+    ['予約語', ['r'], 'must be named f482.<name>'],
+    ['登録と重なる', ['f482.a'], 'is duplicated: f482.a'],
+    ['写しの中で重なる', ['f482.b', 'f482.b'], 'is duplicated: f482.b'],
+  ])('%s名前なら 1 つも加えずに例外', (_, names, message) => {
+    const registry = new Map(registerUiPlugins([plugin('chat')]))
+    addCopyUiPlugins(registry, 'f482.other', [plugin('f482.a')])
+    const before = [...registry.keys()]
+    expect(() =>
+      addCopyUiPlugins(registry, 'f482.bookmark', [
+        plugin('f482.c'),
+        ...names.map(plugin),
+      ])
+    ).toThrow(message)
+    expect([...registry.keys()]).toStrictEqual(before)
+  })
+
+  test('入口の uiPlugins を UI プラグインの配列として読む', () => {
+    const a = plugin('f482.a')
+    expect(uiPluginsOf({ uiPlugins: [a] })).toStrictEqual([a])
+    for (const module of [
+      {},
+      { uiPlugins: a },
+      { uiPlugins: [null] },
+      { uiPlugins: [{ name: 1, plugins: {}, components: {} }] },
+      { uiPlugins: [{ name: 'f482.a', plugins: null, components: {} }] },
+      { uiPlugins: [{ name: 'f482.a', plugins: {}, components: null }] },
+      { uiPlugins: [{ name: 'f482.a', components: {} }] },
+      { uiPlugins: [{ name: 'f482.a', plugins: {} }] },
+    ]) {
+      expect(() => uiPluginsOf(module)).toThrow(
+        "the ui entry must export 'uiPlugins'"
+      )
+    }
+  })
+})
 
 describe('UI プラグインの登録', () => {
   test('名前で引く登録を作る', () => {
