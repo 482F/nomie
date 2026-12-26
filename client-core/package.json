@@ -10,9 +10,9 @@
       "default": "./src/*.ts"
     }
   },
-  "devDependencies": {},
   "dependencies": {
     "@my/util": "link:../../tsutil",
-    "@pinipi/client": "link:../../pinipi/client"
+    "@pinipi/client": "link:../../pinipi/client",
+    "es-module-lexer": "3.0.6"
   }
 }

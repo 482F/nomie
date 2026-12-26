@@ -573,6 +573,18 @@ function createPlaceholder(path: string): unknown {
   })
 }
 
+/** `define()` が作った定義 (同じ module の `definePlugin` が作ったもの)。写しがまとめてビルドした別の実体の定義を見分ける */
+const pluginDefinitions = new WeakSet<object>()
+
+/** 値が、この module の `definePlugin()...define()` が返した定義か (ユーザーのプラグインの写しの照らし合わせが使う) */
+export function isPluginDefinition(
+  value: unknown
+): value is PluginDefinition<any> {
+  return (
+    typeof value === 'object' && value !== null && pluginDefinitions.has(value)
+  )
+}
+
 /** プラグインの定義の builder。`define()` で検査を済ませた素のデータ (`PluginDefinition`) を返す */
 export function definePlugin(): Definer<{}> {
   function _definePlugin(def: RuntimeDef): unknown {
@@ -636,7 +648,7 @@ export function definePlugin(): Definer<{}> {
         assertSameTypes(name, 'operation', schema, operation({ repo, plugins }))
         const allow = def.allow ?? (() => ({}))
         assertSubsetTypes(name, 'allow', schema, allow({ repo }))
-        return {
+        const definition: PluginDefinition<any> = {
           name,
           dependencies,
           indexes,
@@ -653,6 +665,8 @@ export function definePlugin(): Definer<{}> {
           query: def.query ?? (() => ({})),
           device: def.device ?? null,
         }
+        pluginDefinitions.add(definition)
+        return definition
       },
     }
   }
