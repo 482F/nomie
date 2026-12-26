@@ -16,7 +16,7 @@ Linux でクロスビルドした確かめ用の版 (識別子 `net.f482.nomie.d
 ```sh
 # Linux で (MinGW のクロスビルド。nix で mingwW64 の cc・binutils・pthreads・perl・nsis・xz を入れた shell の中)
 ./node_modules/.bin/tauri build --target x86_64-pc-windows-gnu --bundles nsis --config src-tauri/tauri.dev.conf.json
-# exe と WebView2Loader.dll を C:\Users\<user>\claude-proto\tdf\ に、インストーラも同じ場所に置く
+# exe と WebView2Loader.dll とインストーラを同じフォルダに置き、その場所を NOMIE_WIN_DIR に入れる (Windows のパス。無ければ C:\claude-proto\tdf)
 # WSL で (pinipi と tsutil を ~/claude-tdf に置く。中継サーバーは空いているポートで別に立てる)
 LONG_WAIT_MIN=15 node win-check.mjs
 node install-check.mjs
