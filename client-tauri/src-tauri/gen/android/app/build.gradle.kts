@@ -14,9 +14,28 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// release の署名。keystore.properties (git 管理外。CI が secret から書く) があるときだけ署名する。
+// 無ければ今までどおり署名していない release の APK になる
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "net.f482.nomie"
+    if (keystoreProperties.getProperty("storeFile") != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
     defaultConfig {
         // LAN の中継サーバに ws:// でつなぐので、release でも平文の通信を許す (design の Decision 5)。build type で上書きしない
         manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -40,6 +59,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
             }

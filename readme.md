@@ -96,6 +96,10 @@ pnpm tauri android build --apk --target aarch64   # Android (署名していな�
   nixpkgs の xz の lib を `LD_LIBRARY_PATH` に足すと動く
 - Android の release の APK は、同じ鍵で署名しないと上書きのインストールができない。鍵を替えるとアンインストールが要り、アンインストールはアプリのデータ (登録とワークスペース DB) を消す。
   versionCode (`tauri.conf.json` の `version` から作られる) も下げない
+- 署名つきの Android の release の APK は GitHub Actions の `android-release` (`.github/workflows/android-release.yml`) で作る。手で始めたときだけ動く。
+  鍵は secret (`ANDROID_KEYSTORE_BASE64`・`ANDROID_KEYSTORE_PASSWORD`・`ANDROID_KEY_ALIAS`・`ANDROID_KEY_PASSWORD`) に置き、
+  ワークフローが `src-tauri/gen/android/keystore.properties` (git 管理外) を書いて署名する。このファイルが無いと、今までどおり署名していない APK になる。
+  エミュレータを入れない `nix develop .#android-build` を使う
 - Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)。
   確かめのためのビルドは `--config src-tauri/tauri.dev.conf.json` で識別子・名前・実行ファイルの名前を変える
   (インストールした版と単一のインスタンス・設定・保管庫を共有しない。Tauri のインストーラは同じ名前の実行中のプロセスを終わらせるので、実行ファイルの名前も変える)

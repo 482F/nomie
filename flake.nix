@@ -35,8 +35,9 @@
       };
 
       # client-tauri の Android のビルドと、エミュレータ・実機での確認 (client-web/scripts/native-check.ts) に使う。
+      # withEmulator = false はビルドだけ (CI の署名ビルド。エミュレータとイメージを落とさない)
       # SDK は nix store に置く (読み出し専用なので、Gradle が足りない版を自分で入れることはできない。足りなければここに足す)
-      android = let
+      mkAndroid = withEmulator: let
         pkgsA = import nixpkgs-android {
           inherit system;
           # Android SDK の各パッケージ (unfree)。この import はこの devShell だけが使う
@@ -65,8 +66,8 @@
           buildToolsVersions = [buildToolsVersion "36.0.0"];
           includeNDK = true;
           ndkVersions = [ndkVersion];
-          includeEmulator = true;
-          includeSystemImages = true;
+          includeEmulator = withEmulator;
+          includeSystemImages = withEmulator;
           systemImageTypes = ["google_apis"];
           abiVersions = [abi];
           toolsVersion = null;
@@ -91,8 +92,10 @@
           LD_LIBRARY_PATH = lib.makeLibraryPath [pkgs.xz];
           inherit (default) OPENSPEC_TELEMETRY PLAYWRIGHT_BROWSERS_PATH PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS;
         };
+      android = mkAndroid true;
+      android-build = mkAndroid false;
     in {
-      inherit default android;
+      inherit default android android-build;
     });
   };
 }
