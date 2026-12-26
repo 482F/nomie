@@ -43,6 +43,19 @@ export function openConnection(
 }
 
 /**
+ * ファイルの DB で、確定のたびのディスクへの書き出しの待ち (fsync) をやめる。
+ *
+ * 既定 (`synchronous = FULL`、ロールバックジャーナル) では、確定のたびに数回 fsync を待つ。fsync の遅い機械 (WSL2 の仮想ディスクなど) では、
+ * 確定の多いテスト (中身のかたまりを 40 個取る blob-sync の「再開」など) が、テストの中身と関係なく 5 秒の上限を超えた。
+ * テストは電源断を試さないので、待たなくても確かめる中身は変わらない。本番の保存先 (sqlite-wasm・Rust) はここを通らない
+ */
+function skipDiskSync(db: DatabaseSync, fileName: string) {
+  if (fileName !== ':memory:') {
+    db.exec('PRAGMA synchronous = OFF')
+  }
+}
+
+/**
  * 文を選んで止められる、`SQL_YIELD` に合わせた node:sqlite の接続を開く。文の実行 (`BEGIN` / `COMMIT` / `ROLLBACK` を含む) の直前に、
  * その文を `beforeStatement` に渡して待つ (`SQL_YIELD` の 1 拍は、その後に待つ)。
  * tsutil の node-sqlite の `beforeCall` は文を受け取らないので、文を 1 つ実行する役を同じ形でここに持つ
@@ -53,6 +66,7 @@ export function openStatementGatedConnection(
   beforeStatement: (sql: string) => Promise<void>
 ): SqlConnection {
   const db = new DatabaseSync(fileName, { enableForeignKeyConstraints: true })
+  skipDiskSync(db, fileName)
   function assertTransaction(requireTransaction: boolean) {
     if (requireTransaction && !db.isTransaction) {
       throw new Error(

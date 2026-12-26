@@ -575,32 +575,52 @@ describe('接続の設定を替える', () => {
     await waitForConnection(handle, { status: 'connected' })
   })
 
-  test('替えると、接続し直す間隔は最初の値に戻る', async () => {
-    const { terminal } = await setup({
-      reconnect: {
-        initialIntervalMs: 50,
-        maxIntervalMs: 60_000,
-        attemptTimeoutMs: 5000,
-      },
-    })
-    const { handle } = await terminal.open(unreachableSettings(), tagDefs)
-    const states = recordConnection(handle)
-    const failures = () => states.filter(({ status }) => status === 'failed')
-    // 5 回失敗すると、次の間隔は 800 ミリ秒になる
-    await vi.waitFor(() => expect(failures().length).toBe(5), {
-      timeout: 10_000,
-    })
+  // 1 回の試行は、合言葉からの鍵の導出 (PBKDF2) で CPU を使う。混んだ機械では試行が遅れるので、
+  // 試行の長さを含まない「失敗から次の試行までの待ち」を測り、10 回近い試行の分の上限を取る
+  test(
+    '替えると、接続し直す間隔は最初の値に戻る',
+    { timeout: 30_000 },
+    async () => {
+      const { terminal } = await setup({
+        reconnect: {
+          initialIntervalMs: 50,
+          maxIntervalMs: 60_000,
+          attemptTimeoutMs: 5000,
+        },
+      })
+      const { handle } = await terminal.open(unreachableSettings(), tagDefs)
+      // 接続の状態と、それになった時刻
+      const timeline: { status: ConnectionState['status']; at: number }[] = []
+      handle.addEventListener('connectionChanged', ({ detail }) => {
+        timeline.push({ status: detail.state.status, at: performance.now() })
+      })
+      const failuresAfter = (start: number) =>
+        timeline.slice(start).filter(({ status }) => status === 'failed').length
+      // 5 回失敗すると、次の間隔は 800 ミリ秒になる
+      await vi.waitFor(() => expect(failuresAfter(0)).toBe(5), {
+        timeout: 10_000,
+      })
 
-    states.length = 0
-    const start = performance.now()
-    await terminal.changeConnection(handle.id, toUrl('ws://localhost:2'))
-    // 最初の間隔からなら、3 回目の失敗までに待つのは 50 + 100 ミリ秒 (戻らなければ 800 + 1600 ミリ秒)
-    await vi.waitFor(() => expect(failures().length).toBe(3), {
-      timeout: 10_000,
-      interval: 5,
-    })
-    expect(performance.now() - start).toBeLessThan(2000)
-  })
+      const changedAt = timeline.length
+      await terminal.changeConnection(handle.id, toUrl('ws://localhost:2'))
+      await vi.waitFor(() => expect(failuresAfter(changedAt)).toBe(3), {
+        timeout: 15_000,
+        interval: 5,
+      })
+      // 替えると待たずに試し、その後の失敗から次の試行までの待ちは 50 と 100 ミリ秒 (戻らなければ 1600 と 3200 ミリ秒)
+      const after = timeline.slice(changedAt)
+      const waits = after.flatMap(({ status, at }, i) => {
+        const next = after[i + 1]
+        return status === 'failed' && next?.status === 'connecting'
+          ? [next.at - at]
+          : []
+      })
+      expect(waits).toHaveLength(2)
+      for (const wait of waits) {
+        expect(wait).toBeLessThan(400)
+      }
+    }
+  )
 
   test('パスワードの違いで拒否されたあとに正しいパスワードに替えると、接続済みになり、その間の operation が別の端末に届く', async () => {
     const a = await setup()
