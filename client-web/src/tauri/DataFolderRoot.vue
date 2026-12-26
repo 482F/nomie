@@ -134,6 +134,7 @@ function forceEnd() {
 onMounted(() =>
   run(async () => {
     const state = await folderCommands.state()
+    hasDefault.value = state.hasDefault
     if (state.name !== null) {
       opened(state.name)
     } else if (state.chosen) {
@@ -249,10 +250,20 @@ function changePassphrase() {
 }
 
 const defaultMessage = shallowRef<string | null>(null)
+/** 既定のデータのフォルダを決めてある (PC 版。選ぶ画面と開いた画面で「既定を外す」を出す) */
+const hasDefault = shallowRef(false)
 function makeDefault() {
   return run(async () => {
     await folderCommands.setDefault(true)
+    hasDefault.value = true
     defaultMessage.value = `${thisDevice} の既定のデータのフォルダにしました`
+  })
+}
+function clearDefault() {
+  return run(async () => {
+    await folderCommands.setDefault(false)
+    hasDefault.value = false
+    defaultMessage.value = '既定のデータのフォルダを外しました'
   })
 }
 </script>
@@ -268,6 +279,13 @@ function makeDefault() {
       </p>
       <p v-if="screen.message" class="data-folder-message" role="alert">
         {{ screen.message }}
+      </p>
+      <p v-if="!android && hasDefault">
+        起動したときに開く既定のデータのフォルダが決めてあります。
+        <UiButton variant="secondary" :disabled="busy" @click="clearDefault">
+          既定を外す
+        </UiButton>
+        <span v-if="defaultMessage">{{ defaultMessage }}</span>
       </p>
       <div v-if="!android" class="data-folder-actions">
         <UiButton :disabled="busy" @click="chooseAndOpen">
@@ -422,8 +440,21 @@ function makeDefault() {
           <UiButton variant="secondary" @click="folderCommands.openWindow()">
             新しいウィンドウ
           </UiButton>
-          <UiButton variant="secondary" :disabled="busy" @click="makeDefault">
+          <UiButton
+            v-if="!hasDefault"
+            variant="secondary"
+            :disabled="busy"
+            @click="makeDefault"
+          >
             この PC の既定にする
+          </UiButton>
+          <UiButton
+            v-else
+            variant="secondary"
+            :disabled="busy"
+            @click="clearDefault"
+          >
+            既定を外す
           </UiButton>
         </template>
         <UiButton variant="secondary" :disabled="busy" @click="startChange">
