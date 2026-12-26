@@ -604,8 +604,9 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - スタイル: 色の変数の定義と利用。i18n
 - ユーザーのプラグイン: 1 段目 (ビルドしたものをフォルダか https から取り込む、試す用のワークスペース、プラグインの画面、web 版の CSP) は済み (2026-12-26。change `user-plugins`。
   architecture.md の「ユーザーのプラグイン」「web 版の CSP」。手本は別のリポジトリ `nomie-plugin-sample`)。残り:
-  - 2 段目: nomie の中でビルドする (esbuild-wasm か @rolldown/browser を、使うときにだけ読み込む。どちらも 15〜19 MB)。手元のフォルダのソースを File System Access API で読む (Chromium だけ)
-  - 3 段目: GitHub のリポジトリを nomie の中で取得する。raw.githubusercontent.com と api.github.com は CORS を許す (2026-12-26 に調べた。codeload と git の口は許さない。isomorphic-git は CORS の中継が要る)
+  - 2 段目・3 段目 (nomie の中でソースからビルドする・GitHub の公開リポジトリから取る) は済み (2026-12-26。change `user-plugin-build`)。残り:
+    本物の GitHub からの取り込みは確かめていない (この環境から api.github.com に届かない)。npm のパッケージの解決、非公開のリポジトリ (鍵)、
+    手元のソースのフォルダを File System Access API で覚えて見張ること (Chromium だけ)、esbuild と vite の出力の違い (同じソースでも写しの sha が違う)
   - Tauri 版の写しの置き場所 (データのフォルダの中) と、Tauri の CSP。今の Tauri 版は写しを読まず、プラグインの画面は「まだ使えない」と出す
   - 写しを使う登録から名前を外す口 (今は写しを消すと、それを使う登録はこの端末で開けなくなる)。今あるワークスペースを写して試す用を作る口
   - apiVersion を上げるとき (共有のモジュールの名前を消すとき) の扱い。型の変化は入口の名前の固定のテストで落とせない

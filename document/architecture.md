@@ -613,7 +613,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 
 ### ユーザーのプラグイン
 
-- 手元のフォルダ (ビルドしたもの) か https の `nomie-plugin.json` の URL から、写しを端末に取り込んで動かす (change `user-plugins`。2 段目・3 段目は backlog)。
+- 手元のフォルダ (ビルドしたもの) か https の `nomie-plugin.json` の URL から、写しを端末に取り込んで動かす (change `user-plugins`)。
+  ソースのフォルダか GitHub の公開リポジトリから、nomie の中でビルドして取り込むこともできる (change `user-plugin-build`。下の「nomie の中のビルド」)。
   - 写しの形: `nomie-plugin.json` (`name` は `<作者>.<名前>`、`version`、`apiVersion`、`core`・`ui`・`style` のファイル名か null) と、入口の 1 ファイルずつ。
     core の入口は `plugins` (定義の配列) を、ui の入口は `uiPlugins` を名前付きで export する
   - 共有のモジュール: 写しが import できるのは `@nomie/plugin-api` (本体とページ。`client-core/src/plugin-api.ts`)、`@nomie/ui-api` (ページだけ。`client-web/src/ui/plugin-api.ts`。vueutil の部品の再 export を含む)、`vue`・`vue-router` (ページだけ) の指定子だけ。
@@ -630,6 +631,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     プラグインの試しを本物のワークスペースで行わないため
   - 手本は別のリポジトリ `nomie-plugin-sample` (ブックマーク)。nomie の隣に置き、nomie のソースと test の helper をそのまま使って型・テスト (端末の層をメモリの DB で用意する・形式の固定)・ビルドをする
   - Tauri 版は写しの置き場所を持たず、写しを読まない (backlog)
+  - nomie の中のビルド (`client-web/src/user-plugins/build/`): esbuild-wasm (Vue の SFC は `@vue/compiler-sfc`) を、初めてビルドするときにだけ読み込む (約 15 MB の wasm はアプリの起動では取らない)。
+    ソースの約束は手本と同じ (`public/nomie-plugin.json` か `nomie-plugin.json`、`src/core.ts`・`src/ui.ts`)。集めるのは manifest と `src/` の下だけ (500 ファイル・10 MB まで)。
+    import できるのは相対のパスと共有のモジュールだけ (npm のパッケージは解決しない。使うなら手元でビルドする)。
+    GitHub は、指定の ref を commit の sha にして、api.github.com の木と raw.githubusercontent.com の中身から集める (鍵を使わない。公開リポジトリだけ)。ビルドしたものは、手元のビルドと同じ取り込みの確かめを通る
 - 守る仕組み: 入口の名前の固定のテスト (`test/src/client-core/user-plugin/api.spec.ts`・`test/src/client-web/user-plugins/api.spec.ts`。名前を消したら `apiVersion` を上げるかを決める)、
   読み込み・照らし合わせ・置き場所・取り込み・画面のテスト、browser-check の「ユーザーのプラグイン」(dev とビルドしたもの。blob: の module・共有のモジュール・CSP)
 
