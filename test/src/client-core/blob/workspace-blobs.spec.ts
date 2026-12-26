@@ -453,6 +453,70 @@ describe('中身の DB を開けない', () => {
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
   })
 
+  test('捨てる途中で前の中身の DB を閉じている間に閉じると、中身の DB を消さずに reject する', async () => {
+    const a = await createDevice()
+    const { storage } = a.setup
+    // 作り直した中身の DB の close を、放すまで止められるようにする
+    const held = Promise.withResolvers<void>()
+    const closeCalled = Promise.withResolvers<void>()
+    const original = storage.openBlobDb
+    storage.openBlobDb = async (folder) => {
+      const connection = await original(folder)
+      const close = connection.close
+      connection.close = async () => {
+        closeCalled.resolve()
+        await held.promise
+        await close()
+      }
+      return connection
+    }
+    await a.blobs.discard()
+    const blob = await a.save('f', chunksContent(2))
+
+    const discarding = a.blobs.discard()
+    discarding.catch(() => {})
+    await closeCalled.promise
+    const closing = a.setup.host().close()
+    held.resolve()
+    await closing
+
+    await expect(discarding).rejects.toThrow()
+    storage.openBlobDb = original
+    await a.restart()
+    expect(await a.status(blob)).toBe('stored')
+  })
+
+  test('書き込みの失敗で止まっているとき、捨てると、空きを調べ直して再開してから resolve する', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const a = await createDevice()
+    const { storage } = a.setup
+    storage.space.failsStatement = (sql) =>
+      sql.includes('INSERT INTO blob_chunks')
+    await expect(a.blobs.import(new Blob([chunksContent(1)]))).rejects.toThrow()
+    await vi.waitFor(() => expect(storage.space.reserved).toBe(false))
+    storage.space.failsStatement = () => false
+    // 捨てた後の空きの問い合わせを、放すまで止める
+    const free = Promise.withResolvers<number | null>()
+    const asked = Promise.withResolvers<void>()
+    const originalFree = storage.freeBytes
+    storage.freeBytes = () => {
+      asked.resolve()
+      return free.promise
+    }
+
+    let settled = false
+    const discarding = a.blobs.discard().finally(() => {
+      settled = true
+    })
+    await asked.promise
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(settled).toBe(false)
+    free.resolve(null)
+    await discarding
+    expect(storage.space.reserved).toBe(true)
+    storage.freeBytes = originalFree
+  })
+
   test('空きを調べる間に捨てても、入れられ、取り寄せは止まらない', async () => {
     const a = await createDevice()
     const { storage } = a.setup
@@ -659,6 +723,25 @@ describe('閉じる・外す', () => {
       expect(storage.blobOpenCount(a.folder)).toBe(0)
       expect(await storage.blobsExist(a.folder)).toBe(kind === 'close')
       expect(await storage.exists(a.folder)).toBe(kind === 'close')
+    }
+  )
+
+  test.each(['close', 'remove'] as const)(
+    '%s した後のハンドルの中身の口は、捨てる要求を送らずに WorkspaceClosedError で reject する',
+    async (kind) => {
+      const a = await createDevice()
+      const { handle } = a
+      const blobs = a.blobs
+      if (kind === 'close') {
+        await a.setup.host().close()
+      } else {
+        await a.terminal.remove(handle.id)
+      }
+      await vi.waitFor(() =>
+        expect(handle.getConnection().status).toBe('closed')
+      )
+
+      await expect(blobs.discard()).rejects.toBeInstanceOf(WorkspaceClosedError)
     }
   )
 

@@ -641,6 +641,30 @@ describe('空き容量', () => {
     expect(space.reserved).toBe(true)
   })
 
+  test('空きが足りずに止まったまま端末の層を閉じると、空きを調べ直さない', async () => {
+    const { settings } = newWorkspace()
+    const a = await createDevice(settings)
+    const b = await createDevice(settings)
+    const { storage } = b.setup
+    storage.space.freeBytes = 1024 ** 3 - 1
+    const blob = await a.save('f', chunksContent(1))
+    await b.waitForStatus(blob, 'storageFull')
+    let asks = 0
+    const original = storage.freeBytes
+    storage.freeBytes = async () => {
+      asks++
+      return await original.call(storage)
+    }
+    // 間をおいて調べ直している
+    await vi.waitFor(() => expect(asks).toBeGreaterThan(1))
+
+    await b.setup.host().close()
+    const asked = asks
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    expect(asks).toBe(asked)
+  })
+
   test('書き込みに失敗すると、予備を放し、取った分を消して止まる。操作で再開する', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { settings } = newWorkspace()

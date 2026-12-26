@@ -634,12 +634,16 @@ mutator は 166 件を 2 つの条件で計 33 分、両方で生き残り 39 �
 ほかに 12 行 (登録の並び順、次の position、`blobDevice.close()` を消すこと、await の抜け、エラーの文言など) を見つけた。変えずに走らせ直すと 4 秒。
 Vitest を 5 に上げた (コードの変更は無かった)。mutator 0.5.12 以降は Vitest 4 でも動くが、公開から 7 日の決まりで、入れた日は 0.5.9 (Vitest 5 が要る) までしか選べなかった。
 
-- workspace-folder で mutator だけが見つけた生き残り (`30786ae` で `pnpm run mutate --since ee9100d` を走らせ、両方の条件で残ったもの): テストを足すか、理由を付けるかを決める。
-  `terminal.ts`: 次の position (340、`Math.max(…) + 1` の `- 1`・`Math.min`)、閉じるときの `blobDevice.close()` (762) と、その後の `Promise.allSettled` の await (764)、
-  読めないフォルダの一覧の `flatMap` (304)、開くのに失敗したときの `handle?.close()` の await (538)、外す途中の印を消す分岐 (654・655)。
-  `workspace-blobs.ts`: `device.resume()` (678)・`refreshing` (692) の await、作り直しの `opened?.store.stop()`・`assertOpen()` (702・704)。`terminal-channel/blobs.ts` 195、`errors.ts` の文言 (113・120)。
-  mutate.ts も見つけていた残り (`terminal.ts` 216・245・260・278・296・523・645 など) は、workspace-folder の tasks.md 4.2 に理由がある。
-  前の引き継ぎの残り (`terminal.ts` 625、`plugin-runtime.ts` 298・308) も、mutator で走らせ直して見る
+- workspace-folder の生き残り (`pnpm run mutate --since ee9100d`) は、2026-12-26 にテストを足して大半を埋めた (`claude-duet/test-leftovers`)。
+  テストの保存先の接続は、閉じ終わりを 1 つ後のマクロタスクで知らせる (`test/src/helper/terminal.ts` の `track`。本番の保存先は閉じ終わりを後から知らせるので)。
+  これで、閉じ終わりを待つ `await` の変異 (`terminal.ts` 216・278・539・645・764) が見つかるようになった。
+  ほかに、登録した順 (302・340)、読めない項目の並び (304)、閉じた後の中身の端末の列 (762)、`return await noRegistration` (245・260。try の中なので、外すと用意が失敗する。
+  前の「結果の変わらない変異」という判断は誤りだった)、捨てる途中に閉じたとき (`workspace-blobs.ts` 704)、捨てた後の再開 (678)、閉じたハンドルの捨てる口 (`terminal-channel/blobs.ts` 195)、`errors.ts` の文言 (113・120)。
+  結果の変わらない変異は `mutator.accepted.json` に理由を書いた (`terminal.ts` 296 の比較 5 件、523)。
+  残り (テストが無い。順に): `workspace-blobs.ts` の作り直しの `opened?.store.stop()` (702。止めないと、閉じた DB にかたまりを消し続けてエラーを出す見込み)、
+  閉じるときの `await refreshing` (692)、端末固有の値を書いてからの `device.resume()` の await (279。SQL_YIELD では見つかる)、閉じた後の `valuesOf` の検査 (288。画面の側からは届かない防御)、
+  外し終えたキーの後始末 (`terminal.ts` 654・655。消さなくても残るのは決着した Promise で、新しい外す処理の後始末を消さない条件は、競合を作るテストが要る)。
+  前の引き継ぎの残り (`terminal.ts` 625、`plugin-runtime.ts` 298・308) は、まだ mutator で走らせ直していない
 - dom の spec が worker_threads の Worker で動かす本体の側に、変異が届かない (Node の型の除去で直接読み、Vite を通らない)。
   そこでしか通らない箇所があるかは調べていない。Worker の側も Vite (vite-node など) を通して読めば届く見込み (未確認)
 - spec ごとに固定のポート (48700 番台) を使うので、mutator を並べて走らせられない (2 つ並べると 11 分に縮むが、ポートがぶつかって 3 件を誤って「見つかった」と数えた)。
