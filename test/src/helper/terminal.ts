@@ -772,6 +772,31 @@ export function serveSetup(
       served.connect(port1)
       return connectTerminal(port2)
     },
+    /**
+     * 通り道をつなぎ、画面の側のつなぐ処理と、その通り道が閉じたことを本体に知らせる口と、
+     * 閉じた後に画面の側へ届いたメッセージの数を返す
+     */
+    connectClosable() {
+      const { port1, port2 } = new MessageChannel()
+      ports.push(port1, port2)
+      served.connect(port1)
+      const connected = connectTerminal(port2)
+      let closed = false
+      let afterClose = 0
+      port2.addEventListener('message', () => {
+        if (closed) {
+          afterClose++
+        }
+      })
+      return {
+        connected,
+        disconnect() {
+          closed = true
+          served.disconnect(port1)
+        },
+        receivedAfterClose: () => afterClose,
+      }
+    },
     /** 渡した通り道 (Worker の向こうの画面の側の port など) を、境の本体の側につなぐ */
     connectPort(port: TerminalPort) {
       served.connect(port)
@@ -830,6 +855,8 @@ export async function setupTerminal(
   return {
     terminal: await served.connect(),
     connectAnother: () => served.connect(),
+    /** 閉じたことを知らせられる通り道をつなぐ (`serveSetup` の `connectClosable`) */
+    connectClosable: () => served.connectClosable(),
     storage,
     /** 今の本体の端末の層 */
     host: () => host,

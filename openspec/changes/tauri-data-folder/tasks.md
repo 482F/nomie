@@ -53,7 +53,7 @@
 - [x] 2.2 `client-tauri/src/`: Rust のコマンドの `SqlExecutor` (前の文の決着を待ってから送る)・`TerminalStorage`、本体のウィンドウのページ (Worker との中継)。 (済み: tsutil の store の共通のテスト 131 件が、Rust の DB を Node から呼ぶ実行役で通る)
       確かめ方: tsutil の store の共通のテスト (`store.suite.ts`) を、Rust の DB に向けて Linux の Tauri の webview で流す (流す仕組みはこの task で作る。作れなければ、Rust の DB を Node から呼ぶ形で流す)
 - [x] 2.3 Tauri の event の通り道 (画面の側・本体の側)、中身のかたまりの base64。確かめ方: `terminal-channel.spec.ts` の通り道を差し替えたテスト (済み: 中身のかたまりは terminal-channel/text-packet.ts で base64)
-- [ ] 2.4 `terminal-channel/`: 通り道が閉じたことの知らせと、その通り道が始めた検索・中身を開く待ち・入れる途中の中身の取り消し。確かめ方: terminal の spec に足したシナリオ
+- [x] 2.4 (2026-12-26: `serveTerminal` の `disconnect`。PC の本体の Worker が画面のウィンドウの閉じた知らせで呼ぶ。spec の 2 つのシナリオを足した。検索が本体で打ち切られたことそのものは、閉じた通り道に何も送られないことで見ている) `terminal-channel/`: 通り道が閉じたことの知らせと、その通り道が始めた検索・中身を開く待ち・入れる途中の中身の取り消し。確かめ方: terminal の spec に足したシナリオ
 - [ ] 2.6 nomie のテストを、Rust の DB (sqlcipher の SQLite 3.46.1) を Node から呼ぶ実行役でも流せるようにし、`check` に入れる (テストの node:sqlite 3.50.4 との版の違いを続けて見る)。重すぎれば、client-core の SQL を流す spec に絞る (SQL_RUST=1 で流せる。check には入れていない)
 - [x] 2.5 TS の実行役で文字列を `toWellFormed()` でそろえる。確かめ方: tsutil の store の共通のテストに、対になっていないサロゲートを含む文字列の往復を足す (node:sqlite・sqlite-wasm・Rust の DB で通る) (済み)
 

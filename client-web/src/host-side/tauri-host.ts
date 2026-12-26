@@ -180,6 +180,8 @@ self.addEventListener('message', ({ data }: MessageEvent) => {
         if (port) {
           port.open = false
           ports.delete(ui)
+          // その通り道が始めた検索・中身を開く待ち・入れる途中の中身を取り消す
+          served.disconnect(port)
         }
       }
       return

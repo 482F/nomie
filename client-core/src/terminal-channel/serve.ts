@@ -53,6 +53,25 @@ export function serveTerminal(setup: Promise<Terminal>) {
   const searches = new Map<string, AbortController>()
   /** そろうのを待っている `openBlob` の打ち切り (`cancelOpenBlob` が引く) */
   const openings = new Map<string, AbortController>()
+  /**
+   * 通り道ごとの、その通り道が始めて決着していない処理 (検索・中身を開く待ちの打ち切りと、入れる途中の中身)。
+   * 通り道が閉じたら (`disconnect`) 取り消す (terminal の spec の「通り道が閉じたことの知らせ」)
+   */
+  const started = new Map<
+    TerminalPort,
+    {
+      aborts: Set<AbortController>
+      imports: Map<string, { workspace: string; importId: string }>
+    }
+  >()
+  function startedBy(port: TerminalPort) {
+    let entry = started.get(port)
+    if (!entry) {
+      entry = { aborts: new Set(), imports: new Map() }
+      started.set(port, entry)
+    }
+    return entry
+  }
   /** 受けて応答し終えていない要求 (`end` が待つ) */
   const inflight = new Set<Promise<void>>()
   /** `end` を呼んだ。立っていれば、新しい要求を受けない */
@@ -269,6 +288,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
 
   /** 要求を行い、値を返す要求ならその値を返す。`bytes` は、メッセージに添えたバイト列 */
   async function perform(
+    port: TerminalPort,
     request: Request,
     bytes: Uint8Array | undefined
   ): Promise<{ value: unknown } | { bytes: Uint8Array } | undefined> {
@@ -331,6 +351,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
         if (searchId !== undefined) {
           searches.set(searchId, controller)
         }
+        const aborts = startedBy(port).aborts
+        aborts.add(controller)
         try {
           return {
             value: await handleOf(request.workspace).search(
@@ -340,6 +362,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
             ),
           }
         } finally {
+          aborts.delete(controller)
           if (searchId !== undefined && searches.get(searchId) === controller) {
             searches.delete(searchId)
           }
@@ -370,12 +393,23 @@ export function serveTerminal(setup: Promise<Terminal>) {
             request.args
           ),
         }
-      case 'beginBlobImport':
-        return {
-          value: await handleOf(request.workspace).blobs.beginImport(
-            request.size
-          ),
+      case 'beginBlobImport': {
+        const importId = await handleOf(request.workspace).blobs.beginImport(
+          request.size
+        )
+        if (ports.has(port)) {
+          startedBy(port).imports.set(`${request.workspace}\u0000${importId}`, {
+            workspace: request.workspace,
+            importId,
+          })
+        } else {
+          // 始める途中で通り道が閉じた
+          await handleOf(request.workspace)
+            .blobs.abortImport(importId)
+            .catch(() => {})
         }
+        return { value: importId }
+      }
       case 'appendBlobImport':
         if (bytes === undefined) {
           throw new Error('the chunk is missing')
@@ -386,17 +420,25 @@ export function serveTerminal(setup: Promise<Terminal>) {
         )
         return undefined
       case 'finishBlobImport':
+        started
+          .get(port)
+          ?.imports.delete(`${request.workspace}\u0000${request.importId}`)
         return {
           value: await handleOf(request.workspace).blobs.finishImport(
             request.importId
           ),
         }
       case 'abortBlobImport':
+        started
+          .get(port)
+          ?.imports.delete(`${request.workspace}\u0000${request.importId}`)
         await handleOf(request.workspace).blobs.abortImport(request.importId)
         return undefined
       case 'openBlob': {
         const controller = new AbortController()
         openings.set(request.openId, controller)
+        const aborts = startedBy(port).aborts
+        aborts.add(controller)
         try {
           return {
             value: await handleOf(request.workspace).blobs.open(
@@ -405,6 +447,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
             ),
           }
         } finally {
+          aborts.delete(controller)
           openings.delete(request.openId)
         }
       }
@@ -450,11 +493,12 @@ export function serveTerminal(setup: Promise<Terminal>) {
 
   /** 要求の結果と、応答に添えるバイト列。値は応答に包む前に調べる (一番外の undefined を、値の無い成功と区別するため) */
   async function resultOf(
+    port: TerminalPort,
     request: Request,
     bytes: Uint8Array | undefined
   ): Promise<{ result: Result; bytes?: Uint8Array }> {
     try {
-      const outcome = await perform(request, bytes)
+      const outcome = await perform(port, request, bytes)
       if (outcome === undefined) {
         return { result: { succeeded: true } }
       }
@@ -492,7 +536,15 @@ export function serveTerminal(setup: Promise<Terminal>) {
       return
     }
     const { message } = received
-    const { result, bytes } = await resultOf(message.request, received.bytes)
+    const { result, bytes } = await resultOf(
+      port,
+      message.request,
+      received.bytes
+    )
+    if (!ports.has(port)) {
+      // 閉じた通り道には送らない
+      return
+    }
     // 応答より前に起きた知らせを、応答より前に届ける
     flush(port)
     try {
@@ -523,6 +575,31 @@ export function serveTerminal(setup: Promise<Terminal>) {
         send(port, {
           kind: 'notifications',
           notifications: [outcome.notification],
+        })
+      }
+    },
+    /**
+     * 通り道が閉じた (画面のウィンドウが閉じたか、そのページが読み直された): 一覧から除き、以後その通り道に送らない。
+     * その通り道が始めた検索と中身を開く待ちを打ち切り、入れる途中の中身を取り消す。ほかの通り道と端末の層はそのまま動く
+     */
+    disconnect(port: TerminalPort) {
+      if (!ports.delete(port)) {
+        return
+      }
+      queues.delete(port)
+      port.onmessage = null
+      const entry = started.get(port)
+      started.delete(port)
+      if (!entry) {
+        return
+      }
+      for (const controller of entry.aborts) {
+        controller.abort(new Error('the channel was closed'))
+      }
+      for (const { workspace, importId } of entry.imports.values()) {
+        const handle = handles.get(workspace)
+        void handle?.blobs.abortImport(importId).catch((error: unknown) => {
+          console.warn('failed to abort the import of a closed channel', error)
         })
       }
     },

@@ -683,7 +683,9 @@ describe('ハンドルの検索', () => {
       args: ['ab'],
     }
 
-    const stopped = storage.gate.stop({ statementsOf: { workspaceOf: actorId } })
+    const stopped = storage.gate.stop({
+      statementsOf: { workspaceOf: actorId },
+    })
     const abort = new AbortController()
     const searching = handle.search(shortWord, { limit: 10 }, abort.signal)
     await stopped.reached
@@ -711,5 +713,59 @@ describe('ハンドルの検索', () => {
     await expect(handle.search(hasTag, { limit: 1 })).rejects.toBeInstanceOf(
       WorkspaceClosedError
     )
+  })
+})
+
+describe('spec: 通り道が閉じたことの知らせ', () => {
+  const defs = { message: messagePluginDef, tag: tagPluginDef }
+
+  test('1 つの通り道を閉じると、残りの通り道に「加えた」が届き、閉じた通り道には何も送られない', async () => {
+    const { connectClosable } = await setup()
+    const a = connectClosable()
+    const b = connectClosable()
+    await a.connected
+    const other = await b.connected
+    a.disconnect()
+
+    const { handle } = await other.open(unreachableSettings(), defs)
+
+    expect(other.get(handle.id)).not.toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(a.receivedAfterClose()).toBe(0)
+  })
+
+  test('閉じた通り道の検索は取り消され、ほかの通り道から始めた検索は続く', async () => {
+    const { connectClosable, storage } = await setup()
+    const a = connectClosable()
+    const b = connectClosable()
+    const viaA = await a.connected
+    const viaB = await b.connected
+    const { handle, plugins } = await viaA.open(unreachableSettings(), defs)
+    await plugins.message.operator.post('ab', [])
+    const actorId = firstCreatedFolder(storage)
+    const shortWord: SearchTree = {
+      kind: 'index',
+      name: 'text',
+      query: 'contains',
+      args: ['ab'],
+    }
+    const handleB = await vi.waitFor(() => {
+      const h = viaB.get(handle.id)
+      expect(h).not.toBeNull()
+      return h!
+    })
+
+    const stopped = storage.gate.stop({
+      statementsOf: { workspaceOf: actorId },
+    })
+    void handle.search(shortWord, { limit: 10 })
+    await stopped.reached
+    const searchingB = handleB.search(shortWord, { limit: 10 })
+    a.disconnect()
+    stopped.release()
+
+    expect((await searchingB).records).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(a.receivedAfterClose()).toBe(0)
   })
 })
