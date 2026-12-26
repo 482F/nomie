@@ -240,6 +240,17 @@ async function checkPlayback(device: AndroidDevice) {
   }
 }
 
+async function startPlaying(device: AndroidDevice) {
+  const page = await openApp(device)
+  const tracks = []
+  for (const [i, path] of values.track.entries()) {
+    tracks.push({ name: await saveSound(page, path), title: `試作の曲 ${i + 1}`, artist: 'nomie' })
+  }
+  await invoke(page, 'player_play', { tracks })
+  await sleep(3000)
+  log(`play: ${JSON.stringify(await mediaSession())}`)
+}
+
 async function main() {
   await mkdir(out, { recursive: true })
   const devices = await _android.devices({ omitDriverInstall: true })
@@ -256,6 +267,17 @@ async function main() {
   try {
     if (!values.only || values.only === 'alarm') await checkAlarm(device)
     if (!values.only || values.only === 'playback') await checkPlayback(device)
+    // 手で続きを確かめるため、再生を始めたまま終わる
+    if (values.only === 'play') await startPlaying(device)
+    // 端末の再起動を挟む確かめのため、再生を止め、アラームを予約したまま終わる
+    if (values.only === 'set-alarm') {
+      const page = await openApp(device)
+      await invoke(page, 'player_stop')
+      const sound = values.sound ? await saveSound(page, values.sound) : null
+      const at = Date.now() + Number(values['alarm-delay']) * 1000
+      const state = await invoke(page, 'alarm_set', { at, sound })
+      log(`set-alarm: ${new Date(at).toISOString()} ${JSON.stringify(state.alarm)}`)
+    }
   } finally {
     await device.close()
   }

@@ -14,10 +14,14 @@
     <!-- 電源を切ると予約が消えるので、起動の後に予約し直す -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 鳴らす部分 (サービス・受け手・止める画面) は別のプロセス (:media) で動かす。
+         Tauri の画面 (WebView と Rust) のプロセスは、戻るボタンで Activity を閉じると異常終了するので (change tauri-data-folder の design の 8)、
+         同じプロセスだと裏の再生も一緒に止まる (2026-12-26 にエミュレーターで確かめた) -->
     <application>
         <!-- 裏の再生。Media3 が通知・ロック画面・Bluetooth のボタンを出す -->
         <service
             android:name="net.f482.nomie.media.PlaybackService"
+            android:process=":media"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
@@ -28,15 +32,18 @@
         <!-- 鳴っている間のサービス。正確なアラームの知らせから始める (裏から FGS を始めてよい例外) -->
         <service
             android:name="net.f482.nomie.media.AlarmService"
+            android:process=":media"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
         <receiver
             android:name="net.f482.nomie.media.AlarmReceiver"
+            android:process=":media"
             android:exported="false" />
 
         <receiver
             android:name="net.f482.nomie.media.RescheduleReceiver"
+            android:process=":media"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -50,6 +57,7 @@
         <!-- 鳴っている間、ロック画面の上に出す画面 -->
         <activity
             android:name="net.f482.nomie.media.AlarmActivity"
+            android:process=":media"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"

@@ -10,14 +10,14 @@ import androidx.core.content.ContextCompat
 class AlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != ACTION_FIRE) return
-    val alarm = AlarmStore(context).alarm()
-    Log.i(TAG, "alarm fired (saved=${alarm?.atMillis})")
+    val sound = intent.getStringExtra(AlarmService.EXTRA_SOUND)
+    Log.i(TAG, "alarm fired (sound=$sound)")
     AlarmStore(context).saveAlarm(null)
     ContextCompat.startForegroundService(
       context,
       Intent(context, AlarmService::class.java)
         .setAction(AlarmService.ACTION_RING)
-        .putExtra(AlarmService.EXTRA_SOUND, alarm?.sound),
+        .putExtra(AlarmService.EXTRA_SOUND, sound),
     )
   }
 

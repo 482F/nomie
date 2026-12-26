@@ -52,16 +52,17 @@ object AlarmScheduler {
     val show = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
       PendingIntent.getActivity(context, 1, it, PendingIntent.FLAG_IMMUTABLE)
     }
-    manager.setAlarmClock(AlarmManager.AlarmClockInfo(alarm.atMillis, show), firePending(context))
+    manager.setAlarmClock(AlarmManager.AlarmClockInfo(alarm.atMillis, show), firePending(context, alarm.sound))
     Log.i(TAG, "alarm set at ${alarm.atMillis} sound=${alarm.sound}")
     return true
   }
 
-  private fun firePending(context: Context): PendingIntent =
+  /** 鳴らす音は知らせに載せる (鳴らすプロセスが、画面のプロセスの書いた設定を古いまま読まないため) */
+  private fun firePending(context: Context, sound: String? = null): PendingIntent =
     PendingIntent.getBroadcast(
       context,
       0,
-      Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE),
+      Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE).putExtra(AlarmService.EXTRA_SOUND, sound),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

@@ -14,7 +14,9 @@ data class FiredRecord(
 )
 
 class AlarmStore(context: Context) {
-  private val prefs = context.applicationContext.getSharedPreferences("nomie-media-alarm", Context.MODE_PRIVATE)
+  // 画面のプロセスと、鳴らすプロセス (:media) の両方が読み書きする。MODE_MULTI_PROCESS は開くたびに読み直す (試作。本番は複数のプロセスで安全な置き場所にする)
+  @Suppress("DEPRECATION")
+  private val prefs = context.applicationContext.getSharedPreferences("nomie-media-alarm", Context.MODE_MULTI_PROCESS)
 
   fun alarm(): Alarm? {
     if (!prefs.contains("at")) return null
