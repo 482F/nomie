@@ -375,6 +375,9 @@ Non-Goals:
   Tauri のアンインストーラは拡張子のキー `.nomie` を空のまま残すので、hook で消す
 - Tauri のインストーラとアンインストーラは、同じ名前の実行中のプロセスを終わらせる。確かめ用の版は実行ファイルの名前も変える (`src-tauri/tauri.dev.conf.json` の `mainBinaryName`)。tasks 1.5b はこの設定ファイルで行う
 - 資格情報マネージャーの項目は、識別子ごとに 2 つ (データのフォルダの端末の鍵 `data-folder-wrap-v1` と、パスワードの `registration-passwords-v1`)
+- Android (2026-12-26、WSL のエミュレーター): 1 つのウィンドウ (`main`) が画面と本体を兼ね、本体の Worker を同じページで動かし、通り道をページの中で取り次ぐ形にした (`tauri/host-runner.ts` を PC の本体のページと共に使う)。
+  データのフォルダは既定でアプリの中 (`<アプリのデータ>/data-folder`)。作る 0.93 秒、投稿 0.40〜1.07 秒 (PC より遅い。エミュレーターの値)、開き直しで合言葉を聞かない。
+  sqlcipher と同梱の OpenSSL は NDK でビルドできた (x86_64)。戻るボタンではエミュレーターでは落ちず、プロセスと DB の接続が残る (-wal が残る)
 
 ## Risks / Trade-offs
 
