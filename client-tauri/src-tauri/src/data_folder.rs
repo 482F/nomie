@@ -232,9 +232,15 @@ fn create_host_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
   Ok(())
 }
 
-/// 2 回目の起動の引数 (単一インスタンスのプラグインの callback)。目印のパスがあればそのフォルダの窓を足し、無ければ最後に前に出たフォルダの窓を足す
+/// 2 回目の起動の引数 (単一インスタンスのプラグインの callback)。目印のパスがあればそのフォルダの窓を足し、無ければ最後に前に出たフォルダの窓を足す。
+/// トレイに常駐して隠したウィンドウがあれば (change tauri-tray)、足さずにそれを出す: 目印のパスが無ければ隠したものをすべて、あれば同じフォルダの隠したものを
 pub fn on_second_instance(app: &AppHandle, args: Vec<String>) {
   let path = args.iter().skip(1).map(PathBuf::from).find(|p| p.exists());
+  #[cfg(desktop)]
+  if crate::tray::is_quitting(app) {
+    log::warn!("ignored a second launch while the app is quitting");
+    return;
+  }
   let state = app.state::<State>();
   let slot = {
     let inner = state.inner.lock().unwrap();
@@ -246,6 +252,21 @@ pub fn on_second_instance(app: &AppHandle, args: Vec<String>) {
       None => focused_slot(app, &inner),
     }
   };
+  #[cfg(desktop)]
+  {
+    let hidden = crate::tray::hidden_ui_windows(app);
+    let hidden: Vec<_> = match &path {
+      None => hidden,
+      Some(_) => {
+        let inner = state.inner.lock().unwrap();
+        hidden.into_iter().filter(|w| slot.is_some() && inner.window_slot.get(w.label()) == slot.as_ref()).collect()
+      }
+    };
+    if !hidden.is_empty() {
+      crate::tray::reveal(&hidden);
+      return;
+    }
+  }
   let result = match (slot, path) {
     (Some(s), _) => create_ui_window(app, Some(s), None),
     (None, p) => create_ui_window(app, None, p),
@@ -297,14 +318,23 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
       .get(&slot_id)
       .map(|s| (s.ui.keys().cloned().collect(), Some(s.canonical.clone())))
       .unwrap_or_default();
-    for l in labels {
-      crate::ui_session::park(&l);
-      inner.window_slot.remove(&l);
+    for l in &labels {
+      crate::ui_session::park(l);
+      inner.window_slot.remove(l);
       if let Some(r) = &root {
-        inner.chosen.insert(l, r.clone());
+        inner.chosen.insert(l.clone(), r.clone());
       }
     }
     inner.slots.remove(&slot_id);
+    drop(inner);
+    // トレイに隠していた窓は出して、閉じた状態 (「開き直す」) を見せる。隠したままだと同期が止まったことに気付けない (change tauri-tray)
+    #[cfg(desktop)]
+    {
+      let hidden: Vec<_> = crate::tray::hidden_ui_windows(app).into_iter().filter(|w| labels.iter().any(|l| l == w.label())).collect();
+      if !hidden.is_empty() {
+        crate::tray::reveal(&hidden);
+      }
+    }
     return;
   }
   let Some(slot) = inner.slots.get_mut(&slot_id) else { return };
