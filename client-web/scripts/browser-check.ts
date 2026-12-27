@@ -10,7 +10,9 @@
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
+import { mdiBookmark as mdiBookmarkPath } from '@mdi/js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -558,6 +560,18 @@ async function openOtherTerminal(
   return { tab, id, close: () => otherContext.close() }
 }
 
+/** client-web が解決した vue・vue-router の版 (写しをビルドした版として、確かめ用の写しの manifest の builtWith に書く) */
+const resolvedVersions = Object.fromEntries(
+  ['vue', 'vue-router'].map((name) => [
+    name,
+    (
+      createRequire(import.meta.url)(`${name}/package.json`) as {
+        version: string
+      }
+    ).version,
+  ])
+)
+
 /** 確かめ用のユーザーのプラグインの写し (ビルドしたものの替わりに手で書いた入口。core はテーブルを 1 つ持ち、ui は件数と style の付いた要素を描く) */
 const samplePlugin = {
   'nomie-plugin.json': JSON.stringify({
@@ -567,6 +581,7 @@ const samplePlugin = {
     core: 'core.js',
     ui: 'ui.js',
     style: 'ui.css',
+    builtWith: resolvedVersions,
   }),
   'core.js': `
 import { definePlugin, createTableDef } from '@nomie/plugin-api'
@@ -616,9 +631,15 @@ export const uiPlugins = [ui.implement({ list: List })]
  * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み、つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
  * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
  */
-/** nomie の中でビルドする、確かめ用のソース (samplePlugin と同じプラグイン。SFC の scoped の style と、集めない node_modules を含む) */
+/**
+ * nomie の中でビルドする、確かめ用のソース (samplePlugin と同じプラグイン。SFC の scoped の style と、集めない node_modules と、@mdi/js のアイコンを含む)。
+ * manifest の builtWith はビルドが nomie の版で書き直す
+ */
 const sampleSource = {
-  'public/nomie-plugin.json': samplePlugin['nomie-plugin.json'],
+  'public/nomie-plugin.json': JSON.stringify({
+    ...(JSON.parse(samplePlugin['nomie-plugin.json']) as object),
+    builtWith: { vue: '0.0.1' },
+  }),
   'src/core.ts': samplePlugin['core.js'],
   'src/ui-decl.ts': `
 import { defineUi } from '@nomie/ui-api'
@@ -631,12 +652,14 @@ import List from './List.vue'
 export const uiPlugins = [ui.implement({ list: List })]
 `,
   'src/List.vue': `<script setup lang="ts">
+import { mdiBookmark } from '@mdi/js'
+import { UiIcon } from '@nomie/ui-api'
 import { ui } from './ui-decl'
 const state = ui.useWatch(async ({ sample }) => (await sample.core.getUrls()).length)
 </script>
 
 <template>
-  <p class="f482-sample-count">{{ state.status === 'ready' ? 'urls: ' + state.value : state.status }}</p>
+  <p class="f482-sample-count"><UiIcon :path="mdiBookmark" label="sample" />{{ state.status === 'ready' ? 'urls: ' + state.value : state.status }}</p>
 </template>
 
 <style scoped>
@@ -700,6 +723,16 @@ async function useUserPlugin(
       'rgb(1, 2, 3)',
       'the style of the copy'
     )
+    if (from === 'source') {
+      // nomie の持つ @mdi/js から、使うアイコンだけが写しに入る (change plugin-shared-libs。dev の ?raw とビルドしたものの chunk)
+      expectEqual(
+        await page.evaluate(
+          "document.querySelector('.f482-sample-count svg[aria-label=\"sample\"] path').getAttribute('d')"
+        ),
+        mdiBookmarkPath,
+        'the icon of the copy'
+      )
+    }
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
