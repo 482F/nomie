@@ -20,6 +20,9 @@ pub const INFO_OPENED_COUNT: &str = "nomie opened count v1";
 pub const INFO_KEY_CHECK: &str = "nomie key check v1";
 pub const INFO_FILE_CHECK: &str = "nomie key file check v1";
 pub const INFO_SQLCIPHER: &str = "nomie sqlcipher v1";
+/// 画面のタブを残すファイル (change tab-shell の Decision 6)。この端末のアプリのデータにだけ残るので、変えると前に残したタブが戻らないだけ
+pub const INFO_UI_SESSION: &str = "nomie ui session v1";
+pub const INFO_UI_SESSION_ID: &str = "nomie ui session id v1";
 
 /// Argon2id の設定 (メモリ 64 MiB、3 回、並列 1)。目印の `recovery` に書くので、後で強めても前の目印は開ける
 pub const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
@@ -104,6 +107,38 @@ pub fn file_check(folder_key: &[u8], canonical: &[u8]) -> [u8; 32] {
 /// DB の鍵 (sqlcipher の生の鍵)
 pub fn db_key(folder_key: &[u8]) -> Key {
   hkdf(folder_key, None, INFO_SQLCIPHER)
+}
+
+/// 画面のタブを残すファイルの鍵 (DB の鍵から導く。フォルダを開いている間しか作れない)
+pub fn ui_session_key(db_key: &[u8]) -> Key {
+  hkdf(db_key, None, INFO_UI_SESSION)
+}
+
+/// 画面のタブを残すファイルの名前 (16 進)。場所を含まず、端末の秘密が無いと作れない
+pub fn ui_session_file_name(device_secret: &[u8], folder_id: &str) -> String {
+  hex(&hmac(device_secret, &[INFO_UI_SESSION_ID.as_bytes(), folder_id.as_bytes()]))
+}
+
+/// 任意の長さの中身を封じる: nonce (24 バイト) と暗号文をつないだもの
+pub fn seal(key: &[u8; KEY_BYTES], plain: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
+  let nonce = random_bytes::<NONCE_BYTES>()?;
+  let sealed = XChaCha20Poly1305::new(key.into())
+    .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
+    .map_err(|_| CryptoError::Unwrap)?;
+  let mut out = nonce.to_vec();
+  out.extend_from_slice(&sealed);
+  Ok(out)
+}
+
+/// `seal` の逆。鍵か中身が違えば `Unwrap`
+pub fn open_sealed(key: &[u8; KEY_BYTES], sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
+  if sealed.len() < NONCE_BYTES + 16 {
+    return Err(CryptoError::Unwrap);
+  }
+  let (nonce, body) = sealed.split_at(NONCE_BYTES);
+  XChaCha20Poly1305::new(key.into())
+    .decrypt(XNonce::from_slice(nonce), Payload { msg: body, aad })
+    .map_err(|_| CryptoError::Unwrap)
 }
 
 /// 合言葉から包みの鍵を作る (Argon2id)

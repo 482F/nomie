@@ -5,3 +5,4 @@ pub mod crypto;
 pub mod db;
 pub mod index;
 pub mod folder;
+pub mod ui_session;
