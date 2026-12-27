@@ -3,6 +3,10 @@
     "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
     "where": "client-core/src/terminal.ts:296:59 a > b -> false"
   },
+  "1fbg7ry7ygl": {
+    "reason": "本文のそろえ方の ワ〜ヲ と濁点の正規表現: 文字はすべて BMP の中なので、u を外しても結果は変わらない",
+    "where": "client-core/src/plugin/builtin/text/normalize.ts:21:18 /([\\u30ef-\\u30f2])\\u3099/gu -> /([\\u30ef-\\u30f2])\\u3099/g"
+  },
   "1fhvcjl8nw5": {
     "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",
     "where": "client-core/src/terminal.ts:296:46 a < b -> a <= b"
@@ -10,6 +14,14 @@
   "1s5t5yzrop8": {
     "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
     "where": "client-core/src/terminal.ts:296:59 a > b -> a <= b"
+  },
+  "1sxpnxxzgti": {
+    "reason": "本文のそろえ方のひらがなの正規表現: 文字の集合は BMP の中だけなので、u を外してもサロゲートペアの半分に当たらず、結果は変わらない",
+    "where": "client-core/src/plugin/builtin/text/normalize.ts:18:18 /[\\u3041-\\u3096\\u309d\\u309e]/gu -> /[\\u3041-\\u3096\\u309d\\u309e]/g"
+  },
+  "24y1c0d59ah": {
+    "reason": "本文のそろえ方の空白の正規表現: \\s は u の有無で同じ文字に当たり、BMP の外の空白は無いので、u を外しても結果は変わらない",
+    "where": "client-core/src/plugin/builtin/text/normalize.ts:9:13 /\\s+/gu -> /\\s+/g"
   },
   "2bd7i3u57mi": {
     "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",

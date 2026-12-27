@@ -662,10 +662,10 @@ function plan(engine: Engine, c: Case): string {
 
 /**
  * 1 文字ずつを、符号位置を 36 進で書いた語 (`u` + 36 進) に変える。空白や記号も語になり、区切りは変換で足す空白だけになる。
- * 大文字・小文字と全角・半角は、先に NFKC と小文字にしてそろえる
+ * 大文字・小文字・全角と半角・ひらがなとカタカナは、先に本文と同じ規則 (`normalizeText`) でそろえる
  */
 function toCodeTokens(text: string): string {
-  return Array.from(text.normalize('NFKC').toLowerCase())
+  return Array.from(normalizeText(text))
     .map((c) => `u${c.codePointAt(0)!.toString(36)}`)
     .join(' ')
 }

@@ -106,6 +106,45 @@ describe.each(engines)('spec: 本文の索引 (%s)', (engine) => {
     expect(await find('Ａb')).toStrictEqual(['ＡＢＣのｶﾞｲﾄﾞ'])
   })
 
+  test('語末の ς は σ にそろえる', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('ΟΔΟΣ')
+    expect(await find('δοσ')).toStrictEqual(['ΟΔΟΣ'])
+    expect(await find('οδος')).toStrictEqual(['ΟΔΟΣ'])
+  })
+
+  test('ひらがなとカタカナをそろえる (3 文字以上の語と、それ未満の語)', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('ラーメンを食べた')
+    await post('すしやさん')
+    await post('ﾊﾞｲｵﾘﾝとゔぃおら')
+    expect(await find('らーめん')).toStrictEqual(['ラーメンを食べた'])
+    expect(await find('らー')).toStrictEqual(['ラーメンを食べた'])
+    expect(await find('ヲ食べ')).toStrictEqual(['ラーメンを食べた'])
+    expect(await find('スシヤ')).toStrictEqual(['すしやさん'])
+    expect(await find('シ')).toStrictEqual(['すしやさん'])
+    expect(await find('ばいおりん')).toStrictEqual(['ﾊﾞｲｵﾘﾝとゔぃおら'])
+    expect(await find('ヴィオラ')).toStrictEqual(['ﾊﾞｲｵﾘﾝとゔぃおら'])
+    expect(await find('ヴィ')).toStrictEqual(['ﾊﾞｲｵﾘﾝとゔぃおら'])
+  })
+
+  test('カタカナにだけある 1 文字の ヷ は、わ と結合文字の濁点にも、半角の ﾜﾞ にも一致する', async () => {
+    const { post, find } = await setupMessages(engine)
+    await post('ヷイン')
+    await post('わ\u3099いん')
+    await post('ﾜﾞｲﾝ')
+    expect(await find('ヷイ')).toStrictEqual(['ヷイン', 'わ\u3099いん', 'ﾜﾞｲﾝ'])
+    expect(await find('わ\u3099いん')).toStrictEqual([
+      'ヷイン',
+      'わ\u3099いん',
+      'ﾜﾞｲﾝ',
+    ])
+    expect(await find('わい')).toStrictEqual([])
+    // 1 つの本文の中の 2 つ目も 1 文字にまとめる
+    await post('ゐ\u3099とゑ\u3099')
+    expect(await find('ヸとヹ')).toStrictEqual(['ゐ\u3099とゑ\u3099'])
+  })
+
   test('語の前後の空白は除き、空白だけの語はどれにも一致しない', async () => {
     const { post, find } = await setupMessages(engine)
     await post('定例会議')
@@ -117,8 +156,10 @@ describe.each(engines)('spec: 本文の索引 (%s)', (engine) => {
     const { post, find } = await setupMessages(engine)
     await post('定例会議\n\n議事録')
     await post('定例　\t会議')
+    await post('週次  報告  資料')
     expect(await find('会議 議事')).toStrictEqual(['定例会議\n\n議事録'])
     expect(await find('例 会')).toStrictEqual(['定例　\t会議'])
+    expect(await find('報告 資')).toStrictEqual(['週次  報告  資料'])
     expect(
       await find({
         connection: 'and',

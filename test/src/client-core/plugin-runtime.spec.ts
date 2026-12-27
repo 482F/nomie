@@ -11,6 +11,7 @@ import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { textIndexDef } from '@nomie/client-core/plugin/builtin/text/index.ts'
+import { normalizeWord } from '@nomie/client-core/plugin/builtin/text/normalize.ts'
 import { records as textRecords } from '@nomie/client-core/plugin/builtin/text/table.ts'
 import {
   definePlugin,
@@ -1923,7 +1924,7 @@ describe('作り直しの replay', () => {
         await sqlStore.sql`
           SELECT r.id FROM ${raw(`"${fts}"`)} AS f
           INNER JOIN text_records AS r ON r.rowid = f.rowid
-          WHERE f.text MATCH ${'本文の索引'} ORDER BY r.id
+          WHERE f.text MATCH ${normalizeWord('本文の索引')} ORDER BY r.id
         `.fetch()
       ).toEqual(ids)
       // 索引と表が食い違えば失敗する
