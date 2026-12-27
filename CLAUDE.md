@@ -102,6 +102,7 @@
   `src-tauri/` に Tauri の設定と Rust の入口: 端末の印 (`src/device_mark.rs`)、OS の保管庫 (`src/secret_store.rs`)、データのフォルダ (`src/data_folder.rs`。DB のコマンド・本体と画面のウィンドウ・中継・ラベルと世代の検査。change `tauri-data-folder`)。
   データのフォルダの形式・暗号・sqlcipher の DB は crate `src-tauri/store` (`nomie-store`。Tauri に依らず `cargo test -p nomie-store`)。
   PC 版は、データのフォルダごとに見えない本体のウィンドウ (`host-N`、`client-web/host.html`) を作り、画面のウィンドウ (`ui-N`) とは Rust が中継する。Android 版は 1 つのウィンドウ (`main`) が画面と本体を兼ねる。
+  アプリのアイコンの元は `client-tauri/icon/` (作り直しは readme の「build native apps」)。
   権限は `capabilities/` の host・ui・mobile と `build.rs` のコマンドの一覧で分ける。`src-tauri/gen/android/` に Android の project。
   識別子 (`net.f482.nomie`。確かめのための版は `tauri.dev.conf.json` で `net.f482.nomie.dev`)・画面の scheme (`http://tauri.localhost`)・Android の平文の許可とバックアップの除外は、webview の保存場所と端末固有の保存先を決めるので、
   `test/src/client-tauri/config.spec.ts` が固定する (変えると、その端末のデータが見えなくなるか、actorId が複製されうる)
