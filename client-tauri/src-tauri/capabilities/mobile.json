@@ -27,6 +27,8 @@
     "allow-folder-create",
     "allow-folder-change-passphrase",
     "allow-folder-force-end",
-    "allow-folder-set-default"
+    "allow-folder-set-default",
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener"
   ]
 }

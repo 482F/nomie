@@ -1,5 +1,6 @@
 import {
   createMemoryHistory,
+  type RouterHistory,
   routeLocationKey,
   routerKey,
   routerViewLocationKey,
@@ -16,9 +17,45 @@ import { createShellRouter } from '../router.ts'
  * 履歴はメモリに持ち、link の href は hash の形 (`#/w/...`) にする (アプリの router の href と同じ形で、新しいタブで開く口が拾えるように)
  */
 
-/** タブの router を作る (まだどこにも移っていない。`startTabRouter` で最初の位置に移す) */
-export function createTabRouter(): Router {
-  return createShellRouter(createMemoryHistory('#'))
+/** メモリの履歴を包み、今の位置の番号 (戻れるか) を読めるようにしたもの */
+export type TabHistory = RouterHistory & { canGoBack(): boolean }
+
+export function createTabHistory(): TabHistory {
+  const inner = createMemoryHistory('#')
+  let index = 0
+  let length = 1
+  return {
+    get location() {
+      return inner.location
+    },
+    get state() {
+      return inner.state
+    },
+    get base() {
+      return inner.base
+    },
+    push(to, state) {
+      inner.push(to, state)
+      index += 1
+      length = index + 1
+    },
+    replace(to, state) {
+      inner.replace(to, state)
+    },
+    go(delta, triggerListeners) {
+      index = Math.max(0, Math.min(index + delta, length - 1))
+      inner.go(delta, triggerListeners)
+    },
+    listen: (callback) => inner.listen(callback),
+    createHref: (location) => inner.createHref(location),
+    destroy: () => inner.destroy(),
+    canGoBack: () => index > 0,
+  }
+}
+
+/** タブの router を作る (まだどこにも移っていない) */
+export function createTabRouter(history: TabHistory): Router {
+  return createShellRouter(history)
 }
 
 /**

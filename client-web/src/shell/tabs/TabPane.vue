@@ -6,7 +6,11 @@ import {
   type RouteLocationNormalizedLoaded,
 } from 'vue-router'
 import { homeLocation } from '../url.ts'
-import { createTabRouter, provideTabRouter } from './tab-router.ts'
+import {
+  createTabHistory,
+  createTabRouter,
+  provideTabRouter,
+} from './tab-router.ts'
 
 /*
  * 1 つのタブの中身 (試作 tab-ui)。自分の router を持って provide し、最初の位置に移ってから route の画面を描く。
@@ -16,14 +20,15 @@ import { createTabRouter, provideTabRouter } from './tab-router.ts'
 
 const props = defineProps<{ path: string }>()
 const emit = defineEmits<{
-  navigated: [route: RouteLocationNormalizedLoaded]
+  navigated: [route: RouteLocationNormalizedLoaded, canGoBack: boolean]
 }>()
 
-const router = createTabRouter()
+const history = createTabHistory()
+const router = createTabRouter(history)
 provideTabRouter(router)
 const removeAfterEach = router.afterEach((to, _from, failure) => {
   if (!failure) {
-    emit('navigated', to)
+    emit('navigated', to, history.canGoBack())
   }
 })
 onScopeDispose(removeAfterEach)
@@ -36,7 +41,11 @@ async function leave(): Promise<boolean> {
   const failure = await router.push(homeLocation())
   return failure === undefined || router.currentRoute.value.name === 'home'
 }
-defineExpose({ leave })
+/** タブの中で前の位置に戻る (Android の戻るキー) */
+function back() {
+  router.back()
+}
+defineExpose({ leave, back })
 </script>
 
 <template>

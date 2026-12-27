@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import UiTabBar from '@my/vue/components/tab-bar/UiTabBar.vue'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, inject, onScopeDispose, shallowRef, watch } from 'vue'
+import { backKeyHostKey } from './back-key.ts'
 import { useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TabPane from './TabPane.vue'
 import {
@@ -27,6 +28,8 @@ const initialPath = location.hash.startsWith('#/')
 const list = shallowRef<TabList>(loadTabList(sessionStorage, initialPath))
 /** タブの名前 (位置から作る。まだ移っていないタブは「開いています」) */
 const titles = shallowRef<Record<string, string>>({})
+/** タブの id → そのタブが戻れるか */
+const canGoBack = shallowRef<Record<string, boolean>>({})
 /** タブの id → 中身の部品 (閉じる前の確かめに使う) */
 const panes = new Map<string, InstanceType<typeof TabPane>>()
 function setPane(id: string, pane: unknown) {
@@ -72,14 +75,30 @@ const barTabs = computed(() =>
   })
 )
 
-function onNavigated(id: string, route: RouteLocationNormalizedLoaded) {
+function onNavigated(
+  id: string,
+  route: RouteLocationNormalizedLoaded,
+  back: boolean
+) {
   titles.value = { ...titles.value, [id]: titleOf(route) }
+  canGoBack.value = { ...canGoBack.value, [id]: back }
   list.value = {
     ...list.value,
     tabs: list.value.tabs.map((tab) =>
       tab.id === id ? { ...tab, path: route.fullPath } : tab
     ),
   }
+}
+
+const backKey = inject(backKeyHostKey, null)
+if (backKey) {
+  watch(
+    () => canGoBack.value[list.value.selected] ?? false,
+    (back) =>
+      backKey.setCanGoBack(back, () => panes.get(list.value.selected)?.back()),
+    { immediate: true }
+  )
+  onScopeDispose(() => backKey.dispose())
 }
 
 function select(id: string) {
@@ -146,7 +165,7 @@ function openLinkInNewTab(event: MouseEvent) {
         <TabPane
           :ref="(pane) => setPane(tab.id, pane)"
           :path="tab.path"
-          @navigated="(route) => onNavigated(tab.id, route)"
+          @navigated="(route, back) => onNavigated(tab.id, route, back)"
         />
       </div>
     </div>

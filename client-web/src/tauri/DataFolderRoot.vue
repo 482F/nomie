@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
-import { onMounted, onScopeDispose, shallowRef } from 'vue'
+import { onMounted, onScopeDispose, provide, shallowRef } from 'vue'
 import ShellRoot from '../shell/ShellRoot.vue'
 import type { SecretReset } from '../shell/secret-store.ts'
 import {
@@ -11,6 +11,8 @@ import {
   isFolderError,
 } from './ui-terminal.ts'
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
+import { createBackKeyHost } from './back-button.ts'
+import { backKeyHostKey } from '../shell/tabs/back-key.ts'
 
 /*
  * Tauri 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
@@ -23,6 +25,10 @@ import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
 defineProps<{ resetSecret: SecretReset | null }>()
 
 const android = /Android/.test(navigator.userAgent)
+// 試作 tab-ui: Android の戻るキーをタブの外枠に渡す
+if (android) {
+  provide(backKeyHostKey, createBackKeyHost())
+}
 /** 文言の「この PC」 */
 const thisDevice = android ? 'この端末' : 'この PC'
 
