@@ -1,9 +1,9 @@
 // 前の台本のデータのフォルダを開き直し (保管庫が新しいので合言葉で開き、すべて振り直す)、
 // 画面のウィンドウから本体のコマンドを呼べないこと、画面のページを読み直しても使えること、
-// 最後のウィンドウを閉じると DB を閉じて -wal が残らないことを確かめる
+// 最後のウィンドウを閉じて (トレイに残る)、トレイの「終了」で DB を閉じて -wal が残らないことを確かめる
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { session, S, sleep, wd } from './wd.mjs'
+import { session, S, sleep, trayMenu, wd } from './wd.mjs'
 const app = new URL('../../src-tauri/target/debug/nomie', import.meta.url)
   .pathname
 const data = process.env.E2E_DATA
@@ -65,6 +65,9 @@ log(
   execFileSync('wmctrl', ['-l']).toString().trim().replace(/\n/g, ' / ')
 )
 execFileSync('wmctrl', ['-c', 'E2E のフォルダ - nomie'])
+await sleep(2000)
+// 最後のウィンドウは隠れるだけなので (change tauri-tray)、トレイの「終了」で終える
+trayMenu('終了')
 await sleep(5000)
 const left = []
 const walk = (d) => {

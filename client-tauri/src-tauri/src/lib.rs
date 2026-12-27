@@ -6,6 +6,8 @@ mod data_folder;
 mod dialog;
 mod device_mark;
 pub mod secret_store;
+#[cfg(desktop)]
+mod tray;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,9 +44,11 @@ pub fn run() {
       data_folder::folder_set_default,
       data_folder::window_open_ui,
     ]);
-  // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
+  // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)。
+  // トレイに常駐して隠したウィンドウがあれば、足さずにそれを出す (change tauri-tray)
   #[cfg(desktop)]
   let builder = builder
+    .manage(tray::TrayState::default())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
       data_folder::on_second_instance(app, args);
@@ -57,6 +61,8 @@ pub fn run() {
       {
         // 起動の引数に目印のパスがあればそれを、無ければ使う人が決めた既定のデータのフォルダを開く。どちらも無ければ選ぶ画面
         let handle = app.handle().clone();
+        // 最後のウィンドウを閉じてもトレイに残す (change tauri-tray)。ウィンドウより先に作る
+        tray::init(&handle);
         let arg = std::env::args().skip(1).map(std::path::PathBuf::from).find(|p| p.exists());
         let chosen = arg.or_else(|| data_folder::default_folder(&handle));
         data_folder::create_ui_window(&handle, None, chosen)?;
@@ -72,8 +78,16 @@ pub fn run() {
     })
     .on_window_event(|window, event| {
       use tauri::Manager;
-      if let tauri::WindowEvent::Destroyed = event {
-        data_folder::on_window_destroyed(window.app_handle(), window.label());
+      match event {
+        // 見えている最後の画面のウィンドウは、閉じずに隠す (トレイに常駐する)
+        #[cfg(desktop)]
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          if tray::hide_instead_of_close(window) {
+            api.prevent_close();
+          }
+        }
+        tauri::WindowEvent::Destroyed => data_folder::on_window_destroyed(window.app_handle(), window.label()),
+        _ => {}
       }
     })
     .run(tauri::generate_context!())
