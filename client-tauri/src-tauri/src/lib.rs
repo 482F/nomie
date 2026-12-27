@@ -153,4 +153,18 @@ mod tests {
     let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     assert_eq!(config["identifier"], super::IDENTIFIER);
   }
+
+  /// Android の debug の版 (実機で確かめる版) でも、QuickJS の本体と暗号の部品は最適化してビルドする。
+  /// 最適化しないと、遅い実機 (moto g24) でワークスペースの鍵の PBKDF2 (60 万回) と QuickJS の解釈が中継サーバへの接続の時間切れを越え、つながらない
+  /// (2026-12-27。Linux とエミュレーターは CPU が速く、気付かなかった。change android-sync-engine)
+  #[test]
+  fn engine_crates_are_optimized_in_debug_builds() {
+    let manifest = include_str!("../Cargo.toml");
+    for name in ["rquickjs-sys", "pbkdf2", "sha2", "hmac", "hkdf", "aes-gcm", "aes", "ghash", "argon2", "blake2"] {
+      assert!(
+        manifest.contains(&format!("[profile.dev.package.{name}]\nopt-level = 3")),
+        "Cargo.toml に [profile.dev.package.{name}] opt-level = 3 が無い"
+      );
+    }
+  }
 }

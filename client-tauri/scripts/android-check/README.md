@@ -27,3 +27,13 @@ cp client-tauri/scripts/android-check/background.mjs client-web/scripts/android-
 SERIAL=emulator-5590 APK=<app-universal-debug.apk> RELAY_MAIN=<pinipi/server/src/main.ts> TEST_DIR=$PWD/test \
   PEER_TS=$PWD/client-tauri/scripts/android-check/background-peer.ts nix develop .#android -c node client-web/scripts/android-background.mjs
 ```
+
+## 実機でつながるまでの秒数 (`connect-time.mjs`)
+
+アプリを裏に回してプロセスだけを落とし (force-stop はしない。データに触れない)、開き直して、ワークスペースが中継サーバにつながるまでの秒数を測る。
+上限 (`MAX_SECONDS`、既定 10 秒) を超えたら NG。スマホの速さに効きそうな変更のときに、ユーザーの了承を得て流す (CLAUDE.md の「実機での確かめを勧める変更」)。
+
+```sh
+cp client-tauri/scripts/android-check/connect-time.mjs client-web/scripts/
+SERIAL=<IP:port> nix develop .#android -c node client-web/scripts/connect-time.mjs
+```

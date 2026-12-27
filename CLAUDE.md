@@ -101,7 +101,10 @@
 - `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows・Android。確かめのために Linux も)。JavaScript のコードを持たない。
   `src-tauri/` に Tauri の設定と Rust の入口: 端末の印 (`src/device_mark.rs`)、OS の保管庫 (`src/secret_store.rs`)、データのフォルダ (`src/data_folder.rs`。DB のコマンド・本体と画面のウィンドウ・中継・ラベルと世代の検査。change `tauri-data-folder`)。
   データのフォルダの形式・暗号・sqlcipher の DB は crate `src-tauri/store` (`nomie-store`。Tauri に依らず `cargo test -p nomie-store`)。
-  PC 版は、データのフォルダごとに見えない本体のウィンドウ (`host-N`、`client-web/host.html`) を作り、画面のウィンドウ (`ui-N`) とは Rust が中継する。Android 版は 1 つのウィンドウ (`main`) が画面と本体を兼ねる。
+  PC 版は、データのフォルダごとに見えない本体のウィンドウ (`host-N`、`client-web/host.html`) を作り、画面のウィンドウ (`ui-N`) とは Rust が中継する。
+  Android 版は、本体を Rust の中の QuickJS で動かし (crate `src-tauri/engine` の `nomie-engine`。入口は `client-web/src/host-side/engine-host.ts` を `build:engine` でまとめた bundle)、
+  1 つのウィンドウ (`main`) は画面だけを持って同じ中継でつなぐ。裏での同期 (WorkManager・常時のサービス) も JNI (`src/background.rs`) から同じ本体を使う (change `android-sync-engine`)。
+  Linux で QuickJS の本体を確かめるときは `NOMIE_ENGINE_HOST=1` (`scripts/linux-check` の README と `background.mjs`)
   権限は `capabilities/` の host・ui・mobile と `build.rs` のコマンドの一覧で分ける。
   `plugins/background-sync/` は Android の裏での同期の外側のプラグイン (crate `tauri-plugin-background-sync`。処理は `android/` の Kotlin にあり、画面は `plugin:background-sync|<コマンド>` で直接呼ぶ。
   定期は WorkManager、常時は specialUse のフォアグラウンドサービス、設定は SharedPreferences。同期の本体への口は `SyncEngine`。capability は `src-tauri/capabilities/background-sync.json`)。
@@ -213,6 +216,10 @@ pinipi の振る舞いは `../pinipi/openspec/specs/` を参照する。
   データのフォルダの確認は readme の「data folder (Tauri)」 (Linux は tauri-driver、Windows と Android は WSL から webview の DevTools 越し)。
   前の形 (データのフォルダより前) の確認は readme の「check native apps」 (`client-web/scripts/native-check.ts`)。
   Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読み、secure context でないので OPFS が使えない)。build した APK を入れて確かめる
+- 実機での確かめを勧める変更: Android の本体の速さに効きそうな変更 (`src-tauri/Cargo.toml` の profile、暗号の crate、`nomie-engine` (QuickJS と polyfill)、本体の接続まわり (pinipi の client、client-core の接続と鍵の導出)) をしたときは、
+  エミュレーターの確かめに加えて、ユーザーに実機での確かめ (`client-tauri/scripts/android-check/connect-time.mjs`。冷えた起動からつながるまでの秒数) を勧める。
+  Linux とエミュレーターは CPU が速く、実機 (moto g24) だけで接続の時間切れを越えることがある (2026-12-27。debug の版で QuickJS と PBKDF2 を最適化していなかった)。
+  debug の版で最適化する crate の一覧は `src-tauri/src/lib.rs` の `engine_crates_are_optimized_in_debug_builds` が固定する。実機に入れるのはユーザーの了承を得てから
 - `pnpm run scan:deps` は `client-tauri/src-tauri/Cargo.lock` も調べる。Rust の crate には 7 日の待ちが効かず、Gradle の依存は lockfile が無いので調べられない
 - 画面の動作確認は、ブラウザを手で開かずに `node client-web/scripts/browser-console.ts [--wait-for <文字列>] [--timeout <ミリ秒>]` でもできる
   (dev サーバを立て、headless の chromium で開いてコンソールの出力とページのエラーを書く。`--wait-for` の文字列が出たら成功、
