@@ -643,7 +643,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - 画面の中のタブ (2026-12-27。change `tab-shell`。architecture.md の「画面の中のタブ」)。残したこと:
   - トレイの「終了」とのつなぎ込みは、トレイの作業の枝の上に積んだ (`claude-duet/tab-ui-tray`)。トレイの作業が先に入れば、その上に合わせ直す
   - Android の `window.confirm` (dialog のプラグインを入れていない。WebView が確かめを出すかは確かめていない)
-  - Windows (WebView2) での確認: タブ・新しいタブで開く・閉じて開き直す・隠れたタブの寸法・シャットダウンでウィンドウが 1 つずつ閉じるか
+  - Windows (WebView2) での確認の残り: トレイの「終了」で終えて開き直す (台本で押せない)、シャットダウンでウィンドウが 1 つずつ閉じるか
   - ウィンドウの結び付きを変える所を `bind_ui`・`park_ui`・`unbind_ui` に寄せ、欄を private にする (今は呼び元ごとに保存の処理を呼ぶ)
   - `client-web/src/tauri/tab-session.ts` の単体のテスト。長い一覧でのタブごとのスクロールの位置
   - Android の実機でのタブの重さ (エミュレーターでは 10 タブで投稿から表示まで 374ms)

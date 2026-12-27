@@ -1150,7 +1150,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 確かめのダイアログは `shell/confirm.ts` の `askConfirm` で答えを待つ。Tauri の PC 版は dialog のプラグインが `window.confirm` を差し替え、答えの Promise を返すため
   (boolean として読むと待たずに「はい」になる。ページの capability に `dialog:allow-confirm` が無いと出ずに断られる。2026-12-27 に見つけた。それまで 1 件の画面の確かめは PC 版で出ていなかった)。
   守る仕組み: eslint (`client-web/src` の画面と Tauri の入口で `confirm` を禁じる)、Linux の Tauri の台本 (`tabs.mjs` がダイアログを開いて、やめる・捨てるを押す)
-- 状態: 実装済み (change `tab-shell`。トレイの「終了」とのつなぎ込みは、トレイの作業を取り込んだ枝 `claude-duet/tab-ui-tray`)。Windows と Android の実機では確かめていない
+- 状態: 実装済み (change `tab-shell`。トレイの「終了」とのつなぎ込みは、トレイの作業を取り込んだ枝 `claude-duet/tab-ui-tray`)。Windows (WebView2) は、トレイの「終了」とシャットダウンを除いて確かめた (`client-tauri/scripts/windows-check/win-tabs.mjs`)。Android の実機では確かめていない
 
 ### DI と Vue
 

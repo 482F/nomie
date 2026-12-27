@@ -9,6 +9,9 @@ Linux でクロスビルドした確かめ用の版 (識別子 `net.f482.nomie.d
   開き直す → PC 側 (`%LOCALAPPDATA%`・`%TEMP%`・HKCU) に場所が残らない
 - `install-check.mjs`: 試しのインストーラを入れ、`.nomie` の関連付け (ProgID と `EditFlags`) を見る → 目印を ShellExecute とエクスプローラーで開く →
   最近使ったファイルとジャンプリストに残らない → アンインストールしてキーが残らない
+- `win-tabs.mjs`: 画面の中のタブ (change tab-shell): 2 つのワークスペースを 2 つのタブで開く・隠れたタブの寸法・Ctrl を押しながらの link で新しいタブ・読み直しで戻る・
+  新しいウィンドウは一覧のタブ 1 つ・保存していない編集のあるタブを閉じると確かめのダイアログ (閉じてやめる)・プロセスを止めて開き直すとウィンドウとタブが戻る。
+  exe を置く場所 `NOMIE_WIN_DIR` (Windows のパス) と pinipi の場所 `PINIPI_DIR` (WSL のパス) を渡す。WSL の非対話の ssh では PATH に powershell.exe が無いので、`/mnt/c/Windows/System32/WindowsPowerShell/v1.0` を足す
 - `listwin.ps1`: 残ったプロセスの窓を並べる
 
 見えている最後の画面の窓は、閉じてもトレイに隠れるだけで、プロセスは残る (change tauri-tray)。`win-check.mjs` の「窓を閉じてプロセスが終わり `-wal` が残らない」と `install-check.mjs` の窓を閉じて終える手順は、
