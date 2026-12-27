@@ -912,6 +912,15 @@ fn ui_label(webview: &tauri::Webview) -> PageResult<String> {
 #[tauri::command]
 pub fn folder_state(webview: tauri::Webview) -> PageResult<UiState> {
   let label = ui_label(&webview)?;
+  // Android: 戻るボタンで Activity が壊れると、1 つのウィンドウの選んだ場所も外れる。プロセスが残って (常時の同期の本体があって) 開き直したら、
+  // また同じ場所を選ぶ (開くと、動いている本体に足される)
+  #[cfg(mobile)]
+  {
+    let attached = state().inner.lock().unwrap().window_slot.contains_key(&label);
+    if !attached {
+      choose_mobile_folder();
+    }
+  }
   let inner = state().inner.lock().unwrap();
   let name = inner.window_slot.get(&label).and_then(|s| inner.slots.get(s)).map(|s| s.folder.name().to_owned());
   Ok(UiState { name, chosen: inner.chosen.contains_key(&label), has_default: default_folder().is_some() })

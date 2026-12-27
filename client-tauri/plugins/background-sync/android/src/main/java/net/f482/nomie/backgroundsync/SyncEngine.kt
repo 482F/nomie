@@ -86,6 +86,7 @@ object NativeSyncEngine : SyncEngine {
 
   override suspend fun runOnce(maxMillis: Long): RunResult =
     withContext(Dispatchers.IO) {
+      Log.i(TAG, "periodic run started")
       val code = nativeRunOnce(maxMillis)
       Log.i(TAG, "periodic run: $code")
       RunResult.of(code)

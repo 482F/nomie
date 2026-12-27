@@ -1,17 +1,17 @@
 ## 1. 本体を QuickJS で動かす (Linux)
 
-- [ ] 1.1 crate `nomie-engine` を作り、試作の native と polyfill を移す。`Backend` の trait と mpsc の入口を置く (確かめ: `cargo test -p nomie-engine` で polyfill と暗号の既知の値)
-- [ ] 1.2 `host-side/rust-host.ts` を分け、`tauri-host.ts` と `engine-host.ts` から使う。`build:engine` と eslint・tsconfig (確かめ: `pnpm run check`)
-- [ ] 1.3 `data_folder` の状態をプロセスに 1 つにし、本体の種類 (ウィンドウ・QuickJS) と持ち分を足す。DB とフォルダのコマンドの本体を `Backend` から呼べるようにする (確かめ: cargo test、`NOMIE_ENGINE_HOST=1` の Linux の版で、画面からフォルダを開いて投稿し、node の相手と同期する)
-- [ ] 1.4 例のプログラム `peer` で、中継サーバと node の相手で tag を交換する (確かめ: `cargo run -p nomie-engine --example peer`)
+- [x] 1.1 (2026-12-27: polyfill・暗号・timer・コマンド・受け口の 4 本の cargo test が通った) crate `nomie-engine` を作り、試作の native と polyfill を移す。`Backend` の trait と mpsc の入口を置く (確かめ: `cargo test -p nomie-engine` で polyfill と暗号の既知の値)
+- [x] 1.2 (2026-12-27: bundle は 410 KB。`pnpm run check` の 1632 件と lint が通った) `host-side/rust-host.ts` を分け、`tauri-host.ts` と `engine-host.ts` から使う。`build:engine` と eslint・tsconfig (確かめ: `pnpm run check`)
+- [x] 1.3 (2026-12-27: linux-check の full・close・two・default・passphrase を、QuickJS の本体と本体のウィンドウの両方で流して通った。PC の確かめでは最後のウィンドウを閉じても本体が DB を閉じ終えるまでアプリを終えない) `data_folder` の状態をプロセスに 1 つにし、本体の種類 (ウィンドウ・QuickJS) と持ち分を足す。DB とフォルダのコマンドの本体を `Backend` から呼べるようにする (確かめ: cargo test、`NOMIE_ENGINE_HOST=1` の Linux の版で、画面からフォルダを開いて投稿し、node の相手と同期する)
+- [x] 1.4 例のプログラムの代わりに linux-check の `background.mjs` (画面を閉じたフォルダ A に、フォルダ B の画面の投稿が `nomie --background-run-once` で届く。2026-12-27: 20.1 秒で synced、中継サーバを止めてから A に見えた)
 
 ## 2. Android につなぐ
 
-- [ ] 2.1 アプリの context の module (Decision 8)。保管庫と端末の印をそこから取る (確かめ: エミュレーターで画面から開き直せ、印が前と同じ)
-- [ ] 2.2 Android の画面を中継でつなぎ、`main` を本体のウィンドウから外す (確かめ: エミュレーターで開く・投稿・開き直し)
-- [ ] 2.3 JNI の入口と `NativeSyncEngine`。`SyncWorker` の上限を 3 分に (確かめ: Kotlin の単体テスト、エミュレーターで `adb shell cmd jobscheduler run -f` を動かし、閉じたアプリに PC で書いたものが届く)
-- [ ] 2.4 常時のサービスで本体を開いたままにする (確かめ: エミュレーターで画面を閉じた後も届く)
-- [ ] 2.5 APK の大きさの差を測る
+- [x] 2.1 (2026-12-27: エミュレーターで、画面の無いプロセスでも保管庫を読んでフォルダを開けた) アプリの context の module (Decision 8)。保管庫と端末の印をそこから取る (確かめ: エミュレーターで画面から開き直せ、印が前と同じ)
+- [x] 2.2 (2026-12-27: エミュレーターで作る・投稿・開き直し。戻るボタンで Activity が壊れた後に開き直すと、同じ場所を選び直して動いている本体に足す) Android の画面を中継でつなぎ、`main` を本体のウィンドウから外す (確かめ: エミュレーターで開く・投稿・開き直し)
+- [x] 2.3 (2026-12-27: `android-check/background.mjs`。アプリのプロセスを落として相手が投稿し、時計を進めて予約を動かすと 23 秒で synced、中継サーバを止めてから開いて見えた。Kotlin の単体テスト 10 件) JNI の入口と `NativeSyncEngine`。`SyncWorker` の上限を 3 分に (確かめ: Kotlin の単体テスト、エミュレーターで `adb shell cmd jobscheduler run -f` を動かし、閉じたアプリに PC で書いたものが届く)
+- [x] 2.4 (2026-12-27: 戻るボタンの後もプロセスが残り、落ちた記録は無く、30 秒の間に相手が書いたものが届いた) 常時のサービスで本体を開いたままにする (確かめ: エミュレーターで画面を閉じた後も届く)
+- [ ] 2.5 APK の大きさの差を測る (debug の版はデバッグの情報で大きく、比べられない。release で測る)
 
 ## 3. 実機 (ユーザーに入れ直してよいかを聞いてから)
 

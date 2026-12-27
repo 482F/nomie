@@ -11,3 +11,18 @@ nix develop .#android -c pnpm --filter @nomie/client-tauri tauri android build -
 NOMIE_AVD_NAME=nomie-tdf NOMIE_AVD_PORT=5590 nix develop .#android -c bash client-tauri/scripts/android-emulator.sh start
 SERIAL=emulator-5590 APK=<app-universal-debug.apk> RELAY_MAIN=<pinipi/server/src/main.ts> nix develop .#android -c node client-web/scripts/android-check.mjs
 ```
+
+## 裏での同期 (change android-sync-engine)
+
+`background.mjs` は、アプリを閉じている間に、相手 (`background-peer.ts`、node の端末) の投稿が届くことを確かめる。
+定期は、アプリのプロセスを落としてから WorkManager の予約を動かす (15 分より前は WorkManager が後回しにするので、エミュレーターを root にして時計を進める。終わったら戻す)。
+常時は、常時にして戻るボタンで画面を閉じる。どちらも中継サーバを止めてから開き、相手の投稿が見えるかを見る。
+
+Android 向けのビルドには、rquickjs の binding を作るための NDK の libclang が要る (`LIBCLANG_PATH=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib`、
+`BINDGEN_EXTRA_CLANG_ARGS_<target>=--sysroot=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot`)。
+
+```sh
+cp client-tauri/scripts/android-check/background.mjs client-web/scripts/android-background.mjs
+SERIAL=emulator-5590 APK=<app-universal-debug.apk> RELAY_MAIN=<pinipi/server/src/main.ts> TEST_DIR=$PWD/test \
+  PEER_TS=$PWD/client-tauri/scripts/android-check/background-peer.ts nix develop .#android -c node client-web/scripts/android-background.mjs
+```
