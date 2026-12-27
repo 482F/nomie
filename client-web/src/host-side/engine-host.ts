@@ -10,7 +10,7 @@ import { rustError, startRustHost } from './rust-host.ts'
  *
  * Rust との約束 (`rust-host.ts` の約束を、native の `__nomie` で運ぶ):
  * - `__nomie.call(cmd, argsJson)` は Rust のコマンドを呼び、`{ ok }` か `{ error: { code, message } }` の JSON を返す
- * - `__nomie.recv()` は外からのメッセージ (JSON) を 1 つ待って返す。外が閉じたら null
+ * - `__nomie.recv()` は外からのメッセージ (JSON) を 1 つ待って返す。外が閉じたら undefined (Rust の None)
  * - `__nomie.post(json)` は外へ送る
  * - 起動の引数は Rust から受けず、ここで決める (端末の印と保管庫の秘密は Rust のコマンドで取る)
  */
@@ -19,7 +19,7 @@ declare const __nomie: {
   /** `android` か、Linux で確かめるときの `desktop` */
   platform: string
   call(cmd: string, args: string): Promise<string>
-  recv(): Promise<string | null>
+  recv(): Promise<string | undefined>
   post(message: string): void
 }
 
@@ -55,7 +55,7 @@ async function main() {
   )
   for (;;) {
     const message = await __nomie.recv()
-    if (message === null) {
+    if (message === undefined) {
       return
     }
     host.receive(JSON.parse(message))

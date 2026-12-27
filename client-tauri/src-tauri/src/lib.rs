@@ -160,7 +160,8 @@ mod tests {
   #[test]
   fn engine_crates_are_optimized_in_debug_builds() {
     let manifest = include_str!("../Cargo.toml");
-    for name in ["rquickjs-sys", "pbkdf2", "sha2", "hmac", "hkdf", "aes-gcm", "aes", "ghash", "argon2", "blake2"] {
+    // nomie-engine は、暗号の crate の generic な関数 (pbkdf2_hmac::<Sha256> など) がこの crate の中で具体化されるので、これも要る
+    for name in ["nomie-engine", "rquickjs-sys", "pbkdf2", "sha2", "hmac", "hkdf", "aes-gcm", "aes", "ghash", "argon2", "blake2"] {
       assert!(
         manifest.contains(&format!("[profile.dev.package.{name}]\nopt-level = 3")),
         "Cargo.toml に [profile.dev.package.{name}] opt-level = 3 が無い"

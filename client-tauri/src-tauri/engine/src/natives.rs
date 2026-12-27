@@ -114,7 +114,7 @@ async fn call(cmd: String, args: String) -> rquickjs::Result<String> {
   )
 }
 
-/// 外からのメッセージを 1 つ待つ。外が閉じたら null
+/// 外からのメッセージを 1 つ待つ。外が閉じたら None (JS では undefined)
 async fn recv() -> rquickjs::Result<Option<String>> {
   let inbox = shared().inbox.clone();
   Ok(inbox.lock().await.recv().await)

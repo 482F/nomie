@@ -154,7 +154,7 @@ fn inbox_and_script_errors() {
   // 外からのメッセージを recv で受ける
   let (tx, rx) = mpsc::channel();
   let engine = Engine::start_script(
-    "(async () => { for (;;) { const m = await __nomie.recv(); if (m === null) return; __nomie.post('got ' + m) } })()".into(),
+    "(async () => { for (;;) { const m = await __nomie.recv(); if (m === undefined) return; __nomie.post('got ' + m) } })()".into(),
     Arc::new(TestBackend { posts: Mutex::new(tx) }),
     "desktop",
   )

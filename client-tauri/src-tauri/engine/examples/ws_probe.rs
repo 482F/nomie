@@ -27,11 +27,21 @@ impl Backend for Probe {
 fn main() {
   let url = std::env::args().nth(1).expect("url");
   let script = format!(
-    r#"const t0 = performance.now()
+    r#"(async () => {{
+const k = await crypto.subtle.importKey('raw', new TextEncoder().encode('pass'), 'PBKDF2', false, ['deriveBits'])
+const p0 = performance.now()
+await crypto.subtle.deriveBits({{ name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(16), iterations: 600000 }}, k, 256)
+__nomie.post('pbkdf2 600k in ' + Math.round(performance.now() - p0) + ' ms')
+let x = 0
+const j0 = performance.now()
+for (let i = 0; i < 3000000; i++) x = (x + i * 7) % 1000003
+__nomie.post('js loop in ' + Math.round(performance.now() - j0) + ' ms')
+const t0 = performance.now()
 const ws = new WebSocket({url:?})
 ws.addEventListener('open', () => {{ __nomie.post('open in ' + Math.round(performance.now() - t0) + ' ms'); ws.close() }})
 ws.addEventListener('error', (e) => __nomie.post('error ' + e.message))
-ws.addEventListener('close', (e) => __nomie.post('close ' + e.code))"#
+ws.addEventListener('close', (e) => __nomie.post('close ' + e.code))
+}})().catch((e) => __nomie.post('ended ' + e))"#
   );
   let (tx, rx) = mpsc::channel();
   let engine = Engine::start_script(script, Arc::new(Probe(Mutex::new(tx))), "desktop").unwrap();
