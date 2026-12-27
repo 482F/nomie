@@ -1089,7 +1089,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 
 ### ルーティングと URL
 
-- vue-router の hash history (サーバからの動的な配信が無い SPA として動かす)。
+- web 版は vue-router の hash history (サーバからの動的な配信が無い SPA として動かす)。
+  Tauri 版はタブごとのメモリの履歴 (`createMemoryHistory`) で、アプリに router を入れない (「画面の中のタブ」)。どちらも同じ route と同じ URL の形を使う。
 - URL はメンバーの間で共有でき、同じものが見られる (要件)。
   - ワークスペースの識別子は「サーバ + ワークスペースの名前」(pinipi は名前でワークスペースを識別する)。
     開いた端末は登録済みのワークスペースから一致を探し、サーバの URL が端末で違うときのために名前だけでも探す。
@@ -1115,6 +1116,35 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 画面の引数の空の値は URL に入れない (宣言の `target` が落とす)。
 - 状態: 外枠の route と、URL から登録を探すことは実装済み (change `ui-shell`)、`r/<type>/<id>` は実装済み (change `note-screen`)。横断検索・チャンネルの URL は未実装 ([3] の各画面で決める)。
   2026-12-22 に UI プラグイン `message` を `chat` に改めた (`message/...` の URL は開けない)。
+
+### 画面の中のタブ
+
+- Tauri 版 (Windows・Android) は、ウィンドウの中にタブを持つ。1 つのウィンドウのタブはすべて同じデータのフォルダのもので (別のフォルダは別のウィンドウ)、タブごとに別のワークスペースや画面を開ける。web 版はタブを持たない
+  (change `tab-shell`。`client-web/src/shell/tabs/`)。
+  - 1 つの webview の中のタブで、タブごとに vue-router を作り、メモリの履歴で動かす。タブの部品は router の provide の値 (`routerKey`・`routeLocationKey`・`routerViewLocationKey`・`viewDepthKey`) を入れ直す。
+    画面の部品は今までどおり `useRoute`・`useRouter` を使い、タブのことを知らない
+  - 選んでいないタブも描いたまま、同じ場所に重ねて見えなくする (`visibility: hidden`・`inert`)。`display: none` にしないのは、寸法が 0 になると chat の timeline が隠れている間に読み足し続けるため。
+    タブの中身はそれぞれウィンドウの残りの高さのスクロールの容器で、スクロールの位置はタブごと
+  - 修飾キー (Ctrl・Meta・Shift・Alt) か中ボタンでリンクを押すと新しいタブで開き、素の `#/` のリンクはタブの中で移る
+  - タブを閉じるときは、そのタブを選んでから離れるときの確かめ (保存していない編集) を通す
+- 前提: 画面の部品はページに 1 つの画面を前提にしない。ページの `location`・`history` を読まず、router を通す。
+- 次の起動に残す: ウィンドウごとのタブの URL の一覧と選んだタブを、Rust がこの端末のアプリのデータ (`ui-sessions/`) に置く。
+  中身はデータのフォルダの DB の鍵から導いた鍵で暗号化し (XChaCha20-Poly1305)、ファイルの名前は端末の秘密とフォルダの ID の HMAC。この端末に読める形の URL もフォルダの場所も残さない。
+  - ページは描く前に読み (`ui_session_load`。token を受ける)、変わるたびに待たずに送る (`ui_session_save`。token と番号で古い送りを捨てる)。Rust は書き込みを 1 本の列で、1 秒ごとにまとめて書き、読む前と終わる前に列を待つ
+  - 戻すのは、フォルダに最初の画面のウィンドウが結び付くとき (PC は残したウィンドウを作り直す。Android は 1 つのウィンドウ)。ほかのウィンドウが残っている間に閉じたか離れたウィンドウは表から外し、最後のウィンドウのタブは残す。
+    本体が終わったウィンドウ (開き直しを待つ) のタブは残す。アプリを終えるとき (トレイの「終了」の始めの `begin_quit`) はすべて残す
+  - 保管庫を作り直したら (`secret_reset`)、ファイルの名前が変わって読めなくなるので、`ui-sessions/` をまるごと消す
+  - 比べた案: データのフォルダの中に置く (別の PC に持っていくとタブも付いてくるが、端末ごとの設定をフォルダに書かない判断から外れ、2 台で交互に開くと互いに上書きする)。暗号化せずに置く (「PC に位置を残さない」に反する)
+- Android の戻るキーは、選んだタブが戻れる間だけ `onBackButtonPress` を付け、タブの中で前の画面に戻す。戻れないときは外して既定の動き (アプリを閉じる) に任せる。
+  読み直すと前の listener が Rust に残るので、channel の id を sessionStorage に書き、読み直した後に外す (外さないと戻るキーが効かなくなる。エミュレーターで確かめた)
+- 測ったこと (2026-12-27、Android のエミュレーター): 投稿から表示まで 1 タブで中央値 157ms、同じワークスペースを 10 タブで 374ms。10 タブを読み直して戻るまで 1.0 秒
+- 考え直す条件: 実機でタブが多いと投稿や同期が目に見えて遅いと分かったとき (選んでいないタブを外し、URL から描き直す案に替える)。Android の本体を QuickJS に移すときに、戻すきっかけの置き場所が変わったとき。
+  web 版でタブを持つと決めたとき
+- 守る仕組み: eslint (`client-web/src/ui`・`src/shell` で、タブの外枠と `shell/reload.ts` の外で `location`・`history` を禁じる)、
+  テスト (`test/src/client-web/shell/tabs/TabbedShell.dom.spec.ts`。`mountTabbedShell` はアプリに router を入れないので、タブが provide し忘れた値が表に出る)、
+  cargo test (`client-tauri/src-tauri/store/src/ui_session.rs`)、Linux の Tauri の台本 (`client-tauri/scripts/linux-check/tabs.mjs`。開き直し・残したファイルに平文が出ないこと)
+  - 守れていないこと: ウィンドウの結び付きを変える所 (`data_folder.rs`) ごとに `ui_session` の bind・park・leave を呼んでいて、呼び忘れを型では防げない
+- 状態: 実装済み (change `tab-shell`)。トレイの「終了」から `begin_quit` を呼ぶことと、終える前に保存していない編集を確かめることは、トレイの作業 (`claude-duet/tray`) と合わせる。Windows では確かめていない
 
 ### DI と Vue
 

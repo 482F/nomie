@@ -86,12 +86,15 @@
     型は `tsconfig.host.json` (`lib` は `ESNext` と `WebWorker`。DOM なし) で検査する
   - `src/terminal.ts`: ページの側。本体の Worker を作って MessagePort を渡し、画面の側の端末の層を export する。`navigator.storage.persist()` を呼んで結果をコンソールに出し、
     `'started'` の前の Worker の `error` を `TerminalSetupFailedError` (名前 `WorkerLoadError`) にする。`src` で import するのは `main.ts` だけ (eslint)
-  - `src/main.ts`: Vue のアプリをすぐに作って描き、端末の層をつなぐ Promise を外枠の root (`ShellRoot.vue`) に渡す。router は `shell/router.ts` (hash history)
+  - `src/main.ts`: Vue のアプリをすぐに作って描き、端末の層をつなぐ Promise を外枠の root (`ShellRoot.vue`) に渡す。web 版の router は `shell/router.ts` (hash history)。
+    Tauri 版はアプリに router を入れず、`tauri/DataFolderRoot.vue` (データのフォルダを選ぶ画面) が外枠をタブ付き (`tabbed`) で描く
   - `src/workspace/use-workspace.ts`: 部品が端末の層と今のワークスペースを使う口 (`provideTerminal`・`useTerminal`・`useEntries`・`useHandleStatus`・`provideWorkspaceId`・`useWorkspace`)
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue` (接続の設定を変える `ConnectionForm.vue`)・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
-    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)。
+    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)、`reload.ts` (ページの読み直し)。
+    `tabs/` は Tauri 版の画面の中のタブ (change `tab-shell`): `TabbedShell.vue` (タブの帯・重ねて隠す・新しいタブで開く・残したタブを戻す)、`TabPane.vue`、`tab-router.ts` (タブごとのメモリの履歴と router の provide)、
+    `tab-list.ts` (残す形と検査)、`session.ts` (タブを残す口 `TabSessionStore`)、`back-key.ts` (Android の戻るキーの口)。`src/ui`・`src/shell` は `location`・`history` を使わない (eslint)
   - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
@@ -99,7 +102,8 @@
   - `scripts/`: ブラウザでの確認のスクリプト (`browser-console.ts`・`browser-check.ts`。共通の部分は `browser.ts`。`startRelay` は pinipi の中継サーバを別のプロセスで立てる) と、`browser-check.ts` が開く確認用のページ
     (`scripts/check-page/`。dev サーバだけが配り、ビルドに入れない。画面の側の端末の層を操作する口と、本体を通さずに DB と OPFS を見る・書き換える口を `window.nomieCheck` に置く)
 - `client-tauri/` (`@nomie/client-tauri`): client-web のビルドしたもの (`client-web/dist`) を読む Tauri 2 のアプリ (Windows・Android。確かめのために Linux も)。JavaScript のコードを持たない。
-  `src-tauri/` に Tauri の設定と Rust の入口: 端末の印 (`src/device_mark.rs`)、OS の保管庫 (`src/secret_store.rs`)、データのフォルダ (`src/data_folder.rs`。DB のコマンド・本体と画面のウィンドウ・中継・ラベルと世代の検査。change `tauri-data-folder`)。
+  `src-tauri/` に Tauri の設定と Rust の入口: 端末の印 (`src/device_mark.rs`)、OS の保管庫 (`src/secret_store.rs`)、データのフォルダ (`src/data_folder.rs`。DB のコマンド・本体と画面のウィンドウ・中継・ラベルと世代の検査。change `tauri-data-folder`)、
+  ウィンドウごとのタブを残す (`src/ui_session.rs` と `store/src/ui_session.rs`。change `tab-shell`)。
   データのフォルダの形式・暗号・sqlcipher の DB は crate `src-tauri/store` (`nomie-store`。Tauri に依らず `cargo test -p nomie-store`)。
   PC 版は、データのフォルダごとに見えない本体のウィンドウ (`host-N`、`client-web/host.html`) を作り、画面のウィンドウ (`ui-N`) とは Rust が中継する。Android 版は 1 つのウィンドウ (`main`) が画面と本体を兼ねる。
   権限は `capabilities/` の host・ui・mobile と `build.rs` のコマンドの一覧で分ける。`src-tauri/gen/android/` に Android の project。
@@ -110,7 +114,7 @@
     `dom` (`*.dom.spec.ts`。happy-dom の環境)。どちらも `@vitejs/plugin-vue` で `.vue` を読む
   - DOM の描画と入力のテスト (`*.dom.spec.ts`) は、`test/src/helper/dom.ts` の `startHost` で本体の側を `node:worker_threads` の Worker (`helper/host-worker.ts`。型は `helper/host-worker-type.ts`) に起こし、
     MessagePort の向こうの画面の側の端末の層を受け取る (Worker の中で中継サーバ・作る要求で接続を切るサーバを立て、最初の登録 (DB の無いものも) を作れる。`close`・`end` で本体の側を閉じる・終える)。
-    `mountShell(terminal, path)` で外枠を hash history の router ごと mount する。Worker はテストごとに `afterEach` で終える。
+    `mountShell(terminal, path)` で外枠を hash history の router ごと mount する (Tauri 版のタブ付きの外枠は `mountTabbedShell(terminal, tabSession)`。アプリに router を入れない。残す口は `memoryTabSession`)。Worker はテストごとに `afterEach` で終える。
     `*.dom.spec.ts` と `helper/dom.ts` の import は許す一覧で縛る (本体の側を同じプロセスで動かさない。eslint)。使い方の例は `test/src/client-web/shell/HomePage.dom.spec.ts`
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、

@@ -640,6 +640,13 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   PC 版だけ (Android 版は今のところ作らない。確定ではない)。nomie 自身の窓は incognito のまま、サービスの窓は PC の側の WebView の保存領域をワークスペースごとに分けて持つ
   (保存領域の名前はワークスペースの ID の HMAC。PC にデータのフォルダの場所を残さない)。作るのは、プラグインの読み込みを作るとき
 
+- 画面の中のタブ (2026-12-27。change `tab-shell`。architecture.md の「画面の中のタブ」)。残したこと:
+  - トレイの「終了」から `ui_session::begin_quit` を呼び、終える前に保存していない編集のあるタブを 1 つずつ確かめる (トレイの作業 `claude-duet/tray` と合わせる)
+  - Windows (WebView2) での確認: タブ・新しいタブで開く・閉じて開き直す・隠れたタブの寸法・シャットダウンでウィンドウが 1 つずつ閉じるか
+  - ウィンドウの結び付きを変える所を `bind_ui`・`park_ui`・`unbind_ui` に寄せ、欄を private にする (今は呼び元ごとに保存の処理を呼ぶ)
+  - `client-web/src/tauri/tab-session.ts` の単体のテスト。長い一覧でのタブごとのスクロールの位置
+  - Android の実機でのタブの重さ (エミュレーターでは 10 タブで投稿から表示まで 374ms)
+
 - 従量制の回線かの判定 (添付ファイルの取り寄せが使う。画面の側から `setMetered` で知らせる)
   - Android: `NET_CAPABILITY_NOT_METERED` を見る小さなプラグイン (Kotlin) を書く
   - Windows: WinRT の `ConnectionCost.NetworkCostType` で読める見込み (OS の「従量制課金接続」の設定が出る。Tauri から呼べるかは未確認)。

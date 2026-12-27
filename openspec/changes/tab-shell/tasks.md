@@ -41,3 +41,4 @@
 ## 5. 仕上げ
 
 - [ ] 5.1 architecture.md (「画面の中のタブ」の判断と「ルーティングと URL」の hash history の項)、backlog、CLAUDE.md の構成を更新し、change を archive する
+      (文書の更新は済み。archive はトレイとのつなぎ込みと Windows の確認の後)
