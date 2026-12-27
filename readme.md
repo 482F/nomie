@@ -96,12 +96,19 @@ pnpm tauri android build --apk --target aarch64   # Android (署名していな�
   nixpkgs の xz の lib を `LD_LIBRARY_PATH` に足すと動く
 - Android の release の APK は、同じ鍵で署名しないと上書きのインストールができない。鍵を替えるとアンインストールが要り、アンインストールはアプリのデータ (登録とワークスペース DB) を消す。
   versionCode (`tauri.conf.json` の `version` から作られる) も下げない
+- 署名つきの Android の release の APK は GitHub Actions の `android-release` (`.github/workflows/android-release.yml`) で作る。手で始めたときだけ動く。
+  鍵は secret (`ANDROID_KEYSTORE_BASE64`・`ANDROID_KEYSTORE_PASSWORD`・`ANDROID_KEY_ALIAS`・`ANDROID_KEY_PASSWORD`) に置き、
+  ワークフローが `src-tauri/gen/android/keystore.properties` (git 管理外) を書いて署名する。このファイルが無いと、今までどおり署名していない APK になる。
+  エミュレータを入れない `nix develop .#android-build` を使う
 - Windows で `pnpm tauri dev` するときは、インストールしたアプリを閉じておく (同じ識別子の単一のインスタンスに吸い込まれる見込み。未確認)。
   確かめのためのビルドは `--config src-tauri/tauri.dev.conf.json` で識別子・名前・実行ファイルの名前を変える
   (インストールした版と単一のインスタンス・設定・保管庫を共有しない。Tauri のインストーラは同じ名前の実行中のプロセスを終わらせるので、実行ファイルの名前も変える)
 - Windows の exe とインストーラは、Linux から MinGW でクロスビルドできる (`--target x86_64-pc-windows-gnu`。`client-tauri/scripts/windows-check/README.md`)
 - Android は `tauri android dev` を使わない (画面を開発機の LAN の IP の http から読むので、OPFS が使えない)
 - `nix develop .#android` の SDK は nix store にあって書き込めないので、Gradle が足りない版 (build-tools など) を自分で入れようとして失敗したら、`flake.nix` の `android` に足す
+- アプリのアイコンの元は `client-tauri/icon/`。`app-icon.svg` が絵で、`android-foreground.svg` は Android の adaptive icon の前景 (同じ絵を、端末が切り抜く範囲に収まるように縮めたもの)、
+  `icon.json` の `bg_color` が adaptive icon の地の色。変えたら `cd client-tauri && pnpm tauri icon icon/icon.json` で `src-tauri/icons` と `gen/android` の mipmap を作り直し、
+  使わない `src-tauri/icons/ios` と `src-tauri/icons/64x64.png` は消す。web の favicon (`client-web/public/favicon.svg`) は `app-icon.svg` の写しなので、一緒に写す
 
 ### data folder (Tauri)
 

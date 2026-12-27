@@ -105,6 +105,7 @@
   Android 版は、本体を Rust の中の QuickJS で動かし (crate `src-tauri/engine` の `nomie-engine`。入口は `client-web/src/host-side/engine-host.ts` を `build:engine` でまとめた bundle)、
   1 つのウィンドウ (`main`) は画面だけを持って同じ中継でつなぐ。裏での同期 (WorkManager・常時のサービス) も JNI (`src/background.rs`) から同じ本体を使う (change `android-sync-engine`)。
   Linux で QuickJS の本体を確かめるときは `NOMIE_ENGINE_HOST=1` (`scripts/linux-check` の README と `background.mjs`)
+  アプリのアイコンの元は `client-tauri/icon/` (作り直しは readme の「build native apps」)。
   権限は `capabilities/` の host・ui・mobile と `build.rs` のコマンドの一覧で分ける。
   `plugins/background-sync/` は Android の裏での同期の外側のプラグイン (crate `tauri-plugin-background-sync`。処理は `android/` の Kotlin にあり、画面は `plugin:background-sync|<コマンド>` で直接呼ぶ。
   定期は WorkManager、常時は specialUse のフォアグラウンドサービス、設定は SharedPreferences。同期の本体への口は `SyncEngine`。capability は `src-tauri/capabilities/background-sync.json`)。
