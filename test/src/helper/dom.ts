@@ -96,17 +96,22 @@ export async function startHost(options: Omit<HostWorkerData, 'port'> = {}) {
 
 /**
  * 画面の URL (hash の後) を `path` にしてから、外枠を router ごと mount する。端末の層のつなぐ処理 (Promise) を外枠に渡す。
- * 外枠はテストの終わり (afterEach) に外す。`options.resetSecret` は保管庫の鍵を作り直す口 (省略すると渡さない)
+ * 外枠はテストの終わり (afterEach) に外す。`options.resetSecret` は保管庫の鍵を作り直す口 (省略すると渡さない)。
+ * `options.tabbed` で画面の中にタブを持つ外枠にする (試作 tab-ui)
  */
 export async function mountShell(
   terminal: Promise<ConnectedTerminal>,
   path = '/',
-  options: { resetSecret?: () => Promise<void> } = {}
+  options: { resetSecret?: () => Promise<void>; tabbed?: boolean } = {}
 ) {
   window.history.replaceState(null, '', `/#${path}`)
   const router = createShellRouter(createWebHashHistory())
   const wrapper = mount(ShellRoot, {
-    props: { terminal, resetSecret: options.resetSecret ?? null },
+    props: {
+      terminal,
+      resetSecret: options.resetSecret ?? null,
+      tabbed: options.tabbed ?? false,
+    },
     global: { plugins: [router] },
     attachTo: document.body,
   })

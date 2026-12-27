@@ -527,7 +527,7 @@ function clearDefault() {
           </UiButton>
         </div>
       </form>
-      <ShellRoot :terminal="terminal" :reset-secret="resetSecret" />
+      <ShellRoot :terminal="terminal" :reset-secret="resetSecret" tabbed />
     </template>
   </div>
 </template>

@@ -20,8 +20,10 @@ const props = withDefaults(
     terminal: Promise<ConnectedTerminal>
     /** パスワードの保管庫の鍵を作り直す口 (アプリの組み立てが渡す。無ければ作り直すボタンを出さない) */
     resetSecret?: SecretReset | null
+    /** 画面の中にタブを持つ (試作 tab-ui) */
+    tabbed?: boolean
   }>(),
-  { resetSecret: null }
+  { resetSecret: null, tabbed: false }
 )
 
 type State =
@@ -80,6 +82,7 @@ function reload() {
       v-else-if="state.status === 'connected'"
       :terminal="state.terminal"
       :reset-secret="resetSecret"
+      :tabbed="tabbed"
     />
     <section v-else-if="state.status === 'closed'">
       <p>

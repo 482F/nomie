@@ -20,6 +20,8 @@ if (isTauri()) {
   createApp(ShellRoot, {
     terminal: startTerminal(),
     resetSecret: null,
+    // 試作 tab-ui: ブラウザ版は `?tabs` を付けたときだけ画面の中にタブを持つ (確かめのため)
+    tabbed: new URLSearchParams(location.search).has('tabs'),
   })
     .use(router)
     .mount('#app')
