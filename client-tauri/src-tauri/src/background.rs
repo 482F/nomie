@@ -17,6 +17,7 @@ pub extern "system" fn Java_net_f482_nomie_backgroundsync_NativeSyncEngine_nativ
   context: JObject,
   data_dir: JString,
 ) {
+  crate::android_log::init();
   if let Err(e) = crate::android_context::init_from_jni(&mut env, &context) {
     log::error!("could not keep the app context: {e}");
   }

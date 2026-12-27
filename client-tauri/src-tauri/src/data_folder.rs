@@ -674,11 +674,13 @@ fn start_engine(inner: &mut Inner, slot_id: u64) -> PageResult<()> {
     }
   }
   slot.host = HostSink::Engine(engine);
+  log::info!("started the engine host (generation {generation})");
   Ok(())
 }
 
 /// QuickJS の本体が閉じ終えた: 世代を終え、フォルダを落としてロックを放す
 fn engine_closed(r: HostRef) {
+  log::info!("the engine host closed (generation {})", r.generation);
   let state = state();
   let mut inner = state.inner.lock().unwrap();
   let Ok(slot) = current_mut(&mut inner, r) else {

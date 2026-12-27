@@ -196,6 +196,7 @@ class WebSocket extends EventTarget {
         this.#pump()
       },
       (e) => {
+        console.warn('WebSocket could not connect', this.url, String(e))
         this.readyState = 3
         const err = new Event('error'); err.message = String(e)
         this.dispatchEvent(err)

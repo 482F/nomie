@@ -5,6 +5,8 @@
 #[cfg(target_os = "android")]
 mod android_context;
 #[cfg(target_os = "android")]
+mod android_log;
+#[cfg(target_os = "android")]
 mod background;
 mod data_folder;
 mod device_mark;
@@ -96,7 +98,10 @@ pub fn run() {
         data_folder::set_app_data(dir);
       }
       #[cfg(target_os = "android")]
-      android_context::init_from_ndk();
+      {
+        android_log::init();
+        android_context::init_from_ndk();
+      }
       #[cfg(desktop)]
       {
         // 起動の引数に目印のパスがあればそれを、無ければ使う人が決めた既定のデータのフォルダを開く。どちらも無ければ選ぶ画面
