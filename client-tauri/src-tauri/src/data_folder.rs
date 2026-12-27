@@ -161,6 +161,11 @@ fn write_default_folder(app: &AppHandle, path: Option<&Path>) -> PageResult<()> 
   Ok(())
 }
 
+/// タブを残すファイルの名前に使う端末の秘密 (データのフォルダの包みと同じ秘密。読めなければ None で、読まず書かない)
+pub fn device_secret_for_sessions() -> Option<[u8; 32]> {
+  device_secret()
+}
+
 /// 端末の秘密。保管庫を読めなければ None (合言葉で開き、すべて振り直す)
 fn device_secret() -> Option<[u8; 32]> {
   match crate::secret_store::get_or_create(WRAP_SECRET) {
@@ -178,6 +183,11 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// 画面のウィンドウを作る
 pub fn create_ui_window(app: &AppHandle, slot: Option<u64>, chosen: Option<PathBuf>) -> tauri::Result<String> {
+  create_ui_window_with_state(app, slot, chosen, None)
+}
+
+/// 画面のウィンドウを作る。開いているフォルダに足すときは、戻した state (無ければ一覧のタブ 1 つ) と一緒に結び付ける (change tab-shell)
+fn create_ui_window_with_state(app: &AppHandle, slot: Option<u64>, chosen: Option<PathBuf>, restored: Option<String>) -> tauri::Result<String> {
   let state = app.state::<State>();
   let label = {
     let mut inner = state.inner.lock().unwrap();
@@ -185,7 +195,9 @@ pub fn create_ui_window(app: &AppHandle, slot: Option<u64>, chosen: Option<PathB
     let label = format!("ui-{}", inner.next_window);
     if let Some(s) = slot {
       inner.window_slot.insert(label.clone(), s);
-      inner.slots.get_mut(&s).expect("slot").ui.insert(label.clone(), UiSlot { channel: None });
+      let slot = inner.slots.get_mut(&s).expect("slot");
+      slot.ui.insert(label.clone(), UiSlot { channel: None });
+      crate::ui_session::bind_with_state(&slot.canonical, &label, restored);
     }
     if let Some(p) = chosen {
       inner.chosen.insert(label.clone(), p);
@@ -259,7 +271,13 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
   let state = app.state::<State>();
   let mut inner = state.inner.lock().unwrap();
   inner.chosen.remove(label);
-  let Some(slot_id) = inner.window_slot.remove(label) else { return };
+  let Some(slot_id) = inner.window_slot.remove(label) else {
+    // 本体が終わって開き直すのを待っていた画面のウィンドウが閉じた (change tab-shell)
+    if is_ui_label(label) {
+      crate::ui_session::leave(label);
+    }
+    return;
+  };
   // 本体のウィンドウか (Android は画面と本体を兼ねる 1 つのウィンドウ)
   if inner.slots.get(&slot_id).is_some_and(|s| s.host_label == label) {
     // 本体のウィンドウが壊れた: 世代を終え、フォルダを閉じる
@@ -280,6 +298,7 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
       .map(|s| (s.ui.keys().cloned().collect(), Some(s.canonical.clone())))
       .unwrap_or_default();
     for l in labels {
+      crate::ui_session::park(&l);
       inner.window_slot.remove(&l);
       if let Some(r) = &root {
         inner.chosen.insert(l, r.clone());
@@ -290,6 +309,7 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
   }
   let Some(slot) = inner.slots.get_mut(&slot_id) else { return };
   slot.ui.remove(label);
+  crate::ui_session::leave(label);
   if let Some(c) = &slot.host_channel {
     let _ = c.send(ToHost::Closed { ui: label.to_owned() });
   }
@@ -705,6 +725,8 @@ pub async fn folder_choose(webview: tauri::Webview, app: AppHandle) -> PageResul
   #[cfg(mobile)]
   let picked: Option<PathBuf> = None;
   let Some(path) = picked else { return Ok(false) };
+  // 選ぶ画面から別の場所を選んだ: 前のフォルダを離れる (change tab-shell)
+  crate::ui_session::leave(&label);
   app.state::<State>().inner.lock().unwrap().chosen.insert(label, path);
   Ok(true)
 }
@@ -716,6 +738,7 @@ pub fn folder_choose_path(webview: tauri::Webview, state: tauri::State<'_, State
   if path.trim().is_empty() {
     return Err(PageError::new("value", "the path is empty"));
   }
+  crate::ui_session::leave(&label);
   state.inner.lock().unwrap().chosen.insert(label, PathBuf::from(path.trim()));
   Ok(())
 }
@@ -756,6 +779,8 @@ async fn attach(
   path: &Path,
   open: impl FnOnce(&OpenedTable) -> Result<nomie_store::folder::Opened, OpenError> + Send + 'static,
 ) -> PageResult<String> {
+  // タブを残すファイルの名前に使う端末の秘密。保管庫を読むので async の外で読む
+  let device_secret = blocking(|| Ok(device_secret_for_sessions())).await?;
   let state = app.state::<State>();
   let root = nomie_store::folder::root_of(path);
   let canon = canonical(&root);
@@ -764,8 +789,13 @@ async fn attach(
     let mut inner = state.inner.lock().unwrap();
     if let Some((id, name)) = inner.slots.iter().find(|(_, s)| s.canonical == canon && !s.closing).map(|(id, s)| (*id, s.folder.name().to_owned())) {
       inner.window_slot.insert(label.to_owned(), id);
-      inner.slots.get_mut(&id).expect("slot").ui.insert(label.to_owned(), UiSlot { channel: None });
+      let slot = inner.slots.get_mut(&id).expect("slot");
+      slot.ui.insert(label.to_owned(), UiSlot { channel: None });
+      // 開いているフォルダに結び付く。表に結び付いたウィンドウがあれば戻さない (change tab-shell)
+      let extra = crate::ui_session::bind(app, &canon, label, &slot.folder, device_secret);
       inner.chosen.remove(label);
+      drop(inner);
+      restore_windows(app, id, extra);
       return Ok(name);
     }
     if inner.slots.values().any(|s| s.canonical == canon) {
@@ -800,16 +830,32 @@ async fn attach(
     inner.window_slot.insert(label.to_owned(), slot_id);
     inner.window_slot.insert(host_label.clone(), slot_id);
     inner.chosen.remove(label);
-    host_label
+    let slot = &inner.slots[&slot_id];
+    let extra = crate::ui_session::bind(app, &slot.canonical, label, &slot.folder, device_secret);
+    (host_label, slot_id, extra)
   };
+  let (host_label, slot_id, extra) = host_label;
   if host_label != label {
     create_host_window(app, &host_label).map_err(|e| PageError::new("internal", e))?;
   }
+  restore_windows(app, slot_id, extra);
   #[cfg(desktop)]
   if let Some(w) = app.get_webview_window(label) {
     let _ = w.set_title(&format!("{name} - nomie"));
   }
   Ok(name)
+}
+
+/// 戻したタブのうち、ウィンドウの無いものごとに画面のウィンドウを作る (PC。Android は 1 つのウィンドウだけ)
+fn restore_windows(app: &AppHandle, slot: u64, extra: Vec<String>) {
+  if cfg!(mobile) {
+    return;
+  }
+  for state in extra {
+    if let Err(e) = create_ui_window_with_state(app, Some(slot), None, Some(state)) {
+      log::error!("could not reopen a window: {e}");
+    }
+  }
 }
 
 /// 閉じる途中で止まったデータのフォルダの本体を終える (「前の終了を待っています」の強制終了。design のユーザーが判断する点の 6)。

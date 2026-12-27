@@ -335,6 +335,36 @@ export default defineConfig([
     ],
     rules: withUrlRules(restrictImports(webSrcPatterns)),
   },
+  // 画面は location・history を使わない (change tab-shell の Decision 4)。Tauri 版のタブはメモリの履歴なので、ページの URL を読むと位置を取り違える。
+  // 除くのは、タブの外枠と、ページ全体を読み直す 1 か所
+  {
+    files: [
+      'client-web/src/ui/**/*.{ts,vue}',
+      'client-web/src/shell/**/*.{ts,vue}',
+    ],
+    ignores: ['client-web/src/shell/tabs/**', 'client-web/src/shell/reload.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...['location', 'history'].map((name) => ({
+          name,
+          message:
+            '画面は location・history を使わない (タブはメモリの履歴で動く)。移動は router、読み直しは shell/reload.ts。',
+        })),
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...['window', 'globalThis', 'self'].flatMap((object) =>
+          ['location', 'history'].map((property) => ({
+            object,
+            property,
+            message:
+              '画面は location・history を使わない (タブはメモリの履歴で動く)。移動は router、読み直しは shell/reload.ts。',
+          }))
+        ),
+      ],
+    },
+  },
   {
     files: ['client-web/src/shell/url.ts', 'client-web/src/shell/router.ts'],
     rules: restrictImports(webSrcPatterns),

@@ -338,6 +338,8 @@ pub async fn secret_reset(app: tauri::AppHandle, name: String) -> std::result::R
   let result = run_for_page(name, reset).await;
   if result.is_ok() {
     crate::data_folder::end_all_hosts(&app);
+    // 端末の秘密が変わると、残したタブのファイルの名前が変わって読めなくなるので消す (change tab-shell)
+    crate::ui_session::clear_all(&app);
   }
   result
 }

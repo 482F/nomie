@@ -45,7 +45,14 @@ async function leave(): Promise<boolean> {
 function back() {
   router.back()
 }
-defineExpose({ leave, back })
+
+/** タブの中で位置に移る (素の `#/` の link) */
+function go(path: string) {
+  router.push(path).catch((error: unknown) => {
+    console.warn('failed to move in the tab', error)
+  })
+}
+defineExpose({ leave, back, go })
 </script>
 
 <template>

@@ -16,6 +16,8 @@
     "allow-folder-force-end",
     "allow-folder-set-default",
     "allow-window-open-ui",
-    "allow-secret-reset"
+    "allow-secret-reset",
+    "allow-ui-session-load",
+    "allow-ui-session-save"
   ]
 }

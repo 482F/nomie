@@ -9,6 +9,7 @@ import { onScopeDispose, shallowRef } from 'vue'
 import ConnectedShell from './ConnectedShell.vue'
 import type { SecretReset } from './secret-store.ts'
 import { errorLabel } from './labels.ts'
+import { reloadPage } from './reload.ts'
 
 /*
  * 外枠の根。端末の層につなぐ処理 (Promise) を受け取り、つなぐ間・つなげなかったとき・閉じたときは全体を差し替え、
@@ -71,7 +72,7 @@ props.terminal.then(
 )
 
 function reload() {
-  window.location.reload()
+  reloadPage()
 }
 </script>
 

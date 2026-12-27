@@ -133,10 +133,10 @@ impl Sessions {
   /// `file` はファイルを作る口 (端末の秘密を読めなければ None)。読む前に、書き込みの列を待っておくこと
   pub fn bind(&mut self, canon: &Path, label: &str, file: impl FnOnce() -> Option<SessionFile>) -> BindOutcome {
     let mut out = BindOutcome::default();
-    if let Some(other) = self.find(label).cloned() {
-      if other != canon {
-        out.writes.extend(self.leave(label));
-      }
+    if let Some(other) = self.find(label).cloned()
+      && other != canon
+    {
+      out.writes.extend(self.leave(label));
     }
     if let Some(table) = self.tables.get_mut(canon) {
       if let Some(w) = table.wins.iter_mut().find(|w| w.label == label) {
@@ -167,10 +167,10 @@ impl Sessions {
 
   /// 本体が終わった。ウィンドウは同じフォルダを開き直すのを待つ
   pub fn park(&mut self, label: &str) {
-    if let Some(c) = self.find(label).cloned() {
-      if let Some(w) = self.tables.get_mut(&c).and_then(|t| t.wins.iter_mut().find(|w| w.label == label)) {
-        w.bind = Bind::Parked;
-      }
+    if let Some(c) = self.find(label).cloned()
+      && let Some(w) = self.tables.get_mut(&c).and_then(|t| t.wins.iter_mut().find(|w| w.label == label))
+    {
+      w.bind = Bind::Parked;
     }
   }
 

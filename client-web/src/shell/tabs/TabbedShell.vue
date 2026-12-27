@@ -1,36 +1,53 @@
 <script setup lang="ts">
 import UiTabBar from '@my/vue/components/tab-bar/UiTabBar.vue'
-import { computed, inject, onScopeDispose, shallowRef, watch } from 'vue'
-import { backKeyHostKey } from './back-key.ts'
-import { useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
-import TabPane from './TabPane.vue'
 import {
-  loadTabList,
+  computed,
+  inject,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import type { RouteLocationNormalizedLoaded } from 'vue-router'
+import TabPane from './TabPane.vue'
+import { backKeyHostKey } from './back-key.ts'
+import { tabSessionStoreKey } from './session.ts'
+import {
+  homeTabList,
   newTabId,
-  saveTabList,
+  parseTabList,
   selectedAfterClose,
+  serializeTabList,
   type TabList,
 } from './tab-list.ts'
 
 /*
- * タブを持つ外枠 (試作 tab-ui)。画面の中にタブを並べ、タブごとに別のワークスペースや画面を開く。
- * タブの中身はすべて描いたままにし、選んでいないタブは同じ場所に重ねて見えなくする (入力の途中や読み込んだ結果を、タブを替えても失わない)。
- * display: none にしないのは、隠れたタブの寸法が 0 になり、寸法で読み足しと追従を決める timeline が誤るため
- * アプリの router (hash) は選んでいるタブの位置を写すだけにし、最初の位置 (起動時の URL) を最初のタブにする。
- * Ctrl (Mac は Cmd) を押しながらのクリックと中クリックで、link を新しいタブで開く
+ * 画面の中のタブ (change tab-shell)。タブごとに別のワークスペースや画面を開き、同じ端末の層を使う。
+ * - タブの中身はすべて描いたままにし、選んでいないタブは同じ場所に重ねて見えなくする (入力の途中や読み込んだ結果を、タブを替えても失わない)。
+ *   display: none にしないのは、隠れたタブの寸法が 0 になり、寸法で読み足しと追従を決める timeline が誤るため (Decision 4)
+ * - タブの中身はそれぞれ、ウィンドウの残りの高さのスクロールの容器にする (ページ全体はスクロールしない。タブごとの位置を残すため)
+ * - タブの一覧は、provide された口で Rust に預け、次の起動に戻す (Decision 6)
+ * - Ctrl・Cmd・Shift・Alt を押しながらのクリックと中クリックで、link を新しいタブで開く。素の `#/` の link は、そのタブの中で移す (Decision 2・5)
  */
 
-const appRouter = useRouter()
-/** 起動時の URL の位置 (アプリの router の最初の移動を待たずに、hash から読む) */
-const initialPath = location.hash.startsWith('#/')
-  ? location.hash.slice(1)
-  : '/'
-const list = shallowRef<TabList>(loadTabList(sessionStorage, initialPath))
+const store = inject(tabSessionStoreKey, null)
+const list = shallowRef<TabList | null>(store ? null : homeTabList())
+if (store) {
+  store.load().then(
+    (saved) => (list.value = parseTabList(saved)),
+    (error: unknown) => {
+      console.warn('failed to load the saved tabs', error)
+      list.value = homeTabList()
+    }
+  )
+}
 /** タブの名前 (位置から作る。まだ移っていないタブは「開いています」) */
 const titles = shallowRef<Record<string, string>>({})
 /** タブの id → そのタブが戻れるか */
 const canGoBack = shallowRef<Record<string, boolean>>({})
-/** タブの id → 中身の部品 (閉じる前の確かめに使う) */
+/** タブの id → 中身の部品 (閉じる前の確かめと、素の link と戻るキーに使う) */
 const panes = new Map<string, InstanceType<typeof TabPane>>()
 function setPane(id: string, pane: unknown) {
   if (pane) {
@@ -40,16 +57,11 @@ function setPane(id: string, pane: unknown) {
   }
 }
 
-watch(list, (value) => saveTabList(sessionStorage, value))
-watch(
-  () => list.value.tabs.find((tab) => tab.id === list.value.selected)?.path,
-  (path) => {
-    if (path !== undefined && path !== appRouter.currentRoute.value.fullPath) {
-      void appRouter.replace(path)
-    }
-  },
-  { immediate: true }
-)
+watch(list, (value) => {
+  if (value && store) {
+    store.save(serializeTabList(value))
+  }
+})
 
 function titleOf(route: RouteLocationNormalizedLoaded): string {
   if (route.name === 'home') {
@@ -62,18 +74,26 @@ function titleOf(route: RouteLocationNormalizedLoaded): string {
   return 'ありません'
 }
 
-const barTabs = computed(() =>
-  list.value.tabs.map((tab) => {
+const barTabs = computed(() => {
+  const current = list.value
+  if (!current) {
+    return []
+  }
+  return current.tabs.map((tab) => {
     const label = titles.value[tab.id] ?? '開いています'
     return {
       id: tab.id,
       label,
-      ...(list.value.tabs.length > 1
-        ? { closeLabel: `${label} を閉じる` }
-        : {}),
+      ...(current.tabs.length > 1 ? { closeLabel: `${label} を閉じる` } : {}),
     }
   })
-)
+})
+
+function update(change: (current: TabList) => TabList) {
+  if (list.value) {
+    list.value = change(list.value)
+  }
+}
 
 function onNavigated(
   id: string,
@@ -82,103 +102,158 @@ function onNavigated(
 ) {
   titles.value = { ...titles.value, [id]: titleOf(route) }
   canGoBack.value = { ...canGoBack.value, [id]: back }
-  list.value = {
-    ...list.value,
-    tabs: list.value.tabs.map((tab) =>
+  update((current) => ({
+    ...current,
+    tabs: current.tabs.map((tab) =>
       tab.id === id ? { ...tab, path: route.fullPath } : tab
     ),
-  }
+  }))
 }
 
 const backKey = inject(backKeyHostKey, null)
 if (backKey) {
   watch(
-    () => canGoBack.value[list.value.selected] ?? false,
+    () =>
+      list.value ? (canGoBack.value[list.value.selected] ?? false) : false,
     (back) =>
-      backKey.setCanGoBack(back, () => panes.get(list.value.selected)?.back()),
+      backKey.setCanGoBack(back, () => {
+        if (list.value) {
+          panes.get(list.value.selected)?.back()
+        }
+      }),
     { immediate: true }
   )
   onScopeDispose(() => backKey.dispose())
 }
 
 function select(id: string) {
-  list.value = { ...list.value, selected: id }
+  update((current) => ({ ...current, selected: id }))
 }
 
 /** 位置 (fullPath) を新しいタブで開き、そのタブを選ぶ */
 function openTab(path: string) {
   const id = newTabId()
-  list.value = { tabs: [...list.value.tabs, { id, path }], selected: id }
+  update((current) => ({ tabs: [...current.tabs, { id, path }], selected: id }))
 }
 
 async function close(id: string) {
+  // 見えていないタブの変更を、中身を見せずに捨てるか聞かないよう、先に選んで見せる
+  select(id)
+  await nextTick()
   const pane = panes.get(id)
   if (pane && !(await pane.leave())) {
     return
   }
-  const selected = selectedAfterClose(list.value, id)
-  list.value = {
-    tabs: list.value.tabs.filter((tab) => tab.id !== id),
-    selected,
-  }
+  update((current) => ({
+    tabs: current.tabs.filter((tab) => tab.id !== id),
+    selected: selectedAfterClose(current, id),
+  }))
 }
 
-/** タブの中の link (`#/...`) を、Ctrl・Cmd を押しながらのクリックか中クリックで新しいタブに開く */
-function openLinkInNewTab(event: MouseEvent) {
-  const wantsNewTab =
-    event.button === 1 ||
-    (event.button === 0 && (event.ctrlKey || event.metaKey))
-  if (!wantsNewTab || !(event.target instanceof Element)) {
-    return
+function linkHref(event: MouseEvent): string | null {
+  if (!(event.target instanceof Element)) {
+    return null
   }
   const href = event.target.closest('a')?.getAttribute('href')
-  if (!href?.startsWith('#/')) {
+  return href?.startsWith('#/') ? href : null
+}
+
+/** 修飾キーか中クリックで、タブの中の link (`#/...`) を新しいタブに開く (capture。RouterLink はこれらのクリックを受けない) */
+function openLinkInNewTab(event: MouseEvent) {
+  const modified =
+    event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+  const wantsNewTab = event.button === 1 || (event.button === 0 && modified)
+  const href = wantsNewTab ? linkHref(event) : null
+  if (href === null) {
     return
   }
   event.preventDefault()
   openTab(href.slice(1))
 }
+
+/** 素の `#/` の link (RouterLink でない) を、そのタブの中で移す (バブル。RouterLink が受けたクリックは既定の動きが止められている) */
+function movePlainLink(id: string, event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0) {
+    return
+  }
+  const href = linkHref(event)
+  if (href === null) {
+    return
+  }
+  event.preventDefault()
+  panes.get(id)?.go(href.slice(1))
+}
+
+/** タブの中身を、ウィンドウの残りの高さにする */
+const panesElement = useTemplateRef<HTMLElement>('panesElement')
+const panesTop = shallowRef(0)
+function measure() {
+  const element = panesElement.value
+  if (element) {
+    panesTop.value = element.getBoundingClientRect().top + window.scrollY
+  }
+}
+let observer: ResizeObserver | null = null
+onMounted(() => {
+  measure()
+  if (typeof ResizeObserver === 'function') {
+    observer = new ResizeObserver(measure)
+    observer.observe(document.body)
+  }
+})
+onScopeDispose(() => observer?.disconnect())
 </script>
 
 <template>
-  <div class="tabbed-shell">
-    <UiTabBar
-      :tabs="barTabs"
-      :model-value="list.selected"
-      add-label="タブを足す"
-      @update:model-value="select"
-      @close="close"
-      @add="openTab('/')"
-    />
-    <div class="tab-panes">
+  <div class="tabbed-shell" :data-tabs="list ? 'ready' : 'loading'">
+    <p v-if="!list">タブを戻しています</p>
+    <template v-else>
+      <UiTabBar
+        :tabs="barTabs"
+        :model-value="list.selected"
+        add-label="タブを足す"
+        @update:model-value="select"
+        @close="close"
+        @add="openTab('/')"
+      />
       <div
-        v-for="tab in list.tabs"
-        :key="tab.id"
-        class="tab-pane"
-        :class="{ 'tab-pane--hidden': tab.id !== list.selected }"
-        :inert="tab.id !== list.selected"
-        :data-tab-id="tab.id"
-        role="tabpanel"
-        @click.capture="openLinkInNewTab"
-        @auxclick.capture="openLinkInNewTab"
+        ref="panesElement"
+        class="tab-panes"
+        :style="{ height: `calc(100dvh - ${panesTop}px)` }"
       >
-        <TabPane
-          :ref="(pane) => setPane(tab.id, pane)"
-          :path="tab.path"
-          @navigated="(route, back) => onNavigated(tab.id, route, back)"
-        />
+        <div
+          v-for="tab in list.tabs"
+          :key="tab.id"
+          class="tab-pane"
+          :class="{ 'tab-pane--hidden': tab.id !== list.selected }"
+          :inert="tab.id !== list.selected"
+          :data-tab-id="tab.id"
+          role="tabpanel"
+          @click.capture="openLinkInNewTab"
+          @auxclick.capture="openLinkInNewTab"
+          @click="(event: MouseEvent) => movePlainLink(tab.id, event)"
+        >
+          <TabPane
+            :ref="(pane) => setPane(tab.id, pane)"
+            :path="tab.path"
+            @navigated="(route, back) => onNavigated(tab.id, route, back)"
+          />
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .tab-panes {
   display: grid;
+  min-height: 0;
 }
 .tab-pane {
   grid-area: 1 / 1;
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
 }
 .tab-pane--hidden {
   visibility: hidden;

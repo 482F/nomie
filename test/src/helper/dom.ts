@@ -6,6 +6,10 @@ import {
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
 import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
+import {
+  tabSessionStoreKey,
+  type TabSessionStore,
+} from '@nomie/client-web/src/shell/tabs/session.ts'
 import ShellRoot from '@nomie/client-web/src/shell/ShellRoot.vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach } from 'vitest'
@@ -96,22 +100,17 @@ export async function startHost(options: Omit<HostWorkerData, 'port'> = {}) {
 
 /**
  * 画面の URL (hash の後) を `path` にしてから、外枠を router ごと mount する。端末の層のつなぐ処理 (Promise) を外枠に渡す。
- * 外枠はテストの終わり (afterEach) に外す。`options.resetSecret` は保管庫の鍵を作り直す口 (省略すると渡さない)。
- * `options.tabbed` で画面の中にタブを持つ外枠にする (試作 tab-ui)
+ * 外枠はテストの終わり (afterEach) に外す。`options.resetSecret` は保管庫の鍵を作り直す口 (省略すると渡さない)
  */
 export async function mountShell(
   terminal: Promise<ConnectedTerminal>,
   path = '/',
-  options: { resetSecret?: () => Promise<void>; tabbed?: boolean } = {}
+  options: { resetSecret?: () => Promise<void> } = {}
 ) {
   window.history.replaceState(null, '', `/#${path}`)
   const router = createShellRouter(createWebHashHistory())
   const wrapper = mount(ShellRoot, {
-    props: {
-      terminal,
-      resetSecret: options.resetSecret ?? null,
-      tabbed: options.tabbed ?? false,
-    },
+    props: { terminal, resetSecret: options.resetSecret ?? null },
     global: { plugins: [router] },
     attachTo: document.body,
   })
@@ -119,6 +118,40 @@ export async function mountShell(
   await router.isReady()
   await flushPromises()
   return { wrapper, router }
+}
+
+/**
+ * 画面の中にタブを持つ外枠を mount する (change tab-shell)。本番の Tauri 版と同じく、アプリに router を入れない
+ * (タブが provide し忘れた値は、ここで表に出る)。`tabSession` があればタブを残す口として provide する
+ */
+export async function mountTabbedShell(
+  terminal: Promise<ConnectedTerminal>,
+  tabSession: TabSessionStore | null = null
+) {
+  const wrapper = mount(ShellRoot, {
+    props: { terminal, resetSecret: null, tabbed: true },
+    global: {
+      provide: tabSession ? { [tabSessionStoreKey as symbol]: tabSession } : {},
+    },
+    attachTo: document.body,
+  })
+  cleanups.push(() => wrapper.unmount())
+  await flushPromises()
+  return { wrapper }
+}
+
+/** メモリのタブを残す口 (DOM のテスト用)。`saved` は最後に送られた state */
+export function memoryTabSession(initial: string | null = null) {
+  const session = {
+    saved: initial,
+    saves: 0,
+    load: () => Promise.resolve(session.saved),
+    save(state: string) {
+      session.saved = state
+      session.saves += 1
+    },
+  }
+  return session
 }
 
 /** 画面の URL の hash の後 (`#` を除く。符号化したまま) */

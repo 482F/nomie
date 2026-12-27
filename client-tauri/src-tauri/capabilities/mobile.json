@@ -29,6 +29,8 @@
     "allow-folder-force-end",
     "allow-folder-set-default",
     "core:app:allow-register-listener",
-    "core:app:allow-remove-listener"
+    "core:app:allow-remove-listener",
+    "allow-ui-session-load",
+    "allow-ui-session-save"
   ]
 }

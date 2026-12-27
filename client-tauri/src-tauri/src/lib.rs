@@ -6,6 +6,7 @@ mod data_folder;
 mod dialog;
 mod device_mark;
 pub mod secret_store;
+mod ui_session;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -41,6 +42,8 @@ pub fn run() {
       data_folder::folder_force_end,
       data_folder::folder_set_default,
       data_folder::window_open_ui,
+      ui_session::ui_session_load,
+      ui_session::ui_session_save,
     ]);
   // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
   #[cfg(desktop)]
@@ -76,6 +79,12 @@ pub fn run() {
         data_folder::on_window_destroyed(window.app_handle(), window.label());
       }
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|_app, event| {
+      // 終わる前に、残すタブの書き込みを待つ (change tab-shell)
+      if let tauri::RunEvent::Exit = event {
+        ui_session::flush();
+      }
+    });
 }

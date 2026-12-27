@@ -12,7 +12,9 @@ import {
 } from './ui-terminal.ts'
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
 import { createBackKeyHost } from './back-button.ts'
+import { createTabSessionStore } from './tab-session.ts'
 import { backKeyHostKey } from '../shell/tabs/back-key.ts'
+import { tabSessionStoreKey } from '../shell/tabs/session.ts'
 
 /*
  * Tauri 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
@@ -25,7 +27,8 @@ import { backKeyHostKey } from '../shell/tabs/back-key.ts'
 defineProps<{ resetSecret: SecretReset | null }>()
 
 const android = /Android/.test(navigator.userAgent)
-// 試作 tab-ui: Android の戻るキーをタブの外枠に渡す
+// 画面の中のタブ (change tab-shell): タブを残す口と、Android の戻るキーを外枠に渡す
+provide(tabSessionStoreKey, createTabSessionStore())
 if (android) {
   provide(backKeyHostKey, createBackKeyHost())
 }

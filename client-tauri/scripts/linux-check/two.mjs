@@ -99,13 +99,15 @@ async function createWorkspaceAndPost(s, workspace, text) {
   )
   await s.waitText(text)
 }
-/** 一覧の画面に戻り、出ているワークスペースの名前を返す */
+/** 新しいタブ (一覧の画面で始まる) を足し、出ているワークスペースの名前を返す */
 async function listed(s) {
-  await s.exec(`location.hash = '#/'; return true`)
+  await s.exec(
+    `document.querySelector('button[aria-label="タブを足す"]').click(); return true`
+  )
   await s.waitText('ワークスペースの一覧')
   await sleep(1000)
   return s.exec(
-    `return [...document.querySelectorAll('a')].map(a=>a.innerText.trim()).filter(t=>/^e2e-/.test(t))`
+    `return [...document.querySelectorAll('.tab-pane:not(.tab-pane--hidden) a')].map(a=>a.innerText.trim()).filter(t=>/^e2e-/.test(t))`
   )
 }
 

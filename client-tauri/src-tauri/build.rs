@@ -30,6 +30,8 @@ const COMMANDS: &[&str] = &[
   "folder_force_end",
   "folder_set_default",
   "window_open_ui",
+  "ui_session_load",
+  "ui_session_save",
 ];
 
 fn main() {

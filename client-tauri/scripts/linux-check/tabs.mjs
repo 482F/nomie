@@ -1,7 +1,9 @@
-// 試作 tab-ui: 画面の中のタブで 2 つのワークスペースを同時に開き、タブを替えても画面が残り、
-// 読み込み直してもタブが戻り、新しいウィンドウは自分のタブで始まることを確かめる。各段のスクリーンショットを E2E_SHOTS に書く
+// change tab-shell: 画面の中のタブで 2 つのワークスペースを同時に開き、タブを替えても画面が残り、
+// 読み込み直してもタブが戻り、新しいウィンドウは自分のタブで始まり、アプリを終えて開き直すとウィンドウとタブが戻り、
+// 残したタブのファイルに中身が平文で出ないことを確かめる。各段のスクリーンショットを E2E_SHOTS に書く
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { wd } from './wd.mjs'
 import { session, S, sleep } from './wd.mjs'
@@ -181,7 +183,7 @@ try {
     'the hidden tab keeps the size of its timeline'
   )
 
-  // 読み込み直してもタブが戻る (ウィンドウの sessionStorage)
+  // 読み込み直してもタブが戻る (Rust に残したウィンドウのタブ)
   await s.exec('location.reload(); return true')
   await sleep(3000)
   await waitSel(s, '[role="tab"]', 60000)
@@ -196,21 +198,106 @@ try {
   await shot('4-after-reload')
 
   // 新しいウィンドウは自分のタブ (一覧 1 つ) で始まる
-  await s.clickButton('新しいウィンドウ').catch(async () => {
-    await s.exec(
-      `window.__TAURI_INTERNALS__.invoke('window_open_ui'); return true`
-    )
-  })
+  await s.exec(
+    `window.__TAURI_INTERNALS__.invoke('window_open_ui'); return true`
+  )
   await sleep(4000)
-  const main = (await s.handles())[0]
-  for (const h of await s.handles()) {
-    await s.switchTo(h)
-    if ((await s.title()) === 'nomie host') continue
-    const t = await tabs(s).catch(() => [])
-    log('window', h.slice(0, 13), 'tabs:', t)
+  const windowTabs = async () => {
+    const all = []
+    for (const h of await s.handles()) {
+      await s.switchTo(h)
+      if ((await s.title()) === 'nomie host') continue
+      all.push({ h, tabs: await tabs(s).catch(() => []) })
+    }
+    return all
   }
-  await s.switchTo(main)
+  const before = await windowTabs()
+  log('windows:', JSON.stringify(before.map((w) => w.tabs)))
+  check(
+    before.length === 2 &&
+      before.some((w) => w.tabs.length === 1 && !w.tabs[0].includes('ws-')),
+    'a new window starts with one home tab'
+  )
+  await sleep(2000)
   await s.end()
+  await sleep(2000)
+
+  // 残したタブのファイル: 平文でワークスペースの名前やフォルダの場所が出ない
+  const dir = join(homedir(), '.local/share/net.f482.nomie/ui-sessions')
+  const files = readdirSync(dir)
+  log('ui-sessions files:', files.length)
+  check(files.length === 1, 'one file for the folder')
+  const bytes = readFileSync(join(dir, files[0]))
+  check(
+    !bytes.includes('ws-one') && !bytes.includes(data),
+    'the file holds no plain workspace name or folder path'
+  )
+
+  // アプリを開き直し、合言葉で開くと、ウィンドウとタブが戻る
+  sid = await session(app, env)
+  const r = S(sid)
+  await r.waitText('データのフォルダ')
+  await r.setField('data-folder-path', data)
+  await r.clickButton('打ち込んだ場所を開く')
+  await sleep(3000)
+  if ((await r.text()).includes('合言葉を入れてください')) {
+    await r.setField('passphrase', pass)
+    await r.clickButton('開く')
+  }
+  await waitSel(r, '[role="tab"]', 60000)
+  await sleep(5000)
+  const s2 = r
+  const after = []
+  for (const h of await s2.handles()) {
+    await s2.switchTo(h)
+    if ((await s2.title()) === 'nomie host') continue
+    after.push(await tabs(s2).catch(() => []))
+  }
+  log('windows after restart:', JSON.stringify(after))
+  check(
+    after.length === 2 &&
+      after.some(
+        (t) =>
+          t.length === 2 &&
+          t[0].startsWith('*ws-one') &&
+          t[1].startsWith('ws-two')
+      ) &&
+      after.some((t) => t.length === 1),
+    'after restart both windows and their tabs come back'
+  )
+  for (const h of await s2.handles()) {
+    await s2.switchTo(h)
+    if ((await s2.title()) === 'nomie host') continue
+    if ((await tabs(s2)).length !== 2) continue
+    log(
+      'restored window visibility, focus, size:',
+      await s2.exec(
+        'return [document.visibilityState, document.hasFocus(), innerWidth, innerHeight]'
+      )
+    )
+    const restored = await s2.exec(
+      `return document.querySelector(arguments[0])?.innerText ?? ''`,
+      [vis.trim()]
+    )
+    check(
+      restored.includes('posted in the first tab'),
+      'the restored tab shows the post'
+    )
+    // タブを替えた直後に読み直しても、替えた後のタブが戻る (保存を待たずに送っても、読む前に書き込みの列を待つ)
+    await s2.exec(
+      `document.querySelectorAll('[role="tab"]')[1].click(); location.reload(); return true`
+    )
+    await sleep(3000)
+    await waitSel(s2, '[role="tab"]', 60000)
+    await sleep(1000)
+    const t4 = await tabs(s2)
+    log('tabs after select + reload:', t4)
+    check(
+      t4.length === 2 && t4[1].startsWith('*ws-two'),
+      'a reload right after selecting keeps the selected tab'
+    )
+  }
+  await s2.end()
 } finally {
   relay.kill()
 }

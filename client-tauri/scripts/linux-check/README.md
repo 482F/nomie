@@ -4,7 +4,7 @@
 DB のファイルが暗号化されている → アプリのデータにデータのフォルダの場所が残らない (`full.mjs`)。
 続けて、保管庫が変わると合言葉を聞く → 画面のウィンドウから本体のコマンドを呼べない → 画面を読み直しても使える →
 最後のウィンドウを閉じると DB を閉じて `-wal` が残らない (`close.mjs`)。
-2 つのデータのフォルダを同時に開いて混ざらない、合言葉を変える (`two.mjs`)。既定のデータのフォルダを決める・外す (`default.mjs`)。変えた合言葉で開け、前の合言葉は退ける (`passphrase.mjs`。新しい保管庫で流す)。
+2 つのデータのフォルダを同時に開いて混ざらない、合言葉を変える (`two.mjs`)。既定のデータのフォルダを決める・外す (`default.mjs`)。画面の中のタブ・読み直しと開き直しでタブが戻る (`tabs.mjs`。change tab-shell)。変えた合言葉で開け、前の合言葉は退ける (`passphrase.mjs`。新しい保管庫で流す)。
 
 `flake.nix` は WebKitGTK・Xvfb・D-Bus・gnome-keyring (Secret Service)・openbox (ウィンドウを閉じるのに要る) を入れる shell。
 nomie の flake には入れていない (Linux 版は確かめるためだけに使う)。tauri-driver は `cargo install tauri-driver --locked` で入れる。
