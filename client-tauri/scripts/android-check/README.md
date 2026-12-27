@@ -20,6 +20,7 @@ SERIAL=emulator-5590 APK=<app-universal-debug.apk> RELAY_MAIN=<pinipi/server/src
 
 Android 向けのビルドには、rquickjs の binding を作るための NDK の libclang が要る (`LIBCLANG_PATH=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib`、
 `BINDGEN_EXTRA_CLANG_ARGS_<target>=--sysroot=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot`)。
+NDK 30 (WSL の `nix develop .#android`) では、さらに版の付いた target (`--target=aarch64-linux-android24`) と、clang の header の場所 (`-isystem $NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21/include`) が要る。
 
 ```sh
 cp client-tauri/scripts/android-check/background.mjs client-web/scripts/android-background.mjs
