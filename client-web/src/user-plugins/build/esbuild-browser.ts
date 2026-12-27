@@ -27,3 +27,11 @@ export function loadEsbuild(): Promise<EsbuildApi> {
 export async function loadCompileSfc() {
   return (await import('./sfc.ts')).compileSfc
 }
+
+/**
+ * nomie の持つ `@mdi/js` の中身 (約 2.8 MB) を、`@mdi/js` を import するビルドで初めて使うときにだけ読み込む (change plugin-shared-libs の design の Decision 4)。
+ * dev サーバでは、実体のフォルダが vite.config.ts の server.fs.allow に入っていないと ?raw が文字列にならない
+ */
+export async function loadIcons(): Promise<string> {
+  return (await import('@mdi/js/mdi.js?raw')).default
+}

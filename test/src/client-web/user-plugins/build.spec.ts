@@ -1,6 +1,5 @@
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { admitUserPlugins } from '@nomie/client-core/user-plugin/admit.ts'
-import { createPluginLoader } from '@nomie/client-core/user-plugin/load.ts'
 import { InvalidPluginError } from '@nomie/client-core/user-plugin/manifest.ts'
 import {
   copyFilesOf,
@@ -15,8 +14,13 @@ import {
   compileSfc,
   sfcIdOf,
 } from '@nomie/client-web/src/user-plugins/build/sfc.ts'
-import { pageSharedModules } from '@nomie/client-web/src/user-plugins/page-load.ts'
+import {
+  createPageLoader,
+  pageSharedVersions,
+} from '@nomie/client-web/src/user-plugins/page-load.ts'
 import * as esbuildWasm from 'esbuild-wasm'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { describe, expect, test } from 'vitest'
 import { createHostLoader, importDataUrl } from '../../helper/user-plugin.ts'
 import { memoSource, sourceFiles } from './build-fixture.ts'
@@ -27,9 +31,27 @@ import { memoSource, sourceFiles } from './build-fixture.ts'
 
 const esbuild = esbuildWasm as unknown as EsbuildApi
 const decoder = new TextDecoder()
+const iconsPath = createRequire(import.meta.url).resolve('@mdi/js/mdi.js')
+
+/** nomie の持つ @mdi/js の中身を読んだ回数 */
+let iconLoads = 0
 
 function build(source: Record<string, string>) {
-  return buildCopy({ files: sourceFiles(source), esbuild, compileSfc })
+  return buildCopy({
+    files: sourceFiles(source),
+    esbuild,
+    compileSfc,
+    loadIcons: async () => {
+      iconLoads++
+      return await readFile(iconsPath, 'utf8')
+    },
+    builtWith: pageSharedVersions,
+  })
+}
+
+/** memoSource の ui の入口を差し替えたソース */
+function withUi(ui: string): Record<string, string> {
+  return { ...memoSource, 'src/ui.ts': ui }
 }
 
 describe('ソースからビルドする', () => {
@@ -43,7 +65,8 @@ describe('ソースからビルドする', () => {
     ])
     const copy = copyFilesOf(output)
     const core = await createHostLoader().load(
-      decoder.decode(copy.files.get('core.js'))
+      decoder.decode(copy.files.get('core.js')),
+      copy.manifest.builtWith
     )
     expect(
       admitUserPlugins(Object.values(builtinPluginDefs), [
@@ -55,10 +78,10 @@ describe('ソースからビルドする', () => {
     // 共有のモジュールは写しに入れない
     expect(uiText).toMatch(/from "vue"/)
     expect(uiText).toMatch(/from "@nomie\/ui-api"/)
-    const ui = await createPluginLoader({
-      shared: pageSharedModules,
-      importModule: importDataUrl,
-    }).load(uiText)
+    const ui = await createPageLoader(importDataUrl).load(
+      uiText,
+      copy.manifest.builtWith
+    )
     expect(uiPluginsOf(ui).map((plugin) => plugin.name)).toStrictEqual([
       'f482.memo',
     ])
@@ -124,6 +147,22 @@ describe('ソースからビルドする', () => {
     await expect(result).rejects.toThrow(message)
   })
 
+  test('写しの builtWith はソースの値でなく nomie の版にする', async () => {
+    const manifest = JSON.parse(
+      memoSource['public/nomie-plugin.json']!
+    ) as object
+    const output = await build({
+      ...memoSource,
+      'public/nomie-plugin.json': JSON.stringify({
+        ...manifest,
+        builtWith: { vue: '9.0.0' },
+      }),
+    })
+    expect(copyFilesOf(output).manifest.builtWith).toStrictEqual(
+      pageSharedVersions
+    )
+  })
+
   test('根の manifest と、style の無い写し', async () => {
     const source: Record<string, string> = { ...memoSource }
     delete source['public/nomie-plugin.json']
@@ -164,5 +203,53 @@ describe('SFC のコンパイル', () => {
     expect(sfcIdOf('src/A.vue')).toBe(sfcIdOf('src/A.vue'))
     expect(sfcIdOf('src/A.vue')).not.toBe(sfcIdOf('src/B.vue'))
     expect(sfcIdOf('src/A.vue')).toMatch(/^[0-9a-f]{8}$/)
+  })
+})
+
+describe('ビルドでアイコンを解決する', () => {
+  test('名前付きの import は、そのアイコンだけを入れる', async () => {
+    const output = await build(
+      withUi(
+        `import { mdiBookmark, mdiDelete } from '@mdi/js'\nexport const icons = [mdiBookmark, mdiDelete]\nexport const uiPlugins = []\n`
+      )
+    )
+    const uiText = decoder.decode(output.get('ui.js'))
+    expect(uiText).not.toMatch(/from ['"]@mdi\/js/)
+    const { mdiBookmark, mdiDelete, mdiAbacus } = await import('@mdi/js')
+    expect(uiText).toContain(mdiBookmark)
+    expect(uiText).toContain(mdiDelete)
+    expect(uiText).not.toContain(mdiAbacus)
+    expect(uiText.length).toBeLessThan(2000)
+    const ui = await createPageLoader(importDataUrl).load(
+      uiText,
+      copyFilesOf(output).manifest.builtWith
+    )
+    expect(ui['icons']).toStrictEqual([mdiBookmark, mdiDelete])
+  })
+
+  test('すべてを import して名前で引くと断る', async () => {
+    const result = build(
+      withUi(
+        `import * as icons from '@mdi/js'\nconst name = 'mdiBookmark'\nexport const icon = (icons as Record<string, string>)[name]\nexport const uiPlugins = []\n`
+      )
+    )
+    await expect(result).rejects.toThrow(InvalidPluginError)
+    await expect(result).rejects.toThrow('import each icon by name')
+  })
+
+  test('@mdi/js の subpath は断る', async () => {
+    await expect(
+      build(
+        withUi(
+          `import { mdiBookmark } from '@mdi/js/mdi.js'\nexport const icon = mdiBookmark\nexport const uiPlugins = []\n`
+        )
+      )
+    ).rejects.toThrow("imports '@mdi/js/mdi.js'")
+  })
+
+  test('アイコンを使わなければ @mdi/js を読まない', async () => {
+    const before = iconLoads
+    await build(memoSource)
+    expect(iconLoads).toBe(before)
   })
 })

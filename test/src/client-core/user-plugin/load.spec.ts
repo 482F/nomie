@@ -8,7 +8,8 @@ describe('共有のモジュールへ書き換えて読み込む', () => {
   test('同じクラスを共有する', async () => {
     const loader = createHostLoader()
     const module = await loader.load(
-      `import { WaitingError } from '@nomie/plugin-api'\nexport const shared = WaitingError`
+      `import { WaitingError } from '@nomie/plugin-api'\nexport const shared = WaitingError`,
+      {}
     )
     expect(module['shared']).toBe(WaitingError)
   })
@@ -16,7 +17,8 @@ describe('共有のモジュールへ書き換えて読み込む', () => {
   test('動的な import と export from も書き換える', async () => {
     const loader = createHostLoader()
     const module = await loader.load(
-      `export { raw } from '@nomie/plugin-api'\nexport const lazy = await import('@nomie/plugin-api')`
+      `export { raw } from '@nomie/plugin-api'\nexport const lazy = await import('@nomie/plugin-api')`,
+      {}
     )
     expect(module['raw']).toBe(pluginApi.raw)
     expect((module['lazy'] as typeof pluginApi).definePlugin).toBe(
@@ -36,7 +38,8 @@ describe('共有のモジュールへ書き換えて読み込む', () => {
     const marker = Symbol.for(`nomie.test.evaluated.${crypto.randomUUID()}`)
     await expect(
       loader.load(
-        `${text}\nglobalThis[Symbol.for(${JSON.stringify(marker.description)})] = true`
+        `${text}\nglobalThis[Symbol.for(${JSON.stringify(marker.description)})] = true`,
+        {}
       )
     ).rejects.toThrow(InvalidPluginError)
     expect((globalThis as { [key: symbol]: unknown })[marker]).toBeUndefined()
@@ -44,15 +47,15 @@ describe('共有のモジュールへ書き換えて読み込む', () => {
 
   test('評価の例外はそのまま投げる', async () => {
     const loader = createHostLoader()
-    await expect(loader.load(`throw new RangeError('broken')`)).rejects.toThrow(
-      RangeError
-    )
+    await expect(
+      loader.load(`throw new RangeError('broken')`, {})
+    ).rejects.toThrow(RangeError)
   })
 
   test('本体で vue を import する', async () => {
     const loader = createHostLoader()
     await expect(
-      loader.load(`import { ref } from 'vue'\nexport const plugins = []`)
+      loader.load(`import { ref } from 'vue'\nexport const plugins = []`, {})
     ).rejects.toThrow(/'vue'/)
   })
 })

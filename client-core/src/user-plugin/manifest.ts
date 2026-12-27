@@ -9,6 +9,13 @@ import type { JsonValue } from '../plugin/type.ts'
 /** 読み込める `apiVersion`。共有のモジュールの入口から名前を消すか型を変えたら上げる */
 export const pluginApiVersion = 1
 
+/**
+ * 写しをビルドした共有のモジュールの版 (共有のモジュールの名前 → 版の文字列。change plugin-shared-libs の design の Decision 2)。
+ * 読むときは名前と値が文字列であることだけを確かめ、版の書き方は読み込み手が照らすときに確かめる
+ * (manifest を読めない写しは置き場所の一覧から消えるので、名前の一覧を後で減らしても写しを消さないため)
+ */
+export type BuiltWith = { readonly [specifier in string]?: string }
+
 /** manifest */
 export type PluginManifest = {
   /** `<作者>.<名前>` */
@@ -21,6 +28,8 @@ export type PluginManifest = {
   ui: string | null
   /** ページに足す CSS のファイル名 */
   style: string | null
+  /** 写しをビルドした共有のモジュールの版 (無ければ空) */
+  builtWith: BuiltWith
 }
 
 /** manifest か写しの名前が、形や規則に合わない */
@@ -65,6 +74,21 @@ function fileOrNull(
   return value
 }
 
+function builtWithOf(value: JsonValue | undefined): BuiltWith {
+  if (value === undefined || value === null) {
+    return {}
+  }
+  if (
+    !isPlainObject(value) ||
+    !Object.values(value).every((version) => typeof version === 'string')
+  ) {
+    throw new InvalidPluginError(
+      `'builtWith' of the manifest must map module names to version strings`
+    )
+  }
+  return value as BuiltWith
+}
+
 /** JSON の値を manifest として読む。形や規則に合わなければ `InvalidPluginError` を投げる */
 export function parseManifest(value: JsonValue): PluginManifest {
   if (!isPlainObject(value)) {
@@ -90,7 +114,15 @@ export function parseManifest(value: JsonValue): PluginManifest {
   if (core === null && ui === null) {
     throw new InvalidPluginError('the manifest has neither core nor ui')
   }
-  return { name, version, apiVersion, core, ui, style }
+  return {
+    name,
+    version,
+    apiVersion,
+    core,
+    ui,
+    style,
+    builtWith: builtWithOf(value['builtWith']),
+  }
 }
 
 /** 入口のファイル名の一覧 (重なりを除く) */

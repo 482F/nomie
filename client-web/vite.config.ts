@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -27,7 +29,13 @@ export default defineConfig({
       'Cross-Origin-Embedder-Policy': 'require-corp',
     },
     fs: {
-      allow: ['.', '../../tsutil', '../../vueutil'],
+      // @mdi/js は実体のフォルダ (pnpm の store) を許す。外だと、nomie の中のビルドが読む ?raw が文字列にならない
+      allow: [
+        '.',
+        '../../tsutil',
+        '../../vueutil',
+        dirname(createRequire(import.meta.url).resolve('@mdi/js/mdi.js')),
+      ],
     },
   },
   // Worker を ES module で出力する。tsutil の openSqliteWasm は、Worker の中から DB の Worker を blob: の入口

@@ -20,6 +20,7 @@ export { default as UiButton } from '@my/vue/components/button/UiButton.vue'
 export { default as UiChip } from '@my/vue/components/chip/UiChip.vue'
 export { default as UiConfirmDialog } from '@my/vue/components/confirm-dialog/UiConfirmDialog.vue'
 export { default as UiFolderPicker } from '@my/vue/components/folder-picker/UiFolderPicker.vue'
+export { default as UiIcon } from '@my/vue/components/icon/UiIcon.vue'
 export { default as UiTextArea } from '@my/vue/components/text-area/UiTextArea.vue'
 export { default as UiTextField } from '@my/vue/components/text-field/UiTextField.vue'
 export {

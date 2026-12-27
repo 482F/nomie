@@ -1,3 +1,4 @@
+import type { VersionedSharedModule } from '@nomie/client-core/user-plugin/load.ts'
 import {
   InvalidPluginError,
   type PluginManifest,
@@ -12,8 +13,10 @@ import type { SourceFiles } from './source.ts'
  * nomie の中でソースから写しをビルドする (change user-plugins の 2 段目)。
  * 約束 (手本 nomie-plugin-sample と同じ形): manifest は `public/nomie-plugin.json` (無ければ根の `nomie-plugin.json`)、
  * core の入口は `src/core.ts` (か `.js`)、ui の入口は `src/ui.ts` (か `.js`)。
- * import できるのは相対のパスと、nomie の共有のモジュール (external にする) だけ (npm のパッケージの解決はしない)。
- * `.vue` は Vue の SFC のコンパイラで、`.css` と SFC の style は集めて manifest の `style` のファイルにする
+ * import できるのは相対のパスと、nomie の共有のモジュール (external にする) と `@mdi/js` だけ (ほかの npm のパッケージの解決はしない)。
+ * `@mdi/js` は nomie の持つものから、import した名前のアイコンだけを入れる (change plugin-shared-libs の design の Decision 4)。
+ * `.vue` は Vue の SFC のコンパイラで、`.css` と SFC の style は集めて manifest の `style` のファイルにする。
+ * 写しの manifest の `builtWith` は、nomie の版で書き直す (nomie のコンパイラと vue でビルドするため。design の Decision 2)
  */
 
 /** esbuild の口のうち使うもの (ブラウザは esbuild-wasm、テストは Node の esbuild-wasm) */
@@ -27,8 +30,18 @@ export type EsbuildApi = {
     target: string
     outdir: string
     logLevel: 'silent'
+    metafile: true
     plugins: EsbuildPlugin[]
-  }): Promise<{ outputFiles: { path: string; text: string }[] }>
+  }): Promise<{
+    outputFiles: { path: string; text: string }[]
+    metafile: {
+      outputs: {
+        [path in string]?: {
+          inputs: { [input in string]?: { bytesInOutput: number } }
+        }
+      }
+    }
+  }>
 }
 
 /** esbuild の plugin (使う口だけ) */
@@ -52,7 +65,7 @@ export type EsbuildPlugin = {
   }): void
 }
 
-/** Vue の SFC を JS と CSS にする口 (`compileSfc` を `@vue/compiler-sfc` で作る) */
+/** Vue の SFC を JS と CSS にする口 (`compileSfc` を `vue/compiler-sfc` で作る) */
 export type CompileSfc = (
   source: string,
   filename: string
@@ -66,9 +79,18 @@ export const sharedSpecifiers: readonly string[] = [
   'vue-router',
 ]
 
+/** nomie の中のビルドが nomie の持つものから解決する、アイコンの指定子 */
+export const iconSpecifier = '@mdi/js'
+
+/** 写しに入れてよいアイコンのバイト数 (`import * as` で全部の 2.8 MB を入れたことに気づくため。約 200 個) */
+export const iconBytesLimit = 64 * 1024
+
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 const namespace = 'nomie-source'
+const iconNamespace = 'nomie-icons'
+/** metafile の入力の名前 (`<namespace>:<path>`) */
+const iconInput = `${iconNamespace}:${iconSpecifier}`
 
 /** `dir` からの相対のパスを、根からのパスにする (`..` で根の外に出たら null) */
 function join(dir: string, relative: string): string | null {
@@ -92,10 +114,11 @@ function dirOf(path: string) {
 
 const candidates = ['', '.ts', '.js', '.vue', '/index.ts', '/index.js']
 
-/** ソースのファイルだけを読む esbuild の plugin。読んだ CSS を `css` に足す */
+/** ソースのファイルだけを読む esbuild の plugin。読んだ CSS を `css` に足す。`@mdi/js` は `loadIcons` の中身で解決する */
 function sourcePlugin(
   files: SourceFiles,
   compileSfc: CompileSfc,
+  loadIcons: () => Promise<string>,
   css: string[]
 ): EsbuildPlugin {
   return {
@@ -105,13 +128,16 @@ function sourcePlugin(
         if (sharedSpecifiers.includes(path)) {
           return { path, external: true }
         }
+        if (path === iconSpecifier) {
+          return { path, namespace: iconNamespace }
+        }
         const base = kind === 'entry-point' ? '' : dirOf(importer)
         const isRelative = path.startsWith('./') || path.startsWith('../')
         const target =
           kind === 'entry-point' ? path : isRelative ? join(base, path) : null
         if (target === null) {
           throw new InvalidPluginError(
-            `${importer} imports '${path}': the build in nomie only resolves relative paths and the shared modules (${sharedSpecifiers.join(', ')})`
+            `${importer} imports '${path}': the build in nomie only resolves relative paths, the shared modules (${sharedSpecifiers.join(', ')}) and ${iconSpecifier}`
           )
         }
         const found = candidates
@@ -124,6 +150,10 @@ function sourcePlugin(
         }
         return { path: found, namespace }
       })
+      build.onLoad({ filter: /.*/, namespace: iconNamespace }, async () => ({
+        contents: await loadIcons(),
+        loader: 'js',
+      }))
       build.onLoad({ filter: /.*/, namespace }, async ({ path }) => {
         const text = decoder.decode(files.get(path))
         if (path.endsWith('.vue')) {
@@ -142,6 +172,19 @@ function sourcePlugin(
       })
     },
   }
+}
+
+/** ソースの manifest の `builtWith` を nomie の版で書き直したテキスト */
+function withBuiltWith(
+  data: Uint8Array,
+  builtWith: Record<VersionedSharedModule, string>
+): Uint8Array {
+  const manifest = JSON.parse(decoder.decode(data)) as {
+    [key in string]?: unknown
+  }
+  return encoder.encode(
+    `${JSON.stringify({ ...manifest, builtWith: { ...builtWith } }, null, 2)}\n`
+  )
 }
 
 /** 入口の候補 (`src/<名前>.ts` か `.js`) からソースにあるもの */
@@ -179,13 +222,21 @@ export async function buildCopy({
   files,
   esbuild,
   compileSfc,
+  loadIcons,
+  builtWith,
 }: {
   files: SourceFiles
   esbuild: EsbuildApi
   compileSfc: CompileSfc
+  /** nomie の持つ `@mdi/js` の中身 (`mdi.js` のテキスト)。`@mdi/js` を import するビルドだけが呼ぶ */
+  loadIcons: () => Promise<string>
+  /** nomie の版を持つ共有のモジュールの版 (写しの manifest の `builtWith` にする) */
+  builtWith: Record<VersionedSharedModule, string>
 }): Promise<Map<string, Uint8Array>> {
   const { manifest, data } = sourceManifestOf(files)
-  const output = new Map<string, Uint8Array>([[manifestFileName, data]])
+  const output = new Map<string, Uint8Array>([
+    [manifestFileName, withBuiltWith(data, builtWith)],
+  ])
   const css: string[] = []
   for (const name of ['core', 'ui'] as const) {
     const file = manifest[name]
@@ -203,7 +254,10 @@ export async function buildCopy({
         target: 'es2022',
         outdir: 'out',
         logLevel: 'silent',
-        plugins: [sourcePlugin(files, compileSfc, name === 'ui' ? css : [])],
+        metafile: true,
+        plugins: [
+          sourcePlugin(files, compileSfc, loadIcons, name === 'ui' ? css : []),
+        ],
       })
     } catch (error) {
       if (error instanceof InvalidPluginError) {
@@ -216,6 +270,16 @@ export async function buildCopy({
     const js = result.outputFiles.find((out) => out.path.endsWith('.js'))
     if (js === undefined) {
       throw new InvalidPluginError(`the build of ${name} has no output`)
+    }
+    // 1 回のビルドの出力は 1 つの JS なので、すべての出力の分を足す
+    const iconBytes = Object.values(result.metafile.outputs).reduce(
+      (sum, out) => sum + (out?.inputs[iconInput]?.bytesInOutput ?? 0),
+      0
+    )
+    if (iconBytes > iconBytesLimit) {
+      throw new InvalidPluginError(
+        `the build of ${name} puts ${iconBytes} bytes of icons from ${iconSpecifier} (limit ${iconBytesLimit}): import each icon by name (import { mdiXxx } from '${iconSpecifier}')`
+      )
     }
     output.set(file, encoder.encode(js.text))
   }

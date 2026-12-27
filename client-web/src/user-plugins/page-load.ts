@@ -7,10 +7,12 @@ import {
 import {
   createPluginLoader,
   type ImportModule,
+  type VersionedSharedModule,
 } from '@nomie/client-core/user-plugin/load.ts'
 import type { PluginShelf } from '@nomie/client-core/user-plugin/shelf.ts'
 import * as vue from 'vue'
 import * as vueRouter from 'vue-router'
+import { version as vueRouterVersion } from 'vue-router/package.json'
 import type { UiPlugin } from '../ui/define-ui.ts'
 import * as uiApi from '../ui/plugin-api.ts'
 import { uiPluginsOf } from '../shell/ui-plugins.ts'
@@ -30,6 +32,24 @@ export const pageSharedModules: ReadonlyMap<string, object> = new Map<
   ['vue', vue],
   ['vue-router', vueRouter],
 ])
+
+/**
+ * ページの共有のモジュールのうち版を持つものの版 (change plugin-shared-libs の design の Decision 2)。
+ * 写しの manifest の `builtWith` と照らす。nomie の中のビルドは、写しの `builtWith` をこの版で書く
+ */
+export const pageSharedVersions: Record<VersionedSharedModule, string> = {
+  'vue': vue.version,
+  'vue-router': vueRouterVersion,
+}
+
+/** ページの写しの読み込み手 */
+export function createPageLoader(importModule: ImportModule) {
+  return createPluginLoader({
+    shared: pageSharedModules,
+    versions: pageSharedVersions,
+    importModule,
+  })
+}
 
 const decoder = new TextDecoder()
 
@@ -58,7 +78,7 @@ export async function loadPageUserPlugins({
   addStyle: (copyName: string, css: string) => void
   timeoutMs?: number
 }): Promise<Map<string, CopyResult>> {
-  const loader = createPluginLoader({ shared: pageSharedModules, importModule })
+  const loader = createPageLoader(importModule)
   const results = new Map<string, CopyResult>()
   for (const { name, manifest } of await shelf.list()) {
     try {
@@ -66,7 +86,11 @@ export async function loadPageUserPlugins({
         const copy = await shelf.read(name)
         if (manifest.ui !== null) {
           const text = decoder.decode(copy.files.get(manifest.ui))
-          const module = await withTimeout(loader.load(text), timeoutMs, name)
+          const module = await withTimeout(
+            loader.load(text, manifest.builtWith),
+            timeoutMs,
+            name
+          )
           register(name, uiPluginsOf(module))
         }
         if (manifest.style !== null) {

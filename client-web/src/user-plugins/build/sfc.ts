@@ -3,7 +3,7 @@ import {
   compileStyle,
   compileTemplate,
   parse,
-} from '@vue/compiler-sfc'
+} from 'vue/compiler-sfc'
 import type { CompileSfc } from './build.ts'
 
 /*

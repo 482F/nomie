@@ -5,7 +5,10 @@ import {
   manifestFileName,
 } from '@nomie/client-core/user-plugin/shelf.ts'
 import type { UiPlugin } from '@nomie/client-web/src/ui/define-ui.ts'
-import { loadPageUserPlugins } from '@nomie/client-web/src/user-plugins/page-load.ts'
+import {
+  loadPageUserPlugins,
+  pageSharedVersions,
+} from '@nomie/client-web/src/user-plugins/page-load.ts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
   copyFiles,
@@ -35,13 +38,21 @@ async function setup(
     core?: string | null
     ui?: string | null
     style?: string | null
+    builtWith?: Record<string, string> | null
     files: Record<string, string>
   }[]
 ) {
   const shelf = createPluginShelf(createMemoryShelfStorage().storage)
-  for (const { name, core = null, ui = null, style = null, files } of copies) {
+  for (const {
+    name,
+    core = null,
+    ui = null,
+    style = null,
+    builtWith = pageSharedVersions,
+    files,
+  } of copies) {
     const all = copyFiles(
-      { name, version: '1', apiVersion: 1, core, ui, style },
+      { name, version: '1', apiVersion: 1, core, ui, style, builtWith },
       files
     )
     await shelf.install(copyFilesOf(all), source, all.get(manifestFileName)!)
@@ -88,6 +99,31 @@ describe('画面が写しを読む', () => {
       registered.map(([name, plugins]) => [name, plugins.map((p) => p.name)])
     ).toStrictEqual([['f482.bookmark', ['f482.bookmark']]])
     expect(styles).toStrictEqual([['f482.bookmark', '.a{}']])
+  })
+
+  test('ビルドした版と合わない写しは、評価せずに失敗にする', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const marker = `nomie.test.evaluated.${crypto.randomUUID()}`
+    const { load, registered } = await setup([
+      {
+        name: 'f482.newer',
+        ui: 'ui.js',
+        builtWith: { vue: '99.0.0' },
+        files: {
+          'ui.js': `globalThis[Symbol.for(${JSON.stringify(marker)})] = true\n${uiEntry('f482.newer')}`,
+        },
+      },
+    ])
+    const results = await load()
+    const result = results.get('f482.newer')
+    expect(result?.status).toBe('failed')
+    expect(result?.status === 'failed' && result.error.message).toContain(
+      'built with vue 99.0.0'
+    )
+    expect(registered).toStrictEqual([])
+    expect(
+      (globalThis as { [key: symbol]: unknown })[Symbol.for(marker)]
+    ).toBeUndefined()
   })
 
   test('core だけの写しは読まずに成功', async () => {

@@ -32,7 +32,10 @@ async function loadCopy(
   name: string,
   options: Parameters<typeof coreEntry>[0] = {}
 ): Promise<Extract<LoadedCopy, { module: unknown }>> {
-  const module = await createHostLoader().load(coreEntry({ name, ...options }))
+  const module = await createHostLoader().load(
+    coreEntry({ name, ...options }),
+    {}
+  )
   return { name, manifest: manifestOf(name), module }
 }
 
@@ -50,7 +53,8 @@ describe('写しを本体に入れる前に照らし合わせる', () => {
       name: 'f482.tag',
       manifest: manifestOf('f482.tag'),
       module: await createHostLoader().load(
-        coreEntry({ name: 'tag', table: 'tags_copy' })
+        coreEntry({ name: 'tag', table: 'tags_copy' }),
+        {}
       ),
     }
     const { plugins, results } = admitUserPlugins(builtins, [copy])

@@ -8,3 +8,9 @@ declare module 'esbuild-wasm/esbuild.wasm?url' {
 declare module 'esbuild-wasm/esm/browser.js' {
   export * from 'esbuild-wasm'
 }
+
+/** vite の `?raw` の import (nomie の持つ @mdi/js の中身。change plugin-shared-libs の design の Decision 4) */
+declare module '@mdi/js/mdi.js?raw' {
+  const text: string
+  export default text
+}

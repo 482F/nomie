@@ -18,11 +18,24 @@ const valid = {
   core: 'core.js',
   ui: 'ui.js',
   style: null,
+  builtWith: { vue: '3.5.47' },
 }
 
 describe('プラグインの形', () => {
   test('形に合う manifest を読む', () => {
     expect(parseManifest(valid)).toStrictEqual(valid)
+  })
+
+  test('builtWith を省いたら空', () => {
+    const { builtWith: _, ...rest } = valid
+    expect(parseManifest(rest).builtWith).toStrictEqual({})
+  })
+
+  test('builtWith の知らない名前と書き方は、読むときには確かめない', () => {
+    const builtWith = { '@nomie/ui-api': 'any', 'vue': '^3' }
+    expect(parseManifest({ ...valid, builtWith }).builtWith).toStrictEqual(
+      builtWith
+    )
   })
 
   test('style を省いたら null', () => {
@@ -37,6 +50,8 @@ describe('プラグインの形', () => {
     ['入口が無い', { ...valid, core: null, ui: null }],
     ['版が無い', { ...valid, version: '' }],
     ['配列', [valid]],
+    ['builtWith の版が文字列でない', { ...valid, builtWith: { vue: 3 } }],
+    ['builtWith が配列', { ...valid, builtWith: ['3.5.47'] }],
   ])('%s', (_, value) => {
     expect(() => parseManifest(value)).toThrow(InvalidPluginError)
   })

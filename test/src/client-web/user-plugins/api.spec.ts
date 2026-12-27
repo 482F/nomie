@@ -22,6 +22,7 @@ describe('ページの共有のモジュール', () => {
       'UiChip',
       'UiConfirmDialog',
       'UiFolderPicker',
+      'UiIcon',
       'UiTextArea',
       'UiTextField',
       'WorkspaceNotReadyError',

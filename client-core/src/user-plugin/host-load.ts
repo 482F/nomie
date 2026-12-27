@@ -1,7 +1,11 @@
 import * as pluginApi from '../plugin-api.ts'
 import type { PluginDefinition } from '../plugin/type.ts'
 import { admitUserPlugins, type CopyResult, type LoadedCopy } from './admit.ts'
-import { createPluginLoader, type ImportModule } from './load.ts'
+import {
+  createPluginLoader,
+  type ImportModule,
+  type SharedVersions,
+} from './load.ts'
 import { InvalidPluginError } from './manifest.ts'
 import type { PluginShelf } from './shelf.ts'
 
@@ -17,6 +21,9 @@ export const loadTimeoutMs = 10_000
 export const hostSharedModules: ReadonlyMap<string, object> = new Map([
   ['@nomie/plugin-api', pluginApi],
 ])
+
+/** 本体の共有のモジュールの版 (版を持つものは無い) */
+export const hostSharedVersions: SharedVersions = {}
 
 const decoder = new TextDecoder()
 
@@ -63,6 +70,7 @@ export async function loadUserPlugins({
 }> {
   const loader = createPluginLoader({
     shared: hostSharedModules,
+    versions: hostSharedVersions,
     importModule,
   })
   const entries = await shelf.list()
@@ -77,7 +85,11 @@ export async function loadUserPlugins({
     try {
       const copy = await shelf.read(name)
       const text = decoder.decode(copy.files.get(manifest.core))
-      const module = await withTimeout(loader.load(text), timeoutMs, name)
+      const module = await withTimeout(
+        loader.load(text, manifest.builtWith),
+        timeoutMs,
+        name
+      )
       copies.push({ name, manifest: copy.manifest, module })
     } catch (error) {
       copies.push({ name, error })

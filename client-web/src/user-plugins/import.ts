@@ -4,7 +4,10 @@ import {
   pluginsOf,
 } from '@nomie/client-core/user-plugin/admit.ts'
 import { assertNoSameVersionChange } from '@nomie/client-core/user-plugin/compat.ts'
-import { hostSharedModules } from '@nomie/client-core/user-plugin/host-load.ts'
+import {
+  hostSharedModules,
+  hostSharedVersions,
+} from '@nomie/client-core/user-plugin/host-load.ts'
 import {
   createPluginLoader,
   type ImportModule,
@@ -21,6 +24,7 @@ import {
   type CopySource,
   type PluginShelf,
 } from '@nomie/client-core/user-plugin/shelf.ts'
+import { createPageLoader } from './page-load.ts'
 
 /*
  * プラグインの画面が写しを取り込む (change user-plugins の design の Decision 2・9)。
@@ -88,8 +92,15 @@ async function loadCore(copy: CopyFiles, importModule: ImportModule) {
   if (core === null) {
     return { module: null, plugins: [] }
   }
-  const loader = createPluginLoader({ shared: hostSharedModules, importModule })
-  const module = await loader.load(decoder.decode(copy.files.get(core)))
+  const loader = createPluginLoader({
+    shared: hostSharedModules,
+    versions: hostSharedVersions,
+    importModule,
+  })
+  const module = await loader.load(
+    decoder.decode(copy.files.get(core)),
+    copy.manifest.builtWith
+  )
   return { module, plugins: pluginsOf(module) }
 }
 
@@ -110,7 +121,14 @@ export async function importCopy({
   importModule: ImportModule
 }): Promise<{ name: string; changed: string[] }> {
   const copy = copyFilesOf(files)
-  const { name } = copy.manifest
+  const { name, ui } = copy.manifest
+  if (ui !== null) {
+    // ui は評価せずに、ページの共有のモジュールと版で確かめる (change plugin-shared-libs の design の Decision 2・3)
+    await createPageLoader(importModule).check(
+      decoder.decode(copy.files.get(ui)),
+      copy.manifest.builtWith
+    )
+  }
   const next = await loadCore(copy, importModule)
   if (next.module !== null) {
     const result = admitUserPlugins(Object.values(builtinPluginDefs), [

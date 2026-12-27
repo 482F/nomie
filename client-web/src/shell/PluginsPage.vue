@@ -10,7 +10,9 @@ import { buildCopy } from '../user-plugins/build/build.ts'
 import {
   loadCompileSfc,
   loadEsbuild,
+  loadIcons,
 } from '../user-plugins/build/esbuild-browser.ts'
+import { pageSharedVersions } from '../user-plugins/page-load.ts'
 import type { SourceFiles } from '../user-plugins/build/source.ts'
 import PluginsPanel from './PluginsPanel.vue'
 import { routeNames } from './url.ts'
@@ -23,7 +25,13 @@ async function buildSource(files: SourceFiles) {
     loadEsbuild(),
     loadCompileSfc(),
   ])
-  return await buildCopy({ files, esbuild, compileSfc })
+  return await buildCopy({
+    files,
+    esbuild,
+    compileSfc,
+    loadIcons,
+    builtWith: pageSharedVersions,
+  })
 }
 
 function reload() {

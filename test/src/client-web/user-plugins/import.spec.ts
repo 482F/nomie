@@ -5,6 +5,7 @@ import {
   importCopy,
   readFolderFiles,
 } from '@nomie/client-web/src/user-plugins/import.ts'
+import { pageSharedVersions } from '@nomie/client-web/src/user-plugins/page-load.ts'
 import { describe, expect, test } from 'vitest'
 import {
   copyFiles,
@@ -25,6 +26,14 @@ const manifest = {
   ui: null,
 }
 const source = { kind: 'folder', label: 'dist' } as const
+
+/** 版 `x.y.z` の `index` 番目 (0 から) の桁を 1 つ上げる (後ろの桁は 0) */
+function bump(version: string, index: number): string {
+  const parts = version.split('.').map(Number)
+  return parts
+    .map((part, i) => (i < index ? part : i === index ? part + 1 : 0))
+    .join('.')
+}
 const encoder = new TextEncoder()
 
 function setup() {
@@ -46,15 +55,80 @@ describe('取り込む', () => {
     ])
   })
 
-  test('ui だけの写しは core を読まずに入れる', async () => {
+  test('ui だけの写しは core を読まず、ui を評価せずに入れる', async () => {
     const { shelf, run } = setup()
     await run(
       copyFiles(
         { ...manifest, core: null, ui: 'ui.js' },
-        { 'ui.js': 'not javascript' }
+        { 'ui.js': "throw new Error('evaluated')\nexport const uiPlugins = []" }
       )
     )
     expect(await shelf.list()).toHaveLength(1)
+  })
+
+  describe('共有のモジュールの版の照らし合わせ', () => {
+    const vueUi = "import { h } from 'vue'\nexport const uiPlugins = [h]"
+    const uiCopy = (
+      builtWith: Record<string, string> | undefined,
+      ui = vueUi
+    ) =>
+      copyFiles(
+        { ...manifest, core: null, ui: 'ui.js', builtWith },
+        { 'ui.js': ui }
+      )
+
+    test.each([
+      [
+        'patch だけ新しい',
+        { ...pageSharedVersions, vue: bump(pageSharedVersions.vue, 2) },
+      ],
+      ['minor が古い', { ...pageSharedVersions, vue: '3.0.0' }],
+    ])('%s Vue でビルドした写しは入れる', async (_, builtWith) => {
+      const { shelf, run } = setup()
+      await run(uiCopy(builtWith))
+      expect(await shelf.list()).toHaveLength(1)
+    })
+
+    test.each([
+      [
+        '新しい minor の Vue でビルドした',
+        { vue: bump(pageSharedVersions.vue, 1) },
+        `built with vue ${bump(pageSharedVersions.vue, 1)}, which this nomie (vue ${pageSharedVersions.vue})`,
+      ],
+      ['大きい版が違う', { vue: '2.7.16' }, 'built with vue 2.7.16'],
+      [
+        'builtWith が無い',
+        undefined,
+        "'builtWith' of the manifest has no version of it",
+      ],
+      ['版の書き方が違う', { vue: '^3.5.0' }, '"^3.5.0", which is not x.y.z'],
+    ])('%s写しは断る', async (_, builtWith, message) => {
+      const { shelf, run } = setup()
+      const result = run(uiCopy(builtWith))
+      await expect(result).rejects.toThrow(InvalidPluginError)
+      await expect(result).rejects.toThrow(message)
+      expect(await shelf.list()).toHaveLength(0)
+    })
+
+    test('import しない共有のモジュールは照らさない', async () => {
+      const { shelf, run } = setup()
+      await run(
+        uiCopy({ 'vue-router': '1.0.0' }, 'export const uiPlugins = []')
+      )
+      expect(await shelf.list()).toHaveLength(1)
+    })
+
+    test('Vue ごとビルドした ui は断る', async () => {
+      const { shelf, run } = setup()
+      const result = run(
+        uiCopy(
+          pageSharedVersions,
+          'class RefImpl { constructor() { this["__v_isRef"] = true } }\nexport const uiPlugins = []'
+        )
+      )
+      await expect(result).rejects.toThrow("mark 'vue' external")
+      expect(await shelf.list()).toHaveLength(0)
+    })
   })
 
   test('名前の規則に合わない写しは入れない', async () => {
