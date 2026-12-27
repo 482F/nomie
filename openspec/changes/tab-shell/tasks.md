@@ -2,7 +2,7 @@
 
 ## 0. 先に確かめる (Android のエミュレーター。WSL。ユーザーに鍵の設置と Tailscale の承認を頼む)
 
-- [ ] 0.1 試作のブランチに戻るキー (`onBackButtonPress`、capability の `core:app:allow-register-listener`・`allow-remove-listener`) を足してから、タブを 5〜10 枚開いたときの投稿と同期の遅れと、戻したタブがすべて描かれるまでの時間を測り、`onBackButtonPress` の付け外しで既定の動きに戻ること、読み直しの前の listener を外せることを確かめる。結果で Decision 4・7 を確定する
+- [x] 0.1 試作のブランチに戻るキー (`onBackButtonPress`、capability の `core:app:allow-register-listener`・`allow-remove-listener`) を足してから、タブを 5〜10 枚開いたときの投稿と同期の遅れと、戻したタブがすべて描かれるまでの時間を測り、`onBackButtonPress` の付け外しで既定の動きに戻ること、読み直しの前の listener を外せることを確かめる。結果で Decision 4・7 を確定する
 
 ## 1. 汎用の部品 (vueutil)
 
