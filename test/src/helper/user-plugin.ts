@@ -20,7 +20,11 @@ export async function importDataUrl(text: string): Promise<object> {
 export function createHostLoader(
   shared: SharedModules = new Map([['@nomie/plugin-api', pluginApi]])
 ) {
-  return createPluginLoader({ shared, versions: {}, importModule: importDataUrl })
+  return createPluginLoader({
+    shared,
+    versions: {},
+    importModule: importDataUrl,
+  })
 }
 
 /** メモリの置き場所の保存先。`failWriteOf` に入れたパス (区間を / でつないだもの) の書き込みは失敗する */

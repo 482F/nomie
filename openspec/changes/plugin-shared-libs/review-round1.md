@@ -26,7 +26,7 @@
 
 ### vue-router を中に入れた写しは、容量の問題ではなく注入が噛み合わずに壊れる。見分けもしない
 
-- 根拠: Decision 3 は「vue-router と vueutil を中に入れたことは見分けない (vueutil は vue を import するので注入は噛み合い、容量だけの問題)」と書く。けれども vue-router の注入の鍵は大域でない Symbol で作られる。`node_modules/.pnpm/vue-router@4.6.5*/.../dist/devtools-C3Hva4Qk.mjs:646` に `const routerKey = Symbol(...)`、`:653` に `routeLocationKey` があり、prod 版にも `Symbol(\`\`)` が 6 個ある。中に入れた vue-router の `useRoute()`・`useRouter()` は、nomie が provide した router を見つけない。Vue を中に入れたのと同じ種類の間違いで、design はそのうち Vue だけを扱っている
+- 根拠: Decision 3 は「vue-router と vueutil を中に入れたことは見分けない (vueutil は vue を import するので注入は噛み合い、容量だけの問題)」と書く。けれども vue-router の注入の鍵は大域でない Symbol で作られる。`node_modules/.pnpm/vue-router@4.6.5*/.../dist/devtools-C3Hva4Qk.mjs:646` に `const routerKey = Symbol(...)`、`:653` に `routeLocationKey` があり、prod 版にも `Symbol(\`\`)`が 6 個ある。中に入れた vue-router の`useRoute()`・`useRouter()` は、nomie が provide した router を見つけない。Vue を中に入れたのと同じ種類の間違いで、design はそのうち Vue だけを扱っている
 - 確かさ: 鍵が大域でない Symbol であることは確かめた。写しが実際に壊れるかは推測 (試していない)
 - 放置した場合: external にし忘れた写しが、取り込みも読み込みも通り、ルートを使う画面だけが動かない。手本の設定どおりなら起きない (手元でビルドした写しだけの問題)。見分けないなら、design の「守れない残り」に、容量の問題としてでなく、壊れる問題として書く
 
