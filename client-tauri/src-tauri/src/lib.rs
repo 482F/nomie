@@ -46,6 +46,8 @@ pub fn run() {
       data_folder::window_open_ui,
       ui_session::ui_session_load,
       ui_session::ui_session_save,
+      ui_session::ui_quit_listen,
+      ui_session::ui_quit_answer,
     ]);
   // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)。
   // トレイに常駐して隠したウィンドウがあれば、足さずにそれを出す (change tauri-tray)

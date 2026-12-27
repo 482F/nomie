@@ -253,6 +253,30 @@ const domHelperPatterns: ImportPattern[] = [
   },
 ]
 
+/** 画面が使わないページの大域 (`location` などと、`window.location` などの形) を禁じる規則 */
+function pageGlobalRules(names: string[]) {
+  const message = (name: string) =>
+    name === 'confirm'
+      ? '確かめのダイアログは shell/confirm.ts の askConfirm で答えを待つ (Tauri の PC 版の window.confirm は Promise を返す)。'
+      : '画面は location・history を使わない (タブはメモリの履歴で動く)。移動は router、読み直しは shell/reload.ts。'
+  return {
+    'no-restricted-globals': [
+      'error',
+      ...names.map((name) => ({ name, message: message(name) })),
+    ],
+    'no-restricted-properties': [
+      'error',
+      ...['window', 'globalThis', 'self'].flatMap((object) =>
+        names.map((property) => ({
+          object,
+          property,
+          message: message(property),
+        }))
+      ),
+    ],
+  }
+}
+
 export default defineConfig([
   tseslint.configs.recommended,
   eslintConfigPrettier,
@@ -336,34 +360,27 @@ export default defineConfig([
     rules: withUrlRules(restrictImports(webSrcPatterns)),
   },
   // 画面は location・history を使わない (change tab-shell の Decision 4)。Tauri 版のタブはメモリの履歴なので、ページの URL を読むと位置を取り違える。
-  // 除くのは、タブの外枠と、ページ全体を読み直す 1 か所
+  // 除くのは、タブの外枠と、ページ全体を読み直す 1 か所。
+  // 確かめのダイアログは shell/confirm.ts の askConfirm を通す (Tauri の PC 版の window.confirm は答えの Promise を返し、boolean として読むと待たずに「はい」になる)
   {
     files: [
       'client-web/src/ui/**/*.{ts,vue}',
       'client-web/src/shell/**/*.{ts,vue}',
     ],
-    ignores: ['client-web/src/shell/tabs/**', 'client-web/src/shell/reload.ts'],
-    rules: {
-      'no-restricted-globals': [
-        'error',
-        ...['location', 'history'].map((name) => ({
-          name,
-          message:
-            '画面は location・history を使わない (タブはメモリの履歴で動く)。移動は router、読み直しは shell/reload.ts。',
-        })),
-      ],
-      'no-restricted-properties': [
-        'error',
-        ...['window', 'globalThis', 'self'].flatMap((object) =>
-          ['location', 'history'].map((property) => ({
-            object,
-            property,
-            message:
-              '画面は location・history を使わない (タブはメモリの履歴で動く)。移動は router、読み直しは shell/reload.ts。',
-          }))
-        ),
-      ],
-    },
+    ignores: [
+      'client-web/src/shell/tabs/**',
+      'client-web/src/shell/reload.ts',
+      'client-web/src/shell/confirm.ts',
+    ],
+    rules: pageGlobalRules(['location', 'history', 'confirm']),
+  },
+  {
+    files: [
+      'client-web/src/shell/tabs/**/*.{ts,vue}',
+      'client-web/src/shell/reload.ts',
+      'client-web/src/tauri/**/*.{ts,vue}',
+    ],
+    rules: pageGlobalRules(['confirm']),
   },
   {
     files: ['client-web/src/shell/url.ts', 'client-web/src/shell/router.ts'],

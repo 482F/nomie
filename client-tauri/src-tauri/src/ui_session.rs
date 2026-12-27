@@ -126,12 +126,12 @@ pub fn leave(label: &str) {
 }
 
 /// アプリの終了の始めに呼ぶ (トレイの「終了」。change tab-shell の Decision 6・10)。保存を止め、閉じたウィンドウを外さない
-#[allow(dead_code, reason = "トレイの「終了」(別の作業 claude-duet/tray) が呼ぶ。入るまで呼び元が無い")]
+#[cfg(desktop)]
 pub fn begin_quit() {
   sessions().lock().unwrap().begin_quit();
 }
 
-#[allow(dead_code, reason = "トレイの「終了」(別の作業 claude-duet/tray) が呼ぶ。入るまで呼び元が無い")]
+#[cfg(desktop)]
 pub fn cancel_quit() {
   sessions().lock().unwrap().cancel_quit();
 }
@@ -177,5 +177,142 @@ pub fn ui_session_save(webview: tauri::Webview, token: u64, seq: u64, state: Str
     Err(SaveError::Stale) => Ok(()),
     Err(SaveError::NotBound) => Err("not-bound".into()),
     Err(SaveError::TooLarge) => Err("too-large".into()),
+  }
+}
+
+// ---- アプリを終える前の確かめ (PC。トレイの「終了」。change tab-shell の Decision 6・10) ----
+//
+// 終了の側は `begin_quit` のあと `confirm_quit` を呼ぶ。画面のウィンドウに 1 つずつ確かめを頼み (同時に頼むと確かめのダイアログが重なる)、
+// ページは保存していない編集のあるタブを見せて確かめる。すべてが良いと答えたら true。1 つでもやめたら false (終了の側は `cancel_quit` し、`notify_quit_cancelled` で各ページに今の state を送り直させる)
+
+/// ページへの知らせ
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QuitMessage {
+  /// 終える前の確かめを頼む。答えは `ui_quit_answer` に同じ `id` で
+  Confirm { id: u64 },
+  /// 終了をやめた: 止めていた保存を戻すので、今の state を送り直す
+  Cancelled,
+}
+
+/// ページの答えを待つ長さ。これを過ぎても答えない (聞いていない・固まった) ページは、良いとみなす。`reveal` と答えたら、確かめの間は待ち続ける
+#[cfg(desktop)]
+const QUIT_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+#[cfg_attr(mobile, allow(dead_code, reason = "Android はトレイが無く、確かめを頼まない"))]
+struct QuitState {
+  /// 確かめを受けるページの口 (ウィンドウのラベルごと)
+  listeners: HashMap<String, tauri::ipc::Channel<QuitMessage>>,
+  /// 今の頼み: id とウィンドウのラベルと、答えを送る先
+  pending: Option<(u64, String, std::sync::mpsc::Sender<QuitAnswer>)>,
+  next_id: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuitAnswer {
+  /// 良い (保存していない編集が無い・捨ててよい)
+  Ok,
+  /// やめる
+  Cancel,
+  /// 確かめるので、このウィンドウを見せる (隠していれば出す)。答えは後で
+  Reveal,
+}
+
+fn quit_state() -> &'static Mutex<QuitState> {
+  static Q: OnceLock<Mutex<QuitState>> = OnceLock::new();
+  Q.get_or_init(|| Mutex::new(QuitState::default()))
+}
+
+/// ウィンドウが閉じた: 確かめの口を外す
+pub fn forget_quit_listener(label: &str) {
+  quit_state().lock().unwrap().listeners.remove(label);
+}
+
+/// 画面のウィンドウに 1 つずつ確かめを頼む。すべてが良いと答えたら true
+#[cfg(desktop)]
+pub fn confirm_quit(app: &AppHandle) -> bool {
+  for (_, w) in crate::tray::ui_windows(app) {
+    let label = w.label().to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let id = {
+      let mut q = quit_state().lock().unwrap();
+      let Some(channel) = q.listeners.get(&label).cloned() else { continue };
+      q.next_id += 1;
+      let id = q.next_id;
+      q.pending = Some((id, label.clone(), tx));
+      if channel.send(QuitMessage::Confirm { id }).is_err() {
+        q.pending = None;
+        continue;
+      }
+      id
+    };
+    let answer = wait_answer(app, &w, &rx);
+    {
+      let mut q = quit_state().lock().unwrap();
+      if q.pending.as_ref().is_some_and(|(p, _, _)| *p == id) {
+        q.pending = None;
+      }
+    }
+    if answer == QuitAnswer::Cancel {
+      return false;
+    }
+  }
+  true
+}
+
+#[cfg(desktop)]
+fn wait_answer(app: &AppHandle, w: &tauri::WebviewWindow, rx: &std::sync::mpsc::Receiver<QuitAnswer>) -> QuitAnswer {
+  use std::sync::mpsc::RecvTimeoutError;
+  match rx.recv_timeout(QUIT_ANSWER_TIMEOUT) {
+    Ok(QuitAnswer::Reveal) => {}
+    Ok(a) => return a,
+    Err(_) => {
+      log::warn!("the window {} did not answer the quit confirmation; quitting anyway", w.label());
+      return QuitAnswer::Ok;
+    }
+  }
+  crate::tray::reveal(std::slice::from_ref(w));
+  // 確かめの間は待ち続ける (使う人が読んでいる)。ウィンドウが無くなったら良いとみなす
+  loop {
+    match rx.recv_timeout(Duration::from_secs(1)) {
+      Ok(QuitAnswer::Reveal) => {}
+      Ok(a) => return a,
+      Err(RecvTimeoutError::Timeout) if app.get_webview_window(w.label()).is_some() => {}
+      Err(_) => return QuitAnswer::Ok,
+    }
+  }
+}
+
+/// 終了をやめた: 各ページに今の state を送り直させる
+#[cfg(desktop)]
+pub fn notify_quit_cancelled() {
+  let q = quit_state().lock().unwrap();
+  for channel in q.listeners.values() {
+    let _ = channel.send(QuitMessage::Cancelled);
+  }
+}
+
+#[tauri::command]
+pub fn ui_quit_listen(webview: tauri::Webview, channel: tauri::ipc::Channel<QuitMessage>) -> Result<(), String> {
+  let label = webview.label().to_owned();
+  if !crate::data_folder::is_ui_label(&label) {
+    return Err("the caller is not a window".into());
+  }
+  quit_state().lock().unwrap().listeners.insert(label, channel);
+  Ok(())
+}
+
+#[tauri::command]
+pub fn ui_quit_answer(webview: tauri::Webview, id: u64, answer: QuitAnswer) -> Result<(), String> {
+  let q = quit_state().lock().unwrap();
+  match &q.pending {
+    Some((p, label, tx)) if *p == id && label == webview.label() => {
+      let _ = tx.send(answer);
+      Ok(())
+    }
+    // 終わった頼みへの遅い答え
+    _ => Ok(()),
   }
 }

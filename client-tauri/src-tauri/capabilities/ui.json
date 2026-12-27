@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "ui",
-  "description": "画面のウィンドウ (PC 版): 中継・データのフォルダの画面・新しいウィンドウ・保管庫の鍵の作り直し",
+  "description": "画面のウィンドウ (PC 版): 中継・データのフォルダの画面・新しいウィンドウ・保管庫の鍵の作り直し・確かめのダイアログ (dialog のプラグインが差し替えた window.confirm)",
   "platforms": ["linux", "windows", "macOS"],
   "windows": ["ui-*"],
   "permissions": [
@@ -18,6 +18,9 @@
     "allow-window-open-ui",
     "allow-secret-reset",
     "allow-ui-session-load",
-    "allow-ui-session-save"
+    "allow-ui-session-save",
+    "allow-ui-quit-listen",
+    "allow-ui-quit-answer",
+    "dialog:allow-confirm"
   ]
 }

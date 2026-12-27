@@ -13,6 +13,7 @@ import {
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import TabPane from './TabPane.vue'
 import { backKeyHostKey } from './back-key.ts'
+import { quitHostKey } from './quit.ts'
 import { tabSessionStoreKey } from './session.ts'
 import {
   homeTabList,
@@ -126,6 +127,35 @@ if (backKey) {
   onScopeDispose(() => backKey.dispose())
 }
 
+// アプリを終える前の確かめ (PC のトレイの「終了」): 保存していない編集のあるタブを 1 つずつ見せて聞く。移らないので、やめても画面はそのまま
+const quitHost = inject(quitHostKey, null)
+if (quitHost) {
+  quitHost.setConfirmer({
+    async confirm(reveal) {
+      const dirty = (list.value?.tabs ?? []).filter((tab) =>
+        panes.get(tab.id)?.isDirty()
+      )
+      if (dirty.length === 0) {
+        return true
+      }
+      reveal()
+      for (const tab of dirty) {
+        select(tab.id)
+        await nextTick()
+        if (!((await panes.get(tab.id)?.confirmDiscard()) ?? true)) {
+          return false
+        }
+      }
+      return true
+    },
+    cancelled() {
+      if (list.value && store) {
+        store.save(serializeTabList(list.value))
+      }
+    },
+  })
+  onScopeDispose(() => quitHost.setConfirmer(null))
+}
 function select(id: string) {
   update((current) => ({ ...current, selected: id }))
 }

@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
   "window_open_ui",
   "ui_session_load",
   "ui_session_save",
+  "ui_quit_listen",
+  "ui_quit_answer",
 ];
 
 fn main() {

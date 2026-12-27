@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'vitest'
+import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import {
+  memoryQuitHost,
   memoryTabSession,
   mountTabbedShell,
   startHost,
@@ -193,5 +195,75 @@ describe('画面の中のタブ', () => {
       expect(tabLabels(wrapper), bad).toEqual(['一覧'])
       wrapper.unmount()
     }
+  })
+})
+
+/* happy-dom に window.confirm は無いので、確かめは差し替えて答えを決める */
+let confirmAnswer = true
+const confirm = vi.fn(() => confirmAnswer)
+Object.defineProperty(window, 'confirm', {
+  value: confirm,
+  configurable: true,
+  writable: true,
+})
+afterEach(() => {
+  confirm.mockClear()
+  confirmAnswer = true
+})
+
+describe('アプリを終える前の確かめ', () => {
+  /** 1 つ目のタブで 1 件の画面を開いて本文を変え、2 つ目のタブ (一覧) を選んだところ */
+  async function dirtyInHiddenTab() {
+    const host = await startHost()
+    const terminal = await host.terminal
+    const opened = await terminal.open(entry('ws1'), appPluginDefs)
+    await opened.plugins.message.operator.post('one', [])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
+    const session = memoryTabSession(
+      saved([`/w/localhost:1/ws1/note/view?id=${view!.id}`, '/'], 0)
+    )
+    const quit = memoryQuitHost()
+    const { wrapper } = await mountTabbedShell(host.terminal, session, quit)
+    await waitUntil(() => visiblePane(wrapper).find('.edit').exists())
+    await visiblePane(wrapper).find('.edit').trigger('click')
+    await visiblePane(wrapper).find('.note-editor textarea').setValue('changed')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    expect(selectedLabel(wrapper)).toContain('一覧')
+    return { wrapper, session, confirmer: quit.confirmer! }
+  }
+
+  test('保存していない編集が無ければ、聞かずに良いと答え、ウィンドウを出さない', async () => {
+    const quit = memoryQuitHost()
+    const host = await startHost({ entries: [entry('ws1')] })
+    const { wrapper } = await mountTabbedShell(host.terminal, null, quit)
+    await waitUntil(() => wrapper.find('[role="tab"]').exists())
+    const reveal = vi.fn()
+    expect(await quit.confirmer!.confirm(reveal)).toBe(true)
+    expect(reveal).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  test('隠れたタブの保存していない編集は、そのタブを見せて聞き、やめれば移らずに編集欄を残す', async () => {
+    const { wrapper, session, confirmer } = await dirtyInHiddenTab()
+    const reveal = vi.fn()
+    confirmAnswer = false
+    expect(await confirmer.confirm(reveal)).toBe(false)
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(selectedLabel(wrapper)).toContain('note/view')
+    const textarea = visiblePane(wrapper).find('.note-editor textarea')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('changed')
+
+    // 終了がやめになったら、今の一覧を送り直す
+    const saves = session.saves
+    confirmer.cancelled()
+    expect(session.saves).toBe(saves + 1)
+  })
+
+  test('捨ててよいと答えれば、良いと答える', async () => {
+    const { confirmer } = await dirtyInHiddenTab()
+    confirmAnswer = true
+    expect(await confirmer.confirm(() => {})).toBe(true)
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })

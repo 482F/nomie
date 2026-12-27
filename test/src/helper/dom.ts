@@ -10,6 +10,11 @@ import {
   tabSessionStoreKey,
   type TabSessionStore,
 } from '@nomie/client-web/src/shell/tabs/session.ts'
+import {
+  quitHostKey,
+  type QuitConfirmer,
+  type QuitHost,
+} from '@nomie/client-web/src/shell/tabs/quit.ts'
 import ShellRoot from '@nomie/client-web/src/shell/ShellRoot.vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach } from 'vitest'
@@ -126,18 +131,35 @@ export async function mountShell(
  */
 export async function mountTabbedShell(
   terminal: Promise<ConnectedTerminal>,
-  tabSession: TabSessionStore | null = null
+  tabSession: TabSessionStore | null = null,
+  quitHost: QuitHost | null = null
 ) {
+  const provide: Record<symbol, unknown> = {}
+  if (tabSession) {
+    provide[tabSessionStoreKey as symbol] = tabSession
+  }
+  if (quitHost) {
+    provide[quitHostKey as symbol] = quitHost
+  }
   const wrapper = mount(ShellRoot, {
     props: { terminal, resetSecret: null, tabbed: true },
-    global: {
-      provide: tabSession ? { [tabSessionStoreKey as symbol]: tabSession } : {},
-    },
+    global: { provide },
     attachTo: document.body,
   })
   cleanups.push(() => wrapper.unmount())
   await flushPromises()
   return { wrapper }
+}
+
+/** アプリを終える前の確かめの口 (DOM のテスト用)。外枠が渡した確かめる関数を持つ */
+export function memoryQuitHost() {
+  const host = {
+    confirmer: null as QuitConfirmer | null,
+    setConfirmer(confirmer: QuitConfirmer | null) {
+      host.confirmer = confirmer
+    },
+  }
+  return host
 }
 
 /** メモリのタブを残す口 (DOM のテスト用)。`saved` は最後に送られた state */

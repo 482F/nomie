@@ -1144,7 +1144,13 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   テスト (`test/src/client-web/shell/tabs/TabbedShell.dom.spec.ts`。`mountTabbedShell` はアプリに router を入れないので、タブが provide し忘れた値が表に出る)、
   cargo test (`client-tauri/src-tauri/store/src/ui_session.rs`)、Linux の Tauri の台本 (`client-tauri/scripts/linux-check/tabs.mjs`。開き直し・残したファイルに平文が出ないこと)
   - 守れていないこと: ウィンドウの結び付きを変える所 (`data_folder.rs`) ごとに `ui_session` の bind・park・leave を呼んでいて、呼び忘れを型では防げない
-- 状態: 実装済み (change `tab-shell`)。トレイの「終了」から `begin_quit` を呼ぶことと、終える前に保存していない編集を確かめることは、トレイの作業 (`claude-duet/tray`) と合わせる。Windows では確かめていない
+- アプリを終える (PC のトレイの「終了」) ときは、`begin_quit` で保存を止めてから、Rust が画面のウィンドウに 1 つずつ確かめを頼む (`ui_quit_listen` の channel・`ui_quit_answer`)。
+  ページは、保存していない編集のあるタブ (画面が `useUnsavedChanges` で届ける) を選んで見せ、移らずに捨ててよいかを聞く。1 つでもやめたら終えず、保存を戻して各ページに今の一覧を送り直させる。
+  5 秒答えないページは良いとみなし、聞いている間は待ち続ける。強制終了の時計は確かめが済んでから数える
+- 確かめのダイアログは `shell/confirm.ts` の `askConfirm` で答えを待つ。Tauri の PC 版は dialog のプラグインが `window.confirm` を差し替え、答えの Promise を返すため
+  (boolean として読むと待たずに「はい」になる。ページの capability に `dialog:allow-confirm` が無いと出ずに断られる。2026-12-27 に見つけた。それまで 1 件の画面の確かめは PC 版で出ていなかった)。
+  守る仕組み: eslint (`client-web/src` の画面と Tauri の入口で `confirm` を禁じる)、Linux の Tauri の台本 (`tabs.mjs` がダイアログを開いて、やめる・捨てるを押す)
+- 状態: 実装済み (change `tab-shell`。トレイの「終了」とのつなぎ込みは、トレイの作業を取り込んだ枝 `claude-duet/tab-ui-tray`)。Windows と Android の実機では確かめていない
 
 ### DI と Vue
 

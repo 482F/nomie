@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onScopeDispose } from 'vue'
+import { onScopeDispose, provide } from 'vue'
 import {
   RouterLink,
   RouterView,
   type RouteLocationNormalizedLoaded,
 } from 'vue-router'
+import { askConfirm } from '../confirm.ts'
+import { createUnsavedRegistry, unsavedRegistryKey } from '../unsaved.ts'
 import { homeLocation } from '../url.ts'
 import {
   createTabHistory,
@@ -22,6 +24,9 @@ const props = defineProps<{ path: string }>()
 const emit = defineEmits<{
   navigated: [route: RouteLocationNormalizedLoaded, canGoBack: boolean]
 }>()
+
+const unsaved = createUnsavedRegistry()
+provide(unsavedRegistryKey, unsaved.registry)
 
 const history = createTabHistory()
 const router = createTabRouter(history)
@@ -52,7 +57,13 @@ function go(path: string) {
     console.warn('failed to move in the tab', error)
   })
 }
-defineExpose({ leave, back, go })
+/** 保存していない編集があるか (アプリを終える前の確かめ) */
+const isDirty = unsaved.isDirty
+/** 保存していない編集を捨ててよいかを、移らずに聞く。すべて良ければ true */
+function confirmDiscard(): Promise<boolean> {
+  return unsaved.confirmDiscard(askConfirm)
+}
+defineExpose({ leave, back, go, isDirty, confirmDiscard })
 </script>
 
 <template>

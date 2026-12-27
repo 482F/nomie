@@ -1,12 +1,12 @@
 // change tab-shell: 画面の中のタブで 2 つのワークスペースを同時に開き、タブを替えても画面が残り、
 // 読み込み直してもタブが戻り、新しいウィンドウは自分のタブで始まり、アプリを終えて開き直すとウィンドウとタブが戻り、
 // 残したタブのファイルに中身が平文で出ないことを確かめる。各段のスクリーンショットを E2E_SHOTS に書く
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { wd } from './wd.mjs'
-import { session, S, sleep } from './wd.mjs'
+import { session, S, sleep, trayMenu } from './wd.mjs'
 const app = new URL('../../src-tauri/target/debug/nomie', import.meta.url)
   .pathname
 const data = process.env.E2E_DATA
@@ -62,6 +62,38 @@ async function waitSel(s, selector, ms = 30000) {
     await sleep(300)
   }
   throw new Error(`${selector} did not appear; page: ${short(await s.text())}`)
+}
+
+const alive = () =>
+  spawnSync('pgrep', ['-f', 'src-tauri/target/debug/nomie']).status === 0
+/** トレイの「終了」を選び、プロセスが終わるのを待つ (終わった ms を返す。終わらなければ null) */
+async function quitFromTray(ms = 15000) {
+  trayMenu('終了')
+  const started = Date.now()
+  while (alive() && Date.now() < started + ms) await sleep(300)
+  return alive() ? null : Date.now() - started
+}
+/** アプリを開き直し、合言葉で開いて、画面のウィンドウごとのタブを返す */
+async function reopen() {
+  sid = await session(app, env)
+  const r = S(sid)
+  await r.waitText('データのフォルダ')
+  await r.setField('data-folder-path', data)
+  await r.clickButton('打ち込んだ場所を開く')
+  await sleep(3000)
+  if ((await r.text()).includes('合言葉を入れてください')) {
+    await r.setField('passphrase', pass)
+    await r.clickButton('開く')
+  }
+  await waitSel(r, '[role="tab"]', 60000)
+  await sleep(5000)
+  const windows = []
+  for (const h of await r.handles()) {
+    await r.switchTo(h)
+    if ((await r.title()) === 'nomie host') continue
+    windows.push({ h, tabs: await tabs(r).catch(() => []) })
+  }
+  return { r, windows }
 }
 
 const shots = process.env.E2E_SHOTS ?? '/tmp/e2e/shots'
@@ -219,8 +251,11 @@ try {
     'a new window starts with one home tab'
   )
   await sleep(2000)
-  await s.end()
-  await sleep(2000)
+  // トレイの「終了」で終える (開いていたウィンドウとタブをすべて残す)
+  const quitMs = await quitFromTray()
+  check(quitMs !== null, `quitting from the tray ends the app (${quitMs} ms)`)
+  await wd('DELETE', `/session/${sid}`).catch(() => {})
+  await sleep(1000)
 
   // 残したタブのファイル: 平文でワークスペースの名前やフォルダの場所が出ない
   const dir = join(homedir(), '.local/share/net.f482.nomie/ui-sessions')
@@ -234,25 +269,9 @@ try {
   )
 
   // アプリを開き直し、合言葉で開くと、ウィンドウとタブが戻る
-  sid = await session(app, env)
-  const r = S(sid)
-  await r.waitText('データのフォルダ')
-  await r.setField('data-folder-path', data)
-  await r.clickButton('打ち込んだ場所を開く')
-  await sleep(3000)
-  if ((await r.text()).includes('合言葉を入れてください')) {
-    await r.setField('passphrase', pass)
-    await r.clickButton('開く')
-  }
-  await waitSel(r, '[role="tab"]', 60000)
-  await sleep(5000)
-  const s2 = r
-  const after = []
-  for (const h of await s2.handles()) {
-    await s2.switchTo(h)
-    if ((await s2.title()) === 'nomie host') continue
-    after.push(await tabs(s2).catch(() => []))
-  }
+  const reopened = await reopen()
+  const s2 = reopened.r
+  const after = reopened.windows.map((w) => w.tabs)
   log('windows after restart:', JSON.stringify(after))
   check(
     after.length === 2 &&
@@ -297,7 +316,107 @@ try {
       'a reload right after selecting keeps the selected tab'
     )
   }
-  await s2.end()
+  // 隠れたタブに保存していない編集があるとき、トレイの「終了」でそのタブを見せて聞く。やめれば終えず、捨てれば終える
+  for (const h of await s2.handles()) {
+    await s2.switchTo(h)
+    if ((await s2.title()) === 'nomie host') continue
+    if ((await tabs(s2)).length === 2) break
+  }
+  await s2.exec(
+    `document.querySelectorAll('[role="tab"]')[0].click(); return true`
+  )
+  await sleep(500)
+  await click(s2, vis + '.record-link')
+  await waitSel(s2, vis + '.edit')
+  await click(s2, vis + '.edit')
+  await fill(s2, vis + '.note-editor textarea', 'unsaved edit')
+  await s2.exec(
+    `document.querySelectorAll('[role="tab"]')[1].click(); return true`
+  )
+  await sleep(1500)
+  // Tauri 版の window.confirm は dialog のプラグインの GTK のダイアログ (WebDriver の alert ではない)。wmctrl で現れたウィンドウを見て、閉じる (やめる)
+  const windowIds = () =>
+    execFileSync('wmctrl', ['-l'])
+      .toString()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.split(/\s+/)[0])
+  const visibleWindows = () =>
+    spawnSync('bash', [
+      '-c',
+      'for w in $(xdotool search --onlyvisible --name "."); do echo "$w $(xdotool getwindowname $w)"; done',
+    ])
+      .stdout.toString()
+      .trim()
+  /** トレイの「終了」を選び、確かめのダイアログ (新しく見えたウィンドウ) を待って、その id を返す */
+  async function quitAndWaitDialog() {
+    const openWindows = new Set(windowIds())
+    trayMenu('終了')
+    for (let i = 0; i < 40; i++) {
+      await sleep(250)
+      const id = windowIds().find((w) => !openWindows.has(w))
+      if (id) return id
+    }
+    return null
+  }
+  const dialog = await quitAndWaitDialog()
+  check(dialog !== null, 'quitting shows a confirmation for the unsaved edit')
+  log('visible x windows:', visibleWindows())
+  if (dialog !== null) {
+    execFileSync('wmctrl', ['-i', '-c', dialog])
+  }
+  await sleep(2000)
+  check(alive(), 'closing the confirmation cancels quitting')
+  const t5 = await tabs(s2)
+  log('tabs after cancelling:', t5)
+  check(
+    t5[0]?.startsWith('*ws-one · note/view'),
+    'the tab with the unsaved edit is shown'
+  )
+  check(
+    (await s2.exec(
+      `return document.querySelector(arguments[0])?.value ?? null`,
+      [vis + '.note-editor textarea']
+    )) === 'unsaved edit',
+    'the unsaved edit stays'
+  )
+  // もう一度「終了」を選び、ダイアログで「はい」(Enter) を押すと終える
+  await s2.exec(
+    `document.querySelectorAll('[role="tab"]')[1].click(); return true`
+  )
+  await sleep(1000)
+  const dialog2 = await quitAndWaitDialog()
+  check(dialog2 !== null, 'quitting again asks again')
+  if (dialog2 !== null) {
+    execFileSync('xdotool', [
+      'windowactivate',
+      '--sync',
+      String(parseInt(dialog2, 16)),
+    ])
+    execFileSync('xdotool', ['key', 'alt+o'])
+  }
+  const started = Date.now()
+  while (alive() && Date.now() < started + 15000) await sleep(300)
+  check(
+    !alive(),
+    `discarding the edit ends the app (${Date.now() - started} ms)`
+  )
+  await wd('DELETE', `/session/${sid}`).catch(() => {})
+  await sleep(1000)
+
+  // 開き直すと、1 件の画面のタブも戻る
+  const third = await reopen()
+  log(
+    'windows after the second restart:',
+    JSON.stringify(third.windows.map((w) => w.tabs))
+  )
+  check(
+    third.windows.some((w) => w.tabs.some((t) => t.includes('note/view'))),
+    'the note tab comes back'
+  )
+  const quit3 = await quitFromTray()
+  check(quit3 !== null, 'the last quit ends the app')
+  await wd('DELETE', `/session/${sid}`).catch(() => {})
 } finally {
   relay.kill()
 }

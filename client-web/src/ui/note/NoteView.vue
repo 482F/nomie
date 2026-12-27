@@ -6,6 +6,8 @@ import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink } from 'vue-router'
 import { errorLabel } from '../../shell/labels.ts'
+import { askConfirm } from '../../shell/confirm.ts'
+import { useUnsavedChanges } from '../../shell/unsaved.ts'
 import { formatAnchor } from '../chat/anchor.ts'
 import { isCommitKey } from '../chat/use-post-form.ts'
 import TagChip from '../chat/TagChip.vue'
@@ -17,7 +19,7 @@ import { useNoteTags } from './use-note-tags.ts'
 /*
  * 1 件の画面の見た目。振る舞いは useNote に置き、ここは描いて操作を呼び、確かめのダイアログを出すだけにする。
  * 本文は Markdown として描かず、文字のまま出す (改行を保つ)。
- * 確かめ: 削除は画面の中に出し、未保存の変更を捨てる確かめ (やめる・離れる) は window.confirm、ページを閉じるときは beforeunload
+ * 確かめ: 削除は画面の中に出し、未保存の変更を捨てる確かめ (やめる・離れる) は window.confirm (`askConfirm` で答えを待つ)、ページを閉じるときは beforeunload
  */
 
 const props = defineProps<{ id: string }>()
@@ -58,18 +60,20 @@ const inConversation = computed(() =>
 
 const discardQuestion = '保存していない変更があります。捨てますか'
 
-function cancel() {
-  if (!note.dirty.value || window.confirm(discardQuestion)) {
+async function cancel() {
+  if (!note.dirty.value || (await askConfirm(discardQuestion))) {
     note.cancel()
   }
 }
 
 /** 未保存の変更があれば、離れてよいか確かめる (やめれば移らない) */
-function confirmLeave() {
-  return !note.dirty.value || window.confirm(discardQuestion)
+async function confirmLeave() {
+  return !note.dirty.value || (await askConfirm(discardQuestion))
 }
 // 外枠の画面はどれも同じ route の記録なので、別の画面への移動も id の替わる移動も update の guard に来る
 onBeforeRouteUpdate(confirmLeave)
+// アプリを終える前の確かめ (Tauri 版のタブの外枠が聞く)
+useUnsavedChanges(() => note.dirty.value, discardQuestion)
 onBeforeRouteLeave(confirmLeave)
 
 function onBeforeUnload(event: BeforeUnloadEvent) {

@@ -289,6 +289,7 @@ fn focused_slot(app: &AppHandle, inner: &Inner) -> Option<u64> {
 
 /// 画面のウィンドウが閉じた。最後の窓なら本体に閉じることを頼む
 pub fn on_window_destroyed(app: &AppHandle, label: &str) {
+  crate::ui_session::forget_quit_listener(label);
   let state = app.state::<State>();
   let mut inner = state.inner.lock().unwrap();
   inner.chosen.remove(label);

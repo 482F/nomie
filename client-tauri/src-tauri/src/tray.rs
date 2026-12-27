@@ -1,7 +1,7 @@
 //! タスクトレイへの常駐 (PC 版。change tauri-tray)。
 //! - 見えている画面のウィンドウが最後の 1 つのとき、閉じると隠すだけにする。本体のウィンドウは残り、同期を続ける
 //! - トレイのアイコンを押すか (Windows)、メニューの「nomie を表示」を選ぶか、exe をもう一度起動すると、隠したウィンドウを出す
-//! - メニューの「終了」で、画面のウィンドウをすべて閉じる。本体は今までどおり DB を閉じてからウィンドウを閉じ、ウィンドウが無くなるとアプリが終わる
+//! - メニューの「終了」で、各ページに保存していない編集を確かめてから (change tab-shell)、画面のウィンドウをすべて閉じる。本体は今までどおり DB を閉じてからウィンドウを閉じ、ウィンドウが無くなるとアプリが終わる
 //! - トレイを作れなければ (Linux で appindicator が無いなど) 隠さず、今までどおり閉じる
 //! - 「見えている」は Tauri の `is_visible` (最小化した窓も見えているに含む)
 
@@ -137,16 +137,26 @@ pub fn reveal(windows: &[WebviewWindow]) {
   }
 }
 
-/// アプリを終える。画面のウィンドウを閉じると、本体が DB を閉じてから本体のウィンドウを閉じ、ウィンドウが無くなるとアプリが終わる
+/// アプリを終える。先に残すタブを止め (change tab-shell)、各ページに保存していない編集を確かめてもらう。1 つでもやめたら終えない。
+/// 良ければ画面のウィンドウを閉じる。本体が DB を閉じてから本体のウィンドウを閉じ、ウィンドウが無くなるとアプリが終わる。
+/// 強制終了の時計は、確かめが済んでから数える (確かめの間に終えない)
 fn quit(app: &AppHandle) {
   if app.state::<TrayState>().quitting.swap(true, Ordering::SeqCst) {
     return;
   }
-  for (_, w) in ui_windows(app) {
-    let _ = w.destroy();
-  }
+  crate::ui_session::begin_quit();
   let app = app.clone();
   std::thread::spawn(move || {
+    if !crate::ui_session::confirm_quit(&app) {
+      log::info!("quitting was cancelled on a page");
+      crate::ui_session::cancel_quit();
+      app.state::<TrayState>().quitting.store(false, Ordering::SeqCst);
+      crate::ui_session::notify_quit_cancelled();
+      return;
+    }
+    for (_, w) in ui_windows(&app) {
+      let _ = w.destroy();
+    }
     std::thread::sleep(QUIT_TIMEOUT);
     log::warn!("the hosts did not finish closing; ending the app");
     app.exit(0);

@@ -13,6 +13,8 @@ import {
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
 import { createBackKeyHost } from './back-button.ts'
 import { createTabSessionStore } from './tab-session.ts'
+import { createQuitHost } from './quit.ts'
+import { quitHostKey } from '../shell/tabs/quit.ts'
 import { backKeyHostKey } from '../shell/tabs/back-key.ts'
 import { tabSessionStoreKey } from '../shell/tabs/session.ts'
 
@@ -31,6 +33,9 @@ const android = /Android/.test(navigator.userAgent)
 provide(tabSessionStoreKey, createTabSessionStore())
 if (android) {
   provide(backKeyHostKey, createBackKeyHost())
+} else {
+  // PC: トレイの「終了」の前に、保存していない編集を確かめる
+  provide(quitHostKey, createQuitHost())
 }
 /** 文言の「この PC」 */
 const thisDevice = android ? 'この端末' : 'この PC'
