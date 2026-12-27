@@ -620,6 +620,15 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 共有のモジュール: 写しが import できるのは `@nomie/plugin-api` (本体とページ。`client-core/src/plugin-api.ts`)、`@nomie/ui-api` (ページだけ。`client-web/src/ui/plugin-api.ts`。vueutil の部品の再 export を含む)、`vue`・`vue-router` (ページだけ) の指定子だけ。
     読み込み (`client-core/src/user-plugin/load.ts`) は es-module-lexer で指定子を、大域の表 (`Symbol.for('nomie.shared-modules')`) から名前空間を再 export する module の URL に書き換え、blob: の module として評価する
     (Worker は import map を持たないので使わない)。ほかの指定子・相対・URL・文字列でない動的な import は評価の前に断る
+  - 共有のモジュールの版 (change plugin-shared-libs、2026-12-27): Vue・vue-router・vueutil (`@nomie/ui-api` 経由) は写しに入れず nomie のものを使う (容量と、provide/inject の同一性のため)。
+    manifest の `builtWith` に写しをビルドした `vue`・`vue-router` の版を、ビルドが書く (nomie の中のビルドは nomie の版、手本は vite の plugin が解決した版)。
+    読み込み手は評価の前に、写しが import する版を持つ共有のモジュールごとに、1 つ目の桁が同じで nomie の 2 つ目の桁がそれ以上かを照らし (`user-plugin/version-range.ts`。patch は比べない)、合わなければ断る。
+    取り込みも ui を評価せずに同じく確かめる。`vue` を共有に持つ文脈は、入口に Vue の実体の印 (`__v_isRef`) があれば断る (external のし忘れ)。
+    MDI は共有しない: 写しが `@mdi/js` から名前付きで import したアイコンだけを持つ。nomie の中のビルドは `@mdi/js` だけを nomie の持つ写しで解決し (初めて使うときに `?raw` で読む。約 2.8 MB の chunk)、64 KB を超えれば断る。アイコンの部品は vueutil の `UiIcon`。
+    状態: 実装済み。前提: Vue は patch の版で template の helper を足さない (確かめていない。3.5.28・3.5.47・3.5.48 の helper の名前の集合が同じことは確かめた)。`builtWith` の名前と書き方は manifest を読むときに確かめない (読めない manifest の写しは一覧から消えるため)。
+    考え直す条件: Vue が patch で helper を足したとき。ref の印の名前が変わったとき。vue-router を写しに入れた写し (注入の鍵が別になり壊れる) が実際に出たとき。
+    守る仕組み: `test/src/client-core/user-plugin/version-range.spec.ts`・`manifest.spec.ts`、`test/src/client-web/user-plugins/import.spec.ts`・`page-load.spec.ts`・`build.spec.ts` (builtWith の書き直し・アイコン)、browser-check の「nomie の中でビルドする」(アイコン)。
+    vueutil の部品の props・emits・slot の変化を落とす仕組みは無い (名前だけを固定している)
   - 写しの置き場所: web 版は OPFS の `/nomie/plugins/<名前>/<版のハッシュ>/` (ワークスペースのフォルダの外)。版は中身のハッシュで、前の版を 3 つまで残して戻せる (戻るのはコードだけ)。
     `current.json` に今の版・取り込み元・使うワークスペースを、`status.json` に本体の読み込みの結果を置く (`client-core/src/user-plugin/shelf.ts`)
   - 本体は用意の前にだけ写しの core を読み、ビルトインと照らし合わせて (`admit.ts`。名前の規則・`definePlugin` で作った定義か・重なり) 通ったものを開けるプラグインに加える。
@@ -631,7 +640,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     プラグインの試しを本物のワークスペースで行わないため
   - 手本は別のリポジトリ `nomie-plugin-sample` (ブックマーク)。nomie の隣に置き、nomie のソースと test の helper をそのまま使って型・テスト (端末の層をメモリの DB で用意する・形式の固定)・ビルドをする
   - Tauri 版は写しの置き場所を持たず、写しを読まない (backlog)
-  - nomie の中のビルド (`client-web/src/user-plugins/build/`): esbuild-wasm (Vue の SFC は `@vue/compiler-sfc`) を、初めてビルドするときにだけ読み込む (約 15 MB の wasm はアプリの起動では取らない)。
+  - nomie の中のビルド (`client-web/src/user-plugins/build/`): esbuild-wasm (Vue の SFC は `vue/compiler-sfc`。nomie の vue と同じ版) を、初めてビルドするときにだけ読み込む (約 15 MB の wasm はアプリの起動では取らない)。
     ソースの約束は手本と同じ (`public/nomie-plugin.json` か `nomie-plugin.json`、`src/core.ts`・`src/ui.ts`)。集めるのは manifest と `src/` の下だけ (500 ファイル・10 MB まで)。
     import できるのは相対のパスと共有のモジュールだけ (npm のパッケージは解決しない。使うなら手元でビルドする)。
     GitHub は、指定の ref を commit の sha にして、api.github.com の木と raw.githubusercontent.com の中身から集める (鍵を使わない。公開リポジトリだけ)。ビルドしたものは、手元のビルドと同じ取り込みの確かめを通る
