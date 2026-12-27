@@ -5,7 +5,6 @@ import { onMounted, onScopeDispose, shallowRef } from 'vue'
 import ShellRoot from '../shell/ShellRoot.vue'
 import type { SecretReset } from '../shell/secret-store.ts'
 import {
-  connectLocalTerminal,
   connectRelayTerminal,
   folderCommands,
   isFolderError,
@@ -77,7 +76,8 @@ function failureText(error: unknown): string {
 function opened(name: string) {
   passphrase.value = ''
   passphraseAgain.value = ''
-  terminal.value = android ? connectLocalTerminal() : connectRelayTerminal()
+  // Android も PC も、本体 (Android は Rust の中の QuickJS、PC は見えない本体のウィンドウ) に Rust の中継でつなぐ
+  terminal.value = connectRelayTerminal()
   screen.value = { kind: 'opened', name }
 }
 

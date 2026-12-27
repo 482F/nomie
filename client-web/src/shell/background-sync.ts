@@ -15,6 +15,15 @@ export type BackgroundSyncSettings = {
   unmeteredOnly: boolean
 }
 
+/** 裏での同期の 1 回の結果 (Kotlin の `RunResult`、Rust の `RunOutcome::code`) */
+export type BackgroundSyncRunResult =
+  | 'not-connected'
+  | 'synced'
+  | 'time-limit'
+  | 'no-folder'
+  | 'needs-passphrase'
+  | 'failed'
+
 export type BackgroundSyncState = BackgroundSyncSettings & {
   /** 通知を出せるか (常時の通知が見えるか。許可が無くても常時の同期は動く) */
   notificationsAllowed: boolean
@@ -22,10 +31,10 @@ export type BackgroundSyncState = BackgroundSyncSettings & {
   batteryOptimizationIgnored: boolean
   /** 今の回線が従量制か */
   metered: boolean
-  /** 同期の本体がつながっているか。今は常に not-connected */
+  /** 同期の本体がつながっているか (アプリの Rust のライブラリを読めたか。change android-sync-engine) */
   engine: 'not-connected' | 'ready'
   /** 最後に裏で同期した時刻 (ミリ秒) と結果。まだ無ければ null */
-  lastRun: { at: number; result: 'not-connected' | 'synced' | 'failed' } | null
+  lastRun: { at: number; result: BackgroundSyncRunResult } | null
 }
 
 export type BackgroundSyncApi = {
@@ -76,7 +85,14 @@ export async function connectBackgroundSync(
 }
 
 const modes: readonly string[] = ['off', 'periodic', 'always']
-const runResults: readonly string[] = ['not-connected', 'synced', 'failed']
+const runResults: readonly string[] = [
+  'not-connected',
+  'synced',
+  'time-limit',
+  'no-folder',
+  'needs-passphrase',
+  'failed',
+] satisfies readonly BackgroundSyncRunResult[]
 
 /** ネイティブの側の答えを検査する。形が違えば例外 (版の違うネイティブの側を黙って読まない) */
 export function parseState(value: unknown): BackgroundSyncState {

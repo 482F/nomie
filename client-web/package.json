@@ -27,7 +27,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "build": "vue-tsc -b && vite build && pnpm run build:engine",
+    "build:engine": "vite build --config vite.engine.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {

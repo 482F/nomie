@@ -4,12 +4,12 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 
-/** 定期の同期の 1 回。WorkManager の 1 回の処理は 10 分で打ち切られるので、その前に切り上げる */
+/** 定期の同期の 1 回。最長 3 分か、追いつくまで (change android-sync-engine の Decision 6。WorkManager は 10 分で打ち切る) */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     val result =
       try {
-        SyncEngines.current.runOnce(MAX_RUN_MILLIS)
+        SyncEngines.get(applicationContext).runOnce(MAX_RUN_MILLIS)
       } catch (e: Exception) {
         RunResult.FAILED
       }
@@ -19,6 +19,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
   }
 
   private companion object {
-    const val MAX_RUN_MILLIS = 8 * 60 * 1000L
+    const val MAX_RUN_MILLIS = 3 * 60 * 1000L
   }
 }

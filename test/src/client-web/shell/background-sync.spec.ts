@@ -24,6 +24,14 @@ describe('parseState', () => {
     })
   })
 
+  test.each(['time-limit', 'no-folder', 'needs-passphrase'])(
+    '本体の結果 %s を読む',
+    (result) => {
+      const withResult = { ...state, lastRun: { at: 1, result } }
+      expect(parseState(withResult)).toEqual(withResult)
+    }
+  )
+
   test.each([
     ['null', null],
     ['知らない仕方', { ...state, mode: 'sometimes' }],

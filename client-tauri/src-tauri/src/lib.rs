@@ -1,73 +1,114 @@
 // 画面は client-web のビルドしたものをそのまま読む (change client-tauri-base の design の Decision 1)。
 // PC 版は、データのフォルダごとに見えない本体のウィンドウ (host.html) を作り、DB は Rust が持つ (change tauri-data-folder)。
-// Android 版は、今は 1 つの画面のウィンドウ (main) の Worker が本体を持つ (データのフォルダへの移行は tasks 3.3・4.3)
+// Android 版は、1 つの画面のウィンドウ (main) が UI だけを持ち、本体は Rust の中の QuickJS で動く (change android-sync-engine)。
+// 裏での同期 (WorkManager・常時のサービス) も、画面の無いプロセスから同じ本体を使う (src/background.rs の JNI)
+#[cfg(target_os = "android")]
+mod android_context;
+#[cfg(target_os = "android")]
+mod background;
 mod data_folder;
+mod device_mark;
 #[cfg(desktop)]
 mod dialog;
-mod device_mark;
 pub mod secret_store;
+
+/// tauri.conf.json の `identifier` (保管庫の項目を引く。画面の無い起動では Tauri の設定を読まない)
+pub const IDENTIFIER: &str = "net.f482.nomie";
+
+/// Linux で裏での同期を確かめる口 (change android-sync-engine の tasks 1.3。`NOMIE_ENGINE_HOST=1` のときだけ):
+/// `nomie --background-run-once=<秒> <データのフォルダ>` は、画面を作らずにそのフォルダを端末の秘密で開き、QuickJS の本体で定期の 1 回を行って、結果を標準出力に書いて終える。
+/// Android の画面の無い起動 (WorkManager) と同じ data_folder::run_once を通る。単一インスタンスのプラグインより前に扱う
+#[cfg(desktop)]
+fn background_check() -> bool {
+  let args: Vec<String> = std::env::args().collect();
+  let Some(secs) = args.iter().find_map(|a| a.strip_prefix("--background-run-once=")).and_then(|s| s.parse::<u64>().ok()) else {
+    return false;
+  };
+  if std::env::var("NOMIE_ENGINE_HOST").as_deref() != Ok("1") {
+    return false;
+  }
+  let Some(folder) = args.iter().skip(1).find(|a| !a.starts_with("--")) else {
+    println!("failed:no-folder-argument");
+    return true;
+  };
+  secret_store::init(IDENTIFIER);
+  let home = std::env::var("HOME").unwrap_or_default();
+  let data_home = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| format!("{home}/.local/share"));
+  data_folder::set_app_data(std::path::Path::new(&data_home).join(IDENTIFIER));
+  let started = std::time::Instant::now();
+  let outcome = data_folder::run_once(std::path::Path::new(folder), std::time::Duration::from_secs(secs));
+  println!("{} {:.1}s", outcome.code(), started.elapsed().as_secs_f64());
+  true
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let builder = tauri::Builder::default()
-    .manage(data_folder::State::default())
-    .invoke_handler(tauri::generate_handler![
-      device_mark::device_mark,
-      secret_store::secret_get_or_create,
-      secret_store::secret_reset,
-      data_folder::host_hello,
-      data_folder::host_closed,
-      data_folder::db_open,
-      data_folder::db_all,
-      data_folder::db_run,
-      data_folder::db_close,
-      data_folder::db_delete,
-      data_folder::folder_list,
-      data_folder::folder_delete_if_empty,
-      data_folder::space_free_bytes,
-      data_folder::space_reserve,
-      data_folder::space_release,
-      data_folder::reassign_done,
-      data_folder::relay_connect_host,
-      data_folder::relay_connect_ui,
-      data_folder::relay_send_host,
-      data_folder::relay_send_ui,
-      data_folder::folder_state,
-      data_folder::folder_choose,
-      data_folder::folder_choose_path,
-      data_folder::folder_open,
-      data_folder::folder_create,
-      data_folder::folder_change_passphrase,
-      data_folder::folder_force_end,
-      data_folder::folder_set_default,
-      data_folder::window_open_ui,
-    ]);
+  #[cfg(desktop)]
+  if background_check() {
+    return;
+  }
+  let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+    device_mark::device_mark,
+    secret_store::secret_get_or_create,
+    secret_store::secret_reset,
+    data_folder::host_hello,
+    data_folder::host_closed,
+    data_folder::db_open,
+    data_folder::db_all,
+    data_folder::db_run,
+    data_folder::db_close,
+    data_folder::db_delete,
+    data_folder::folder_list,
+    data_folder::folder_delete_if_empty,
+    data_folder::space_free_bytes,
+    data_folder::space_reserve,
+    data_folder::space_release,
+    data_folder::reassign_done,
+    data_folder::relay_connect_host,
+    data_folder::relay_connect_ui,
+    data_folder::relay_send_host,
+    data_folder::relay_send_ui,
+    data_folder::folder_state,
+    data_folder::folder_choose,
+    data_folder::folder_choose_path,
+    data_folder::folder_open,
+    data_folder::folder_create,
+    data_folder::folder_change_passphrase,
+    data_folder::folder_force_end,
+    data_folder::folder_set_default,
+    data_folder::window_open_ui,
+  ]);
   // Android だけ: 裏での同期の外側。画面は plugin:background-sync のコマンドを Kotlin に直接送る (capabilities/background-sync.json で許す)
   #[cfg(target_os = "android")]
   let builder = builder.plugin(tauri_plugin_background_sync::init());
   // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
   #[cfg(desktop)]
-  let builder = builder
-    .plugin(tauri_plugin_dialog::init())
-    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-      data_folder::on_second_instance(app, args);
-    }));
+  let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+    data_folder::on_second_instance(app, args);
+  }));
   builder
     .setup(|app| {
       // 保管庫の項目を引く識別子。store はここで作らない (作る失敗をアプリの異常終了にしないため。secret_store の doc)
       secret_store::init(&app.config().identifier);
+      // 裏での同期の JNI は Tauri の設定を読まずに同じ識別子を使う (tests の identifier_matches_config で固める)
+      debug_assert_eq!(app.config().identifier, IDENTIFIER);
+      if let Ok(dir) = tauri::Manager::path(app).app_local_data_dir() {
+        data_folder::set_app_data(dir);
+      }
+      #[cfg(target_os = "android")]
+      android_context::init_from_ndk();
       #[cfg(desktop)]
       {
         // 起動の引数に目印のパスがあればそれを、無ければ使う人が決めた既定のデータのフォルダを開く。どちらも無ければ選ぶ画面
         let handle = app.handle().clone();
         let arg = std::env::args().skip(1).map(std::path::PathBuf::from).find(|p| p.exists());
-        let chosen = arg.or_else(|| data_folder::default_folder(&handle));
+        let chosen = arg.or_else(|| data_folder::default_folder());
         data_folder::create_ui_window(&handle, None, chosen)?;
       }
       #[cfg(mobile)]
       {
         // ページが場所を尋ねる前に選んでおく
-        data_folder::choose_mobile_folder(app.handle());
+        data_folder::choose_mobile_folder();
         let config = app.config().app.windows.first().cloned().expect("the main window in tauri.conf.json");
         tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
       }
@@ -79,6 +120,32 @@ pub fn run() {
         data_folder::on_window_destroyed(window.app_handle(), window.label());
       }
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app, event| {
+      // 最後のウィンドウを閉じても、QuickJS の本体が閉じ終える (DB を閉じる) までアプリを終えない (PC の確かめの NOMIE_ENGINE_HOST=1。
+      // 本体のウィンドウを使う PC 版では、本体のウィンドウが閉じ終えるまで残るので要らない)
+      if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+        if data_folder::engines_open() {
+          api.prevent_exit();
+          let app = app.clone();
+          std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while data_folder::engines_open() && std::time::Instant::now() < deadline {
+              std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            app.exit(0);
+          });
+        }
+      }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn identifier_matches_config() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(config["identifier"], super::IDENTIFIER);
+  }
 }

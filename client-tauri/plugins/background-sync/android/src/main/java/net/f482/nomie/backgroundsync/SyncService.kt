@@ -50,7 +50,7 @@ class SyncService : Service() {
 
   override fun onDestroy() {
     connectivity?.unregisterNetworkCallback(callback)
-    if (connected) SyncEngines.current.stopContinuous()
+    if (connected) SyncEngines.get(this).stopContinuous()
     connected = false
     super.onDestroy()
   }
@@ -61,8 +61,14 @@ class SyncService : Service() {
   @Synchronized
   private fun refresh() {
     val connect = shouldConnectNow()
-    if (connect && !connected) SyncEngines.current.startContinuous()
-    if (!connect && connected) SyncEngines.current.stopContinuous()
+    val engine = SyncEngines.get(this)
+    if (connect && !connected) {
+      // 開けなかった (合言葉が要る・フォルダが無い) ことは、最後の結果として画面に出す
+      engine.startContinuous { result ->
+        if (result != RunResult.SYNCED) SettingsStore(this).recordRun(System.currentTimeMillis(), result)
+      }
+    }
+    if (!connect && connected) engine.stopContinuous()
     connected = connect
     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(connect))
   }
@@ -74,7 +80,7 @@ class SyncService : Service() {
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(applicationInfo.icon)
       .setContentTitle("nomie")
-      .setContentText(serviceNotificationText(connect, SyncEngines.current.state))
+      .setContentText(serviceNotificationText(connect, SyncEngines.get(this).state))
       .setContentIntent(content)
       .setOngoing(true)
       .setSilent(true)

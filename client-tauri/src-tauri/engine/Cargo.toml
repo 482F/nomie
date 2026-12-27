@@ -1,0 +1,32 @@
+[package]
+name = "nomie-engine"
+version = "0.1.0"
+description = "nomie の本体の JS を Rust の中の QuickJS で動かす (change android-sync-engine)"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+# QuickJS。AsyncRuntime で native の非同期の関数 (timer・WebSocket・Rust のコマンド) を待つ
+rquickjs = { version = "0.15.0", features = ["futures", "macro", "array-buffer", "classes", "properties"] }
+tokio = { version = "1.55.0", features = ["rt", "sync", "time", "macros"] }
+# WebSocket (中継サーバ)。wss は rustls と ring (aws-lc は Android 向けのビルドが重い)、証明書は webpki-roots
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-util = "0.3.34"
+serde_json = "1"
+log = "0.4"
+# crypto.subtle の、本体が使う種類だけ (design の Decision 2)
+aes-gcm = "0.10"
+sha2 = "0.10"
+hkdf = "0.12"
+pbkdf2 = "0.12"
+getrandom = "0.3"
+
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "net", "macros"] }
+
+# rquickjs は Android 向けの binding を持たないので、ビルドのときに作る (NDK の libclang が要る。LIBCLANG_PATH と
+# BINDGEN_EXTRA_CLANG_ARGS_<target> に NDK の sysroot を渡す。client-tauri/scripts/android-check の README)
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.15.0", features = ["bindgen"] }

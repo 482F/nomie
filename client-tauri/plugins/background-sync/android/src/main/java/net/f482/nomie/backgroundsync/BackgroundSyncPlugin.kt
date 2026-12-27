@@ -118,7 +118,7 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
     result.put("notificationsAllowed", notificationsAllowed())
     result.put("batteryOptimizationIgnored", ignoringBatteryOptimizations())
     result.put("metered", MeteredNetwork.isMetered(activity))
-    result.put("engine", SyncEngines.current.state.wire)
+    result.put("engine", SyncEngines.get(activity).state.wire)
     val last = store.lastRun()
     if (last == null) {
       result.put("lastRun", org.json.JSONObject.NULL)

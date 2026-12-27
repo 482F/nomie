@@ -116,5 +116,8 @@ export const backgroundSyncRunLabel: Record<
 > = {
   'not-connected': '本体が未接続のため何もしていません',
   'synced': '同期しました',
+  'time-limit': '3 分で切り上げました。続きは次の回に同期します',
+  'no-folder': 'データのフォルダがまだありません',
+  'needs-passphrase': '合言葉を入れてアプリを開くと、裏での同期が始まります',
   'failed': '失敗しました',
 }

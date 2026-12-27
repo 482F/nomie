@@ -131,6 +131,18 @@ describe('裏での同期の設定', () => {
     expect(w.text()).toContain('本体が未接続のため何もしていません')
   })
 
+  test('合言葉が要って裏で開けなかったことを出す', async () => {
+    const w = await mountWith(
+      fakeApi({
+        engine: 'ready',
+        lastRun: { at: 1, result: 'needs-passphrase' },
+      }).api
+    )
+    expect(w.text()).toContain(
+      '合言葉を入れてアプリを開くと、裏での同期が始まります'
+    )
+  })
+
   test('変えられなければ理由を出し、前の設定を残す', async () => {
     const { api } = fakeApi()
     api.setSettings.mockRejectedValueOnce(new Error('知らない同期の仕方'))

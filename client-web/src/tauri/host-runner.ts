@@ -7,12 +7,9 @@ import {
 /*
  * Tauri 版の本体の Worker (`host-side/tauri-host.ts`) を作り、Worker の頼む Rust のコマンドに世代を足して呼ぶ
  * (change tauri-data-folder の design の Decision 3・4・8)。
- * PC 版は見えない本体のウィンドウのページ (`host-page.ts`) が、Android 版は 1 つのウィンドウのページ (`ui-terminal.ts`) が使う。
- * 画面への送り方は呼ぶ側が決める (PC は Rust の中継、Android は同じページの中)
+ * PC 版の見えない本体のウィンドウのページ (`host-page.ts`) が使う (Android の本体は Rust の中の QuickJS。change android-sync-engine)。
+ * 画面への送り方は呼ぶ側が決める
  */
-
-/** Android の 1 つのウィンドウのラベル (Rust の `MOBILE_LABEL`) */
-export const MOBILE_LABEL = 'main'
 
 /** 本体に届く、画面の通り道の知らせ */
 export type ToHost =
@@ -42,7 +39,7 @@ export async function startHost(relay: HostRelay) {
   const generation = hello.generation
   const start = await decideHostStart({
     tauri: true,
-    android: /Android/.test(navigator.userAgent),
+    android: false,
     invokeDeviceMark: () => invoke('device_mark'),
     invokeSecret: () =>
       invoke('secret_get_or_create', { name: registrationSecretName }),
