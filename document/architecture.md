@@ -635,6 +635,12 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     ソースの約束は手本と同じ (`public/nomie-plugin.json` か `nomie-plugin.json`、`src/core.ts`・`src/ui.ts`)。集めるのは manifest と `src/` の下だけ (500 ファイル・10 MB まで)。
     import できるのは相対のパスと共有のモジュールだけ (npm のパッケージは解決しない。使うなら手元でビルドする)。
     GitHub は、指定の ref を commit の sha にして、api.github.com の木と raw.githubusercontent.com の中身から集める (鍵を使わない。公開リポジトリだけ)。ビルドしたものは、手元のビルドと同じ取り込みの確かめを通る
+  - GitHub のリポジトリの中のフォルダからも作れる (`<owner>/<repo>/<フォルダ>[@<ref>]`、`https://github.com/<owner>/<repo>/tree/<ref>/<フォルダ>`。2026-12-27)。
+    状態: 実装済み。前提: 自作のプラグインは 1 つのリポジトリ `482f/nomie-plugins` に `plugins/<名前>/` でまとめる (ユーザーの決定。不都合が出たら分ける)。
+    写しの取り込み元に、commit に加えてフォルダの git の木の sha を残し、画面はそれで写しを見分ける。「GitHub から作り直す」は木の sha が同じなら作らない
+    (ほかのプラグインのフォルダだけを直した commit で、写しを変えない)。前の版に戻すと取り込み元も戻る。
+    考え直す条件: プラグインを別々のリポジトリに分けたとき (根の指定は今までどおり動く)、木が切り詰められるほどリポジトリが大きくなったとき。
+    守る仕組み: `test/src/client-web/user-plugins/source.spec.ts` (指定の読みと往復・フォルダの下だけを取る・ref の候補)、`PluginsPanel.dom.spec.ts` (作り直さない)、`shelf.spec.ts` (戻すと取り込み元も戻る)
 - 守る仕組み: 入口の名前の固定のテスト (`test/src/client-core/user-plugin/api.spec.ts`・`test/src/client-web/user-plugins/api.spec.ts`。名前を消したら `apiVersion` を上げるかを決める)、
   読み込み・照らし合わせ・置き場所・取り込み・画面のテスト、browser-check の「ユーザーのプラグイン」(dev とビルドしたもの。blob: の module・共有のモジュール・CSP)
 

@@ -33,8 +33,11 @@ export type CopySource =
   | { kind: 'https'; url: string }
   /** 手元のソースのフォルダを nomie の中でビルドした */
   | { kind: 'sourceFolder'; label: string }
-  /** GitHub のリポジトリ (`<owner>/<repo>[@<ref>]`) のソースを nomie の中でビルドした。`commit` は取った commit の sha */
-  | { kind: 'github'; repo: string; commit: string }
+  /**
+   * GitHub のリポジトリかその中のフォルダ (`<owner>/<repo>[/<フォルダ>][@<ref>]`) のソースを nomie の中でビルドした。
+   * `commit` は取った commit の sha、`tree` はそのフォルダの木の sha (フォルダの中身だけで決まり、ほかのフォルダを変えた commit では変わらない)
+   */
+  | { kind: 'github'; repo: string; commit: string; tree: string }
 
 /** 今の版の記録 */
 export type CopyRecord = {
@@ -46,10 +49,11 @@ export type CopyRecord = {
   installedAt: string
   /** ファイル名 → sha256 (16 進) */
   files: { [file in string]: string }
-  /** 前の版 (新しい順、3 つまで) */
+  /** 前の版 (新しい順、3 つまで)。取り込み元は、その版を取り込んだときのもの (戻すと取り込み元も戻る) */
   previous: {
     version: string
     manifestVersion: string
+    source: CopySource
     files: { [file in string]: string }
   }[]
   /** 使うワークスペースとして選んだフォルダの ID (本体が用意のときに登録に足す) */
@@ -295,6 +299,7 @@ export function createPluginShelf(storage: ShelfStorage) {
               {
                 version: current.version,
                 manifestVersion: current.manifestVersion,
+                source: current.source,
                 files: current.files,
               },
               ...current.previous.filter((entry) => entry.version !== version),
@@ -312,7 +317,7 @@ export function createPluginShelf(storage: ShelfStorage) {
       await sweep(name, record)
       return { name, changed }
     },
-    /** 1 つ前の版に戻す (コードだけ。書いた operation は戻らない)。前の版が無ければ例外 */
+    /** 1 つ前の版に戻す (コードと取り込み元だけ。書いた operation は戻らない)。前の版が無ければ例外 */
     async rollback(name: string): Promise<void> {
       const current = await readRecord(name)
       const [back, ...rest] = current?.previous ?? []
@@ -324,11 +329,13 @@ export function createPluginShelf(storage: ShelfStorage) {
         ...current,
         version: back.version,
         manifestVersion: back.manifestVersion,
+        source: back.source,
         files: back.files,
         previous: [
           {
             version: current.version,
             manifestVersion: current.manifestVersion,
+            source: current.source,
             files: current.files,
           },
           ...rest,

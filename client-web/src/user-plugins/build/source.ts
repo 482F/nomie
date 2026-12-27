@@ -2,7 +2,7 @@ import { InvalidPluginError } from '@nomie/client-core/user-plugin/manifest.ts'
 
 /*
  * nomie の中でビルドするソース (change user-plugins の 2 段目・3 段目)。リポジトリの根からのパス (`/` 区切り) → 中身。
- * 手元のフォルダ (`<input webkitdirectory>`) か、GitHub のリポジトリ (api.github.com の木と raw.githubusercontent.com の中身。どちらも CORS を許す) から集める
+ * 手元のフォルダ (`<input webkitdirectory>`) か、GitHub のリポジトリかその中のフォルダ (api.github.com の木と raw.githubusercontent.com の中身。どちらも CORS を許す) から集める
  */
 
 /** リポジトリの根からのパス → 中身 */
@@ -71,108 +71,255 @@ export async function readSourceFolder(
   return { label, files: read }
 }
 
-/** GitHub のリポジトリの指定 */
-export type GithubSource = { owner: string; repo: string; ref: string | null }
+/**
+ * GitHub のリポジトリの中の、ソースの根のフォルダ。`path` は根からのパス (`/` 区切り。空ならリポジトリの根)。
+ * GitHub の URL の `/tree/<ref>/<フォルダ>` は ref が `/` を含みうるので、ref とフォルダの区切りを、取るときに ref が当たるまで決めない (`treePath`)
+ */
+export type GithubSource = {
+  owner: string
+  repo: string
+  at: { ref: string | null; path: string } | { treePath: string }
+}
 
 const namePart = /^[A-Za-z0-9_.-]+$/
 
 /**
- * `<owner>/<repo>`、`<owner>/<repo>@<ref>`、`https://github.com/<owner>/<repo>` (後ろに `/tree/<ref>` があればその ref) を読む。読めなければ `InvalidPluginError`
+ * フォルダのパスを読む (前と後ろの `/` を 1 つずつ外す)。`.`・`..`・空の区間を含むか、空白か `@` を含めば null
+ * (空白と `@` は、取り込み元に残す短い形 `<owner>/<repo>/<フォルダ>@<ref>` を読み直せなくするため断る)
+ */
+function parseFolderPath(text: string): string | null {
+  const trimmed = text.replace(/^\/|\/$/g, '')
+  if (trimmed === '') {
+    return ''
+  }
+  const segments = trimmed.split('/')
+  return /[\s@]/.test(trimmed) ||
+    segments.some(
+      (segment) => segment === '' || segment === '.' || segment === '..'
+    )
+    ? null
+    : trimmed
+}
+
+/**
+ * `<owner>/<repo>[/<フォルダ>][@<ref>]`、`https://github.com/<owner>/<repo>` (後ろに `/tree/<ref>[/<フォルダ>]` があればその ref とフォルダ) を読む。
+ * 読めなければ `InvalidPluginError`
  */
 export function parseGithubSource(text: string): GithubSource {
   const trimmed = text.trim()
   const url =
-    /^https:\/\/github\.com\/([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/tree\/([^#?]+))?\/?$/.exec(
+    /^https:\/\/github\.com\/([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/tree\/([^#?]+?))?\/?$/.exec(
       trimmed
     )
-  const short = /^([^/@\s]+)\/([^/@\s]+)(?:@(\S+))?$/.exec(trimmed)
-  const match = url ?? short
-  const [, owner = '', repo = '', ref] = match ?? []
-  if (!match || !namePart.test(owner) || !namePart.test(repo)) {
-    throw new InvalidPluginError(
-      `not a GitHub repository (<owner>/<repo>[@<ref>] or https://github.com/<owner>/<repo>): ${text}`
+  const short = /^([^/@\s]+)\/([^/@\s]+)((?:\/[^@\s]*)?)(?:@(\S+))?$/.exec(
+    trimmed
+  )
+  const fail = () =>
+    new InvalidPluginError(
+      `not a GitHub repository (<owner>/<repo>[/<folder>][@<ref>] or https://github.com/<owner>/<repo>[/tree/<ref>/<folder>]): ${text}`
     )
+  const match = url ?? short
+  const [, owner = '', repo = '', encoded = ''] = match ?? []
+  // URL はパーセント符号化されている (日本語のフォルダ名など)
+  let rest = encoded
+  if (url !== null) {
+    try {
+      rest = decodeURIComponent(encoded)
+    } catch {
+      throw fail()
+    }
   }
-  return { owner, repo, ref: ref ?? null }
+  if (match === null || !namePart.test(owner) || !namePart.test(repo)) {
+    throw fail()
+  }
+  const path = parseFolderPath(rest)
+  // `/tree/` の後には ref が要る
+  if (path === null || (url?.[3] !== undefined && path === '')) {
+    throw fail()
+  }
+  if (url !== null) {
+    return {
+      owner,
+      repo,
+      at: url[3] === undefined ? { ref: null, path: '' } : { treePath: path },
+    }
+  }
+  return { owner, repo, at: { ref: match[4] ?? null, path } }
 }
 
-/** GitHub の指定の表示 (取り込み元に残す) */
-export function githubLabel(source: GithubSource): string {
-  return `${source.owner}/${source.repo}${source.ref === null ? '' : `@${source.ref}`}`
+/** GitHub の指定の表示 (取り込み元に残し、作り直すときに読み直す)。`<owner>/<repo>[/<フォルダ>][@<ref>]` */
+export function githubLabel(source: {
+  owner: string
+  repo: string
+  ref: string | null
+  path: string
+}): string {
+  return `${source.owner}/${source.repo}${source.path === '' ? '' : `/${source.path}`}${source.ref === null ? '' : `@${source.ref}`}`
 }
 
-/**
- * GitHub のリポジトリから、ソースを集める。ref が無ければ既定のブランチ。集めた commit の sha を返す。
- * 鍵を使わない api.github.com は 1 時間に 60 回までなので、1 回の取得で 2〜3 回だけ呼ぶ (中身は raw.githubusercontent.com から取る)
- */
-export async function fetchGithubSource(
-  source: GithubSource,
-  fetcher: typeof fetch = fetch
-): Promise<{ files: Map<string, Uint8Array>; commit: string }> {
-  const repoPath = `${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`
-  const get = async (url: string) => {
-    const response = await fetcher(url, {
+/** 指定を commit とフォルダまで決めたもの */
+export type ResolvedGithubSource = {
+  owner: string
+  repo: string
+  /** 指定の ref (`/tree/` の URL なら区切りを決めたもの)。無ければ null (既定のブランチ) */
+  ref: string | null
+  /** ソースの根のフォルダ (リポジトリの根からのパス。空なら根) */
+  path: string
+  /** 取った commit の sha */
+  commit: string
+  /** ソースの根のフォルダの木の sha (フォルダの中身だけで決まる。`git rev-parse <commit>:<フォルダ>` と同じ) */
+  tree: string
+  /** 集めるファイル (リポジトリの根からのパス) */
+  blobs: { path: string; size: number }[]
+}
+
+type GithubFetch = (url: string) => Promise<Response>
+
+function githubFetcher(fetcher: typeof fetch): GithubFetch {
+  return async (url) =>
+    await fetcher(url, {
       headers: url.startsWith('https://api.github.com/')
         ? { Accept: 'application/vnd.github+json' }
         : {},
     })
+}
+
+async function okResponse(get: GithubFetch, url: string) {
+  const response = await get(url)
+  if (!response.ok) {
+    throw new InvalidPluginError(`failed to fetch ${url}: ${response.status}`)
+  }
+  return response
+}
+
+/**
+ * 指定を、commit の sha とフォルダの木の sha と、集めるファイルの一覧にする (中身は取らない)。
+ * 鍵を使わない api.github.com は 1 時間に 60 回までなので、2〜3 回だけ呼ぶ (`/tree/` の URL は、ref の候補が外れるたびに 1 回足す)
+ */
+export async function resolveGithubSource(
+  source: GithubSource,
+  fetcher: typeof fetch = fetch
+): Promise<ResolvedGithubSource> {
+  const get = githubFetcher(fetcher)
+  const repoPath = `${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`
+  /** ref の commit の sha。無い ref (422 か 404) なら null */
+  const commitOf = async (ref: string) => {
+    const url = `https://api.github.com/repos/${repoPath}/commits/${encodeURIComponent(ref)}`
+    const response = await get(url)
+    if (response.status === 422 || response.status === 404) {
+      return null
+    }
     if (!response.ok) {
       throw new InvalidPluginError(`failed to fetch ${url}: ${response.status}`)
     }
-    return response
+    return ((await response.json()) as { sha: string }).sha
   }
-  const ref =
-    source.ref ??
-    (
-      (await (
-        await get(`https://api.github.com/repos/${repoPath}`)
-      ).json()) as {
-        default_branch: string
+  /** `/tree/<ref>/<フォルダ>`: 短い ref から順に、当たるまで試す */
+  const resolveTreePath = async (treePath: string) => {
+    const segments = treePath.split('/')
+    for (let i = 1; i <= segments.length; i++) {
+      const ref = segments.slice(0, i).join('/')
+      const commit = await commitOf(ref)
+      if (commit !== null) {
+        return { ref, path: segments.slice(i).join('/'), commit }
       }
-    ).default_branch
-  const commitUrl = `https://api.github.com/repos/${repoPath}/commits/${encodeURIComponent(ref)}`
-  const commitResponse = await fetcher(commitUrl, {
-    headers: { Accept: 'application/vnd.github+json' },
-  })
-  // 無い ref は 422 (ブランチ・タグ・commit のどれにも当たらない) か 404
-  if (commitResponse.status === 422 || commitResponse.status === 404) {
+    }
     throw new InvalidPluginError(
-      `${source.owner}/${source.repo} has no branch, tag or commit named ${ref}`
+      `${source.owner}/${source.repo} has no branch, tag or commit at the start of ${treePath} (or the repository is missing or private)`
     )
   }
-  if (!commitResponse.ok) {
-    throw new InvalidPluginError(
-      `failed to fetch ${commitUrl}: ${commitResponse.status}`
-    )
+  const resolveRefAndPath = async (at: {
+    ref: string | null
+    path: string
+  }) => {
+    const target =
+      at.ref ??
+      (
+        (await (
+          await okResponse(get, `https://api.github.com/repos/${repoPath}`)
+        ).json()) as { default_branch: string }
+      ).default_branch
+    const commit = await commitOf(target)
+    if (commit === null) {
+      throw new InvalidPluginError(
+        `${source.owner}/${source.repo} has no branch, tag or commit named ${target}`
+      )
+    }
+    return { ref: at.ref, path: at.path, commit }
   }
-  const commit = ((await commitResponse.json()) as { sha: string }).sha
-  const tree = (await (
-    await get(
+  const { ref, path, commit } =
+    'treePath' in source.at
+      ? await resolveTreePath(source.at.treePath)
+      : await resolveRefAndPath(source.at)
+  const listing = (await (
+    await okResponse(
+      get,
       `https://api.github.com/repos/${repoPath}/git/trees/${commit}?recursive=1`
     )
   ).json()) as {
+    sha: string
     truncated: boolean
-    tree: { path: string; type: string; size?: number }[]
+    tree: { path: string; type: string; sha: string; size?: number }[]
   }
-  const blobs = tree.tree.filter(
-    (entry) => entry.type === 'blob' && isSourcePath(entry.path)
-  )
-  if (tree.truncated) {
+  if (listing.truncated) {
     throw new InvalidPluginError(
       'the repository is too large to list (the tree of GitHub was truncated)'
     )
   }
+  const tree =
+    path === ''
+      ? listing.sha
+      : listing.tree.find(
+          (entry) => entry.type === 'tree' && entry.path === path
+        )?.sha
+  if (tree === undefined) {
+    throw new InvalidPluginError(
+      `${source.owner}/${source.repo} has no folder named ${path} at ${commit.slice(0, 7)}`
+    )
+  }
+  const prefix = path === '' ? '' : `${path}/`
+  const blobs = listing.tree
+    .filter(
+      (entry) =>
+        entry.type === 'blob' &&
+        entry.path.startsWith(prefix) &&
+        isSourcePath(entry.path.slice(prefix.length))
+    )
+    .map((entry) => ({ path: entry.path, size: entry.size ?? 0 }))
   assertWithinLimits(
     blobs.length,
-    blobs.reduce((sum, entry) => sum + (entry.size ?? 0), 0)
+    blobs.reduce((sum, entry) => sum + entry.size, 0)
   )
-  const files = new Map<string, Uint8Array>()
-  for (const { path } of blobs) {
-    const encoded = path.split('/').map(encodeURIComponent).join('/')
-    const response = await get(
-      `https://raw.githubusercontent.com/${repoPath}/${commit}/${encoded}`
-    )
-    files.set(path, new Uint8Array(await response.arrayBuffer()))
+  return {
+    owner: source.owner,
+    repo: source.repo,
+    ref,
+    path,
+    commit,
+    tree,
+    blobs,
   }
-  return { files, commit }
+}
+
+/** 決めた指定のファイルの中身を raw.githubusercontent.com から取る。パスはソースの根のフォルダからの相対 */
+export async function downloadGithubSource(
+  resolved: ResolvedGithubSource,
+  fetcher: typeof fetch = fetch
+): Promise<Map<string, Uint8Array>> {
+  const get = githubFetcher(fetcher)
+  const repoPath = `${encodeURIComponent(resolved.owner)}/${encodeURIComponent(resolved.repo)}`
+  const prefix = resolved.path === '' ? '' : `${resolved.path}/`
+  const files = new Map<string, Uint8Array>()
+  for (const { path } of resolved.blobs) {
+    const encoded = path.split('/').map(encodeURIComponent).join('/')
+    const response = await okResponse(
+      get,
+      `https://raw.githubusercontent.com/${repoPath}/${resolved.commit}/${encoded}`
+    )
+    files.set(
+      path.slice(prefix.length),
+      new Uint8Array(await response.arrayBuffer())
+    )
+  }
+  return files
 }

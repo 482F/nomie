@@ -10,6 +10,9 @@ nomie の中でソースからビルドし、GitHub のリポジトリを指定�
 - ビルドは esbuild-wasm (Vue の SFC は `@vue/compiler-sfc`)。どちらも初めてビルドするときにだけ読み込む
 - ソースの約束は手本 `nomie-plugin-sample` と同じ形: `public/nomie-plugin.json` (か根の `nomie-plugin.json`)、`src/core.ts`・`src/ui.ts`。import できるのは相対のパスと nomie の共有のモジュールだけ
 - GitHub は api.github.com (木と commit) と raw.githubusercontent.com (中身) を使う (どちらも CORS を許す)。取り込み元に commit の sha を残し、「作り直す」で同じ指定から取り直す
+- GitHub のリポジトリの中のフォルダ (`<owner>/<repo>/<フォルダ>[@<ref>]`、`https://github.com/<owner>/<repo>/tree/<ref>/<フォルダ>`) からも作れる (2026-12-27 のユーザーの決定:
+  自作のプラグインは 1 つのリポジトリ `482f/nomie-plugins` に `plugins/<名前>/` でまとめ、不都合が出たら分ける)。写しはフォルダの git の木の sha で見分け、
+  作り直すときに木の sha が同じなら作らない (ほかのプラグインのフォルダだけを直した commit で、写しが変わったように見せない)
 - 取り込み (照らし合わせ・形式の比べ・置き場所) は 1 段目と同じ
 
 ## Capabilities

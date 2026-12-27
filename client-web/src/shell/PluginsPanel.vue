@@ -12,10 +12,11 @@ import type {
 } from '@nomie/client-core/user-plugin/shelf.ts'
 import { computed, shallowRef } from 'vue'
 import {
-  fetchGithubSource,
+  downloadGithubSource,
   githubLabel,
   parseGithubSource,
   readSourceFolder,
+  resolveGithubSource,
   type SourceFiles,
 } from '../user-plugins/build/source.ts'
 import {
@@ -69,13 +70,21 @@ async function refresh() {
 }
 void refresh()
 
+/** 置き場所を変えなかった操作の結果 (再読み込みの案内を出さない) */
+type Untouched = { untouched: string }
+
 /** 置き場所を変える操作を 1 つずつ行い、終わったら一覧を読み直す */
-async function act(run: () => Promise<string | null>) {
+async function act(run: () => Promise<string | null | Untouched>) {
   busy.value = true
   message.value = null
   try {
-    message.value = await run()
-    changed.value = true
+    const result = await run()
+    if (typeof result === 'object' && result !== null) {
+      message.value = result.untouched
+    } else {
+      message.value = result
+      changed.value = true
+    }
   } catch (error) {
     message.value = errorLabel(error)
   } finally {
@@ -128,16 +137,31 @@ function buildFolder(files: File[]) {
   })
 }
 
-function buildGithub(text: string) {
+/**
+ * GitHub のリポジトリ (かその中のフォルダ) から作って取り込む。`unlessTree` (作り直すときの、今の写しのフォルダの木の sha) と
+ * フォルダの中身が同じなら、取らず作らずに終える (ほかのフォルダだけを変えた commit で、写しを変えない)
+ */
+function buildGithub(
+  text: string,
+  unlessTree: { name: string; tree: string } | null
+) {
   void act(async () => {
-    const source = parseGithubSource(text)
-    const { files, commit } = await fetchGithubSource(source)
+    const resolved = await resolveGithubSource(parseGithubSource(text))
+    if (unlessTree !== null && resolved.tree === unlessTree.tree) {
+      return {
+        untouched: `${unlessTree.name} は変わっていません (フォルダの中身 ${resolved.tree.slice(0, 7)} が同じ)`,
+      }
+    }
+    const files = await downloadGithubSource(resolved)
     const result = await install(await props.buildSource(files), {
       kind: 'github',
-      repo: githubLabel(source),
-      commit,
+      repo: githubLabel(resolved),
+      commit: resolved.commit,
+      tree: resolved.tree,
     })
-    githubRepo.value = ''
+    if (unlessTree === null) {
+      githubRepo.value = ''
+    }
     return result
   })
 }
@@ -211,7 +235,7 @@ function sourceLabel(source: CopySource) {
     case 'sourceFolder':
       return `ソースのフォルダ ${source.label} (nomie でビルド)`
     case 'github':
-      return `GitHub ${source.repo} (${source.commit.slice(0, 7)}。nomie でビルド)`
+      return `GitHub ${source.repo} (フォルダの中身 ${source.tree.slice(0, 7)}、commit ${source.commit.slice(0, 7)}。nomie でビルド)`
   }
 }
 
@@ -267,10 +291,10 @@ const removeUsers = computed(() =>
       <UiFolderPicker :disabled="busy" @pick="buildFolder">
         ソースのフォルダから作る
       </UiFolderPicker>
-      <form class="github-form" @submit.prevent="buildGithub(githubRepo)">
+      <form class="github-form" @submit.prevent="buildGithub(githubRepo, null)">
         <UiTextField
           v-model="githubRepo"
-          label="GitHub のリポジトリ (owner/repo か owner/repo@ref)"
+          label="GitHub のリポジトリ (owner/repo、中のフォルダは owner/repo/フォルダ。ref は後ろに @ref)"
           name="githubRepo"
         />
         <UiButton type="submit" :disabled="busy || githubRepo === ''">
@@ -340,7 +364,12 @@ const removeUsers = computed(() =>
               v-else-if="copy.record.source.kind === 'github'"
               variant="secondary"
               :disabled="busy"
-              @click="buildGithub(copy.record.source.repo)"
+              @click="
+                buildGithub(copy.record.source.repo, {
+                  name: copy.name,
+                  tree: copy.record.source.tree,
+                })
+              "
             >
               GitHub から作り直す
             </UiButton>

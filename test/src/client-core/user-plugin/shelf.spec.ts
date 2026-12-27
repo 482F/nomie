@@ -4,6 +4,7 @@ import {
   copyFilesOf,
   createPluginShelf,
   manifestFileName,
+  type CopySource,
 } from '@nomie/client-core/user-plugin/shelf.ts'
 import {
   copyFiles,
@@ -23,12 +24,13 @@ const decoder = new TextDecoder()
 async function install(
   shelf: ReturnType<typeof createPluginShelf>,
   entries: Record<string, string>,
-  version = '1'
+  version = '1',
+  from: CopySource = source
 ) {
   const files = copyFiles({ ...manifest, version }, entries)
   return await shelf.install(
     copyFilesOf(files),
-    source,
+    from,
     files.get(manifestFileName)!
   )
 }
@@ -98,6 +100,25 @@ describe('写しの置き場所', () => {
     // 戻した版の前の版として、戻す前の版が残る
     await shelf.rollback('f482.bookmark')
     expect(text(await shelf.read('f482.bookmark'), 'core.js')).toBe('v2')
+  })
+
+  test('前の版に戻すと、取り込み元もその版を取り込んだときのものに戻る', async () => {
+    const shelf = createPluginShelf(createMemoryShelfStorage().storage)
+    const first = {
+      kind: 'github',
+      repo: 'a/b/plugins/x',
+      commit: 'c1',
+      tree: 't1',
+    } as const
+    const second = { ...first, commit: 'c2', tree: 't2' }
+    await install(shelf, { 'core.js': 'v1', 'ui.js': 'b' }, '1', first)
+    await install(shelf, { 'core.js': 'v2', 'ui.js': 'b' }, '2', second)
+    await shelf.rollback('f482.bookmark')
+    const [entry] = await shelf.list()
+    expect(entry?.record.source).toStrictEqual(first)
+    expect(entry?.record.previous.map((back) => back.source)).toStrictEqual([
+      second,
+    ])
   })
 
   test('前の版は 3 つまで残し、それより古い版のフォルダを消す', async () => {
