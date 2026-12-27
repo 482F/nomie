@@ -62,3 +62,21 @@ webkit2gtk-sys = { version = "3.1.0", features = ["v2_42"] }
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+# QuickJS の本体 (change android-sync-engine) も debug のビルドで速くする。最適化しないと、実機 (moto g24) で
+# ワークスペースの鍵の PBKDF2 (60 万回) と QuickJS の解釈が中継サーバへの接続の時間切れ (約 17 秒) を越え、つながらない (2026-12-27)
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.hkdf]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.ghash]
+opt-level = 3
