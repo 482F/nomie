@@ -34,11 +34,9 @@ function selectedLabel(wrapper: VueWrapper) {
   return wrapper.find('[role="tab"][aria-selected="true"]').text()
 }
 
-/** 見えているタブの中身 (選んでいないタブは display: none) */
+/** 見えているタブの中身 (選んでいないタブは tab-pane--hidden) */
 function visiblePane(wrapper: VueWrapper) {
-  const panes = wrapper
-    .findAll('.tab-pane')
-    .filter((pane) => (pane.element as HTMLElement).style.display !== 'none')
+  const panes = wrapper.findAll('.tab-pane:not(.tab-pane--hidden)')
   expect(panes).toHaveLength(1)
   return panes[0]!
 }

@@ -13,7 +13,8 @@ import {
 
 /*
  * タブを持つ外枠 (試作 tab-ui)。画面の中にタブを並べ、タブごとに別のワークスペースや画面を開く。
- * タブの中身はすべて描いたままにし、選んでいないタブは隠す (入力の途中や読み込んだ結果を、タブを替えても失わない)。
+ * タブの中身はすべて描いたままにし、選んでいないタブは同じ場所に重ねて見えなくする (入力の途中や読み込んだ結果を、タブを替えても失わない)。
+ * display: none にしないのは、隠れたタブの寸法が 0 になり、寸法で読み足しと追従を決める timeline が誤るため
  * アプリの router (hash) は選んでいるタブの位置を写すだけにし、最初の位置 (起動時の URL) を最初のタブにする。
  * Ctrl (Mac は Cmd) を押しながらのクリックと中クリックで、link を新しいタブで開く
  */
@@ -130,21 +131,38 @@ function openLinkInNewTab(event: MouseEvent) {
       @close="close"
       @add="openTab('/')"
     />
-    <div
-      v-for="tab in list.tabs"
-      v-show="tab.id === list.selected"
-      :key="tab.id"
-      class="tab-pane"
-      :data-tab-id="tab.id"
-      role="tabpanel"
-      @click.capture="openLinkInNewTab"
-      @auxclick.capture="openLinkInNewTab"
-    >
-      <TabPane
-        :ref="(pane) => setPane(tab.id, pane)"
-        :path="tab.path"
-        @navigated="(route) => onNavigated(tab.id, route)"
-      />
+    <div class="tab-panes">
+      <div
+        v-for="tab in list.tabs"
+        :key="tab.id"
+        class="tab-pane"
+        :class="{ 'tab-pane--hidden': tab.id !== list.selected }"
+        :inert="tab.id !== list.selected"
+        :data-tab-id="tab.id"
+        role="tabpanel"
+        @click.capture="openLinkInNewTab"
+        @auxclick.capture="openLinkInNewTab"
+      >
+        <TabPane
+          :ref="(pane) => setPane(tab.id, pane)"
+          :path="tab.path"
+          @navigated="(route) => onNavigated(tab.id, route)"
+        />
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.tab-panes {
+  display: grid;
+}
+.tab-pane {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.tab-pane--hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+</style>

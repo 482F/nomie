@@ -65,7 +65,7 @@ async function waitSel(s, selector, ms = 30000) {
 const shots = process.env.E2E_SHOTS ?? '/tmp/e2e/shots'
 mkdirSync(shots, { recursive: true })
 /** 見えているタブの中身の中 */
-const vis = '.tab-pane:not([style*="none"]) '
+const vis = '.tab-pane:not(.tab-pane--hidden) '
 let sid
 async function shot(name) {
   const png = await wd('GET', `/session/${sid}/screenshot`)
@@ -171,6 +171,15 @@ try {
     'both workspace screens stay in the page'
   )
   await shot('3-back-to-first-tab')
+  // 隠れたタブの timeline の寸法が 0 にならない (寸法で読み足しと追従を決めるため)
+  const hidden = await s.exec(
+    `const l = document.querySelector('.tab-pane--hidden .timeline-list'); return l ? [l.clientHeight, l.scrollHeight] : null`
+  )
+  log('hidden timeline size [clientHeight, scrollHeight]:', hidden)
+  check(
+    hidden !== null && hidden[0] > 0 && hidden[1] > 0,
+    'the hidden tab keeps the size of its timeline'
+  )
 
   // 読み込み直してもタブが戻る (ウィンドウの sessionStorage)
   await s.exec('location.reload(); return true')
