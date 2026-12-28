@@ -798,6 +798,21 @@ describe('この端末から消す', () => {
     ])
   })
 
+  test('書く関数で要ることにした中身は、読み直しの間隔の中でも、返った直後にほかのプラグインが消すと残る', async () => {
+    // 読み直しの間隔を長くして、書く関数の後の一覧の作り直しが間隔を待たないことを確かめる
+    const a = await createOfflineDevice({ blobOptions: { refreshMs: 60_000 } })
+    const blob = await a.save('f', chunksContent(2))
+    await a.plugins.repository.operator.save('r', [blob])
+    await a.plugins.repository.device.select('r')
+    expect(await a.plugins.repository.device.unselect('r')).toEqual({
+      kept: [blob],
+    })
+    await a.plugins.file.device.setPolicy('manual')
+    await a.plugins.repository.device.select('r')
+    expect(await a.plugins.file.device.evict([blob])).toEqual({ kept: [blob] })
+    expect(await a.status(blob)).toBe('stored')
+  })
+
   test('ほかのプラグインが要る中身は残して返す', async () => {
     const a = await createOfflineDevice()
     const blob = await a.save('f', chunksContent(2))

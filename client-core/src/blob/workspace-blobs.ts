@@ -493,12 +493,19 @@ export function createWorkspaceBlobs({
       requestRefresh(new Set([plugin]))
       await device.resume()
     },
-    /** 端末の部分の書く関数を呼び終えた。そのプラグインの要る中身を作り直し、容量不足で止まっていれば再開を試みる */
+    /**
+     * 端末の部分の書く関数を呼び終えた (その列の外から呼ぶ)。そのプラグインの要る中身を、間隔を待たずに作り直してから返し、
+     * 容量不足で止まっていれば再開を試みる。作り直してから返すので、書く関数が返った後に別のプラグインが `drop` しても、
+     * その書く関数で要ることになった中身は残る
+     */
     async afterAction(plugin: string): Promise<void> {
       if (closing) {
         return
       }
       requestRefresh(new Set([plugin]))
+      clearTimeout(refreshTimer)
+      refreshTimer = undefined
+      await refresh()
       await device.resume()
     },
     /** 端末の部分の `refs`。中身の DB を待つ */
