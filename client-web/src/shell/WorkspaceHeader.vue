@@ -7,6 +7,7 @@ import {
   useWorkspace,
 } from '../workspace/use-workspace.ts'
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
+import DeviceLocalPanel from './DeviceLocalPanel.vue'
 import LoginDialog from './LoginDialog.vue'
 
 /*
@@ -28,6 +29,8 @@ const serverUrl = computed(() => {
   return entry?.local ? 'サーバにつながない (試す用)' : entry?.serverUrl
 })
 const dialogOpen = shallowRef(false)
+/** 「この端末だけの設定」を出しているか */
+const deviceLocalOpen = shallowRef(false)
 const error = shallowRef<string | null>(null)
 
 async function logout() {
@@ -65,7 +68,19 @@ async function logout() {
       <UiButton v-else variant="secondary" class="logout" @click="logout">
         ログアウト
       </UiButton>
+      <UiButton
+        variant="secondary"
+        class="open-device-local"
+        @click="deviceLocalOpen = !deviceLocalOpen"
+      >
+        この端末だけの設定
+      </UiButton>
       <p v-if="error" class="header-error">{{ error }}</p>
+      <DeviceLocalPanel
+        v-if="deviceLocalOpen"
+        :handle="handle"
+        @close="deviceLocalOpen = false"
+      />
       <LoginDialog
         v-if="dialogOpen"
         :handle="handle"

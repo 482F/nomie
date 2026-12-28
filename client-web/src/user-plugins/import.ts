@@ -104,8 +104,33 @@ async function loadCore(copy: CopyFiles, importModule: ImportModule) {
   return { module, plugins: pluginsOf(module) }
 }
 
+/** 写しのプラグインが宣言した、この端末だけに持つもの (端末固有の設定) の 1 つの鍵 */
+export type DeviceLocalDeclaration = {
+  plugin: string
+  key: string
+  reason: string
+}
+
+/** 定義の一覧の、端末固有の設定の宣言 */
+function deviceLocalOf(
+  plugins: readonly {
+    name: string
+    deviceLocal: { [key in string]: { reason: string } }
+  }[]
+): DeviceLocalDeclaration[] {
+  return plugins.flatMap(({ name, deviceLocal }) =>
+    Object.entries(deviceLocal).map(([key, { reason }]) => ({
+      plugin: name,
+      key,
+      reason,
+    }))
+  )
+}
+
 /**
- * ファイル (manifest を含む) を確かめて置き場所に取り込む。確かめに通らなければ、置き場所を変えずに例外 (`InvalidPluginError` か、core の評価の例外)
+ * ファイル (manifest を含む) を確かめて置き場所に取り込む。確かめに通らなければ、置き場所を変えずに例外 (`InvalidPluginError` か、core の評価の例外)。
+ * 写しのプラグインが端末固有の設定を宣言していれば (取り込み直しでは、前の版に無かった鍵があれば)、その一覧を `confirmDeviceLocal` に渡し、
+ * 偽が返ったら置き場所を変えずに `cancelled` を返す
  *
  * @returns 写しの名前と、前の版から変わったファイルの名前
  */
@@ -114,12 +139,17 @@ export async function importCopy({
   files,
   source,
   importModule,
+  confirmDeviceLocal = async () => true,
 }: {
   shelf: PluginShelf
   files: ReadonlyMap<string, Uint8Array>
   source: CopySource
   importModule: ImportModule
-}): Promise<{ name: string; changed: string[] }> {
+  /** この端末だけに持つものを見せて、入れてよいかを聞く */
+  confirmDeviceLocal?: (
+    declarations: DeviceLocalDeclaration[]
+  ) => Promise<boolean>
+}): Promise<{ name: string; changed: string[] } | { cancelled: string }> {
   const copy = copyFilesOf(files)
   const { name, ui } = copy.manifest
   if (ui !== null) {
@@ -139,11 +169,21 @@ export async function importCopy({
     }
   }
   const previous = await shelf.readCurrentIfAny(name)
+  const previousPlugins =
+    previous === null ? [] : (await loadCore(previous, importModule)).plugins
   if (previous !== null) {
-    assertNoSameVersionChange(
-      (await loadCore(previous, importModule)).plugins,
-      next.plugins
+    assertNoSameVersionChange(previousPlugins, next.plugins)
+  }
+  const known = new Set(
+    deviceLocalOf(previousPlugins).map(({ plugin, key }) =>
+      JSON.stringify([plugin, key])
     )
+  )
+  const added = deviceLocalOf(next.plugins).filter(
+    ({ plugin, key }) => !known.has(JSON.stringify([plugin, key]))
+  )
+  if (0 < added.length && !(await confirmDeviceLocal(added))) {
+    return { cancelled: name }
   }
   return await shelf.install(copy, source, files.get(manifestFileName)!)
 }

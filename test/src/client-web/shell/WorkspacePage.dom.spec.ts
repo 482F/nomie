@@ -190,3 +190,23 @@ describe('ログインのダイアログ', () => {
     expect(wrapper.find('.user').text()).toBe('ログインしていません')
   })
 })
+
+describe('この端末だけの設定', () => {
+  test('外枠のボタンで開くと、宣言したプラグインが無ければその旨を出し、閉じるで消える', async () => {
+    const host = await startHost({ entries: [entry('ws://b:1', 'ws1')] })
+    const { wrapper } = await mountShell(
+      host.terminal,
+      '/w/b:1/ws1/chat/timeline'
+    )
+    await waitUntil(() => wrapper.find('.workspace-header').exists())
+
+    await wrapper.find('button.open-device-local').trigger('click')
+    await waitUntil(() => wrapper.find('.device-local-empty').exists())
+    expect(wrapper.find('.device-local-panel h2').text()).toBe(
+      'この端末だけの設定'
+    )
+
+    await wrapper.find('button.close-device-local').trigger('click')
+    await waitUntil(() => !wrapper.find('.device-local-panel').exists())
+  })
+})

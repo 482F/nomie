@@ -86,11 +86,14 @@ export function coreEntry({
   table = 'f482__bookmarks',
   version = 1,
   body = '{ url: string() }',
+  deviceLocal = '',
 }: {
   name?: string
   table?: string
   version?: number
   body?: string
+  /** `.deviceLocal(...)` の関数が返すオブジェクトの中身 (空なら書かない) */
+  deviceLocal?: string
 } = {}) {
   return `
 import { definePlugin, createTableDef } from '@nomie/plugin-api'
@@ -106,7 +109,7 @@ export const plugins = [
     })
     .consumer(({ repo }) => ({ add: async (_meta, body) => { await repo.save(body.url) } }))
     .operation(() => ({ add: (url) => [{ url }] }))
-    .core(({ repo }) => ({ getUrls: () => repo.urls() }))
+    .core(({ repo }) => ({ getUrls: () => repo.urls() }))${deviceLocal === '' ? '' : `\n    .deviceLocal(({ string }) => ({ ${deviceLocal} }))`}
     .define(),
 ]
 `
