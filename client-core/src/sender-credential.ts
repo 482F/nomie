@@ -67,34 +67,29 @@ export function decodeSenderCredential(text: string): SenderCredential {
     throw invalid()
   }
   const binary = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'))
-  let value: unknown
+  // JSON でないか、オブジェクトでなければ、下のキーの検査で落ちる
+  let value: unknown = null
   try {
     value = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(
+      new TextDecoder().decode(
         Uint8Array.from(binary, (char) => char.charCodeAt(0))
       )
     )
   } catch {
-    throw invalid()
+    // 下で落とす
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw invalid()
-  }
-  const v = value as { [key in string]?: unknown }
-  const allowed = v['allowed']
+  const v = value as { [key in string]?: unknown } | null
+  const allowed = v?.['allowed']
   if (
-    typeof v['url'] !== 'string' ||
+    typeof v?.['url'] !== 'string' ||
     typeof v['dropper'] !== 'string' ||
     typeof v['actor'] !== 'string' ||
     typeof v['handle'] !== 'string' ||
     !Array.isArray(allowed) ||
-    !allowed.every(
-      (entry: unknown) =>
-        typeof entry === 'object' &&
-        entry !== null &&
-        typeof (entry as { plugin?: unknown }).plugin === 'string' &&
-        typeof (entry as { type?: unknown }).type === 'string'
-    )
+    !allowed.every((entry: unknown) => {
+      const e = entry as { plugin?: unknown; type?: unknown } | null
+      return typeof e?.plugin === 'string' && typeof e.type === 'string'
+    })
   ) {
     throw invalid()
   }

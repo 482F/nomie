@@ -105,8 +105,13 @@ describe('送り手の資格の形', () => {
       }),
     ],
   ])('%s資格は、形が違うとして投げる', (_, text) => {
-    expect(() => decodeSenderCredential(text)).toThrowError(
-      new RegExp(`^${unknownForm.replaceAll('.', '\\.')}$`)
-    )
+    let thrown: unknown
+    try {
+      decodeSenderCredential(text)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as Error).message).toBe(unknownForm)
   })
 })
