@@ -3,6 +3,10 @@
     "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
     "where": "client-core/src/terminal.ts:296:59 a > b -> false"
   },
+  "1bzzzto6ope": {
+    "reason": "sender の consume の saveSender の await: 書く側の store の文は呼んだ順に 1 本で実行されるので、await を外しても後の読み書きと結果は変わらず、テストからは区別できない (1 拍待つ条件でも同じ)。失敗を consume の失敗として受けるために await は残す",
+    "where": "client-core/src/plugin/builtin/sender/index.ts:111:7 await repo.saveSender({ senderId: body.senderId, publicKey:… -> repo.saveSender({ senderId: body.senderId, publicKey: body.…"
+  },
   "1fbg7ry7ygl": {
     "reason": "本文のそろえ方の ワ〜ヲ と濁点の正規表現: 文字はすべて BMP の中なので、u を外しても結果は変わらない",
     "where": "client-core/src/plugin/builtin/text/normalize.ts:21:18 /([\\u30ef-\\u30f2])\\u3099/gu -> /([\\u30ef-\\u30f2])\\u3099/g"
@@ -11,6 +15,10 @@
     "reason": "用意の並べ替えの比較 compare: フォルダの ID は重ならないので、等しいときの答えが変わっても並びは変わらない",
     "where": "client-core/src/terminal.ts:296:46 a < b -> a <= b"
   },
+  "1ia36ok9hax": {
+    "reason": "sender の consume の saveSender の await: 書く側の store の文は呼んだ順に 1 本で実行されるので、await を外しても後の読み書きと結果は変わらず、テストからは区別できない (1 拍待つ条件でも同じ)。失敗を consume の失敗として受けるために await は残す",
+    "where": "client-core/src/plugin/builtin/sender/index.ts:126:7 await repo.saveSender( current ? { ...current, revoked: tru… -> repo.saveSender( current ? { ...current, revoked: true } : …"
+  },
   "1s5t5yzrop8": {
     "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
     "where": "client-core/src/terminal.ts:296:59 a > b -> a <= b"
@@ -18,6 +26,10 @@
   "1sxpnxxzgti": {
     "reason": "本文のそろえ方のひらがなの正規表現: 文字の集合は BMP の中だけなので、u を外してもサロゲートペアの半分に当たらず、結果は変わらない",
     "where": "client-core/src/plugin/builtin/text/normalize.ts:18:18 /[\\u3041-\\u3096\\u309d\\u309e]/gu -> /[\\u3041-\\u3096\\u309d\\u309e]/g"
+  },
+  "1vxxt1pspbg": {
+    "reason": "sender.register の先勝ちの比較: (lamport, id) が等しいのは同じ operation のときだけで、同じ operation は 2 回 consume されないので、<= と < で結果は変わらない",
+    "where": "client-core/src/plugin/builtin/sender/index.ts:100:9 0 <= compareOperations( { lamport, id }, { lamport: current… -> 0 < compareOperations( { lamport, id }, { lamport: current.…"
   },
   "24y1c0d59ah": {
     "reason": "本文のそろえ方の空白の正規表現: \\s は u の有無で同じ文字に当たり、BMP の外の空白は無いので、u を外しても結果は変わらない",

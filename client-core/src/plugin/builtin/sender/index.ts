@@ -123,9 +123,6 @@ export const senderPluginDef = definePlugin()
     /** 取り消しの印を立てる。登録がまだ届いていなければ、印だけの行を作る */
     async revoke(_, { senderId }) {
       const current = await repo.fetchSender(senderId)
-      if (current?.revoked) {
-        return
-      }
       await repo.saveSender(
         current
           ? { ...current, revoked: true }
