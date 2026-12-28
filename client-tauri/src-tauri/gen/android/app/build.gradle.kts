@@ -47,7 +47,7 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".spike"
+            applicationIdSuffix = ".debug"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -102,3 +102,10 @@ dependencies {
 }
 
 apply(from = file("tauri.build.gradle.kts"))
+
+// 確かめの試作 (枝 claude-duet/native-firing-spike): 別のアプリとして入れる。tauri の CLI は applicationIdSuffix の行を書き戻すので、variant の API で決める
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.applicationId.set("net.f482.nomie.spike")
+    }
+}
