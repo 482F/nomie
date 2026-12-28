@@ -1,13 +1,17 @@
 import { describe, expect, test } from 'vitest'
 import { mergeWants } from '@nomie/client-core/blob/device-parts.ts'
+import { filePluginDef } from '@nomie/client-core/plugin/builtin/file/index.ts'
 import { keepAll } from '@nomie/client-core/plugin/device/keep-all.ts'
 import type { BlobRef } from '@nomie/client-core/plugin/type.ts'
 
 /** 端末固有の設定をメモリに持ち、`refs` を返す端末の部分 */
-function setup(refs: [blob: string, size: number][]) {
+function setup(
+  refs: [blob: string, size: number][],
+  device: ReturnType<typeof keepAll> = keepAll()
+) {
   const stored = new Map<string, unknown>()
   const dropped: string[][] = []
-  const part = keepAll()({ core: {} })
+  const part = device({ core: {} })
   const deviceLocal = {
     get: async (key: string) => stored.get(key) as any,
     async set(key: string, value: unknown) {
@@ -71,6 +75,36 @@ describe('keepAll', () => {
     await a.setPolicy('manual')
     expect(await a.wants()).toEqual([])
     expect([...a.stored]).toEqual([['keep-all-policy', 'manual']])
+  })
+
+  test('既定の取り方を渡すと、設定していない端末は、その取り方で取る', async () => {
+    const a = setup(
+      [
+        ['a', 1],
+        ['b', 2],
+      ],
+      keepAll('manual')
+    )
+    expect(await a.getPolicy()).toBe('manual')
+    expect(await a.wants()).toEqual([])
+    await a.fetch(['b'], { allowMetered: true })
+    expect(await a.wants()).toEqual(['b!'])
+    // 設定していなくても、取り方が manual なので消せる
+    await a.evict(['b'])
+    expect(a.dropped).toEqual([['b']])
+    expect(await a.wants()).toEqual([])
+    expect([...a.stored]).toEqual([])
+    await a.setPolicy('unmetered')
+    expect(await a.wants()).toEqual(['a', 'b'])
+  })
+
+  test('ビルトインの file は、既定で頼んだものだけを取る', async () => {
+    const a = setup(
+      [['a', 1]],
+      filePluginDef.device as unknown as ReturnType<typeof keepAll>
+    )
+    expect(await a.getPolicy()).toBe('manual')
+    expect(await a.wants()).toEqual([])
   })
 
   test('頼んだものを先に並べ、従量制でも取るかは、設定か頼み方のどちらかで決まる', async () => {

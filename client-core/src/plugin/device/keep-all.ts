@@ -23,22 +23,21 @@ const keepAllDeviceLocal = {
 
 type Decls = typeof keepAllDeviceLocal
 
-async function getPolicy(
-  context: DeviceReadContext<Decls, true>
-): Promise<KeepAllPolicy> {
-  // device-local: 端末ごとの取り方を読む (端末によって回線と空き容量が違うため)
-  return (await context.deviceLocal.get('keep-all-policy')) ?? 'unmetered'
-}
-
 /**
  * プラグインの record が使うすべての中身を手元に置く、共通の端末の部分。
  * `.deviceLocal((types) => ({ ...keepAll.deviceLocal }))` と `.device(keepAll())` を書く。
  *
- * - 取り方の設定 (既定は `unmetered`) だけを、この端末の端末固有の設定に持つ
+ * - 取り方の設定だけを、この端末の端末固有の設定に持つ。設定していない端末は `defaultPolicy` (省くと `unmetered`) で取る
  * - `fetch` で頼んだ中身は、本体の記憶に持つ (本体を閉じると消える。閉じたら、残りはもう一度頼む)
  * - `evict` (手元から消す) は、取り方が `manual` のときだけできる (ほかの取り方では自動で取り直すため)
  */
-export function keepAll() {
+export function keepAll(defaultPolicy: KeepAllPolicy = 'unmetered') {
+  async function getPolicy(
+    context: DeviceReadContext<Decls, true>
+  ): Promise<KeepAllPolicy> {
+    // device-local: 端末ごとの取り方を読む (端末によって回線と空き容量が違うため)
+    return (await context.deviceLocal.get('keep-all-policy')) ?? defaultPolicy
+  }
   return (_: { core: unknown }) => {
     /** 頼んだ中身 (番号 → 従量制でも取るか)。本体の記憶だけに持つ */
     const requested = new Map<string, boolean>()

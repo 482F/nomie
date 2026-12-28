@@ -23,7 +23,7 @@ import {
 import { setupFileTerminal } from '../../helper/terminal.ts'
 
 /*
- * ビルトインの file プラグインと中身の取り寄せ。2 つの端末で、足したファイルが届き、中身を手元に置き、元と同じ File に戻せる
+ * ビルトインの file プラグインと中身の取り寄せ。2 つの端末で、足したファイルが届き、頼むか開くと中身を手元に置き、元と同じ File に戻せる
  */
 
 let server: RelayServer
@@ -81,7 +81,7 @@ async function createDevice(
 }
 
 describe('file プラグインの中身', () => {
-  test('足したファイルがほかの端末に届き、その端末は中身を手元に置き、名前・更新日時・バイト列が元と同じ File に戻せる', async () => {
+  test('足したファイルがほかの端末に届き、その端末は頼むと中身を手元に置き、名前・更新日時・バイト列が元と同じ File に戻せる', async () => {
     const { settings } = createWorkspace(server)
     const a = await createDevice(settings)
     const b = await createDevice(settings)
@@ -92,6 +92,19 @@ describe('file プラグインの中身', () => {
 
     const blob = await a.addFile(original, 1_600_000_000_000, 'message-1')
 
+    // 取り方を設定していない端末は、頼むまで取らない
+    await vi.waitFor(
+      async () =>
+        expect(
+          await b.plugins.file.core.getAttached(['message-1'])
+        ).toHaveLength(1),
+      { timeout: 5000, interval: 5 }
+    )
+    expect(await b.plugins.file.device.getPolicy()).toBe('manual')
+    expect(await b.status(blob)).toBe('notRequested')
+    expect(await a.status(blob)).toBe('stored')
+
+    await b.plugins.file.device.fetch([blob], { allowMetered: false })
     await vi.waitFor(async () => expect(await b.status(blob)).toBe('stored'), {
       timeout: 5000,
       interval: 5,
@@ -114,5 +127,31 @@ describe('file プラグインの中身', () => {
     expect(restored.name).toBe(original.name)
     expect(restored.lastModified).toBe(original.lastModified)
     expectSameBytes(new Uint8Array(await restored.arrayBuffer()), content)
+  })
+
+  test('取り方を設定していない端末が、頼まずに開いた中身は、手元に残る', async () => {
+    const { settings } = createWorkspace(server)
+    const a = await createDevice(settings)
+    const b = await createDevice(settings)
+    const content = chunksContent(2)
+    const blob = await a.addFile(
+      new File([content], 'song.mp3', { lastModified: 1 }),
+      null,
+      'track-1'
+    )
+    await vi.waitFor(
+      async () =>
+        expect(await b.plugins.file.core.getAttached(['track-1'])).toHaveLength(
+          1
+        ),
+      { timeout: 5000, interval: 5 }
+    )
+    expect(await b.status(blob)).toBe('notRequested')
+
+    const bytes = await b.handle.blobs.open(blob, {
+      signal: AbortSignal.timeout(5000),
+    })
+    expectSameBytes(new Uint8Array(await bytes.arrayBuffer()), content)
+    expect(await b.status(blob)).toBe('stored')
   })
 })

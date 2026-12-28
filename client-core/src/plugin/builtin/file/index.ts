@@ -293,5 +293,6 @@ export const filePluginDef = definePlugin()
     },
   }))
   .deviceLocal(() => ({ ...keepAll.deviceLocal }))
-  .device(keepAll())
+  // 既定では頼んだものだけを取る (大きいファイルを、知らない間に回線と容量を使って取らないため)
+  .device(keepAll('manual'))
   .define()
