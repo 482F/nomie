@@ -175,15 +175,17 @@ describe('GitHub から集める', () => {
   const sha = 'c0ffee'
   const rootTree = 'r00t'
   const folderTree = 'f01der'
+  const commitBody = { sha, commit: { tree: { sha: rootTree } } }
   function fakeFetch(options: { truncated?: boolean; size?: number } = {}) {
     const requested: string[] = []
     const responses: { [url in string]: unknown } = {
       'https://api.github.com/repos/a/b': { default_branch: 'trunk' },
-      'https://api.github.com/repos/a/b/commits/trunk': { sha },
-      'https://api.github.com/repos/a/b/commits/v1': { sha },
-      'https://api.github.com/repos/a/b/commits/claude-duet%2Fy': { sha },
+      'https://api.github.com/repos/a/b/commits/trunk': commitBody,
+      'https://api.github.com/repos/a/b/commits/v1': commitBody,
+      'https://api.github.com/repos/a/b/commits/claude-duet%2Fy': commitBody,
+      // 本物の GitHub は、木の一覧の `sha` に、引いた commit の sha をそのまま返す (根の木の sha ではない)
       [`https://api.github.com/repos/a/b/git/trees/${sha}?recursive=1`]: {
-        sha: rootTree,
+        sha,
         truncated: options.truncated ?? false,
         tree: [
           { path: 'public/nomie-plugin.json', type: 'blob', sha: 'm', size: 2 },

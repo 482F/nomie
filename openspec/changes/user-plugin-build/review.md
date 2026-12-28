@@ -12,7 +12,7 @@
   `node /tmp/critic/rt.ts` で確かめた:
   - `https://github.com/a/b/tree/main/my%20plugin` → 記録 `a/b/my plugin@main` → 読み直すと `not a GitHub repository`
   - `https://github.com/a/b/tree/main/x%40y` → 記録 `a/b/x@y@main` → 読み直すと `{ ref: 'y@main', path: 'x' }` (別の指定になり、取ると「no branch, tag or commit named y@main」)
-  design Decision 3 の「表示と読みが往復する (テストで確かめる)」は、テストの 3 つの例 (ASCII で空白も `@` も無い) でしか確かめていない
+    design Decision 3 の「表示と読みが往復する (テストで確かめる)」は、テストの 3 つの例 (ASCII で空白も `@` も無い) でしか確かめていない
 - 確かさ: 確かめた
 - 放置した場合: そういう名前のフォルダは、最初の取り込みは通るが、作り直しが常に失敗する。`482f/nomie-plugins` の `plugins/<名前>/` を ASCII の名前にしている間は起きない。
   直し方は、`parseFolderPath` で空白と `@` を含むフォルダを断る (読む口が 1 つなので、往復できない指定を最初に入れない)
