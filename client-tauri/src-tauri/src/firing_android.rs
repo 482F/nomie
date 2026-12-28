@@ -69,3 +69,35 @@ pub fn watch() -> Result<(), String> {
 pub extern "system" fn Java_net_f482_nomie_media_RingWatcher_nativeChanged(_env: JNIEnv, _class: JClass) {
   log::info!(target: TARGET, "the ring store changed; events: {:?}", call("peek", ""));
 }
+
+/// 確かめの口: アプリのデータのディレクトリの firing-spike.json ([{ id, inSeconds, title }]) があれば、今からの秒数で予約し直す (読んだら消す)。
+/// あわせて知らせを受け始め、今の予約と出来事をログに書く。画面の起動と裏の同期の 1 回 (フォルダが無くても) から呼ぶ
+pub fn spike(from: &str) {
+  if let Err(e) = watch() {
+    log::warn!(target: TARGET, "watch failed: {e}");
+  }
+  let Ok(dir) = crate::data_folder::app_data() else {
+    log::warn!(target: TARGET, "no app data dir");
+    return;
+  };
+  let path = dir.join("firing-spike.json");
+  if let Ok(text) = std::fs::read_to_string(&path) {
+    let _ = std::fs::remove_file(&path);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let plan: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
+    let list: Vec<serde_json::Value> = plan
+      .iter()
+      .map(|e| {
+        serde_json::json!({
+          "id": e["id"],
+          "at": now + e["inSeconds"].as_u64().unwrap_or(60) * 1000,
+          "title": e["title"],
+        })
+      })
+      .collect();
+    log::info!(target: TARGET, "spike ({from}): replace with {list:?}");
+    let _ = call("replace", &serde_json::Value::Array(list).to_string());
+  }
+  let _ = call("list", "");
+  let _ = call("peek", "");
+}

@@ -229,7 +229,7 @@ impl From<PageError> for nomie_engine::CallError {
 
 type PageResult<T> = Result<T, PageError>;
 
-fn app_data() -> PageResult<PathBuf> {
+pub(crate) fn app_data() -> PageResult<PathBuf> {
   APP_DATA.get().cloned().ok_or_else(|| PageError::new("io", "the app data directory is not known yet"))
 }
 

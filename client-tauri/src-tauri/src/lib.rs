@@ -109,6 +109,8 @@ pub fn run() {
       {
         android_log::init();
         android_context::init_from_ndk();
+        // 確かめの試作 (枝 claude-duet/native-firing-spike)
+        std::thread::spawn(|| firing_android::spike("screen"));
       }
       #[cfg(desktop)]
       {

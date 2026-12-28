@@ -42,6 +42,8 @@ pub extern "system" fn Java_net_f482_nomie_backgroundsync_NativeSyncEngine_nativ
   _class: JClass,
   max_millis: jlong,
 ) -> jstring {
+  // 確かめの試作 (枝 claude-duet/native-firing-spike): 画面の無いプロセスから :media の予約を書き換える
+  crate::firing_android::spike("periodic run");
   let outcome = match folder() {
     Ok(path) => data_folder::run_once(&path, Duration::from_millis(max_millis.max(0) as u64)),
     Err(o) => o,
