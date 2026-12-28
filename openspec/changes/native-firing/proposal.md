@@ -14,7 +14,8 @@ Tauri でユーザーのプラグインを読む change (`tauri-user-plugins`) �
 - Android の本体 (QuickJS) は、Rust のコマンド `firing_*` から JNI で ContentProvider を呼ぶ。出来事を溜めた知らせ (`notifyChange`) は、Rust が本体にメッセージで渡す
 - PC (Windows・Linux): 予約を Rust のアプリのプロセスに持つ (メモリだけ)。データのフォルダの窓を閉じて本体が閉じても、nomie が動いている間は鳴る。鳴ると、鳴らす専用の小さな常に前面の窓 `ring` を開き、音を鳴らして止めるボタンを出す
 - Android も PC も、本体は同じ Rust のコマンド (`firing_*`) と TypeScript の口 (`rust-firing-port.ts`) を使い、出来事の知らせは `ToHost::Firing` で受ける
-- 鳴らす決まり (二度鳴らさない・60 秒・まとめて止める・5 分で止める) を、TypeScript・Rust・Kotlin の 3 つの実装が 1 つの場合の表で守る。web 版にも 5 分の上限を足す
+- 鳴らす決まり (二度鳴らさない・60 秒・まとめて止める・5 分で止める・`notify` はすぐ `fired`) を、TypeScript・Rust・Kotlin の 3 つの実装が 1 つの場合の表で守る。web 版の振る舞いもこれに合わせる (帯はまとめて止める)
+- Rust の `firing_*` のコマンドは、データのフォルダを呼んだ本体から決める (引数で受け取らない)
 - 試作 `plugins/media` (枝 `claude-duet/media-alarm-proto`) は本線に入れない。アラームの部分だけを `plugins/ring` に写して書き直す
 - 画面の側に、鳴らす許可を求める口を足す (web は通知の許可、Android は通知の許可、PC は何もしない)
 
@@ -26,13 +27,13 @@ Tauri でユーザーのプラグインを読む change (`tauri-user-plugins`) �
 
 ### Modified Capabilities
 
-- `firing` (change `device-local-timer` で足すもの): Android と PC の保存先の口の要件を足す
+- `firing` (change `device-local-timer` で足すもの): 60 秒の決まりの当て方と `fired` の範囲を直し、Android と PC の保存先の口・鳴り方の共通の決まり・データのフォルダの境を足す
 - `tauri-app`: Android の `ring` プラグインと、PC の鳴っている窓を足す
 
 ## Impact
 
-- client-core: `firing/rust-firing-port.ts`、`firing/firing-cases.json` (場合の表)、`firing-book.ts` (5 分の上限)
+- client-core: `firing/rust-firing-port.ts`、`firing/firing-rules.ts` と `firing/firing-cases.json` (決まりと場合の表)、`firing-book.ts` (決まりの外側に。5 分の上限・まとめて止める・`notify` を鳴っている一覧に入れない)
 - client-web: `host-side/rust-host.ts`・`engine-host.ts`・`tauri-host.ts`、鳴らす専用の窓のページ `ring.html`、UI プラグインの `requestRingPermission`
-- client-tauri: `plugins/ring` (Kotlin)、`src/firing.rs`・`src/firing_rules.rs`・`src/firing_android.rs`、`src/data_folder.rs` のコマンドと `ToHost::Firing`、`ring` の窓と capability
+- client-tauri: `plugins/ring` (Kotlin)、Tauri に依らない crate `src-tauri/firing` (決まり)、`src/firing.rs`・`src/firing_android.rs`、`src/data_folder.rs` のコマンドと `ToHost::Firing`、`ring` の窓と capability
 - 前提の枝: `claude-duet/tauri-user-plugins` (トレイ・タブ・Android の本体・端末ごとの設定を合わせ済み)。試作の枝は合わせない
 - 依存を足さない (Android は SQLite を `android.database.sqlite` で、PC は既存の Tauri の窓で)
