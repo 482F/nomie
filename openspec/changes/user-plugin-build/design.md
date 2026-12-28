@@ -74,5 +74,5 @@
 
 ## 確かめていない前提
 
-- 本物の GitHub からの取り込みの最後まで (プラグインの形の公開リポジトリができてから。取得までは WSL で確かめた)
+- 本物の GitHub からの取り込みの最後までを、ブラウザの画面から (2026-12-28 に、482f/nomie-plugins の plugins/bookmark から Node で通した。ブラウザの CORS は 2026-12-26 に WSL で確かめた)
 - Firefox・Safari での esbuild-wasm (Chromium だけ確かめた)
