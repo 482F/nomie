@@ -1176,6 +1176,12 @@ pub fn engines_open() -> bool {
   state().inner.lock().unwrap().slots.values().any(|s| s.engine)
 }
 
+/// 裏の同期 (定期の 1 回・常時のサービス) が QuickJS の本体を持っているか。
+/// Android で戻るキーで画面を閉じると終える求め (ExitRequested) が来るが、そのあいだはプロセスを終えない
+pub fn background_held() -> bool {
+  state().inner.lock().unwrap().slots.values().any(|s| s.engine && !s.holds.is_empty())
+}
+
 // ---- 裏での同期 (change android-sync-engine の Decision 6・7) ----
 
 /// 裏の 1 回の結果 (Kotlin の画面の文言と結び付く)
@@ -1368,6 +1374,13 @@ mod tests {
     assert_eq!(check_host("ui-2", Some(7), current, 3).unwrap_err().code, "forbidden", "画面のウィンドウは DB を使えない");
     assert_eq!(check_host("host-2", Some(7), current, 2).unwrap_err().code, "closed", "終わった世代は使えない");
     assert_eq!(check_host("host-2", None, current, 3).unwrap_err().code, "closed");
+  }
+
+  #[test]
+  fn holds() {
+    assert!(Holds::default().is_empty());
+    assert!(!Holds { periodic: 1, always: false }.is_empty(), "定期の 1 回が動いている");
+    assert!(!Holds { periodic: 0, always: true }.is_empty(), "常時のサービスが動いている");
   }
 
   #[test]

@@ -25,7 +25,7 @@ try {
   await sleep(1500)
   adb('shell', 'am', 'kill', pkg)
   await sleep(1500)
-  log('process before launch:', adb('shell', 'pidof', pkg).trim() || '(none)')
+  log('process before launch:', adb('shell', `pidof ${pkg} || true`).trim() || '(none)')
   adb('logcat', '-c')
   const t0 = Date.now()
   adb('shell', 'am', 'start', '-W', '-n', `${pkg}/net.f482.nomie.MainActivity`)
