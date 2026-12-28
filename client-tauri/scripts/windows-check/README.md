@@ -12,6 +12,9 @@ Linux でクロスビルドした確かめ用の版 (識別子 `net.f482.nomie.d
 - `win-tabs.mjs`: 画面の中のタブ (change tab-shell): 2 つのワークスペースを 2 つのタブで開く・隠れたタブの寸法・Ctrl を押しながらの link で新しいタブ・読み直しで戻る・
   新しいウィンドウは一覧のタブ 1 つ・保存していない編集のあるタブを閉じると確かめのダイアログ (閉じてやめる)・プロセスを止めて開き直すとウィンドウとタブが戻る。
   exe を置く場所 `NOMIE_WIN_DIR` (Windows のパス) と pinipi の場所 `PINIPI_DIR` (WSL のパス) を渡す。WSL の非対話の ssh では PATH に powershell.exe が無いので、`/mnt/c/Windows/System32/WindowsPowerShell/v1.0` を足す
+- `win-plugins.mjs`: ユーザーのプラグインの写し (change tauri-user-plugins): データのフォルダを作る → つながないワークスペース → 写し (ビルドした dist) を取り込んで使う → 再読み込み →
+  写しの画面で曲を取り込み評価する → 写しを読んで開き直しても残る → 写しを読まずに開き直す → 戻す → `plugins.db` に写しの名前が平文で無い。CSP の違反と、取り込みと開き直しの時間も出す。
+  `NOMIE_WIN_DIR`・`E2E_PLUGIN` (写しの dist、WSL のパス)・`E2E_TRACKS` (曲のフォルダ、WSL のパス) を渡す。データのフォルダは `NOMIE_WIN_DIR` の下に毎回新しく作るので、終わったら消す
 - `listwin.ps1`: 残ったプロセスの窓を並べる
 
 見えている最後の画面の窓は、閉じてもトレイに隠れるだけで、プロセスは残る (change tauri-tray)。`win-check.mjs` の「窓を閉じてプロセスが終わり `-wal` が残らない」と `install-check.mjs` の窓を閉じて終える手順は、
