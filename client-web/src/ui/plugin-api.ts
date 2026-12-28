@@ -21,6 +21,13 @@ export { default as UiChip } from '@my/vue/components/chip/UiChip.vue'
 export { default as UiConfirmDialog } from '@my/vue/components/confirm-dialog/UiConfirmDialog.vue'
 export { default as UiFolderPicker } from '@my/vue/components/folder-picker/UiFolderPicker.vue'
 export { default as UiIcon } from '@my/vue/components/icon/UiIcon.vue'
+export { default as UiMenu } from '@my/vue/components/menu/UiMenu.vue'
+export { default as UiRating } from '@my/vue/components/rating/UiRating.vue'
+export { default as UiSlider } from '@my/vue/components/slider/UiSlider.vue'
+export {
+  default as UiTabBar,
+  type UiTab,
+} from '@my/vue/components/tab-bar/UiTabBar.vue'
 export { default as UiTextArea } from '@my/vue/components/text-area/UiTextArea.vue'
 export { default as UiTextField } from '@my/vue/components/text-field/UiTextField.vue'
 export {
