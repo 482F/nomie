@@ -50,6 +50,12 @@ export type OwnerFormat<Kind extends FormatOwnerKind = FormatOwnerKind> = {
   format: RecordedFormat
   /** 表と索引を作る (照合の関数が、照合のトランザクションの中で呼ぶ) */
   create(store: SqlStore): Promise<void>
+  /**
+   * 内部の持ち主だけ。開く経路でも、記録も表と索引 (形式の `names`) も無ければ作る (ほかの持ち主に違いが無いときだけ)。
+   * 後から端末固有の DB に足した表に付ける (端末の外に出ない DB に空の表を足しても、失うものが無いため)。
+   * 記録があって表と索引が無いことも、違いにする
+   */
+  addableOnOpen?: true
 }
 
 /** DB の形式の記録が今の形式と違うので、その DB を開かなかったことを表すエラー */
@@ -387,14 +393,30 @@ export async function reconcileFormats(
     for (const spec of compared) {
       const record = records.get(ownerKey(spec.owner))
       if (record !== undefined) {
-        if (!isSameJson(record.format, spec.format)) {
+        if (
+          spec.addableOnOpen &&
+          !stringsOf(spec.format['names']).every((name) =>
+            names.includes(name)
+          )
+        ) {
+          // 開く経路で作る持ち主は、記録があって表が無いことも違いにする (記録の有無で作るかを決めるため)
+          changed.push(spec.owner)
+        } else if (!isSameJson(record.format, spec.format)) {
           if (isInternal(spec.owner) || options.route !== 'loaded') {
             changed.push(spec.owner)
           } else {
             differed.push(spec)
           }
         }
-      } else if (isInternal(spec.owner) && route !== 'create') {
+      } else if (
+        isInternal(spec.owner) &&
+        route !== 'create' &&
+        !(
+          route === 'open' &&
+          spec.addableOnOpen &&
+          stringsOf(spec.format['names']).every((name) => !names.includes(name))
+        )
+      ) {
         changed.push(spec.owner)
       } else {
         missing.push(spec)

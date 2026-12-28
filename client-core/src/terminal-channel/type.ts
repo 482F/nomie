@@ -135,13 +135,23 @@ export type Request =
     }
   /** `searchId` の検索を打ち切る (検索は中止の理由で失敗する)。終わった検索と知らない ID には何もしない */
   | { type: 'cancelSearch'; workspace: string; searchId: string }
-  /** プラグインの端末の部分の関数を呼ぶ */
+  /** プラグインの端末の部分の関数を呼ぶ。`read` が真なら読むだけの関数 (`reads`)、偽なら書く関数 (`actions`) */
   | {
       type: 'device'
       workspace: string
       plugin: string
       fn: string
+      read: boolean
       args: JsonValue[]
+    }
+  /** 端末固有の設定の一覧 (「この端末だけの設定」の画面)。応答は `DeviceLocalEntry` の配列 */
+  | { type: 'describeDeviceLocal'; workspace: string }
+  /** 端末固有の設定の鍵の値を消す */
+  | {
+      type: 'clearDeviceLocal'
+      workspace: string
+      plugin: string
+      key: string
     }
   | BlobRequest
   /** この端末の回線が従量制かを知らせる */
@@ -240,6 +250,8 @@ export type Notification =
       allyId: string
       version: JsonValue
     }
+  /** プラグインの端末固有の設定が変わった */
+  | { type: 'deviceLocalChanged'; workspace: string; plugin: string }
   /** この端末での状態が変わった中身 */
   | {
       type: 'blobsChanged'

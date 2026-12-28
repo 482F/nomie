@@ -223,9 +223,23 @@ export const blobChunksTableDef = createTableDef(
   { primaryKey: ['contentId', 'chunkIndex'] }
 )
 
-/** プラグインの端末固有の値。プラグインの名前と鍵ごとに 1 行 */
+/** 前の版のプラグインの端末固有の値 (使わない。開くときに行を消す。表は形式を変えずに残す) */
 export const deviceValuesTableDef = createTableDef(
   'deviceValues',
+  ({ string, json }) => ({
+    plugin: { type: string(), notNull: true },
+    key: { type: string(), notNull: true },
+    value: { type: json(), notNull: true },
+  }),
+  { primaryKey: ['plugin', 'key'] }
+)
+
+/**
+ * プラグインの端末固有の設定 (`.deviceLocal` で宣言した鍵の値)。プラグインの名前と鍵ごとに 1 行。
+ * 前の版の端末固有の DB には無いので、開くときに作る (`addableOnOpen`)
+ */
+export const deviceSettingsTableDef = createTableDef(
+  'deviceSettings',
   ({ string, json }) => ({
     plugin: { type: string(), notNull: true },
     key: { type: string(), notNull: true },
@@ -253,6 +267,7 @@ export const internalOwners: {
     formatsOwner,
     tableOwner('local', registrationTableDef),
     tableOwner('device', deviceValuesTableDef),
+    { ...tableOwner('device', deviceSettingsTableDef), addableOnOpen: true },
   ],
   blob: [
     formatsOwner,

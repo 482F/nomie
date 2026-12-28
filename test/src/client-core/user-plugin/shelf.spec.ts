@@ -14,7 +14,7 @@ import {
 const manifest = {
   name: 'f482.bookmark',
   version: '1',
-  apiVersion: 1,
+  apiVersion: 2,
   core: 'core.js',
   ui: 'ui.js',
 }

@@ -963,6 +963,86 @@ describe('形式の違う DB を開かない', () => {
   })
 })
 
+describe('端末固有の DB に後から足した表は開くときに作る', () => {
+  const settings = { kind: 'device', name: 'device_settings' } as const
+
+  test('端末固有の設定の表と記録の無い端末固有の DB (前の版) で用意し直すと、開いた状態で、表と記録が作られている', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { localOf: actorId }, async (store) => {
+      await dropTable(store, 'device_settings')
+      await deleteFormatRecord(store, settings)
+    })
+
+    expect((await setup.restart()).list()).toMatchObject([
+      { id, status: 'opened' },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { localOf: actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).toContain('device_settings')
+      expect(await fetchFormatRecord(store, settings)).toBeDefined()
+    })
+  })
+
+  test.each([
+    ['表だけがある (記録が無い)', 'record'],
+    ['記録だけがある (表が無い)', 'table'],
+  ] as const)(
+    '端末固有の設定の%sと、形式の変化 (端末固有の設定の表) の項目',
+    async (_, removed) => {
+      const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+        tag: tagPluginDef,
+      })
+      await withDbFile(setup, { localOf: actorId }, async (store) => {
+        if (removed === 'record') {
+          await deleteFormatRecord(store, settings)
+        } else {
+          await dropTable(store, 'device_settings')
+        }
+      })
+
+      expect((await setup.restart()).list()).toMatchObject([
+        {
+          id,
+          status: 'failed',
+          reason: { kind: 'formatChanged', owner: settings },
+        },
+      ])
+    }
+  )
+
+  test('ほかの内部の表の記録が違えば、端末固有の設定の表を作らず、形式の変化 (その表) の項目', async () => {
+    const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+      tag: tagPluginDef,
+    })
+    await withDbFile(setup, { localOf: actorId }, async (store) => {
+      await dropTable(store, 'device_settings')
+      await deleteFormatRecord(store, settings)
+      await rewriteFormatRecord(
+        store,
+        { kind: 'local', name: 'registration' },
+        (format) => ({ ...format, names: [] })
+      )
+    })
+
+    expect((await setup.restart()).list()).toMatchObject([
+      {
+        id,
+        status: 'failed',
+        reason: {
+          kind: 'formatChanged',
+          owner: { kind: 'local', name: 'registration' },
+        },
+      },
+    ])
+    await setup.host().close()
+    await withDbFile(setup, { localOf: actorId }, async (store) => {
+      expect(await fetchSchemaNames(store)).not.toContain('device_settings')
+    })
+  })
+})
+
 /** FTS5 の external content の仮想表の影の表の、名前の終わり */
 const ftsShadowSuffixes = ['_config', '_data', '_docsize', '_idx']
 

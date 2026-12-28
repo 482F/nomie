@@ -51,7 +51,13 @@ export type CoreFormat = {
 export type CoreFormatLock = { [version in string]: CoreFormat }
 
 /** 内部の持ち主 1 つの、固定する形 (持ち主の種類と名前と、記録に書く形式) */
-export type LockedInternalOwner = { kind: string; name: string; format: Json }
+export type LockedInternalOwner = {
+  kind: string
+  name: string
+  format: Json
+  /** 開く経路でも作る持ち主 (`addableOnOpen`) だけが持つ */
+  addableOnOpen?: true
+}
 
 /**
  * 内部の表の固定ファイル (`internal-tables.json`) の中身。

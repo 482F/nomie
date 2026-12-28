@@ -22,7 +22,7 @@ function manifestOf(name: string): PluginManifest {
   return parseManifest({
     name,
     version: '1',
-    apiVersion: 1,
+    apiVersion: 2,
     core: 'core.js',
     ui: null,
   })

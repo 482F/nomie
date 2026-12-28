@@ -63,10 +63,11 @@ function describeInternalTables(): InternalTablesLock {
     owners: Object.fromEntries(
       dbs.map((db) => [
         db,
-        internalOwners[db].map(({ owner, format }) => ({
+        internalOwners[db].map(({ owner, format, addableOnOpen }) => ({
           kind: owner.kind,
           name: owner.name,
           format,
+          ...(addableOnOpen ? { addableOnOpen } : {}),
         })),
       ])
     ),
@@ -111,6 +112,7 @@ describe('内部の表の形式の固定', () => {
         'formats table_formats',
         'local registration',
         'device device_values',
+        'device device_settings',
       ],
       blob: [
         'formats table_formats',

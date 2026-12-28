@@ -14,8 +14,13 @@ import type {
   ConsumedOperation,
   ConsumeResult,
   DependencyFace,
-  DeviceContext,
+  DeviceActionFns,
+  DeviceFns,
+  DeviceFnsWithoutContext,
+  DeviceLocalDecls,
   DevicePart,
+  DeviceReadContext,
+  DeviceWriteContext,
   IndexDefinition,
   JsonValue,
   OperationMeta,
@@ -147,8 +152,12 @@ interface DefType {
   operationArgs?: PluginTypes['operationArgs']
   core?: PluginTypes['core']
   query?: PluginTypes['query']
-  /** 端末の部分の、画面から呼ぶ関数 */
+  /** 端末固有の設定の宣言 */
+  deviceLocal?: DeviceLocalDecls
+  /** 端末の部分の、画面から呼ぶ書く関数 (context を除いた形) */
   device?: PluginTypes['device']
+  /** 端末の部分の、画面から呼ぶ読むだけの関数 (context を除いた形) */
+  deviceReads?: PluginTypes['deviceReads']
 }
 
 type DependenciesOf<Def extends DefType> = Def extends {
@@ -211,6 +220,29 @@ type DeviceCore<Def extends DefType> = Def extends {
       ) => Promise<Awaited<ReturnType<Core[fn]>>>
     }
   : {}
+/** 端末固有の設定の宣言。無ければ空 */
+type DeviceLocalOf<Def extends DefType> = Def extends {
+  deviceLocal: infer D extends DeviceLocalDecls
+}
+  ? D
+  : {}
+/** 索引の提供者 `blobRefs` を宣言したか (端末の部分の `refs`・`drop`・`wants` の有無を決める) */
+type HasBlobRefs<Def extends DefType> = [
+  Extract<IndexesOf<Def>[keyof IndexesOf<Def>], typeof blobRefsIndexDef>,
+] extends [never]
+  ? false
+  : true
+/** 端末の部分の関数ごとに、画面から渡す引数と戻り値が JSON の値でなければ型エラーにする */
+type CheckedDeviceFns<Fns extends DeviceActionFns> = {
+  [fn in keyof Fns]: Fns[fn] &
+    CheckJsonArgs<DeviceFnsWithoutContext<Fns>[fn]> &
+    CheckJsonReturn<Fns[fn]>
+}
+/** `.deviceLocal` の関数が引数で受け取る型の作り手 */
+type DeviceLocalDeclsOf<Decls> = Decls & {
+  [key in keyof Decls]: { schema: Schema<any>; reason: string }
+}
+
 /** query が受け取るもの。自分のリポジトリの読む関数 */
 type QueryContext<Def extends DefType> = {
   repo: ReadRepositoryOf<Def>
@@ -265,13 +297,39 @@ interface DefinerBase<Def extends DefType> {
     query: (context: QueryContext<Def>) => Query
   ) => Definer<Def & { query: Query }>
   /**
-   * 何をこの端末に置くかを決める、端末の部分 (`core` の後に書く)。索引の提供者 `blobRefs` を宣言したプラグインだけが書ける。
-   * 本体の側で動き、ワークスペース DB に書けず、operation も作らない。
-   * `actions` の関数の引数と戻り値は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
+   * この端末だけに持つ設定 (端末固有の設定) の鍵を宣言する (`.device` の前に書く)。鍵ごとに値のスキーマと、
+   * 「この端末だけの設定」の画面に出す理由を書く。鍵は `[a-z][a-z0-9-]*` で 32 文字まで、16 個まで。理由は 1〜200 文字。
+   * 値は JSON の値で、一番外側を null にできない (無いことは鍵が無いことで表す)
    */
-  device: <Actions extends PluginTypes['device'] & CheckedCore<Actions>>(
-    device: (context: DeviceContext<DeviceCore<Def>>) => DevicePart<Actions>
-  ) => Definer<Def & { device: Actions }>
+  deviceLocal: <const Decls extends DeviceLocalDecls>(
+    deviceLocal: (types: SchemaTypes) => DeviceLocalDeclsOf<Decls>
+  ) => Definer<Def & { deviceLocal: Decls }>
+  /**
+   * 端末の部分 (`core` と `deviceLocal` の後に書く)。本体の側で動き、ワークスペース DB に書けず、operation も作らない。
+   * 受け取るのは自分の core だけで、端末固有の設定などは、関数が呼ばれるたびに第 1 引数の context で受け取る
+   * (context は呼び出しの間だけ使える)。`actions` は画面から呼ぶ書く関数、`reads` は画面が `watch` の中でも呼べる読むだけの関数。
+   * `wants` (この端末に要る中身) は索引の提供者 `blobRefs` を宣言したプラグインだけが書ける。
+   * `actions` と `reads` の画面から渡す引数と戻り値は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
+   */
+  device: <
+    Actions extends DeviceFns<
+      DeviceWriteContext<DeviceLocalOf<Def>, HasBlobRefs<Def>>
+    > &
+      CheckedDeviceFns<Actions>,
+    Reads extends DeviceFns<
+      DeviceReadContext<DeviceLocalOf<Def>, HasBlobRefs<Def>>
+    > &
+      CheckedDeviceFns<Reads>,
+  >(
+    device: (context: {
+      core: DeviceCore<Def>
+    }) => DevicePart<Actions, Reads, DeviceLocalOf<Def>, HasBlobRefs<Def>>
+  ) => Definer<
+    Def & {
+      device: DeviceFnsWithoutContext<Actions>
+      deviceReads: DeviceFnsWithoutContext<Reads>
+    }
+  >
   define: () => [Def['name'], Def['consumer'], Def['operationArgs']] extends [
     infer N extends string,
     true,
@@ -286,6 +344,7 @@ interface DefinerBase<Def extends DefType> {
         core: Def['core'] extends {} ? Def['core'] : {}
         query: Def['query'] extends {} ? Def['query'] : {}
         device: Def['device'] extends {} ? Def['device'] : {}
+        deviceReads: Def['deviceReads'] extends {} ? Def['deviceReads'] : {}
       }>
     : never
 }
@@ -353,6 +412,7 @@ type RuntimeDef = {
   operation?: PluginDefinition<any>['operation']
   core?: PluginDefinition<any>['core']
   query?: PluginDefinition<any>['query']
+  deviceLocal?: unknown
   device?: PluginDefinition<any>['device']
 }
 
@@ -499,8 +559,7 @@ function normalizeSchema(
 function assertBlobRefs(
   pluginName: string,
   schema: PluginSchema,
-  indexes: PluginTypes['indexes'],
-  device: RuntimeDef['device']
+  indexes: PluginTypes['indexes']
 ) {
   if (Object.values(indexes).includes(blobRefsIndexDef)) {
     return
@@ -513,11 +572,73 @@ function assertBlobRefs(
       )
     }
   }
-  if (device) {
+}
+
+/** 端末固有の設定の鍵の名前 */
+const deviceLocalKeyPattern = /^[a-z][a-z0-9-]*$/
+/** 端末固有の設定の鍵の名前の長さの上限 */
+const deviceLocalKeyMaxLength = 32
+/** 1 つのプラグインの端末固有の設定の鍵の数の上限 */
+export const deviceLocalMaxKeys = 16
+/** 端末固有の設定の理由の長さの上限 (文字) */
+const deviceLocalReasonMaxLength = 200
+
+/** 端末固有の設定の宣言を確かめる (鍵の名前と数、理由、スキーマ) */
+function normalizeDeviceLocal(
+  pluginName: string,
+  deviceLocal: unknown
+): DeviceLocalDecls {
+  if (typeof deviceLocal !== 'object' || deviceLocal === null) {
+    throw new Error(`deviceLocal of ${pluginName} plugin must be an object`)
+  }
+  const entries = Object.entries(deviceLocal)
+  if (deviceLocalMaxKeys < entries.length) {
     throw new Error(
-      `device of ${pluginName} plugin requires the index ${blobRefsIndexDef.name}`
+      `deviceLocal of ${pluginName} plugin declares ${entries.length} keys (at most ${deviceLocalMaxKeys})`
     )
   }
+  return Object.fromEntries(
+    entries.map(([key, decl]: [string, unknown]) => {
+      const label = `deviceLocal ${key} of ${pluginName} plugin`
+      if (
+        !deviceLocalKeyPattern.test(key) ||
+        deviceLocalKeyMaxLength < key.length
+      ) {
+        throw new Error(
+          `${label}: the key must match ${String(deviceLocalKeyPattern)} and be at most ${deviceLocalKeyMaxLength} characters`
+        )
+      }
+      if (typeof decl !== 'object' || decl === null) {
+        throw new Error(`${label} must be { schema, reason }`)
+      }
+      const { schema, reason } = decl as { schema?: unknown; reason?: unknown }
+      const reasonLength = typeof reason === 'string' ? [...reason].length : 0
+      if (
+        typeof reason !== 'string' ||
+        reason.trim() === '' ||
+        deviceLocalReasonMaxLength < reasonLength
+      ) {
+        throw new Error(
+          `${label}: the reason must be a non-blank string of at most ${deviceLocalReasonMaxLength} characters`
+        )
+      }
+      if (!isSchemaNode(schema)) {
+        throw new Error(`${label}: the schema is not a schema`)
+      }
+      if (schema.kind === 'nullable') {
+        throw new Error(
+          `${label}: the schema cannot be nullable at the top (an absent value is an absent key)`
+        )
+      }
+      const unusable = findKind(schema, ['jsonObject', 'bytes', 'lazy'])
+      if (unusable) {
+        throw new Error(
+          `${label}: the schema cannot use ${unusable.kind} (at ${formatSchemaPath(unusable.path)})`
+        )
+      }
+      return [key, { schema: schema as Schema<any>, reason }]
+    })
+  )
 }
 
 /** allow の type が schema の type の一部であることを確かめる */
@@ -606,6 +727,8 @@ export function definePlugin(): Definer<{}> {
         _definePlugin({ ...def, operation }),
       core: (core: RuntimeDef['core']) => _definePlugin({ ...def, core }),
       query: (query: RuntimeDef['query']) => _definePlugin({ ...def, query }),
+      deviceLocal: (deviceLocal: (types: SchemaTypes) => unknown) =>
+        _definePlugin({ ...def, deviceLocal: deviceLocal(schemaTypes) }),
       device: (device: RuntimeDef['device']) =>
         _definePlugin({ ...def, device }),
       define(): PluginDefinition<any> {
@@ -640,7 +763,8 @@ export function definePlugin(): Definer<{}> {
         }
         assertOwnReferences(`${name} plugin`, def.table ?? {})
         const schema = normalizeSchema(name, def.schema)
-        assertBlobRefs(name, schema, indexes, def.device)
+        assertBlobRefs(name, schema, indexes)
+        const deviceLocal = normalizeDeviceLocal(name, def.deviceLocal ?? {})
         const repo = createPlaceholder(`${name}.repo`)
         const plugins = createPlaceholder(`${name}.plugins`)
         const derived = createPlaceholder(`${name}.derived`)
@@ -663,6 +787,7 @@ export function definePlugin(): Definer<{}> {
           operation,
           core: def.core ?? (() => ({})),
           query: def.query ?? (() => ({})),
+          deviceLocal,
           device: def.device ?? null,
         }
         pluginDefinitions.add(definition)

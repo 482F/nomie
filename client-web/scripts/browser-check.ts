@@ -577,7 +577,7 @@ const samplePlugin = {
   'nomie-plugin.json': JSON.stringify({
     name: 'f482.sample',
     version: '1',
-    apiVersion: 1,
+    apiVersion: 2,
     core: 'core.js',
     ui: 'ui.js',
     style: 'ui.css',

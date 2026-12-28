@@ -14,8 +14,6 @@ import {
   createBlobStore,
   unreferencedRetentionMs,
 } from '@nomie/client-core/blob/blob-store.ts'
-import { createDeviceValues } from '@nomie/client-core/blob/device-values.ts'
-import { prepareLocalDb } from '@nomie/client-core/local-db.ts'
 import {
   openStatementGatedConnection,
   openStoreWithConnection,
@@ -37,16 +35,6 @@ afterEach(async () => {
 })
 
 /** 端末固有の DB を作って開く (プラグインの端末固有の値の表を持つ) */
-async function openLocal() {
-  const db = await prepareLocalDb(
-    openStatementGatedConnection(join(dir, 'local.sqlite'), async () => {}),
-    'create',
-    openStoreWithConnection
-  )
-  closers.push(() => db.close())
-  return db
-}
-
 /** 同じファイルの中身の DB を開く */
 async function open() {
   let raw!: SqlStore
@@ -487,53 +475,5 @@ describe('使われなくなった中身を消す', () => {
     expect(await store.markReferenced(() => false)).toHaveLength(1)
     expect(store.isImported(blob)).toBe(true)
     expect((await open()).store.isImported(blob)).toBe(false)
-  })
-})
-
-describe('端末固有の値', () => {
-  test('プラグインと鍵ごとに持ち、ほかのプラグインの値は見えない', async () => {
-    const db = await openLocal()
-    let changed = 0
-    const a = createDeviceValues(db, 'a', () => changed++)
-    const b = createDeviceValues(db, 'b', () => {})
-    await a.set(
-      new Map<string, string | { x: number }>([
-        ['p:1', { x: 1 }],
-        ['p:2', 'two'],
-        ['q', 'other'],
-      ])
-    )
-    await b.set(new Map([['p:1', 'b']]))
-    expect(changed).toBe(1)
-    expect(await a.get('p:1')).toStrictEqual({ x: 1 })
-    expect(await a.entries('p:')).toStrictEqual(
-      new Map<string, unknown>([
-        ['p:1', { x: 1 }],
-        ['p:2', 'two'],
-      ])
-    )
-    await a.set(
-      new Map([
-        ['p:1', undefined],
-        ['p:2', 'new'],
-      ])
-    )
-    expect(await a.entries('')).toStrictEqual(
-      new Map([
-        ['p:2', 'new'],
-        ['q', 'other'],
-      ])
-    )
-    expect(await b.get('p:1')).toBe('b')
-  })
-
-  test('1 つの文の値の数の上限を超える数の値も、書いて読める', async () => {
-    const db = await openLocal()
-    const values = createDeviceValues(db, 'p', () => {})
-    const count = 12_000
-    await values.set(
-      new Map(Array.from({ length: count }, (_, i) => [`k:${i}`, 'skip']))
-    )
-    expect((await values.entries('k:')).size).toBe(count)
   })
 })

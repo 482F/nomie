@@ -20,6 +20,12 @@ import {
   type BlobStorage,
 } from './blob/workspace-blobs.ts'
 import type { LocalDb } from './local-db.ts'
+import {
+  createDeviceLocalStore,
+  pruneDeviceLocal,
+  type DeviceLocalEntry,
+} from './device/device-local.ts'
+import { createDeviceHost } from './device/device-host.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
@@ -184,8 +190,10 @@ export type LoadedPluginInfo = {
   dependencies: string[]
   /** core の関数の名前 */
   coreFns: string[]
-  /** 端末の部分の、画面から呼ぶ関数の名前 */
+  /** 端末の部分の、画面から呼ぶ書く関数の名前 */
   deviceFns: string[]
+  /** 端末の部分の、画面から呼ぶ読むだけの関数の名前 */
+  deviceReads: string[]
 }
 
 /** ハンドルの event。detail はどれも JSON の値 */
@@ -200,6 +208,8 @@ export type WorkspaceEvents = {
   broken: { operation: StampedOperation; error: ErrorSummary }
   /** ally とのやりとりに失敗した (operationSync の `failed`) */
   syncFailed: { allyId: string; method: string; error: ErrorSummary }
+  /** プラグインの端末固有の設定が変わった */
+  deviceLocalChanged: { plugin: string }
   /** この端末での状態が変わった中身 (blob) */
   blobsChanged: { blobs: { blob: string; state: BlobState }[] }
   /** コアの形式の版が合わない ally。`version` は ally の値が JSON の値でなければ null */
@@ -251,6 +261,18 @@ function createCommunicator() {
   )
 }
 
+/** 読み込んだプラグインの端末固有の設定の宣言 (プラグインの名前 → 宣言) */
+function deviceLocalDecls(pluginManager: {
+  getPluginNames(): string[]
+  getPluginByName(name: string): LoadedPlugin<any> | undefined
+}) {
+  return new Map(
+    pluginManager
+      .getPluginNames()
+      .map((name) => [name, pluginManager.getPluginByName(name)!.deviceLocal])
+  )
+}
+
 export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
 
 /**
@@ -295,7 +317,7 @@ export async function openWorkspace({
   reconnect?: ReconnectOptions
   blobs: {
     storage: BlobStorage
-    /** プラグインの端末固有の値を置く端末固有の DB (持ち主は呼ぶ側。ハンドルは閉じない) */
+    /** プラグインの端末固有の設定を置く端末固有の DB (持ち主は呼ぶ側。ハンドルは閉じない) */
     values: LocalDb
     device: BlobDevice
     options?: BlobOptions
@@ -365,6 +387,8 @@ export async function openWorkspace({
     user = loaded.user
     // 読み込んだプラグインで、未適用の operation を再試行する (同期と接続より前)
     await pluginRuntime.retryUnapplied()
+    // 端末の部分を作る前に、使われない端末固有の設定を消す
+    await pruneDeviceLocal(deviceValuesDb, deviceLocalDecls(pluginManager))
   } catch (error) {
     await operationLog.close()
     // DB は接続で閉じる (登録した後も、接続の close で閉じられる。閉じる経路を 1 つにする)
@@ -381,22 +405,41 @@ export async function openWorkspace({
     pluginRuntime.expose(Object.fromEntries(loadedPlugins))
   const userFace = pluginRuntime.expose({ user }).user
   const events = createTypedEventTarget<WorkspaceEvents>()
+  const references = createBlobReferences({
+    sqlStore,
+    pluginManager,
+    pluginRuntime,
+    operationLog,
+  })
+  const deviceLocal = createDeviceLocalStore({
+    db: deviceValuesDb,
+    decls: deviceLocalDecls(pluginManager),
+    onChanged(plugin) {
+      if (closing) {
+        return
+      }
+      events.dispatchEvent('deviceLocalChanged', { detail: { plugin } })
+      blobs.onDeviceLocalChanged(plugin).catch((error: unknown) => {
+        console.error('failed to resume fetching blobs', error)
+      })
+    },
+  })
+  const devices = createDeviceHost({
+    plugins: [...loadedPlugins.values()],
+    usesBlobs: (name) => references.plugins.has(name),
+    coreOf: ({ name }) => exposed[name]!.core,
+    deviceLocal,
+    blobs: () => blobs,
+  })
   const blobs = createWorkspaceBlobs({
     storage: blobStorage,
-    values: deviceValuesDb,
+    devices,
     openSqlStore,
     describeFailure: failureOf,
     c2c,
     device: blobDevice,
-    references: createBlobReferences({
-      sqlStore,
-      pluginManager,
-      pluginRuntime,
-      operationLog,
-    }),
-    plugins: [...loadedPlugins.values()],
+    references,
     getDependencies: (name) => pluginManager.getDependencies(name),
-    coreOf: ({ name }) => exposed[name]!.core,
     search: pluginRuntime.search,
     options: blobOptions ?? defaultBlobOptions,
     onChanged(changes) {
@@ -409,7 +452,8 @@ export async function openWorkspace({
       format: describePluginFormat(plugin),
       dependencies: [...pluginManager.getDependencies(name)],
       coreFns: Object.keys(plugin.core),
-      deviceFns: blobs.deviceFnsOf(name),
+      deviceFns: devices.fnsOf(name).actions,
+      deviceReads: devices.fnsOf(name).reads,
     })
   )
 
@@ -764,9 +808,32 @@ export async function openWorkspace({
         )
       )
     },
-    /** 中身 (blob) の口。端末の部分の関数も、ここから呼ぶ */
+    /** 端末の部分の関数を呼ぶ (`actions` は書く関数、`reads` は読むだけの関数) */
+    device: {
+      async call(plugin: string, fn: string, args: unknown[]) {
+        assertOpen()
+        return await devices.call(plugin, fn, args)
+      },
+      async read(plugin: string, fn: string, args: unknown[]) {
+        assertOpen()
+        return await devices.read(plugin, fn, args)
+      },
+    },
+    /** 端末固有の設定 (「この端末だけの設定」の画面) */
+    deviceLocal: {
+      /** 読み込んだプラグインの宣言の鍵ごとの、理由と今の値の大きさ */
+      async describe(): Promise<DeviceLocalEntry[]> {
+        assertOpen()
+        return await deviceLocal.describe()
+      },
+      /** 鍵の値を消す */
+      async clear(plugin: string, key: string): Promise<void> {
+        assertOpen()
+        await deviceLocal.clear(plugin, key)
+      },
+    },
+    /** 中身 (blob) の口 */
     blobs: {
-      callDevice: blobs.callDevice,
       beginImport: blobs.beginImport,
       appendImport: blobs.appendImport,
       finishImport: blobs.finishImport,

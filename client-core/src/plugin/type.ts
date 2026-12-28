@@ -1,5 +1,5 @@
 import type { Json } from '@my/util/json/index.ts'
-import type { ObjectSchema } from '@my/util/json/schema.ts'
+import type { Infer, ObjectSchema, Schema } from '@my/util/json/schema.ts'
 import type { ColumnDef } from '@my/util/sql-store/interface.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import type { StampedOperation } from '../core-format.ts'
@@ -111,41 +111,146 @@ export type BlobRef = {
   size: number
 }
 
-/** 端末固有の値。null は持てない (値が無いことは、鍵が無いことで表す) */
-export type DeviceValue = NonNullable<Json>
+/** 端末固有の設定の 1 つの鍵の宣言 (`.deviceLocal`)。`reason` は「この端末だけの設定」の画面に出す */
+export type DeviceLocalDecl<S extends Schema<any> = Schema<any>> = {
+  readonly schema: S
+  readonly reason: string
+}
+
+/** 端末固有の設定の宣言 (鍵 → 宣言) */
+export type DeviceLocalDecls = { readonly [key in string]: DeviceLocalDecl }
+
+/** 宣言した鍵の値の型 */
+export type DeviceLocalValue<
+  Decls extends DeviceLocalDecls,
+  K extends keyof Decls,
+> = Infer<Decls[K]['schema']>
+
+/** 端末固有の設定を読む口。宣言した鍵だけを読める。値が無いか、宣言のスキーマに合わなければ undefined */
+export type DeviceLocalReader<Decls extends DeviceLocalDecls> = {
+  get<K extends keyof Decls & string>(
+    key: K
+  ): Promise<DeviceLocalValue<Decls, K> | undefined>
+}
 
 /**
- * プラグイン 1 つの、端末固有の値の口。鍵ごとに JSON の値を 1 つ持つ。ほかの端末には送らない。
- * どこに置いているかは、この口からは見えない
+ * 端末固有の設定を読み書きする口。ほかの端末には送らない。値 `undefined` は消す。
+ * `update` は読んでから書くまでを 1 つのトランザクションで行う (`fn` は同期の関数)
  */
-export type DeviceValues = {
-  /** 鍵の値。無ければ undefined */
-  get(key: string): Promise<DeviceValue | undefined>
-  /** 鍵が `prefix` で始まるものすべて (鍵 → 値) */
-  entries(prefix: string): Promise<Map<string, DeviceValue>>
-  /** 渡した鍵の値を、まとめて書き換える。undefined は消す */
-  set(values: ReadonlyMap<string, DeviceValue | undefined>): Promise<void>
+export type DeviceLocalWriter<Decls extends DeviceLocalDecls> =
+  DeviceLocalReader<Decls> & {
+    set<K extends keyof Decls & string>(
+      key: K,
+      value: DeviceLocalValue<Decls, K> | undefined
+    ): Promise<void>
+    update<K extends keyof Decls & string>(
+      key: K,
+      fn: (
+        value: DeviceLocalValue<Decls, K> | undefined
+      ) => DeviceLocalValue<Decls, K> | undefined
+    ): Promise<void>
+  }
+
+/** 端末の部分の読むだけの関数 (`reads`・`wants`・`firings`) が呼ばれるたびに受け取るもの。呼び出しが終わると使えない */
+export type DeviceReadContext<
+  Decls extends DeviceLocalDecls = DeviceLocalDecls,
+  Blob extends boolean = boolean,
+> = { deviceLocal: DeviceLocalReader<Decls> } & (Blob extends true
+  ? {
+      /** 自分の record が使っている中身をすべて読む */
+      refs: () => Promise<BlobRef[]>
+    }
+  : {})
+
+/** 端末の部分の書く関数 (`actions`・`settle`) が呼ばれるたびに受け取るもの。呼び出しが終わると使えない */
+export type DeviceWriteContext<
+  Decls extends DeviceLocalDecls = DeviceLocalDecls,
+  Blob extends boolean = boolean,
+> = { deviceLocal: DeviceLocalWriter<Decls> } & (Blob extends true
+  ? {
+      refs: () => Promise<BlobRef[]>
+      /**
+       * 中身をこの端末から消す。ほかの端末には聞かない (どこにも無くなることがある)。
+       * ほかのプラグインが要ると言っている中身は消さずに、番号を `kept` で返す
+       */
+      drop: (blobs: readonly string[]) => Promise<{ kept: string[] }>
+    }
+  : {})
+
+/**
+ * この端末で鳴らすもの (鳴らす土台。firing を参照)。`id` はプラグインの中で一意、`at` は epoch ミリ秒。
+ * `ring` は `alarm` (音と止める画面) か `notify` (通知だけ)。`countdown` が真なら、鳴るまで残り時間を出す
+ */
+export type Firing = {
+  id: string
+  at: number
+  title: string
+  body: string | null
+  ring: 'alarm' | 'notify'
+  countdown: boolean
 }
 
-/** 端末の部分が受け取るもの。`Core` は、画面向けの公開と同じく 1 回の呼び出しごとに順に読む、自分の core */
-export type DeviceContext<Core = {}> = {
-  core: Core
-  /** 自分の record が使っている中身をすべて読む */
-  refs: () => Promise<BlobRef[]>
-  values: DeviceValues
-  /**
-   * 中身をこの端末から消す。ほかの端末には聞かない (どこにも無くなることがある)。
-   * ほかのプラグインが要ると言っている中身は消さずに、番号を `kept` で返す
-   */
-  drop: (blobs: readonly string[]) => Promise<{ kept: string[] }>
+/** 鳴らす土台の側で起きたこと。`at` は元の予約の時刻 */
+export type FiringEvent = {
+  kind: 'fired' | 'cancelled' | 'missed'
+  id: string
+  at: number
 }
 
-/** 端末の部分。何をこの端末に置くかを決める */
-export type DevicePart<Actions = PluginTypes['device']> = {
-  /** この端末に要る中身を、取る順に返す。プラグインか依存先が変わるたびと、端末固有の値が変わるたびに、本体が呼ぶ */
-  wants: () => Promise<BlobWant[]>
-  /** 画面から呼ぶ関数 */
+/** 端末の部分の関数 (第 1 引数に context、残りが画面から渡す引数) */
+export type DeviceFns<Context> = {
+  [name in string]: (context: Context, ...args: any[]) => unknown
+}
+
+/** context を問わない端末の部分の関数 */
+export type DeviceActionFns = DeviceFns<any>
+
+/**
+ * 端末の部分。`actions` は画面から呼ぶ書く関数、`reads` は画面が `watch` の中でも呼べる読むだけの関数。
+ * `wants` (この端末に要る中身を取る順に) は `blobRefs` を宣言したプラグインだけが書ける。
+ * `firings` はこの端末で鳴らすもの、`settle` は鳴らす土台の側で起きたことを受け取る。
+ * どれも本体が、プラグインごとに 1 本の列に通して呼ぶ
+ */
+export type DevicePart<
+  Actions extends DeviceActionFns = DeviceActionFns,
+  Reads extends DeviceActionFns = DeviceActionFns,
+  Decls extends DeviceLocalDecls = DeviceLocalDecls,
+  Blob extends boolean = boolean,
+> = {
   actions: Actions
+  reads?: Reads
+  firings?: (
+    context: DeviceReadContext<Decls, Blob>
+  ) => Promisable<readonly Firing[]>
+  settle?: (
+    context: DeviceWriteContext<Decls, Blob>,
+    events: readonly FiringEvent[]
+  ) => Promisable<void>
+} & (Blob extends true
+  ? {
+      wants?: (
+        context: DeviceReadContext<Decls, Blob>
+      ) => Promise<BlobWant[]>
+    }
+  : { wants?: never })
+
+/** 型を問わない端末の部分 (定義が持つ形。本体は context を作って関数を呼ぶ) */
+export type AnyDevicePart = {
+  actions: DeviceActionFns
+  reads?: DeviceActionFns
+  firings?: (context: any) => Promisable<readonly Firing[]>
+  settle?: (context: any, events: readonly FiringEvent[]) => Promisable<void>
+  wants?: (context: any) => Promise<BlobWant[]>
+}
+
+/** 書く・読む関数の、context を除いた画面から呼ぶ形 */
+export type DeviceFnsWithoutContext<Fns extends DeviceActionFns> = {
+  [fn in keyof Fns]: Fns[fn] extends (
+    context: any,
+    ...args: infer P
+  ) => infer R
+    ? (...args: P) => R
+    : never
 }
 
 /** `define()` が返す定義の型の情報 */
@@ -160,8 +265,10 @@ export type PluginTypes = {
   operationArgs: { [type in string]: any[] }
   core: { [name in string]: (...args: any[]) => unknown }
   query: { [name in string]: (...args: any[]) => Promisable<Queries> }
-  /** 端末の部分の、画面から呼ぶ関数 */
+  /** 端末の部分の、画面から呼ぶ書く関数 (context を除いた形) */
   device: { [name in string]: (...args: any[]) => unknown }
+  /** 端末の部分の、画面から呼ぶ読むだけの関数 (context を除いた形) */
+  deviceReads: { [name in string]: (...args: any[]) => unknown }
 }
 
 /** operation の関数が返すもの。先頭がその type の body で、他のプラグインの operation が続く */
@@ -201,10 +308,10 @@ export interface PluginDefinition<T extends PluginTypes> {
   }
   readonly core: (context: { repo: any; plugins: any }) => T['core']
   readonly query: (context: { repo: any }) => T['query']
-  /** 端末の部分。書かないプラグインは null */
-  readonly device:
-    | ((context: DeviceContext<any>) => DevicePart<T['device']>)
-    | null
+  /** 端末固有の設定の宣言 (`.deviceLocal`)。書かないプラグインは空 */
+  readonly deviceLocal: DeviceLocalDecls
+  /** 端末の部分。受け取るのは自分の core だけで、ほかは呼び出しごとの context で受け取る。書かないプラグインは null */
+  readonly device: ((context: { core: any }) => AnyDevicePart) | null
 }
 
 /** 定義から生成する operation の関数。テーブルを変えずに operation の配列を返す */
@@ -239,7 +346,9 @@ export interface LoadedPlugin<T extends PluginTypes> {
   operation: Operations<T['operationArgs']>
   core: T['core']
   table: T['table']
-  /** 端末の部分を作る関数 (本体が、中身の口とともに組み立てる) */
+  /** 端末固有の設定の宣言 */
+  deviceLocal: DeviceLocalDecls
+  /** 端末の部分を作る関数 (本体が組み立てる) */
   device: PluginDefinition<T>['device']
 }
 
@@ -263,13 +372,23 @@ export type ExposedCore<Plugin extends LoadedPlugin<any>> = {
   ) => Promise<Awaited<ReturnType<Plugin['core'][fn]>>>
 }
 
-/** 画面の側の公開面の `device`。端末の部分の `actions` を、境を越えて呼ぶもの */
+/** 画面の側の公開面の `device`。端末の部分の `actions` と `reads` を、境を越えて呼ぶもの */
 export type ExposedDevice<Plugin extends LoadedPlugin<any>> =
   Plugin extends LoadedPlugin<infer T>
     ? {
-        [fn in keyof T['device']]: (
-          ...args: Parameters<T['device'][fn]>
-        ) => Promise<Awaited<ReturnType<T['device'][fn]>>>
+        [fn in keyof (T['device'] & T['deviceReads'])]: (
+          ...args: Parameters<(T['device'] & T['deviceReads'])[fn]>
+        ) => Promise<Awaited<ReturnType<(T['device'] & T['deviceReads'])[fn]>>>
+      }
+    : never
+
+/** 画面の側の追跡用の面の `device`。端末の部分の `reads` だけ */
+export type ExposedDeviceReads<Plugin extends LoadedPlugin<any>> =
+  Plugin extends LoadedPlugin<infer T>
+    ? {
+        [fn in keyof T['deviceReads']]: (
+          ...args: Parameters<T['deviceReads'][fn]>
+        ) => Promise<Awaited<ReturnType<T['deviceReads'][fn]>>>
       }
     : never
 

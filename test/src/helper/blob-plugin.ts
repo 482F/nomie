@@ -75,6 +75,7 @@ export const filePluginDef = definePlugin()
       },
     ],
   }))
+  .deviceLocal(() => ({ ...keepAll.deviceLocal }))
   .device(keepAll())
   .define()
 
@@ -82,7 +83,7 @@ const repositories = createTableDef('testRepositories', ({ string }) => ({
   id: { type: string(), notNull: true },
 }))
 
-/** 手元に置く record を画面で選ぶプラグイン (git の代わり)。選択は端末固有の値に持つ */
+/** 手元に置く record を画面で選ぶプラグイン (git の代わり)。選択は端末固有の設定に持つ */
 export const repositoryPluginDef = definePlugin()
   .name('testRepository')
   .indexes({ blobRefs: blobRefsIndexDef })
@@ -121,28 +122,46 @@ export const repositoryPluginDef = definePlugin()
     save: (id: string, blobs: string[]) => [{ id, blobs }],
   }))
   .core(({ repo }) => ({ getIds: repo.ids }))
-  .device(({ core, refs, values, drop }) => {
-    const selected = async () => [...(await values.entries('')).keys()]
+  .deviceLocal(({ array, string }) => ({
+    selected: {
+      schema: array(string()),
+      reason: 'この端末に置く record (テスト用)',
+    },
+  }))
+  .device(({ core }) => {
     const ofRecord = (all: readonly BlobRef[], id: string) =>
       all.filter(({ recordId }) => recordId === id).map(({ blob }) => blob)
     return {
-      async wants() {
+      async wants(context) {
         const ids = new Set(await core.getIds())
-        const all = await refs()
-        return (await selected())
+        const all = await context.refs()
+        // device-local: この端末に置く record を読む (テスト用)
+        const selected = (await context.deviceLocal.get('selected')) ?? []
+        return selected
           .filter((id) => ids.has(id))
           .flatMap((id) => ofRecord(all, id))
           .map((blob) => ({ blob, allowMetered: false }))
       },
       actions: {
-        getSelected: selected,
-        async select(id: string) {
-          await values.set(new Map([[id, true]]))
+        async select(context, id: string) {
+          // device-local: この端末に置く record を足す (テスト用)
+          await context.deviceLocal.update('selected', (selected) => [
+            ...new Set([...(selected ?? []), id]),
+          ])
           return null
         },
-        async unselect(id: string) {
-          await values.set(new Map([[id, undefined]]))
-          return await drop(ofRecord(await refs(), id))
+        async unselect(context, id: string) {
+          // device-local: この端末に置く record から外す (テスト用)
+          await context.deviceLocal.update('selected', (selected) =>
+            (selected ?? []).filter((selectedId) => selectedId !== id)
+          )
+          return await context.drop(ofRecord(await context.refs(), id))
+        },
+      },
+      reads: {
+        async getSelected(context) {
+          // device-local: この端末に置く record を読む (テスト用)
+          return (await context.deviceLocal.get('selected')) ?? []
         },
       },
     }

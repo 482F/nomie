@@ -172,6 +172,9 @@ export function serveTerminal(setup: Promise<Terminal>) {
       handle.addEventListener('incompatibleAlly', ({ detail }) => {
         broadcast({ type: 'incompatibleAlly', workspace: id, ...detail })
       }),
+      handle.addEventListener('deviceLocalChanged', ({ detail }) => {
+        broadcast({ type: 'deviceLocalChanged', workspace: id, ...detail })
+      }),
       handle.addEventListener('blobsChanged', ({ detail }) => {
         broadcast({ type: 'blobsChanged', workspace: id, ...detail })
       }),
@@ -381,14 +384,26 @@ export function serveTerminal(setup: Promise<Terminal>) {
       case 'setMetered':
         terminal.setMetered(request.metered)
         return undefined
-      case 'device':
+      case 'device': {
+        const { device } = handleOf(request.workspace)
         return {
-          value: await handleOf(request.workspace).blobs.callDevice(
+          value: await (request.read ? device.read : device.call)(
             request.plugin,
             request.fn,
             request.args
           ),
         }
+      }
+      case 'describeDeviceLocal':
+        return {
+          value: await handleOf(request.workspace).deviceLocal.describe(),
+        }
+      case 'clearDeviceLocal':
+        await handleOf(request.workspace).deviceLocal.clear(
+          request.plugin,
+          request.key
+        )
+        return undefined
       case 'beginBlobImport':
         return {
           value: await handleOf(request.workspace).blobs.beginImport(

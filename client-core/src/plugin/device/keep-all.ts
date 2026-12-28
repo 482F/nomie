@@ -1,128 +1,120 @@
 import { findMismatch, schemaTypes, type Infer } from '@my/util/json/schema.ts'
-import type { BlobRef, DeviceContext, DeviceValue } from '../type.ts'
+import type {
+  BlobRef,
+  BlobWant,
+  DeviceReadContext,
+  DeviceWriteContext,
+} from '../type.ts'
 
 const { literal } = schemaTypes
 
-/** 端末ごとの取り方。従量制でないときにすべて取る・いつでもすべて取る・求めたものだけを取る */
+/** 端末ごとの取り方。従量制でないときにすべて取る・いつでもすべて取る・頼んだものだけを取る */
 const policySchema = literal('unmetered', 'always', 'manual')
 export type KeepAllPolicy = Infer<typeof policySchema>
 
-/** 番号ごとの上書き。取る (従量制でないとき)・従量制でも取る・取らない */
-const overrideSchema = literal('fetch', 'fetchMetered', 'skip')
-type Override = Infer<typeof overrideSchema>
+/** `keepAll` が使う端末固有の設定の宣言。プラグインの `.deviceLocal` に入れる */
+const keepAllDeviceLocal = {
+  'keep-all-policy': {
+    schema: policySchema,
+    reason:
+      'この端末で中身 (ファイル) をどこまで自動で取るか (従量制の回線でも取るか、頼んだものだけを取るか)',
+  },
+} as const
 
-const policyKey = 'policy'
-const overridePrefix = 'blob:'
+type Decls = typeof keepAllDeviceLocal
 
-/** 端末固有の値。前か後の版が書いた読めない値は、無いものとして扱う */
-function read<T>(
-  schema: Parameters<typeof findMismatch>[0],
-  value: DeviceValue | undefined
-): T | undefined {
-  return value !== undefined && !findMismatch(schema, value)
-    ? (value as T)
-    : undefined
+async function getPolicy(
+  context: DeviceReadContext<Decls, true>
+): Promise<KeepAllPolicy> {
+  // device-local: 端末ごとの取り方を読む (端末によって回線と空き容量が違うため)
+  return (await context.deviceLocal.get('keep-all-policy')) ?? 'unmetered'
 }
 
 /**
- * プラグインの record が使うすべての中身を手元に置く、共通の端末の部分。`.device(keepAll())` と書く。
+ * プラグインの record が使うすべての中身を手元に置く、共通の端末の部分。
+ * `.deviceLocal((types) => ({ ...keepAll.deviceLocal }))` と `.device(keepAll())` を書く。
  *
- * - 取り方の設定 (既定は `unmetered`) と、番号ごとの「取る」「取らない」を、この端末だけに持つ
- * - 同じ番号には、後から呼んだほうが残る。「取らない」は自動で取らないだけで、開いて取ったものは手元に残る
- * - 「取らない」は、使う record が無くなっても残す (作り直しで参照が一時的に空になったときに消すと、消した中身がすべて戻るため)
+ * - 取り方の設定 (既定は `unmetered`) だけを、この端末の端末固有の設定に持つ
+ * - `fetch` で頼んだ中身は、本体の記憶に持つ (本体を閉じると消える。閉じたら、残りはもう一度頼む)
+ * - `evict` (手元から消す) は、取り方が `manual` のときだけできる (ほかの取り方では自動で取り直すため)
  */
 export function keepAll() {
-  return ({
-    refs,
-    values,
-    drop,
-  }: Pick<DeviceContext, 'refs' | 'values' | 'drop'>) => {
-    const getPolicy = async (): Promise<KeepAllPolicy> =>
-      read<KeepAllPolicy>(policySchema, await values.get(policyKey)) ??
-      'unmetered'
-
-    async function getOverrides(): Promise<Map<string, Override>> {
-      return new Map(
-        [...(await values.entries(overridePrefix))].flatMap(([key, value]) => {
-          const override = read<Override>(overrideSchema, value)
-          return override ? [[key.slice(overridePrefix.length), override]] : []
-        })
-      )
-    }
-
-    async function setOverrides(
-      blobs: readonly string[],
-      override: Override | undefined
-    ) {
-      await values.set(
-        new Map(blobs.map((blob) => [overridePrefix + blob, override]))
-      )
-    }
+  return (_: { core: unknown }) => {
+    /** 頼んだ中身 (番号 → 従量制でも取るか)。本体の記憶だけに持つ */
+    const requested = new Map<string, boolean>()
 
     return {
-      /** 求めたものを先に、同じ組の中は小さいものから */
-      async wants() {
-        const [policy, overrides, all] = await Promise.all([
-          getPolicy(),
-          getOverrides(),
-          refs(),
+      /** 頼んだものを先に、同じ組の中は小さいものから */
+      async wants(context: DeviceReadContext<Decls, true>): Promise<BlobWant[]> {
+        const [policy, all] = await Promise.all([
+          getPolicy(context),
+          context.refs(),
         ])
         const bySize = [
           ...new Map(all.map((ref: BlobRef) => [ref.blob, ref])).values(),
         ].sort((a, b) => a.size - b.size)
-        const requested: { blob: string; allowMetered: boolean }[] = []
-        const automatic: { blob: string; allowMetered: boolean }[] = []
+        const first: BlobWant[] = []
+        const automatic: BlobWant[] = []
         for (const { blob } of bySize) {
-          const override = overrides.get(blob)
-          if (override === 'fetch' || override === 'fetchMetered') {
-            requested.push({
-              blob,
-              allowMetered: policy === 'always' || override === 'fetchMetered',
-            })
-          } else if (override === undefined && policy !== 'manual') {
+          const allowMetered = requested.get(blob)
+          if (allowMetered !== undefined) {
+            first.push({ blob, allowMetered: policy === 'always' || allowMetered })
+          } else if (policy !== 'manual') {
             automatic.push({ blob, allowMetered: policy === 'always' })
           }
         }
-        return [...requested, ...automatic]
+        return [...first, ...automatic]
       },
       actions: {
-        /** 中身を取る。取り終える前に閉じても、次に開いたときに続きを取る。`allowMetered` が真なら、従量制の回線でも取る */
-        async fetch(blobs: string[], options: { allowMetered: boolean }) {
-          await setOverrides(
-            blobs,
-            options.allowMetered ? 'fetchMetered' : 'fetch'
-          )
+        /** 中身を取る。本体を閉じるまで取り続ける。`allowMetered` が真なら、従量制の回線でも取る */
+        async fetch(
+          _: DeviceWriteContext<Decls, true>,
+          blobs: string[],
+          options: { allowMetered: boolean }
+        ) {
+          for (const blob of blobs) {
+            requested.set(blob, options.allowMetered)
+          }
           return null
         },
-        /** `fetch` で求めた分をやめる。取れた分は残る。設定で自動的に取るものは、取り続ける */
-        async cancel(blobs: string[]) {
-          const overrides = await getOverrides()
-          await setOverrides(
-            blobs.filter((blob) => {
-              const override = overrides.get(blob)
-              return override !== undefined && override !== 'skip'
-            }),
-            undefined
-          )
+        /** `fetch` で頼んだ分をやめる。取れた分は残る。設定で自動的に取るものは、取り続ける */
+        async cancel(_: DeviceWriteContext<Decls, true>, blobs: string[]) {
+          for (const blob of blobs) {
+            requested.delete(blob)
+          }
           return null
         },
         /**
-         * 中身をこの端末から消し、自動では取り直さない。ほかの端末には聞かないので、どの端末にも無くなることがある。
+         * 中身をこの端末から消す。取り方が `manual` のときだけできる。ほかの端末には聞かないので、どの端末にも無くなることがある。
          * ほかのプラグインが要ると言っているので残した番号を `kept` で返す
          */
-        async evict(blobs: string[]) {
-          await setOverrides(blobs, 'skip')
-          return await drop(blobs)
+        async evict(context: DeviceWriteContext<Decls, true>, blobs: string[]) {
+          if ((await getPolicy(context)) !== 'manual') {
+            throw new Error(
+              'blobs can be evicted only when the policy is manual (other policies fetch them again)'
+            )
+          }
+          for (const blob of blobs) {
+            requested.delete(blob)
+          }
+          return await context.drop(blobs)
         },
-        getPolicy,
-        async setPolicy(policy: KeepAllPolicy) {
+        async setPolicy(
+          context: DeviceWriteContext<Decls, true>,
+          policy: KeepAllPolicy
+        ) {
           if (findMismatch(policySchema, policy)) {
             throw new Error(`invalid policy: ${String(policy)}`)
           }
-          await values.set(new Map([[policyKey, policy]]))
+          // device-local: 端末ごとの取り方を書く (使う人がこの端末の設定として選ぶ)
+          await context.deviceLocal.set('keep-all-policy', policy)
           return null
         },
       },
+      reads: { getPolicy },
     }
   }
 }
+
+/** `keepAll` が使う端末固有の設定の宣言。`.deviceLocal` に `...keepAll.deviceLocal` で入れる */
+keepAll.deviceLocal = keepAllDeviceLocal

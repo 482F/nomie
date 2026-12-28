@@ -265,7 +265,7 @@ describe('中身の DB を開けない', () => {
     await a.restart()
   }
 
-  test('形式が違っても、ワークスペースは開く。捨てると取り直し、端末固有の値は変わらない', async () => {
+  test('形式が違っても、ワークスペースは開き、端末固有の設定は書ける。捨てると取り直し、端末固有の設定は変わらない', async () => {
     const server = await startRelayServer(48723)
     disposes.push(async () => server.close())
     const { settings } = createWorkspace(server)
@@ -275,6 +275,7 @@ describe('中身の DB を開けない', () => {
     const a = await createDevice({}, settings)
     await a.waitForStatus(blob, 'stored')
     await a.waitForStatus(other, 'stored')
+    await a.plugins.file.device.setPolicy('manual')
     await a.plugins.file.device.evict([other])
     await breakFormat(a, ['blob_contents'])
 
@@ -290,9 +291,10 @@ describe('中身の DB を開けない', () => {
     await expect(a.blobs.open(blob)).rejects.toBeInstanceOf(
       BlobsUnavailableError
     )
-    await expect(
-      a.plugins.file.device.setPolicy('always')
-    ).rejects.toBeInstanceOf(BlobsUnavailableError)
+    // 端末固有の設定と、中身を使わない書く関数は、中身の DB を待たない
+    await a.plugins.file.device.setPolicy('manual')
+    expect(await a.plugins.file.device.getPolicy()).toBe('manual')
+    await a.plugins.file.device.fetch([blob], { allowMetered: false })
     await a.plugins.message.operator.post('hello', [])
     await vi.waitFor(async () =>
       expect(
@@ -305,12 +307,13 @@ describe('中身の DB を開けない', () => {
     await a.waitForStatus(blob, 'stored')
     expect(a.chunkWrites()).toBe(3)
     expectSameBytes(await a.read(blob), chunksContent(3))
-    // 「取らない」が残っている
+    // 頼んでいない中身は、取り方が manual なので取らない
     expect(await a.status(other)).toBe('notRequested')
+    expect(await a.plugins.file.device.getPolicy()).toBe('manual')
     await a.plugins.message.operator.post('again', [])
   })
 
-  test('端末固有の値は端末固有の DB にあり、捨てても変わらず、作り直した中身の DB に device_values の表は無い', async () => {
+  test('端末固有の設定は端末固有の DB にあり、捨てても変わらず、作り直した中身の DB に device_settings の表は無い', async () => {
     const a = await createDevice()
     await a.plugins.file.device.setPolicy('manual')
     await breakFormat(a, ['blob_contents'])
@@ -320,7 +323,7 @@ describe('中身の DB を開けない', () => {
     const store = await a.setup.storage.openDbFile({ blobsOf: a.folder })
     try {
       expect(
-        await store.sql`SELECT name FROM sqlite_schema WHERE name = 'device_values'`.fetch()
+        await store.sql`SELECT name FROM sqlite_schema WHERE name IN ('device_values', 'device_settings')`.fetch()
       ).toEqual([])
     } finally {
       await store.close()
@@ -554,8 +557,8 @@ describe('端末の部分', () => {
         },
       }))
       .operation(() => ({ save: (id: string, blob: string) => [{ id, blob }] }))
-      .device(({ refs }) => ({
-        async wants() {
+      .device(() => ({
+        async wants({ refs }) {
           if (fails) {
             throw new Error('broken wants')
           }
@@ -601,6 +604,7 @@ describe('端末の部分', () => {
     )
     // 一覧を作れなくなっても、最後の一覧にある中身は、ほかのプラグインから消せない
     await plugins.file.operator.save('f2', 'f2', save(first))
+    await plugins.file.device.setPolicy('manual')
     expect(await plugins.file.device.evict([first])).toEqual({ kept: [first] })
   })
 })
