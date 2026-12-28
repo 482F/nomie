@@ -521,13 +521,25 @@ export async function openWorkspace({
   let dropConnection: C2cConnection | undefined
   /** `dropConnection` のサーバの URL (送り手の資格に入れる) */
   let dropServerUrl: string | undefined
+  /** sender を読み込んでいなければ、投函の取り込みも送り手の登録の後追いもしない (送り手の一覧を読めないため) */
+  const senderLoaded = pluginManager.getPluginByName('sender') !== undefined
+  /**
+   * 投函を取り込めるか (change sender の Decision 9)。接続して確かめるまでは `unknown`。
+   * 投函の暗号の無い実行環境では `unsupported` で、端末どうしの同期で取り込まれた operation を受け取る
+   */
+  let dropIntakeState: 'unknown' | 'supported' | 'unsupported' = 'unknown'
   /** 今の接続で投函を取り出す。投函の暗号の無い実行環境では取り出さない (Decision 9) */
   function pullDrops(connection: C2cConnection) {
+    if (!senderLoaded) {
+      return
+    }
     void (async () => {
-      if (
-        connection !== dropConnection ||
-        !(await connection.dropSupported())
-      ) {
+      if (connection !== dropConnection) {
+        return
+      }
+      const supported = await connection.dropSupported()
+      dropIntakeState = supported ? 'supported' : 'unsupported'
+      if (!supported || connection !== dropConnection) {
         return
       }
       await dropIntake.pull(connection)
@@ -538,6 +550,9 @@ export async function openWorkspace({
     })
   }
   function recheckDrops() {
+    if (!senderLoaded) {
+      return
+    }
     dropIntake.recheck().catch((error: unknown) => {
       if (!closing) {
         console.warn('failed to recheck the pending drops', error)
@@ -555,6 +570,9 @@ export async function openWorkspace({
    * 接続して同期を許したあとと、接続中に `sender` が変わったときに行う
    */
   function followUpRevocations(connection: C2cConnection) {
+    if (!senderLoaded) {
+      return
+    }
     revocationQueue(async () => {
       if (connection !== dropConnection) {
         return
@@ -1120,6 +1138,10 @@ export async function openWorkspace({
           console.warn('failed to revoke the dropper', e)
         })
       }
+    },
+    /** 投函を取り込めるか。接続して確かめるまでは `unknown`、投函の暗号の無い実行環境では `unsupported` */
+    getDropIntake(): 'unknown' | 'supported' | 'unsupported' {
+      return dropIntakeState
     },
     /** 送り手の一覧に、投函口に登録が残っているかを添えて返す。投函口にあって一覧に無い投函者も返す */
     async listSenders(): Promise<SenderListing> {

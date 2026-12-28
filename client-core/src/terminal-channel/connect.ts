@@ -476,6 +476,17 @@ function createHandle(state: HandleState, requester: BlobRequester) {
       assertJsonArgs([senderId])
       await request({ type: 'revokeSender', workspace: id, senderId })
     },
+    /**
+     * 投函を取り込めるか (change sender)。接続して確かめるまでは `unknown`、投函の暗号の無い実行環境では `unsupported`
+     * (取り込まれた operation は端末どうしの同期で受け取る)
+     */
+    async dropIntakeState(): Promise<'unknown' | 'supported' | 'unsupported'> {
+      assertOpen()
+      return (await request({
+        type: 'dropIntakeState',
+        workspace: id,
+      })) as 'unknown' | 'supported' | 'unsupported'
+    },
     /** 送り手の一覧に、投函口に登録が残っているかを添えて返す (change sender) */
     async listSenders(): Promise<SenderListing> {
       assertOpen()

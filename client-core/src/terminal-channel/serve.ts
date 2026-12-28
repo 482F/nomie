@@ -440,6 +440,8 @@ export function serveTerminal(
       case 'revokeSender':
         await handleOf(request.workspace).revokeSender(request.senderId)
         return undefined
+      case 'dropIntakeState':
+        return { value: handleOf(request.workspace).getDropIntake() }
       case 'listSenders':
         return {
           value: await handleOf(request.workspace).listSenders(),

@@ -184,6 +184,8 @@ export type Request =
   | { type: 'revokeSender'; workspace: string; senderId: string }
   /** 送り手の一覧 (change sender)。応答は `SenderListing` */
   | { type: 'listSenders'; workspace: string }
+  /** 投函を取り込めるか (change sender)。応答は `unknown`・`supported`・`unsupported` */
+  | { type: 'dropIntakeState'; workspace: string }
   /** 鳴っている予約を止める (鳴る前なら、通知から止めたことにする) */
   | { type: 'stopFiring'; scope: FiringScope; id: string; at: number }
 

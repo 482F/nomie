@@ -609,6 +609,116 @@ describe('欠番の検知', () => {
     expect(requests).toHaveLength(2)
   })
 
+  describe('送り手の欠番', () => {
+    const senderActor = 'sender-actor'
+    function itemOperation(actor: string, seq: number): StampedOperation {
+      return {
+        id: uuidv7(),
+        plugin: 'item',
+        type: 'addItem',
+        version: 1,
+        user: 'feed',
+        body: { id: `${actor}-${seq}`, name: `${actor} ${seq}` },
+        actor,
+        seq,
+        lamport: seq,
+      }
+    }
+    /** 欠番の取り寄せの要求を数える probe と、送り手を登録した端末 B */
+    async function setupGap(
+      getOperationsAfter: (
+        request: OperationsAfterRequest,
+        count: number
+      ) => Messages['getOperationsAfter']['response'] = () =>
+        noOperationsResponse()
+    ) {
+      const workspace = createWorkspace(server)
+      const requests: OperationsAfterRequest[] = []
+      const probe = await workspace.joinProbe({
+        getPluginNames: () => pluginNamesResponse('item', 'sender', 'user'),
+        getOperationsAfter(_, request) {
+          requests.push(request)
+          return getOperationsAfter(request, requests.length)
+        },
+        operate: () => null,
+      })
+      const b = await workspace.join(
+        { item: itemPluginDef, sender: senderPluginDef },
+        { user: 'alice' }
+      )
+      await workspace.waitForAllies()
+      await waitFor(() => expect(requests).toHaveLength(1))
+      await b.pluginRuntime.expose(b.plugins).sender.operator.register({
+        senderId: '0190f4a2-0000-7000-8000-00000000000a',
+        publicKey: 'P'.repeat(43),
+        actor: senderActor,
+        handle: 'feed',
+        displayName: 'Feed',
+        allowed: [{ plugin: 'item', type: 'addItem' }],
+      })
+      const send = (operation: StampedOperation) =>
+        probe.senderToSoleAlly().operate(operateRequest([operation]))
+      /** 取り寄せの周が終わり、欠番を覚えるまで待つ */
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
+      return { requests, send, settle, b }
+    }
+
+    test('どの ally も持たない送り手の欠番は、接続中に 2 回配られても 1 回だけ取り寄せる', async () => {
+      const { requests, send, settle } = await setupGap()
+      await send(itemOperation(senderActor, 2))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      await send(itemOperation(senderActor, 3))
+      await settle()
+      expect(requests).toHaveLength(2)
+    })
+
+    test('メンバーの actor の欠番は、受信のたびに取り寄せる', async () => {
+      const { requests, send, settle } = await setupGap()
+      await send(itemOperation('member', 2))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      await send(itemOperation('member', 3))
+      await waitFor(() => expect(requests).toHaveLength(3))
+    })
+
+    test('欠番の取り寄せが失敗したあとは、同じ欠番の後ろの operation でもう 1 度取り寄せる', async () => {
+      const { requests, send, settle } = await setupGap((_, count) => {
+        if (count === 2) {
+          throw new Error('the ally timed out')
+        }
+        return noOperationsResponse()
+      })
+      await send(itemOperation(senderActor, 2))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      await send(itemOperation(senderActor, 3))
+      await waitFor(() => expect(requests).toHaveLength(3))
+      // 3 回目は成功したので、そのあとは取り寄せない
+      await settle()
+      await send(itemOperation(senderActor, 4))
+      await settle()
+      expect(requests).toHaveLength(3)
+    })
+
+    test('取り寄せで埋まった欠番は覚えない', async () => {
+      const filler = itemOperation(senderActor, 1)
+      const { requests, send, settle, b } = await setupGap((request, count) =>
+        count === 2 ? respondFrom([filler], request) : noOperationsResponse()
+      )
+      await send(itemOperation(senderActor, 2))
+      await waitFor(async () =>
+        expect(
+          await b.plugins.item.core.getItemIdByName(`${senderActor} 1`)
+        ).not.toBeNull()
+      )
+      await settle()
+      // seq 3 を飛ばして 4 を送ると、新しい欠番なので取り寄せる
+      await send(itemOperation(senderActor, 4))
+      await waitFor(() => expect(requests).toHaveLength(3))
+    })
+  })
+
   test('外枠の不正な operation の seq では、取り寄せを起こさない', async () => {
     const workspace = createWorkspace(server)
     const requests: OperationsAfterRequest[] = []

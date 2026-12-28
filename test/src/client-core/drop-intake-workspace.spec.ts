@@ -121,6 +121,9 @@ async function setup() {
 describe('投函口からの取り込み', () => {
   test('登録した送り手の投函を、接続中の端末が取り込む', async () => {
     const s = await setup()
+    await vi.waitFor(async () =>
+      expect(await s.handle.dropIntakeState()).toBe('supported')
+    )
     await s.register()
     await s.sender.send([
       { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'first' } },
@@ -178,5 +181,24 @@ describe('投函口からの取り込み', () => {
         ).rejects.toThrow(SenderRevokedError),
       { timeout: 10_000 }
     )
+  })
+
+  test('sender を読み込まないワークスペースは、投函を取り出さず、取り込みの失敗も出さない', async () => {
+    const warn = vi.spyOn(console, 'warn')
+    disposes.push(() => warn.mockRestore())
+    const workspace = createWorkspace(server)
+    const probe = await workspace.joinProbe({})
+    disposes.push(() => probe.disconnect())
+    const member = await setupTerminal({ plugins: openable })
+    disposes.push(member.dispose)
+    const { handle } = await member.terminal.open(workspace.settings, {
+      item: itemPluginDef,
+    })
+    await waitConnected(handle)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await handle.dropIntakeState()).toBe('unknown')
+    expect(
+      warn.mock.calls.filter(([message]) => String(message).includes('drop'))
+    ).toStrictEqual([])
   })
 })

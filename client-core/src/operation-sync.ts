@@ -91,7 +91,8 @@ function assertRequest<S extends ObjectSchema>(
  * - ally を検知したら、プラグインの一覧を問い合わせ、持っていない operation を取り寄せる (1 台ずつ順に)
  * - 手元の operator が operation を記録して適用したら (`applied` の `origin: 'local'`)、そのプラグインを読み込んでいる ally に送る。
  *   投函口から取り込んで適用したもの (`origin: 'dropped'`) も同じく送る
- * - 受信した operation に欠番があれば、接続中の ally から取り寄せる
+ * - 受信した operation に欠番があれば、接続中の ally から取り寄せる。送り手の actor の欠番は、
+ *   この接続で取り寄せても埋まらなかったものなら取り寄せ直さない (change sender の Decision 11)
  *
  * メッセージは最上位にコアの形式の版 `version` を持つ。受信したメッセージは、版、形の順に検査してから使う。
  * - 応答の版が違う ally とは、接続している間は同期せず、`incompatibleAlly` を 1 回だけ発行する
@@ -212,6 +213,49 @@ export const operationSyncI = di.defineInjectable({
     const fetchQueue: AllyId[] = []
     let fetching = false
 
+    /** (plugin, actor) の欠番。`have` は 1 から欠けずに持っている最大の seq */
+    type Gap = { plugin: string; actor: string; have: number }
+    const gapKey = ({ plugin, actor, have }: Gap) =>
+      JSON.stringify([plugin, actor, have])
+    // 送り手の actor の欠番のうち、この接続の間に取り寄せても埋まらなかったもの。接続し直すと忘れる (change sender の Decision 11)
+    const unfillableGaps = new Set<string>()
+    // 今の取り寄せの周で確かめる送り手の欠番と、その周に失敗した取り寄せがあったか
+    let gapRound: { gaps: Map<string, Gap>; failed: boolean } | undefined
+
+    /** 送り手の一覧にある actor (sender を読み込んでいなければ空) */
+    async function readSenderActors(): Promise<Set<string>> {
+      const sender = pluginManager.getPluginByName('sender')
+      if (!sender) {
+        return new Set()
+      }
+      const core = sender.core as {
+        listSenders(): Promise<{ actor: string | null }[]>
+      }
+      const senders = await operationLog.exclusive(() => core.listSenders())
+      return new Set(
+        senders.flatMap(({ actor }) => (actor === null ? [] : [actor]))
+      )
+    }
+
+    /** 取り寄せの周が失敗なく終わったら、まだ埋まらない送り手の欠番を覚える */
+    async function settleGapRound(round: {
+      gaps: Map<string, Gap>
+      failed: boolean
+    }) {
+      if (round.failed || round.gaps.size <= 0) {
+        return
+      }
+      const gaps = [...round.gaps.values()]
+      const summary = await operationLog.exclusive(() =>
+        operationLog.getSummary([...new Set(gaps.map(({ plugin }) => plugin))])
+      )
+      for (const gap of gaps) {
+        if ((summary[gap.plugin]?.[gap.actor] ?? 0) === gap.have) {
+          unfillableGaps.add(gapKey(gap))
+        }
+      }
+    }
+
     function enqueueFetch(allyId: AllyId) {
       if (fetchQueue.includes(allyId)) {
         return
@@ -235,10 +279,19 @@ export const operationSyncI = di.defineInjectable({
             continue
           }
           // 失敗したらその ally からの取り寄せをやめる (failed で通知済み)
-          await fetchFrom(ally).catch(() => {})
+          await fetchFrom(ally).catch(() => {
+            if (gapRound) {
+              gapRound.failed = true
+            }
+          })
         }
       } finally {
         fetching = false
+      }
+      const round = gapRound
+      gapRound = undefined
+      if (round) {
+        await settleGapRound(round)
       }
     }
 
@@ -295,13 +348,37 @@ export const operationSyncI = di.defineInjectable({
       const summary = await operationLog.exclusive(() =>
         operationLog.getSummary([...new Set(recorded.map((o) => o.plugin))])
       )
-      const hasGap = recorded.some(
-        ({ plugin, actor, seq }) => (summary[plugin]?.[actor] ?? 0) < seq
-      )
-      if (hasGap) {
-        for (const allyId of allies.keys()) {
-          enqueueFetch(allyId)
+      const gaps = new Map<string, Gap>()
+      for (const { plugin, actor, seq } of recorded) {
+        const have = summary[plugin]?.[actor] ?? 0
+        if (have < seq) {
+          const gap = { plugin, actor, have }
+          gaps.set(gapKey(gap), gap)
         }
+      }
+      if (gaps.size <= 0) {
+        return
+      }
+      // 送り手の欠番のうち、この接続で取り寄せても埋まらなかったものでは、取り寄せ直さない
+      // (送り手の欠番は、投函が期限で消えると、どの ally も持たないことがある)
+      const senderActors = await readSenderActors()
+      const senderGaps = [...gaps.values()].filter(({ actor }) =>
+        senderActors.has(actor)
+      )
+      if (
+        senderGaps.length === gaps.size &&
+        senderGaps.every((gap) => unfillableGaps.has(gapKey(gap)))
+      ) {
+        return
+      }
+      if (0 < senderGaps.length) {
+        gapRound ??= { gaps: new Map(), failed: false }
+        for (const gap of senderGaps) {
+          gapRound.gaps.set(gapKey(gap), gap)
+        }
+      }
+      for (const allyId of allies.keys()) {
+        enqueueFetch(allyId)
       }
     }
 
@@ -451,6 +528,8 @@ export const operationSyncI = di.defineInjectable({
       // 次の接続では、アプリが改めて許す
       allowed = false
       pendingAllies.length = 0
+      unfillableGaps.clear()
+      gapRound = undefined
     })
     pluginRuntime.addEventListener('applied', ({ detail }) => {
       // 受信した operation は配り直さない (送った端末か、取り寄せで届く)。
