@@ -30,6 +30,9 @@ const COMMANDS: &[&str] = &[
   "folder_force_end",
   "folder_set_default",
   "window_open_ui",
+  "shelf_ui",
+  "shelf_host",
+  "folder_restart_host",
 ];
 
 fn main() {

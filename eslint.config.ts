@@ -424,6 +424,8 @@ export default defineConfig([
   globalIgnores([
     '**/*.d.ts',
     'client-web/dist/',
+    // Android の本体の bundle (build:engine の出力)
+    'client-web/dist-engine/',
     // Tauri と Gradle のビルドの成果物 (client-tauri は JavaScript のコードを持たない)
     'client-tauri/src-tauri/target/',
     'client-tauri/src-tauri/gen/',

@@ -36,7 +36,7 @@ import { errorLabel } from './labels.ts'
 const props = defineProps<{
   shelf: PluginShelf
   importModule: ImportModule
-  /** この起動で写しを読んだか (URL の safe で開いたら false) */
+  /** この起動で写しを読んだか (web 版は URL の safe で、Tauri 版は「写しを読まずに開き直す」で開いたら false) */
   loaded: boolean
   /** ページが mount の前に読んだ、写しの ui の結果 (読まなかった起動では null) */
   pageResults: ReadonlyMap<string, CopyResult> | null
@@ -256,7 +256,7 @@ const removeUsers = computed(() =>
 <template>
   <section class="plugins-panel">
     <p v-if="!loaded" class="safe-mode">
-      この起動では写しを読んでいません (URL に safe を付けて開きました)
+      この起動では写しを読んでいません (写しを読まずに開きました)
     </p>
     <section>
       <h2>取り込む</h2>

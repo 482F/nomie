@@ -124,6 +124,18 @@ fn post(message: String) {
   shared().backend.post(message);
 }
 
+/// ユーザーのプラグインの写しの module のテキストを、名前を付けて宣言して評価する (change tauri-user-plugins)。
+/// `{ done, ns }` を返す: `done` は評価の終わり (top-level await を含む) の Promise、`ns` は名前空間。
+/// ほかの module の import はこの名前で引く (QuickJS は相対でない名前をそのまま使い、宣言した module を名前で見つける)。
+/// 名前は呼ぶ側 (client-web の `engine-host.ts`) が重ならないように付ける
+fn import_module<'js>(ctx: Ctx<'js>, name: String, text: String) -> rquickjs::Result<Object<'js>> {
+  let (module, done) = rquickjs::Module::declare(ctx.clone(), name, text)?.eval()?;
+  let result = Object::new(ctx)?;
+  result.set("done", done)?;
+  result.set("ns", module.namespace()?)?;
+  Ok(result)
+}
+
 // ---- polyfill の native (__n) ----
 
 async fn sleep(ms: f64) -> rquickjs::Result<()> {
@@ -235,6 +247,7 @@ fn install<'js>(ctx: &Ctx<'js>, platform: String) -> rquickjs::Result<()> {
   contract.set("call", Func::from(Async(call)))?;
   contract.set("recv", Func::from(Async(recv)))?;
   contract.set("post", Func::from(post))?;
+  contract.set("importModule", Func::from(import_module))?;
   ctx.globals().set("__nomie", contract)?;
 
   let n = Object::new(ctx.clone())?;

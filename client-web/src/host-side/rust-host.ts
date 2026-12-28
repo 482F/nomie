@@ -6,6 +6,9 @@ import {
   packetToText,
 } from '@nomie/client-core/terminal-channel/text-packet.ts'
 import type { TerminalStorage } from '@nomie/client-core/terminal.ts'
+import type { ImportModule } from '@nomie/client-core/user-plugin/load.ts'
+import { createRustShelfStorage } from '@nomie/client-core/user-plugin/rust-shelf-storage.ts'
+import { createPluginShelf } from '@nomie/client-core/user-plugin/shelf.ts'
 import { startHostSide } from './run-host.ts'
 
 /*
@@ -17,6 +20,8 @@ import { startHostSide } from './run-host.ts'
  * - 外は画面の通り道を `{ kind: 'relay', t: 'open' | 'msg' | 'closed', ui, p }` で知らせ、このファイルは `{ kind: 'send', to, text }` で送る
  * - 外は `{ kind: 'close' }` で閉じることを頼み、このファイルは閉じ終えたら `{ kind: 'closed' }` を送る
  * - Rust のコマンドは入口の `call` で呼ぶ。誤りは `{ code, message }` で、`rustError` で例外にする
+ * - ユーザーのプラグインの写しは、データのフォルダの置き場所 (`shelf_host`) から読み、入口の `importModule` で評価する
+ *   (PC の Worker は blob:、QuickJS は名前を付けた module。change tauri-user-plugins)。起動の引数の `userPlugins` が false なら読まない
  */
 
 /** 本体が外に送るメッセージ */
@@ -101,9 +106,11 @@ function rustStorage(call: RustCall): TerminalStorage {
 export function startRustHost({
   call,
   post,
+  importModule,
 }: {
   call: RustCall
   post: (message: FromRustHost) => void
+  importModule: ImportModule
 }) {
   const reassign = Promise.withResolvers<ReadonlySet<string>>()
   let reassignFolders: ReadonlySet<string> = new Set()
@@ -115,6 +122,14 @@ export function startRustHost({
         return reassignFolders
       },
       done: (folder) => call('reassign_done', { folder }),
+    },
+    userPlugins: {
+      shelf: createPluginShelf(
+        createRustShelfStorage((op, path, data) =>
+          call('shelf_host', { op, path, data })
+        )
+      ),
+      importModule,
     },
   })
 

@@ -173,3 +173,37 @@ fn inbox_and_script_errors() {
   assert!(ended.contains("broken bundle"), "{ended}");
   engine.stop_and_join();
 }
+
+/// ユーザーのプラグインの写しの module (change tauri-user-plugins): 名前を付けて宣言した module を、ほかの module が名前で静的にも動的にも import できる。
+/// 評価の失敗は `done` の reject、構文の誤りは呼んだときの例外になる
+#[test]
+fn import_module_by_name() {
+  let got = run_body(
+    r#"
+    const shared = { value: 41 }
+    globalThis.sharedForTest = shared
+    const a = __nomie.importModule('nomie-module:1', 'const m = globalThis.sharedForTest; export const { value } = m; export default m;')
+    await a.done
+    out(a.ns.value + ' ' + (a.ns.default === shared))
+    const b = __nomie.importModule('nomie-module:2', `import { value } from 'nomie-module:1'; export const next = value + 1; export const later = () => import("nomie-module:1"); await null;`)
+    await b.done
+    out(b.ns.next)
+    out((await b.ns.later()).value)
+    const failing = __nomie.importModule('nomie-module:3', 'throw new Error("boom")')
+    await failing.done.then(() => out('resolved'), (e) => out('rejected ' + e.message))
+    try {
+      __nomie.importModule('nomie-module:4', 'export const = 1')
+      out('declared')
+    } catch (e) {
+      out('syntax error')
+    }
+    try {
+      await __nomie.importModule('nomie-module:5', `import { x } from 'nomie-module:none'`).done
+      out('imported a missing module')
+    } catch (e) {
+      out('missing module')
+    }
+    "#,
+  );
+  assert_eq!(got, vec!["41 true", "42", "41", "rejected boom", "syntax error", "missing module"]);
+}

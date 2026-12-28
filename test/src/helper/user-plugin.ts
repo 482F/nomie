@@ -10,10 +10,11 @@ import type { ShelfStorage } from '@nomie/client-core/user-plugin/shelf.ts'
  */
 
 /** module のテキストを data: の URL で評価する */
-export async function importDataUrl(text: string): Promise<object> {
-  return (await import(
-    /* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
-  )) as object
+export async function importDataUrl(
+  text: string
+): Promise<{ url: string; module: object }> {
+  const url = `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
+  return { url, module: (await import(/* @vite-ignore */ url)) as object }
 }
 
 /** 本体の共有のモジュール (`@nomie/plugin-api`) を持つ読み込み手 */

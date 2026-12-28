@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # データのフォルダと暗号化した DB (change tauri-data-folder)
 nomie-store = { path = "store" }
+# ユーザーのプラグインの写しの中身を JSON で運ぶ (change tauri-user-plugins。nomie-store と同じ版)
+base64 = "0.22"
 # 本体の JS を Rust の中の QuickJS で動かす (change android-sync-engine。Android と、PC の確かめの NOMIE_ENGINE_HOST=1)
 nomie-engine = { path = "engine" }
 

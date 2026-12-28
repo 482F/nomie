@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use nomie_store::db::{DbError, Dbs, OpenMode};
 use nomie_store::folder::{DataFolder, DbKind, KdfCost, OpenArgs, OpenError, OpenedTable};
+use nomie_store::shelf::{Shelf, path_key};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
@@ -129,6 +130,10 @@ struct Slot {
   /// 本体が最後に DB に書いた時刻 (裏の 1 回が「追いついた」を決める。design の Decision 7)
   last_write: Instant,
   closing: bool,
+  /// ユーザーのプラグインの写しの置き場所 (初めて使うときに開く。change tauri-user-plugins)
+  shelf: Option<Arc<Shelf>>,
+  /// 次の本体を、写しを読まずに始める (写しの誤りで本体が止まるときに、プラグインの画面から開き直す)
+  safe: bool,
 }
 
 #[derive(Default)]
@@ -592,6 +597,52 @@ fn do_reassign_done(r: HostRef, folder: &str) -> PageResult<()> {
 }
 
 /// QuickJS の本体の `call` (コマンドの名前と引数は、本体のウィンドウのコマンドと同じ)
+// ---- ユーザーのプラグインの写しの置き場所 (change tauri-user-plugins) ----
+
+/// フォルダの置き場所 (初めて使うときに開く)
+fn slot_shelf(slot: &mut Slot) -> PageResult<Arc<Shelf>> {
+  if let Some(shelf) = &slot.shelf {
+    return Ok(shelf.clone());
+  }
+  let shelf = Arc::new(Shelf::open(slot.folder.root(), slot.folder.db_key())?);
+  slot.shelf = Some(shelf.clone());
+  Ok(shelf)
+}
+
+/// 本体 (本体のウィンドウか QuickJS) のフォルダの置き場所
+fn host_shelf(r: HostRef) -> PageResult<Arc<Shelf>> {
+  slot_shelf(current_mut(&mut state().inner.lock().unwrap(), r)?)
+}
+
+/// 画面のウィンドウのフォルダの置き場所 (フォルダを開いた画面のウィンドウだけ)
+fn ui_shelf(label: &str) -> PageResult<Arc<Shelf>> {
+  let mut inner = state().inner.lock().unwrap();
+  let slot_id = *inner.window_slot.get(label).ok_or_else(|| PageError::new("closed", "no data folder"))?;
+  let slot = inner.slots.get_mut(&slot_id).filter(|s| s.ui.contains_key(label)).ok_or_else(|| PageError::new("closed", "no data folder"))?;
+  slot_shelf(slot)
+}
+
+/// 置き場所の操作。中身は base64 で運ぶ (本体のウィンドウの Worker・QuickJS・画面のウィンドウが同じ JSON の形で呼ぶ)
+fn do_shelf(shelf: &Shelf, op: &str, path: &[String], data: Option<&str>) -> PageResult<Value> {
+  use base64::Engine as _;
+  use base64::engine::general_purpose::STANDARD as B64;
+  let key = path_key(path).map_err(|e| PageError::new("value", e))?;
+  Ok(match op {
+    "list" => json!(shelf.list(&key)?),
+    "read" => json!(shelf.read(&key)?.map(|bytes| B64.encode(bytes))),
+    "write" => {
+      let bytes = B64.decode(data.ok_or_else(|| PageError::new("value", "data is missing"))?).map_err(|e| PageError::new("value", e))?;
+      shelf.write(&key, &bytes)?;
+      Value::Null
+    }
+    "remove" => {
+      shelf.remove(&key)?;
+      Value::Null
+    }
+    _ => return Err(PageError::new("value", format!("unknown shelf operation {op}"))),
+  })
+}
+
 fn exec(r: HostRef, cmd: &str, a: &Value) -> PageResult<Value> {
   let str_of = |k: &str| a[k].as_str().map(str::to_owned).ok_or_else(|| PageError::new("value", format!("{k} is missing")));
   let u64_of = |k: &str| a[k].as_u64().ok_or_else(|| PageError::new("value", format!("{k} is missing")));
@@ -609,6 +660,11 @@ fn exec(r: HostRef, cmd: &str, a: &Value) -> PageResult<Value> {
     "space_reserve" => json!(with_folder(r, |f| Ok(f.reserve()?))?),
     "space_release" => json!(with_folder(r, |f| Ok(f.release_reserve()?))?),
     "reassign_done" => json!(do_reassign_done(r, &str_of("folder")?)?),
+    "host_safe" => json!(current(&state().inner.lock().unwrap(), r)?.safe),
+    "shelf_host" => {
+      let path: Vec<String> = serde_json::from_value(a["path"].clone()).map_err(|e| PageError::new("value", e))?;
+      do_shelf(&*host_shelf(r)?, &str_of("op")?, &path, a["data"].as_str())?
+    }
     "device_mark" => json!(crate::device_mark::device_mark()),
     "secret_get_or_create" => {
       let name = str_of("name")?;
@@ -709,6 +765,8 @@ fn engine_failed(r: HostRef, message: &str) {
 pub struct HostHello {
   generation: u64,
   reassign: Vec<String>,
+  /// ユーザーのプラグインの写しを読まずに始める
+  safe: bool,
 }
 
 /// 本体のページの用意: 世代を受け取る。前の世代があれば終える (ページを読み直した・落ちた)
@@ -729,7 +787,7 @@ pub fn host_hello(webview: tauri::Webview) -> PageResult<HostHello> {
     end_generation(&state.dbs, slot);
   }
   slot.generation = Some(generation);
-  Ok(HostHello { generation, reassign: slot.reassign.clone() })
+  Ok(HostHello { generation, reassign: slot.reassign.clone(), safe: slot.safe })
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> PageResult<T> + Send + 'static) -> PageResult<T> {
@@ -893,6 +951,49 @@ pub fn relay_send_host(webview: tauri::Webview, generation: u64, to: String, tex
   channel.send(ToUi::Msg { p: text }).map_err(|e| PageError::new("closed", e))
 }
 
+// ---- ユーザーのプラグインの写しのコマンド (change tauri-user-plugins) ----
+
+/// 画面のウィンドウから、開いたフォルダの写しの置き場所を使う (プラグインの画面の取り込み・ページの読み込み)
+#[tauri::command]
+pub async fn shelf_ui(webview: tauri::Webview, op: String, path: Vec<String>, data: Option<String>) -> PageResult<Value> {
+  let label = ui_label(&webview)?;
+  blocking(move || do_shelf(&*ui_shelf(&label)?, &op, &path, data.as_deref())).await
+}
+
+/// 本体のウィンドウから、そのフォルダの写しの置き場所を使う (用意の前の読み込みと、読み込みの結果)
+#[tauri::command]
+pub async fn shelf_host(webview: tauri::Webview, generation: u64, op: String, path: Vec<String>, data: Option<String>) -> PageResult<Value> {
+  let r = host_ref(webview.label(), generation)?;
+  blocking(move || do_shelf(&*host_shelf(r)?, &op, &path, data.as_deref())).await
+}
+
+/// 画面のウィンドウから、そのフォルダの本体を始め直す (写しを入れた・消した・戻したのを本体に読ませる。design の Decision 5)。
+/// `safe` なら、次の本体は写しを読まない。今の世代を終え (画面は閉じた知らせを受ける)、PC は本体のウィンドウのページを読み直し、QuickJS は新しい世代で始める。
+/// 呼んだ画面は、続けてページを読み直す
+#[tauri::command]
+pub fn folder_restart_host(webview: tauri::Webview, app: AppHandle, safe: bool) -> PageResult<()> {
+  let label = ui_label(&webview)?;
+  let state = state();
+  let host = {
+    let mut inner = state.inner.lock().unwrap();
+    let slot_id = *inner.window_slot.get(&label).ok_or_else(|| PageError::new("closed", "no data folder"))?;
+    let slot = inner.slots.get_mut(&slot_id).filter(|s| s.ui.contains_key(&label) && !s.closing).ok_or_else(|| PageError::new("closed", "no data folder"))?;
+    slot.safe = safe;
+    end_generation(&state.dbs, slot);
+    if slot.engine {
+      start_engine(&mut inner, slot_id)?;
+      None
+    } else {
+      Some(slot.host_label.clone())
+    }
+  };
+  if let Some(host) = host {
+    let window = app.get_webview_window(&host).ok_or_else(|| PageError::new("closed", "no host window"))?;
+    window.eval("location.reload()").map_err(|e| PageError::new("internal", e))?;
+  }
+  Ok(())
+}
+
 // ---- 画面のウィンドウのコマンド ----
 
 #[derive(Serialize)]
@@ -904,6 +1005,8 @@ pub struct UiState {
   chosen: bool,
   /// 既定のデータのフォルダを決めてある
   has_default: bool,
+  /// 開いたフォルダの本体が、ユーザーのプラグインの写しを読まずに始めた (change tauri-user-plugins)
+  safe: bool,
 }
 
 fn ui_label(webview: &tauri::Webview) -> PageResult<String> {
@@ -924,8 +1027,10 @@ pub fn folder_state(webview: tauri::Webview) -> PageResult<UiState> {
     }
   }
   let inner = state().inner.lock().unwrap();
-  let name = inner.window_slot.get(&label).and_then(|s| inner.slots.get(s)).map(|s| s.folder.name().to_owned());
-  Ok(UiState { name, chosen: inner.chosen.contains_key(&label), has_default: default_folder().is_some() })
+  let slot = inner.window_slot.get(&label).and_then(|s| inner.slots.get(s));
+  let name = slot.map(|s| s.folder.name().to_owned());
+  let safe = slot.is_some_and(|s| s.safe);
+  Ok(UiState { name, chosen: inner.chosen.contains_key(&label), has_default: default_folder().is_some(), safe })
 }
 
 /// 場所を選ぶ (Rust のダイアログ)。選んだ場所は JS に返さない
@@ -1028,6 +1133,8 @@ fn insert_slot(inner: &mut Inner, canon: PathBuf, opened: nomie_store::folder::O
       holds: Holds::default(),
       last_write: Instant::now(),
       closing: false,
+      shelf: None,
+      safe: false,
     },
   );
   inner.window_slot.insert(host_label.clone(), slot_id);

@@ -1,3 +1,4 @@
+import { importBlobModule } from '@nomie/client-core/user-plugin/blob-module.ts'
 import { rustError, startRustHost } from './rust-host.ts'
 
 /*
@@ -43,6 +44,7 @@ function receiveReply({ id, ok, error }: Reply) {
 const host = startRustHost({
   call,
   post: (message) => self.postMessage(message),
+  importModule: importBlobModule,
 })
 
 self.addEventListener('message', ({ data }: MessageEvent) => {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-ui"
+description = "Enables the shelf_ui command without any pre-configured scope."
+commands.allow = ["shelf_ui"]
+
+[[permission]]
+identifier = "deny-shelf-ui"
+description = "Denies the shelf_ui command without any pre-configured scope."
+commands.deny = ["shelf_ui"]

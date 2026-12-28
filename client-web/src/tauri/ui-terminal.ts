@@ -51,6 +51,8 @@ export type FolderState = {
   /** 開く場所を選んである (起動の引数・既定のフォルダ・前に開いていたフォルダ) */
   chosen: boolean
   hasDefault: boolean
+  /** 開いたフォルダの本体が、ユーザーのプラグインの写しを読まずに始めた (プラグインの画面の「写しを読まずに開き直す」) */
+  safe: boolean
 }
 
 /** Rust の誤り (`code` で種類を見分ける) */
@@ -75,4 +77,10 @@ export const folderCommands = {
   forceEnd: () => invoke<void>('folder_force_end'),
   setDefault: (on: boolean) => invoke<void>('folder_set_default', { on }),
   openWindow: () => invoke<void>('window_open_ui'),
+  /**
+   * 開いたフォルダの本体を始め直す (写しを変えたのを読ませる。`safe` なら写しを読まない)。
+   * 同じフォルダのほかの画面のウィンドウは、閉じた状態になる。呼んだ側は続けてページを読み直す
+   */
+  restartHost: (safe: boolean) =>
+    invoke<void>('folder_restart_host', { safe }),
 }

@@ -33,9 +33,11 @@ export type HostRelay = {
 /** 世代を受け取って本体の Worker を作る。返す `deliver` で画面の通り道の知らせを Worker に渡す */
 export async function startHost(relay: HostRelay) {
   // 世代を受け取る (前の世代があれば Rust が終える)
-  const hello = await invoke<{ generation: number; reassign: string[] }>(
-    'host_hello'
-  )
+  const hello = await invoke<{
+    generation: number
+    reassign: string[]
+    safe: boolean
+  }>('host_hello')
   const generation = hello.generation
   const start = await decideHostStart({
     tauri: true,
@@ -43,8 +45,8 @@ export async function startHost(relay: HostRelay) {
     invokeDeviceMark: () => invoke('device_mark'),
     invokeSecret: () =>
       invoke('secret_get_or_create', { name: registrationSecretName }),
-    // Tauri 版はユーザーのプラグインの写しを持たない (change user-plugins)
-    userPlugins: false,
+    // ユーザーのプラグインの写しは、データのフォルダの置き場所から読む。プラグインの画面が写しを読まずに開き直したときは読まない (change tauri-user-plugins)
+    userPlugins: !hello.safe,
   })
   const worker = new Worker(
     new URL('../host-side/tauri-host.ts', import.meta.url),

@@ -6,14 +6,20 @@ import { isCompatibleVersion, parseVersion } from './version-range.ts'
  * ユーザーのプラグインの入口のテキストを、共有のモジュールへ書き換えて評価する (change user-plugins の design の Decision 2)。
  * 指定子が共有のモジュールの名前と完全に一致すれば、そのモジュールの名前空間を再 export する module の URL に書き換える。
  * 一致しない指定子 (相対・ほかの bare・subpath・URL・文字列でない動的な import) があれば、評価せずに失敗する (入口は 1 つのファイルにまとめてある)。
- * module のテキストから URL を作る関数 (`importModule`) は呼ぶ側が渡す (ブラウザは blob:、Node のテストは data:)
+ * module のテキストから URL を作って評価する関数 (`importModule`) は呼ぶ側が渡す (ブラウザは blob:、Node のテストは data:、
+ * Android の本体の QuickJS は名前を付けて宣言した module。change tauri-user-plugins)
  */
 
 /** 共有のモジュール (指定子の名前 → 名前空間のオブジェクト) */
 export type SharedModules = ReadonlyMap<string, object>
 
-/** module のテキストを評価して名前空間を返す */
-export type ImportModule = (text: string) => Promise<object>
+/**
+ * module のテキストに URL (ほかの module の import の指定子に書ける名前) を付けて評価し、URL と名前空間を返す。
+ * 再 export の module の URL を写しの指定子に書くので、URL は評価した module をそのまま指す
+ */
+export type ImportModule = (
+  text: string
+) => Promise<{ url: string; module: object }>
 
 /**
  * 版を持つ共有のモジュールの名前 (change plugin-shared-libs の design の Decision 2)。
@@ -80,17 +86,13 @@ export function createPluginLoader({
   const scope = crypto.randomUUID()
   const urls = new Map<string, Promise<string>>()
 
-  /** 共有のモジュールの再 export の module の URL (import.meta.url で受け取る) */
+  /** 共有のモジュールの再 export の module の URL */
   function urlOf(specifier: string, namespace: object): Promise<string> {
     let url = urls.get(specifier)
     if (url === undefined) {
       const id = `${scope}:${specifier}`
       registry().set(id, namespace)
-      url = importModule(
-        `${reexportText(id, namespace)}\nexport const __nomieSharedUrl = import.meta.url;`
-      ).then(
-        (module) => (module as { __nomieSharedUrl: string }).__nomieSharedUrl
-      )
+      url = importModule(reexportText(id, namespace)).then(({ url }) => url)
       urls.set(specifier, url)
     }
     return url
@@ -216,7 +218,9 @@ export function createPluginLoader({
         rewritten =
           rewritten.slice(0, start) + replacement + rewritten.slice(end)
       }
-      return (await importModule(rewritten)) as { [name in string]?: unknown }
+      return (await importModule(rewritten)).module as {
+        [name in string]?: unknown
+      }
     },
   }
 }

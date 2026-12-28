@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { contentSecurityPolicy } from '@nomie/client-web/csp.ts'
 import { describe, expect, test } from 'vitest'
 
 /*
@@ -36,6 +37,28 @@ describe('tauri.conf.json', () => {
   test('ウィンドウは 1 つで、画面の scheme は http である', () => {
     expect(conf.app.windows).toHaveLength(1)
     expect(conf.app.windows[0]?.['useHttpsScheme']).toBe(false)
+  })
+
+  test('CSP は web 版と同じ中身に、Tauri の IPC の通り道を connect-src に足したもの (change tauri-user-plugins)', () => {
+    const security = conf.app['security'] as {
+      csp: Record<string, string>
+      dangerousDisableAssetCspModification: unknown
+    }
+    const web = Object.fromEntries(
+      contentSecurityPolicy.split('; ').map((directive) => {
+        const [name = '', ...values] = directive.split(' ')
+        return [name, values.join(' ')]
+      })
+    )
+    expect(security.csp).toEqual({
+      ...web,
+      'connect-src': web['connect-src']?.replace(
+        "'self'",
+        "'self' ipc: http://ipc.localhost"
+      ),
+    })
+    // Tauri が style-src に nonce を足すと、'unsafe-inline' が効かなくなる (Vue の style の束縛と、写しの style の要素が止まる)
+    expect(security.dangerousDisableAssetCspModification).toEqual(['style-src'])
   })
 
   test('保存場所を変えるほかの設定が無い', () => {

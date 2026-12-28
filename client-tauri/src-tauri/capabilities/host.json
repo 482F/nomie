@@ -21,6 +21,7 @@
     "allow-space-release",
     "allow-reassign-done",
     "allow-relay-connect-host",
-    "allow-relay-send-host"
+    "allow-relay-send-host",
+    "allow-shelf-host"
   ]
 }

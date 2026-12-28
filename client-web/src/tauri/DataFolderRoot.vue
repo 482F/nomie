@@ -10,6 +10,8 @@ import {
   isFolderError,
 } from './ui-terminal.ts'
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
+import { setTauriSafeMode } from '../user-plugins/enabled.ts'
+import { loadPageUserPluginsOnce } from '../user-plugins/page-boot.ts'
 
 /*
  * Tauri 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
@@ -73,9 +75,16 @@ function failureText(error: unknown): string {
   }
 }
 
-function opened(name: string) {
+async function opened(name: string) {
   passphrase.value = ''
   passphraseAgain.value = ''
+  // 外枠を描く前に、データのフォルダの置き場所から写しの ui を読む (change tauri-user-plugins)。
+  // 本体が写しを読まずに始めたとき (プラグインの画面の「写しを読まずに開き直す」) は、画面も読まない
+  const { safe } = await folderCommands.state()
+  setTauriSafeMode(safe)
+  if (!safe) {
+    await loadPageUserPluginsOnce()
+  }
   // Android も PC も、本体 (Android は Rust の中の QuickJS、PC は見えない本体のウィンドウ) に Rust の中継でつなぐ
   terminal.value = connectRelayTerminal()
   screen.value = { kind: 'opened', name }
@@ -93,7 +102,7 @@ async function run(action: () => Promise<void>) {
 /** 選んだ場所を開く。合言葉が要れば合言葉の画面へ */
 async function openChosen(withPassphrase: string | null) {
   try {
-    opened(await folderCommands.open(withPassphrase))
+    await opened(await folderCommands.open(withPassphrase))
   } catch (error) {
     if (isFolderError(error) && error.code === 'need-passphrase') {
       screen.value = { kind: 'passphrase', name: null, message: null }
@@ -136,7 +145,7 @@ onMounted(() =>
     const state = await folderCommands.state()
     hasDefault.value = state.hasDefault
     if (state.name !== null) {
-      opened(state.name)
+      await opened(state.name)
     } else if (state.chosen) {
       await openChosen(null)
     } else {
@@ -192,7 +201,7 @@ function create() {
       return
     }
     try {
-      opened(
+      await opened(
         await folderCommands.create(newName.value || 'nomie', passphrase.value)
       )
     } catch (error) {

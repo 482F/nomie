@@ -21,6 +21,11 @@ declare const __nomie: {
   call(cmd: string, args: string): Promise<string>
   recv(): Promise<string | undefined>
   post(message: string): void
+  /**
+   * module のテキストに名前を付けて宣言して評価する (ユーザーのプラグインの写し。change tauri-user-plugins)。
+   * `done` は評価の終わり、`ns` は名前空間。ほかの module はこの名前で import できる
+   */
+  importModule(name: string, text: string): { done: Promise<unknown>; ns: object }
 }
 
 async function call<T>(cmd: string, args: object = {}): Promise<T> {
@@ -36,7 +41,19 @@ async function call<T>(cmd: string, args: object = {}): Promise<T> {
 
 const post = (message: unknown) => __nomie.post(JSON.stringify(message))
 
-const host = startRustHost({ call, post })
+let nextModule = 0
+
+const host = startRustHost({
+  call,
+  post,
+  // 写しと再 export の module に名前を付けて評価する。写しの指定子はこの名前を指し、native の解決がそのまま引く
+  importModule: async (text) => {
+    const url = `nomie-module:${++nextModule}`
+    const { done, ns } = __nomie.importModule(url, text)
+    await done
+    return { url, module: ns }
+  },
+})
 
 async function main() {
   // 起動の引数を最初に渡す (振り直しの知らせより前に来てもよい。用意は振り直しの知らせを待つ)
@@ -51,6 +68,8 @@ async function main() {
             name: registrationSecretName,
           })
         ).buffer,
+      // プラグインの画面が写しを読まずに開き直したときは読まない (change tauri-user-plugins)
+      userPlugins: !(await call<boolean>('host_safe')),
     })
   )
   for (;;) {

@@ -79,6 +79,9 @@ pub fn run() {
     data_folder::folder_force_end,
     data_folder::folder_set_default,
     data_folder::window_open_ui,
+    data_folder::shelf_ui,
+    data_folder::shelf_host,
+    data_folder::folder_restart_host,
   ]);
   // Android だけ: 裏での同期の外側。画面は plugin:background-sync のコマンドを Kotlin に直接送る (capabilities/background-sync.json で許す)
   #[cfg(target_os = "android")]
