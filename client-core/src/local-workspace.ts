@@ -26,3 +26,12 @@ export function isLocalConnection(
 ): connection is LocalConnection {
   return 'local' in connection
 }
+
+/**
+ * つながないワークスペースをサーバに作ってつなぐときの設定 (change connect-local-workspace)。名前は項目の名前のままにするので持たない
+ */
+export type LocalConnectInput = {
+  serverUrl: string
+  serverPass: string
+  workspacePass: string
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import type { WorkspaceEntry } from '@nomie/client-core/terminal-channel/connect.ts'
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { provideWorkspaceId, useEntries } from '../workspace/use-workspace.ts'
 import ScreenHost from './ScreenHost.vue'
@@ -18,7 +18,8 @@ import {
 
 /*
  * ワークスペースの画面の route。URL から登録を探し、見つかったらその識別子を、そうでなければ null を下に渡す
- * (この部品は useWorkspace を呼ばない)。名前だけで見つかっても URL は書き換えない
+ * (この部品は useWorkspace を呼ばない)。名前だけで見つかっても URL は書き換えない。
+ * つながない項目の URL でつないだ後の項目が見つかったら、今の URL に置き換える
  */
 
 const route = useRoute()
@@ -34,15 +35,33 @@ provideWorkspaceId(() =>
   found.value.kind === 'found' ? found.value.entry.id : null
 )
 
+/** 項目の、同じ画面と query の URL */
+function locationOf(entry: Addressed<WorkspaceEntry>) {
+  return screenLocation(segmentOf(entry), entry.workspaceName, {
+    ui: String(route.params.ui),
+    screen: String(route.params.screen),
+    query: route.query,
+  })
+}
+
+// つながない項目の区間 (`~<フォルダの ID>`) で、つないだ後の項目が当たったら、今の URL に置き換える (履歴を増やさない)
+watch(
+  found,
+  (result) => {
+    if (
+      result.kind === 'found' &&
+      !result.entry.local &&
+      isLocalSegment(address.value.server)
+    ) {
+      void router.replace(locationOf(result.entry))
+    }
+  },
+  { immediate: true }
+)
+
 /** 候補を選ぶと、その項目の URL (同じ画面と query) に移る */
 function choose(entry: Addressed<WorkspaceEntry>) {
-  void router.push(
-    screenLocation(segmentOf(entry), entry.workspaceName, {
-      ui: String(route.params.ui),
-      screen: String(route.params.screen),
-      query: route.query,
-    })
-  )
+  void router.push(locationOf(entry))
 }
 </script>
 

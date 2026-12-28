@@ -425,5 +425,94 @@ describe('つながないワークスペース', () => {
     await form.trigger('submit')
     await waitUntil(() => currentPath().startsWith('/w/~'))
     expect(currentPath()).toMatch(/^\/w\/~[^/]+\/try\/chat\/timeline/)
+    expect(wrapper.find('.workspace-server').text()).toBe('サーバにつながない')
+  })
+
+  /** つながない項目の「サーバに作ってつなぐ」を押し、フォームに入れて送る */
+  async function connectLocal(
+    wrapper: VueWrapper,
+    values: { serverUrl: string; serverPass: string }
+  ) {
+    const entry = wrapper.findAll('li.entry')[0]!
+    await entry.find('button.connect-local').trigger('click')
+    const form = entry.find('form.connect-local-form')
+    await form.find('input[name="serverUrl"]').setValue(values.serverUrl)
+    await form.find('input[name="serverPass"]').setValue(values.serverPass)
+    await form.find('input[name="workspacePass"]').setValue('pass')
+    await form.trigger('submit')
+    return form
+  }
+
+  test('一覧からサーバに作ってつなぐと、項目にサーバの URL と接続の状態が出て、控えた URL は今の URL に置き換わる', async () => {
+    const host = await startHost({ relayPort })
+    const terminal = await host.terminal
+    const { handle } = await terminal.openLocal('local-ws', {})
+    const { wrapper, router } = await mountShell(host.terminal)
+    await waitUntil(() => wrapper.findAll('li.entry').length === 1)
+    const entry = wrapper.findAll('li.entry')[0]!
+    expect(entry.find('[data-local]').text()).toBe('サーバにつながない')
+    const saved = `/w/~${handle.id}/local-ws/chat/timeline`
+
+    await connectLocal(wrapper, {
+      serverUrl: host.relay!.url,
+      serverPass: host.relay!.pass,
+    })
+    await waitUntil(() => !wrapper.find('form.connect-local-form').exists())
+    await waitUntil(
+      () => wrapper.find('li.entry [data-status="connected"]').exists(),
+      10000
+    )
+    expect(wrapper.find('li.entry .entry-server').text()).toBe(host.relay!.url)
+    expect(wrapper.find('button.connect-local').exists()).toBe(false)
+
+    await router.push(saved)
+    await waitUntil(() => currentPath().startsWith('/w/localhost'))
+    expect(currentPath()).toBe(
+      `/w/localhost:${relayPort}/local-ws/chat/timeline`
+    )
+    await waitUntil(() => wrapper.find('.workspace-header').exists())
+    expect(wrapper.find('.workspace-server').text()).toBe(host.relay!.url)
+  })
+
+  test('サーバに同じ名前があれば、つなげないことを出し、項目はつながないまま', async () => {
+    const host = await startHost({ relayPort })
+    const terminal = await host.terminal
+    await terminal.createWorkspaceOnServer({
+      server: { url: host.relay!.url, pass: host.relay!.pass },
+      workspace: { name: 'taken', pass: 'pass' },
+    })
+    await terminal.openLocal('taken', {})
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => wrapper.findAll('li.entry').length === 1)
+
+    const form = await connectLocal(wrapper, {
+      serverUrl: host.relay!.url,
+      serverPass: host.relay!.pass,
+    })
+    await waitUntil(() => form.find('.form-message').exists(), 10000)
+
+    expect(form.find('.form-message').text()).toContain(
+      'サーバに同じ名前のワークスペースがあります'
+    )
+    expect(wrapper.find('li.entry [data-local]').text()).toBe(
+      'サーバにつながない'
+    )
+    expect(form.find('button[type="submit"]').attributes('disabled')).toBe(
+      undefined
+    )
+  })
+
+  test('つながない項目を外す確認は、すべて失われることを出す', async () => {
+    const host = await startHost()
+    const terminal = await host.terminal
+    await terminal.openLocal('local-ws', {})
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => wrapper.findAll('li.entry').length === 1)
+
+    await wrapper.find('li.entry button.remove').trigger('click')
+
+    expect(wrapper.find('.remove-confirm').text()).toContain(
+      'この端末にしか無いので、すべて失われます'
+    )
   })
 })

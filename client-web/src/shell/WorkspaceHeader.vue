@@ -25,7 +25,7 @@ const entries = useEntries()
 /** 項目のサーバの URL (接続の設定を変えると替わるので、ハンドルでなく一覧から読む) */
 const serverUrl = computed(() => {
   const entry = entries.value.find((entry) => entry.id === handle.value?.id)
-  return entry?.local ? 'サーバにつながない (試す用)' : entry?.serverUrl
+  return entry?.local ? 'サーバにつながない' : entry?.serverUrl
 })
 const dialogOpen = shallowRef(false)
 const error = shallowRef<string | null>(null)

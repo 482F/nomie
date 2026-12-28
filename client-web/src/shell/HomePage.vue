@@ -29,9 +29,9 @@ const entries = useEntries()
       <WorkspaceForm mode="create" navigate />
     </section>
     <section>
-      <h2>サーバにつながずに作って開く (試す用)</h2>
+      <h2>サーバにつながずに作って開く</h2>
       <p>
-        この端末だけに置きます。プラグインを試すのに使い、要らなくなったら外します
+        この端末だけに置きます。後から、一覧の「サーバに作ってつなぐ」で、サーバに新しく作ってつなげます
       </p>
       <LocalWorkspaceForm />
     </section>

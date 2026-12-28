@@ -259,6 +259,12 @@ const nomieCheck = {
     openedHandles.set(handle.id, handle)
     return handle.id
   },
+  /** サーバにつながないワークスペースを、見本と同じプラグインで作って開き、識別子を返す (change connect-local-workspace) */
+  async openLocal(name: string) {
+    const { handle } = await connected().openLocal(name, sampleDefs)
+    openedHandles.set(handle.id, handle)
+    return handle.id
+  },
   /** 本文が `text` の message を、表示している版を元にして `newText` に編集する */
   async editMessage(id: string, text: string, newText: string) {
     const { message } = samplePlugins(id)

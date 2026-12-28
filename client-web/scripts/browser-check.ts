@@ -838,6 +838,80 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'つながないワークスペースを後からサーバに作ってつなぐ (控えた URL と、別の端末)',
+    server: 'dev',
+    async run(context, server, relay) {
+      const name = `local-${crypto.randomUUID()}`
+      // A: 確認用のページでつながないワークスペースを作ってタグを保存する
+      const check = await openCheckPage(context, server, 'A-check')
+      expectEqual(await connect(check), connected, 'A: connect')
+      const id = await callString(check, 'openLocal', name)
+      await call(check, 'saveTags', id, ['before-connect'])
+      await closeTab(check)
+      // A: 画面で、その項目の URL を控えてから、一覧でサーバに作ってつなぐ
+      const saved = `#/w/~${id}/${name}/chat/timeline`
+      const tab = await openTab(
+        context,
+        new URL(`/${saved}`, server.url).toString(),
+        'A'
+      )
+      expectEqual(
+        await tab.page
+          .locator('.workspace-header .workspace-server')
+          .textContent(),
+        'サーバにつながない',
+        'header before connecting'
+      )
+      await tab.page.goto(new URL('/#/', server.url).toString())
+      await tab.page.locator('button.connect-local').click()
+      const form = tab.page.locator('form.connect-local-form')
+      await form.locator('input[name="serverUrl"]').fill(relay.url)
+      await form.locator('input[name="serverPass"]').fill(relay.pass)
+      await form.locator('input[name="workspacePass"]').fill(workspacePass)
+      await form.locator('button[type="submit"]').click()
+      await form.waitFor({ state: 'detached', timeout: timeoutMs })
+      await tab.page
+        .locator('.entry-status[data-status="connected"]')
+        .waitFor({ timeout: timeoutMs })
+      // 控えた URL は、今の URL に置き換わる
+      await tab.page.goto(new URL(`/${saved}`, server.url).toString())
+      await waitConnected(tab, name)
+      const segment = relay.url.replace(/^ws:\/\//, '')
+      expectEqual(
+        currentHash(tab).startsWith(`#/w/${segment}/${name}/chat/timeline`),
+        true,
+        `URL after connecting: ${currentHash(tab)}`
+      )
+      expectEqual(
+        await header(tab),
+        { name, server: relay.url },
+        'header after connecting'
+      )
+      // B: 別の端末で同じワークスペースを開くと、つなぐ前のタグが届く
+      const b = await openCheckPage(await openProfile(), server, 'B')
+      expectEqual(await connect(b), connected, 'B: connect')
+      const idOfB = await callString(
+        b,
+        'openOnRelay',
+        relay.url,
+        relay.pass,
+        name,
+        workspacePass
+      )
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
+        const tags = await call(b, 'readTags', idOfB, ['before-connect'])
+        if (JSON.stringify(tags) === JSON.stringify(['before-connect'])) {
+          break
+        }
+        if (Date.now() > deadline) {
+          throw new Error(`B: the tag did not arrive: ${JSON.stringify(tags)}`)
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+    },
+  },
+  {
     name: '再読み込みしても残る',
     server: 'dev',
     async run(context, server) {

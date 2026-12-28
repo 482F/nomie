@@ -23,6 +23,7 @@ import type { LocalDb } from './local-db.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
+  AlreadyConnectedError,
   LocalWorkspaceError,
   ResultUnknownError,
   WorkspaceClosedError,
@@ -464,8 +465,7 @@ export async function openWorkspace({
     stage: 'password',
     retrying: false,
   }
-  const local = isLocalConnection(initialSettings)
-  let state: ConnectionState = local
+  let state: ConnectionState = isLocalConnection(initialSettings)
     ? { status: 'local' }
     : connectionSettingsOf(initialSettings) === null
       ? passwordMissing
@@ -475,7 +475,8 @@ export async function openWorkspace({
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
   // 今の接続の設定。替えるたびに新しい値にし、試行は自分が始まったときの値と同じかで、設定を替えられたかを見分ける
-  // つながないワークスペースは設定を持たず、接続の試行のループを始めない (`runConnection`)
+  // つながないワークスペースは設定を持たず (null)、接続の試行のループを始めない (`runConnection`)。
+  // つながないかは、この値の 1 つから導く (`startConnection` で設定を持つと、普通のハンドルと同じになる。change connect-local-workspace)
   let settings: StoredConnection | null = isLocalConnection(initialSettings)
     ? null
     : { ...initialSettings }
@@ -674,7 +675,7 @@ export async function openWorkspace({
     return fn
   }
 
-  if (!local) {
+  if (settings !== null) {
     runConnection().catch((e: unknown) => console.error(e))
   }
 
@@ -698,13 +699,36 @@ export async function openWorkspace({
       if (closing) {
         return
       }
-      if (local) {
+      if (settings === null) {
         throw new LocalWorkspaceError()
       }
       settings = { ...next }
       setState({ status: 'connecting' })
       currentAttempt?.abort(new Error('the connection settings were changed'))
       endWait?.()
+    },
+    /**
+     * つながないハンドルに接続の設定を持たせ、接続を始める (本体の側だけの口。端末の層の `connectLocal` だけが使う)。
+     * 返る時点で接続の状態は接続中で、その後は最初から設定を持って開いたハンドルと同じに振る舞う。
+     * つながないハンドルでなければ `AlreadyConnectedError`。閉じたあとは何もしない
+     */
+    startConnection(next: ConnectionSettings): void {
+      if (closing) {
+        return
+      }
+      if (settings !== null) {
+        throw new AlreadyConnectedError()
+      }
+      settings = { ...next }
+      setState({ status: 'connecting' })
+      runConnection().catch((e: unknown) => console.error(e))
+    },
+    /** ワークスペース DB がサーバのワークスペースの識別子を持つか (本体の側だけの口。`connectLocal` が、作る前に確かめる) */
+    async hasWorkspaceId(): Promise<boolean> {
+      assertOpen()
+      return (
+        (await operationLog.exclusive(() => readWorkspaceId(sqlStore))) !== null
+      )
     },
     /** ログイン中のユーザ */
     getUser(): string | null {

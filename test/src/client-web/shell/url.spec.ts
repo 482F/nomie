@@ -178,6 +178,23 @@ describe('つながないワークスペースの URL', () => {
     expect(isLocalSegment('example.com')).toBe(false)
   })
 
+  test('つないだ後の項目にも、~<フォルダの ID> の区間と名前が合えば当て、名前だけが合っても当てない', () => {
+    const connected = entry('wss://example.com', 'w')
+    const segment = `~${connected.id}`
+    expect(
+      findWorkspace([connected], { server: segment, ws: 'w' })
+    ).toStrictEqual({ kind: 'found', entry: connected })
+    expect(
+      findWorkspace([connected], { server: segment, ws: 'other' })
+    ).toStrictEqual({ kind: 'none' })
+    expect(
+      findWorkspace([entry('wss://example.com', 'w')], {
+        server: segment,
+        ws: 'w',
+      })
+    ).toStrictEqual({ kind: 'none' })
+  })
+
   test('local:// はサーバの URL に使えない', () => {
     expect(serverUrlProblem('local://x')).not.toBeNull()
     expect(serverUrlProblem('wss://example.com')).toBeNull()

@@ -24,6 +24,7 @@ change `user-plugins` のつながないワークスペース (Decision 6) は�
 - `local-workspace` (change `user-plugins` で作る): 後からサーバに作ってつなぐ
 - `workspace-handle`: 「つながない」から接続を始める口
 - `ui-shell`: つなぐフォーム、「試す用」の表示、つないだ項目の古い URL
+- `terminal`: 一覧の変化の event と、閉じるときに待つものに `connectLocal` を加える
 
 ## Impact
 

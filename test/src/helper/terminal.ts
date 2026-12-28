@@ -185,6 +185,8 @@ export async function startTcpRelay(targetUrl: string) {
   }
   const clients = new Set<Socket>()
   let blocked = false
+  let holding = false
+  const held: (() => void)[] = []
   const server = createTcpServer((client) => {
     if (blocked) {
       client.on('error', () => {})
@@ -194,12 +196,20 @@ export async function startTcpRelay(targetUrl: string) {
     track(client)
     clients.add(client)
     client.once('close', () => clients.delete(client))
-    const upstream = connectTcp(Number(target.port), target.hostname)
-    track(upstream)
-    client.pipe(upstream)
-    upstream.pipe(client)
-    client.once('close', () => upstream.destroy())
-    upstream.once('close', () => client.destroy())
+    const relay = () => {
+      const upstream = connectTcp(Number(target.port), target.hostname)
+      track(upstream)
+      client.pipe(upstream)
+      upstream.pipe(client)
+      client.once('close', () => upstream.destroy())
+      upstream.once('close', () => client.destroy())
+    }
+    if (holding) {
+      // 放すまで中継を始めない (端末の側から送ったものは client に溜まる)
+      held.push(relay)
+      return
+    }
+    relay()
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -220,6 +230,17 @@ export async function startTcpRelay(targetUrl: string) {
     block(value: boolean) {
       blocked = value
     },
+    /** true にすると、そのあとの接続を受けたまま中継を始めない。false にすると、溜めた接続の中継を始める */
+    hold(value: boolean) {
+      holding = value
+      if (!value) {
+        for (const relay of held.splice(0)) {
+          relay()
+        }
+      }
+    },
+    /** 受けたまま中継を始めていない接続の数 (`hold`) */
+    heldConnections: () => held.length,
     /** 中継している接続を、開いたまま、どちらの向きにも何も届けないようにする (閉じたことも届けない) */
     stall() {
       for (const socket of sockets) {
