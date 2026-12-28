@@ -6,7 +6,7 @@
 
 - [ ] 1.1 定義の `.deviceLocal` (鍵の規則・数・理由・スキーマ (`jsonObject` を断る)。`PluginDefinition.deviceLocal`) (確かめ: definer のテストと型のテスト)
 - [ ] 1.2 内部の表 `device_settings` と印 `addableOnOpen`、端末固有の DB でその表だけを開くときに作る。`internal-tables.json` を手で直す (確かめ: db-format のシナリオ)
-- [ ] 1.3 `deviceLocal` の口 (スキーマ、上限 4 KiB、同期の `fn` の `update`、`DeviceLocalTooLargeError`、値の変わらない書き込みで知らせない、`deviceLocalChanged`) (確かめ: device-local のシナリオ)
+- [ ] 1.3 `deviceLocal` の口 (スキーマ、同期の `fn` の `update`、値の変わらない書き込みで知らせない、`deviceLocalChanged`) (確かめ: device-local のシナリオ)
 - [ ] 1.4 開くときに使われない設定と `device_values` の行を消す (1 つのトランザクション) (確かめ: ファイルの保存先で開き直すテスト)
 - [ ] 1.5 `.device()` の形 (外側は `core` だけ、呼び出しごとの context、終わった後の context を断る、読む context、`values` を無くす) と、型を `blobRefs` の有無で分ける (`refs`・`drop`・`wants`) (確かめ: 型のテストと plugin のシナリオ)
 - [ ] 1.6 端末の部分を `workspace-blobs.ts` から `device/device-host.ts` に移し、中身の DB を待つのを参照・消す・`wants` だけにする。プラグインごとの 1 本の列と、`drop` が要る一覧と写しから先に外して `wants` を列の外で呼び直すこと (確かめ: 中身の DB が開けないときのテスト、`SQL_YIELD=1`)

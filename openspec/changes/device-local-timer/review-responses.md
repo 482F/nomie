@@ -66,3 +66,6 @@
 - Android と PC の鳴らす土台を後の change に (5 回目の 5・6)。下書き firing-native-draft.md
 - 例外の印 `addableOnOpen` (5 回目の 8)、ContentProvider は exported=false (5 回目の 10)、lint の context のシナリオ (5 回目の 9)
 - この対応の後は読ませ直していない
+
+## 2026-12-28 16:17 JST
+- ユーザー「容量の制限は撤廃してしまっても良いような気がしてます」→ 大きさの上限を外した。歯止めは固定の鍵・スキーマ・注記・画面の大きさ
