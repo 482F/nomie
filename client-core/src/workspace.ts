@@ -21,6 +21,12 @@ import {
 } from './blob/workspace-blobs.ts'
 import type { LocalDb } from './local-db.ts'
 import { createDropIntake, type DropIntakeEvents } from './drop-intake.ts'
+import { isValidHandle } from './handle.ts'
+import type { SenderView } from './plugin/builtin/sender/index.ts'
+import {
+  encodeSenderCredential,
+  type SenderAllowedType,
+} from './sender-credential.ts'
 import {
   createDeviceLocalStore,
   pruneDeviceLocal,
@@ -222,6 +228,17 @@ export type WorkspaceEvents = {
   dropRejected: DropIntakeEvents['dropRejected']
   /** この端末が読めなかった投函がある (change sender) */
   dropsMissed: DropIntakeEvents['dropsMissed']
+}
+
+/** ハンドルの `listSenders` の結果 (change sender の Decision 2) */
+export type SenderListing = {
+  /**
+   * 送り手の一覧に、投函口に登録が残っているか (`onServer`) を添えたもの。
+   * 接続していなければ `onServer` は null
+   */
+  senders: (SenderView & { onServer: boolean | null })[]
+  /** 投函口にあって送り手の一覧に無い投函者 (ほかの端末の登録がまだ届いていないだけのこともある)。接続していなければ null */
+  serverOnly: { dropperId: string; registeredAt: number }[] | null
 }
 
 type C2cCommunicator = ExtractAnnotatedPropTypes<
@@ -502,6 +519,8 @@ export async function openWorkspace({
   })
   /** 接続していて同期を許した接続 (投函を取り出してよい接続)。無ければ undefined */
   let dropConnection: C2cConnection | undefined
+  /** `dropConnection` のサーバの URL (送り手の資格に入れる) */
+  let dropServerUrl: string | undefined
   /** 今の接続で投函を取り出す。投函の暗号の無い実行環境では取り出さない (Decision 9) */
   function pullDrops(connection: C2cConnection) {
     void (async () => {
@@ -525,6 +544,40 @@ export async function openWorkspace({
       }
     })
   }
+  const senderCore = () =>
+    exposedOf('sender').core as {
+      listSenders(): Promise<SenderView[]>
+    }
+  // 取り消しの後追いの列 (同時に 1 つだけ)
+  const revocationQueue = createQueue()
+  /**
+   * `sender` で取り消し済みなのに投函口に残る投函者を、投函口でも取り消す (後追い)。
+   * 接続して同期を許したあとと、接続中に `sender` が変わったときに行う
+   */
+  function followUpRevocations(connection: C2cConnection) {
+    revocationQueue(async () => {
+      if (connection !== dropConnection) {
+        return
+      }
+      const revoked = new Set(
+        (await senderCore().listSenders())
+          .filter(({ revoked }) => revoked)
+          .map(({ senderId }) => senderId)
+      )
+      if (revoked.size <= 0) {
+        return
+      }
+      for (const { dropperId } of await connection.listDroppers()) {
+        if (revoked.has(dropperId)) {
+          await connection.revokeDropper(dropperId)
+        }
+      }
+    }).catch((error: unknown) => {
+      if (!closing && connection === dropConnection) {
+        console.warn('failed to revoke the droppers of revoked senders', error)
+      }
+    })
+  }
 
   // 閉じるときに明示的に外すリスナ
   const listenerAborts = [
@@ -533,6 +586,9 @@ export async function openWorkspace({
       // 送り手の登録か取り消しが届いたら、保留した投函を照らし直す
       if (detail.plugins.includes('sender')) {
         recheckDrops()
+        if (dropConnection) {
+          followUpRevocations(dropConnection)
+        }
       }
       blobs.onPluginsChanged(detail.plugins)
       firings?.onPluginsChanged(detail.plugins)
@@ -705,7 +761,9 @@ export async function openWorkspace({
       blobs.allowSync()
       report({ status: 'connected' })
       dropConnection = connection
+      dropServerUrl = usable.server.url
       pullDrops(connection)
+      followUpRevocations(connection)
       await waitAbort(connection.hac.signal)
       report({ status: 'disconnected' })
       return { retry: true, connected: true }
@@ -714,6 +772,7 @@ export async function openWorkspace({
     } finally {
       if (dropConnection === connection) {
         dropConnection = undefined
+        dropServerUrl = undefined
       }
       connection?.hac.abort()
     }
@@ -780,6 +839,12 @@ export async function openWorkspace({
 
   // ログイン中のユーザの切り替え (login と logout) の列
   const userQueue = createQueue()
+  /** handle を user にした `user.register` を記録する (ログインと送り手の登録が使う。operation の user は handle) */
+  function registerUserAs(handle: string, displayName: string) {
+    return pluginRuntime
+      .operateAs({ user }, handle)
+      .user.register(handle, displayName)
+  }
 
   /** 読み込んだプラグインの公開面。無ければ例外 */
   function exposedOf(plugin: string) {
@@ -906,10 +971,7 @@ export async function openWorkspace({
           {
             currentUser,
             getUser: userFace.core.getUser,
-            registerAs: (handle, displayName) =>
-              pluginRuntime
-                .operateAs({ user }, handle)
-                .user.register(handle, displayName),
+            registerAs: registerUserAs,
           },
           handle,
           displayName
@@ -939,6 +1001,148 @@ export async function openWorkspace({
         assertOpen()
         await deviceLocal.clear(plugin, key)
       },
+    },
+    /**
+     * 送り手を登録し、送り手に渡す資格の文字列を返す (change sender の Decision 2)。資格は署名の秘密鍵を含むので、端末は保存しない。
+     * ログインしていない・接続していない・投函の暗号が無い・handle が規則に合わないか、人か取り消されていない送り手に使われている・
+     * `allowed` が空か、読み込んでいないか送ってよいと宣言されていない type がある、のどれかなら、何も登録せずに失敗する。
+     * 投函口に投函者を登録してから `sender.register` を記録し、handle が user の一覧に無ければ handle を user にした `user.register` を記録する。
+     * 記録に失敗したら、`sender.register` を記録できていれば `sender.revoke` を記録し、投函者の取り消しを試みて失敗する。
+     * `login` と `logout` と同じ列で行う (途中でログイン中のユーザが変わらないため)
+     */
+    async registerSender(request: {
+      handle: string
+      displayName: string
+      allowed: SenderAllowedType[]
+    }): Promise<string> {
+      assertOpen()
+      return await userQueue(async () => {
+        if (currentUser.get() === null) {
+          throw new Error('log in before registering a sender')
+        }
+        const connection = dropConnection
+        const url = dropServerUrl
+        if (!connection || url === undefined) {
+          throw new Error('connect to the server before registering a sender')
+        }
+        if (!(await connection.dropSupported())) {
+          throw new Error('this runtime cannot use the drop box')
+        }
+        const { handle, displayName } = request
+        if (!isValidHandle(handle)) {
+          throw new Error(`invalid handle: ${handle}`)
+        }
+        const allowed = request.allowed.map(({ plugin, type }) => ({
+          plugin,
+          type,
+        }))
+        if (allowed.length <= 0) {
+          throw new Error('a sender needs at least one type to send')
+        }
+        for (const { plugin, type } of allowed) {
+          if (!pluginManager.getPluginByName(plugin)?.sendable.includes(type)) {
+            throw new Error(`${plugin}.${type} is not declared as sendable`)
+          }
+        }
+        const senders = await senderCore().listSenders()
+        if (
+          senders.some((sender) => sender.handle === handle && !sender.revoked)
+        ) {
+          throw new Error(`the handle ${handle} is used by another sender`)
+        }
+        // 取り消した送り手の handle は使い回せる (user の一覧には残る)
+        const userExists = (await userFace.core.getUser(handle)) !== null
+        if (userExists && !senders.some((sender) => sender.handle === handle)) {
+          throw new Error(`the handle ${handle} is used by a person`)
+        }
+        const dropper = await connection.registerDropper()
+        const actor = crypto.randomUUID()
+        const senderFace = exposedOf('sender').operator as {
+          register(body: {
+            senderId: string
+            publicKey: string
+            actor: string
+            handle: string
+            displayName: string
+            allowed: SenderAllowedType[]
+          }): Promise<void>
+          revoke(senderId: string): Promise<void>
+        }
+        let registered = false
+        try {
+          await senderFace.register({
+            senderId: dropper.dropperId,
+            publicKey: dropper.publicKey,
+            actor,
+            handle,
+            displayName,
+            allowed,
+          })
+          registered = true
+          if (!userExists) {
+            await registerUserAs(handle, displayName)
+          }
+        } catch (error) {
+          if (registered) {
+            await senderFace.revoke(dropper.dropperId).catch((e: unknown) => {
+              console.warn('failed to revoke the half-registered sender', e)
+            })
+          }
+          await connection
+            .revokeDropper(dropper.dropperId)
+            .catch((e: unknown) => {
+              console.warn('failed to revoke the dropper', e)
+            })
+          throw error
+        }
+        return encodeSenderCredential({
+          url,
+          dropper: dropper.credential,
+          actor,
+          handle,
+          allowed,
+        })
+      })
+    },
+    /**
+     * 送り手を取り消す。`sender.revoke` を記録してから、投函者の登録の取り消しを試みる (失敗しても、operation で全端末が取り込みをやめ、
+     * 接続したときの後追いで投函口からも取り消す)
+     */
+    async revokeSender(senderId: string): Promise<void> {
+      assertOpen()
+      const senderFace = exposedOf('sender').operator as {
+        revoke(senderId: string): Promise<void>
+      }
+      await senderFace.revoke(senderId)
+      const connection = dropConnection
+      if (connection) {
+        await connection.revokeDropper(senderId).catch((e: unknown) => {
+          console.warn('failed to revoke the dropper', e)
+        })
+      }
+    },
+    /** 送り手の一覧に、投函口に登録が残っているかを添えて返す。投函口にあって一覧に無い投函者も返す */
+    async listSenders(): Promise<SenderListing> {
+      assertOpen()
+      const senders = await senderCore().listSenders()
+      const connection = dropConnection
+      const droppers = connection ? await connection.listDroppers() : null
+      const onServer = new Set(droppers?.map(({ dropperId }) => dropperId))
+      const known = new Set(senders.map(({ senderId }) => senderId))
+      return {
+        senders: senders.map((sender) => ({
+          ...sender,
+          onServer: droppers ? onServer.has(sender.senderId) : null,
+        })),
+        serverOnly: droppers
+          ? droppers
+              .filter(({ dropperId }) => !known.has(dropperId))
+              .map(({ dropperId, registeredAt }) => ({
+                dropperId,
+                registeredAt,
+              }))
+          : null,
+      }
     },
     /** 中身 (blob) の口 */
     blobs: {

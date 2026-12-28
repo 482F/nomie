@@ -429,6 +429,21 @@ export function serveTerminal(
       case 'logout':
         await handleOf(request.workspace).logout()
         return undefined
+      case 'registerSender':
+        return {
+          value: await handleOf(request.workspace).registerSender({
+            handle: request.handle,
+            displayName: request.displayName,
+            allowed: request.allowed,
+          }),
+        }
+      case 'revokeSender':
+        await handleOf(request.workspace).revokeSender(request.senderId)
+        return undefined
+      case 'listSenders':
+        return {
+          value: await handleOf(request.workspace).listSenders(),
+        }
       case 'setMetered':
         terminal.setMetered(request.metered)
         return undefined

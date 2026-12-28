@@ -172,6 +172,18 @@ export type Request =
       displayName: string
     }
   | { type: 'logout'; workspace: string }
+  /** 送り手を登録する (change sender)。応答は送り手に渡す資格の文字列 */
+  | {
+      type: 'registerSender'
+      workspace: string
+      handle: string
+      displayName: string
+      allowed: { plugin: string; type: string }[]
+    }
+  /** 送り手を取り消す (change sender) */
+  | { type: 'revokeSender'; workspace: string; senderId: string }
+  /** 送り手の一覧 (change sender)。応答は `SenderListing` */
+  | { type: 'listSenders'; workspace: string }
   /** 鳴っている予約を止める (鳴る前なら、通知から止めたことにする) */
   | { type: 'stopFiring'; scope: FiringScope; id: string; at: number }
 

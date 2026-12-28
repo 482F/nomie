@@ -1,3 +1,4 @@
+import type { SenderListing } from '../workspace.ts'
 import type { DropIntakeEvents } from '../drop-intake.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
@@ -446,6 +447,42 @@ function createHandle(state: HandleState, requester: BlobRequester) {
     async logout(): Promise<void> {
       assertOpen()
       await request({ type: 'logout', workspace: id })
+    },
+    /**
+     * 送り手を登録し、送り手に渡す資格の文字列を返す (change sender)。資格は署名の秘密鍵を含むので、画面で 1 度だけ見せ、保存しない
+     */
+    async registerSender(sender: {
+      handle: string
+      displayName: string
+      allowed: { plugin: string; type: string }[]
+    }): Promise<string> {
+      assertOpen()
+      const allowed = sender.allowed.map(({ plugin, type }) => ({
+        plugin,
+        type,
+      }))
+      assertJsonArgs([sender.handle, sender.displayName, allowed])
+      return (await request({
+        type: 'registerSender',
+        workspace: id,
+        handle: sender.handle,
+        displayName: sender.displayName,
+        allowed,
+      })) as string
+    },
+    /** 送り手を取り消す (change sender) */
+    async revokeSender(senderId: string): Promise<void> {
+      assertOpen()
+      assertJsonArgs([senderId])
+      await request({ type: 'revokeSender', workspace: id, senderId })
+    },
+    /** 送り手の一覧に、投函口に登録が残っているかを添えて返す (change sender) */
+    async listSenders(): Promise<SenderListing> {
+      assertOpen()
+      return (await request({
+        type: 'listSenders',
+        workspace: id,
+      })) as SenderListing
     },
   }
 

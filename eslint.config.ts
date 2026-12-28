@@ -349,7 +349,7 @@ export default defineConfig([
     files: ['sender/**/*.ts'],
     rules: restrictImports(senderPatterns),
   },
-  // user を指定して operator を呼ぶ内部の口は、本体のログイン (workspace.ts) だけが使う
+  // user を指定して operator を呼ぶ内部の口は、本体のログインと送り手の登録 (workspace.ts) だけが使う
   // (手元の operation の user をログイン中のユーザ以外にできるため)
   {
     files: ['client-core/**/*.ts'],
@@ -360,7 +360,7 @@ export default defineConfig([
         {
           property: 'operateAs',
           message:
-            'operateAs (user を指定した operator) は workspace.ts のログインだけが使う。',
+            'operateAs (user を指定した operator) は workspace.ts のログインと送り手の登録だけが使う。',
         },
       ],
     },

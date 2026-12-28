@@ -15,7 +15,12 @@ import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { senderPluginDef } from '@nomie/client-core/plugin/builtin/sender/index.ts'
 import { encodeSenderCredential } from '@nomie/client-core/sender-credential.ts'
 import type { WorkspaceHandle } from '@nomie/client-core/terminal-channel/connect.ts'
-import { initSender, openSender, type Sender } from '@nomie/sender/index.ts'
+import {
+  initSender,
+  openSender,
+  SenderRevokedError,
+  type Sender,
+} from '@nomie/sender/index.ts'
 import {
   createWorkspace,
   startRelayServer,
@@ -147,13 +152,14 @@ describe('投函口からの取り込み', () => {
     expect(s.events.dropRejected).toStrictEqual([])
   })
 
-  test('取り消した送り手の投函は捨てて知らせる', async () => {
+  test('取り消した送り手の投函は、取り消しの前に投函されたものも捨てて知らせ、投函口の登録も取り消す', async () => {
     const s = await setup()
-    await s.register()
-    await s.plugins.sender.operator.revoke(s.dropper.dropperId)
+    // 登録が届く前に投函されたものは保留される
     await s.sender.send([
-      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'late' } },
+      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'early' } },
     ])
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await s.plugins.sender.operator.revoke(s.dropper.dropperId)
     await vi.waitFor(
       () =>
         expect(s.events.dropRejected).toStrictEqual([
@@ -162,5 +168,15 @@ describe('投函口からの取り込み', () => {
       { timeout: 10_000 }
     )
     expect(await s.itemNames()).toStrictEqual([])
+    // 取り消しの後追いで投函口の登録も消え、送り手は止まる
+    await vi.waitFor(
+      () =>
+        expect(
+          s.sender.send([
+            { plugin: 'item', type: 'addItem', body: { id: 'i2', name: 'x' } },
+          ])
+        ).rejects.toThrow(SenderRevokedError),
+      { timeout: 10_000 }
+    )
   })
 })

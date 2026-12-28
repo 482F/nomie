@@ -42,7 +42,7 @@
     `initPluginManager` の `{ checkReadScope: true }` で、読む側の store が文の読むテーブルを文脈ごとの範囲 (core・query・operation は自分と推移的な依存先、
     consume と allow は自分だけ、提供者の query は提供者だけ) と比べ、外れたら実行の前に例外を投げる (既定は無効。client-web は開発時だけ有効)
   - `plugin-runtime.ts`: 画面向けの公開 (operator の記録と consume、`can` の許可の判定。公開面は `table` を持たない)、受信した operation の外枠の検査・適用と再試行。
-    user を指定して operator を呼ぶ内部の口 `operateAs` は、`workspace.ts` のログインだけが使う (lint の `no-restricted-properties`)。
+    user を指定して operator を呼ぶ内部の口 `operateAs` は、`workspace.ts` のログインと送り手の登録 (`registerSender`) だけが使う (lint の `no-restricted-properties`)。
     公開面の core は 1 回の呼び出しごとに operationLog の `exclusive` の中で読み、Promise を返す (`exclusive` の中から公開面を呼ぶと止まる)。
     operation を適用する処理の 1 回の呼び出しごとに、applied になったプラグインの名前を `changed` で出す (索引の提供者は載せない)。
     `watch(plugins, fn, { next, error })` は、追跡用の面 (core だけ) で読んだプラグインと推移的な依存先の `changed` で `fn` を実行し直す (止める関数を返す。実行し直しは `watch.ts` の `watchReads` で、画面の側の `watch` と共通)。
