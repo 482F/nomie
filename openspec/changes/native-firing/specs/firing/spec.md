@@ -59,6 +59,11 @@ Android 版の本体は、予約と出来事を `:ring` のプロセスの SQLit
 - **WHEN** 鳴っている予約を止めずに 5 分経つ
 - **THEN** 音が止まり、`fired` が溜まる
 
+#### Scenario: 通知の許可が無い
+
+- **WHEN** 通知の許可を外した状態で `alarm` の時刻が来る
+- **THEN** 音が 30 秒鳴って自然に止まり、`fired` が溜まる
+
 #### Scenario: 全画面の通知の許可が無い
 
 - **WHEN** 全画面の通知の許可を外した状態で、ロック中に `alarm` の時刻が来る
@@ -122,7 +127,7 @@ PC 版 (Windows・Linux) は、予約を Rust のアプリのプロセスに (�
 ### Requirement: 鳴り方の共通の決まり
 
 どの版の保存先の口も、鳴っている `alarm` を 1 つの操作でまとめて止め、それぞれに `fired` を溜め SHALL る。鳴り始めて 5 分経っても止められなければ自然に止め、`fired` を溜める。
-`notify` は出した時点で `fired` を溜め、鳴っている一覧に入れない。決まりは、TypeScript・Rust・Kotlin の実装が同じ場合の表で確かめる。
+`notify` は出した時点で `fired` を溜め、鳴っている一覧に入れない。決まりは、TypeScript と Rust の実装が同じ場合の表で確かめる。
 
 #### Scenario: web で 5 分
 

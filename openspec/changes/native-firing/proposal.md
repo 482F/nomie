@@ -14,7 +14,7 @@ Tauri でユーザーのプラグインを読む change (`tauri-user-plugins`) �
 - Android の本体 (QuickJS) は、Rust のコマンド `firing_*` から JNI で ContentProvider を呼ぶ。出来事を溜めた知らせ (`notifyChange`) は、Rust が本体にメッセージで渡す
 - PC (Windows・Linux): 予約を Rust のアプリのプロセスに持つ (メモリだけ)。データのフォルダの窓を閉じて本体が閉じても、nomie が動いている間は鳴る。鳴ると、鳴らす専用の小さな常に前面の窓 `ring` を開き、音を鳴らして止めるボタンを出す
 - Android も PC も、本体は同じ Rust のコマンド (`firing_*`) と TypeScript の口 (`rust-firing-port.ts`) を使い、出来事の知らせは `ToHost::Firing` で受ける
-- 鳴らす決まり (二度鳴らさない・60 秒・まとめて止める・5 分で止める・`notify` はすぐ `fired`) を、TypeScript・Rust・Kotlin の 3 つの実装が 1 つの場合の表で守る。web 版の振る舞いもこれに合わせる (帯はまとめて止める)
+- 鳴らす決まり (二度鳴らさない・60 秒・まとめて止める・5 分で止める・`notify` はすぐ `fired`) を、TypeScript と Rust の 2 つの実装が 1 つの場合の表で守る (Android の `:ring` は Rust の決まりを JNI で呼ぶ)。web 版の振る舞いもこれに合わせる (帯はまとめて止める)
 - Rust の `firing_*` のコマンドは、データのフォルダを呼んだ本体から決める (引数で受け取らない)
 - 試作 `plugins/media` (枝 `claude-duet/media-alarm-proto`) は本線に入れない。アラームの部分だけを `plugins/ring` に写して書き直す
 - 画面の側に、鳴らす許可を求める口を足す (web は通知の許可、Android は通知の許可、PC は何もしない)

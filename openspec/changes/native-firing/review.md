@@ -2,124 +2,85 @@
 
 ## 結論
 
-直してから進める。本体が渡す `scope.dataFolder` を Rust がそのまま信じる口の形 (Decision 8) は、データのフォルダの資源を呼んだウィンドウのラベルから引く今の境を外す。また、3 つの実装を縛るはずの場合の表の操作の語彙と、版ごとにわざと違う振る舞い (Android の遅れた配達・web の鳴らせない時・`notify`) が決まっていない。
-あわせて、PC の `notify` の鳴り方はユーザーの判断が要る。
+直してから進める。Android で通知の許可が無いときに、音だけが鳴って止める手段が出ない場合が design と spec に無い。web の `notify` を鳴っている一覧から外した後に、ページへ届ける道も決まっていない。
+あわせて、決まりを 3 つの言語に書く判断 (ユーザーが判断する点の 11) は、実装の数を減らす案と比べずにユーザーに出している。
 
 ## 指摘
 
-### `firing_*` のコマンドが呼び手の渡す `dataFolder` を信じる。データのフォルダの境が外れ、識別子の出どころも決まっていない
+### Android で通知の許可が無いと、音だけが鳴り、止める画面も止めるボタンも出ない (`notify` は黙って `fired` になる)
 
-- 根拠: Decision 8 のコマンドは `firing_replace({ scope, firings })`・`firing_retain({ dataFolder, workspaces })` のように、データのフォルダを引数で受け取る。
-  今の Rust のコマンドは、どれもデータのフォルダを引数で受け取らない。呼んだウィンドウのラベルと世代から引く (`client-tauri/src-tauri/src/data_folder.rs:532` の `host_ref`、`:849` 以降の `db_*`・`folder_*`・`shelf_host`)。QuickJS の本体も `HostRef` を持つ (`data_folder.rs:697` の `exec(r, …)`)。
-  ユーザーのプラグインは本体の Worker の中で動き (`rust-host.ts` の `importModule`、architecture.md の「CSP はプラグインを縛らない」)、`self.postMessage({ kind: 'call', … })` でページに Rust のコマンドを頼める (`tauri-host.ts:30`)。
-  また Tauri の本体は自分の `dataFolder` の文字列を今は持たない (`run-host.ts` の `HostFiring.dataFolder`。web は `'web'` 固定、`host.ts:267`)。design は、Tauri の本体に渡す値も、PC で Rust が `ToHost::Firing` の宛先を引く方法も書いていない
-- 確かさ: 確かめた (今の境とコマンドの形)。プラグインが別のデータのフォルダの予約を読み書きできることは、design のとおりに作った場合の推測
-- 放置した場合: データのフォルダ A のプラグインが、B のタイマーの題名を `peek` で読み、`clear_workspace` で消せる。PC でラベル (`host-N`。開き直すたびに番号が変わる) などの不安定な値を使うと、開き直した本体が前の予約を `retain` で片付けられず、`ToHost::Firing` が届かない。
-  直し方: Rust が `HostRef` から `dataFolder` を決め、引数から外す。本体には `host_hello` などで同じ値を渡す
+- 根拠: Decision 9 と spec「鳴らす許可を求める口」は、許可を求めるのを UI プラグインに任せ、「nomie 自身は求めない」とする。
+  Decision 5 の逃げ道は、全画面の通知の許可が無いときに「音と、止めるボタンを持つ鳴っている通知」を出すことだけ。止める画面は全画面の通知から出し、止めるボタンも通知の上にある。
+  Android 13 以降、通知の許可 (POST_NOTIFICATIONS) は新しく入れたアプリでは無く、許可が無ければ通知は出ない。全画面の通知も通知の一種なので出ない (推測。Android の振る舞い。実機では試していない)。
+  今のアプリで通知の許可を求めるのは、裏の同期を常時に切り替えるときだけ (`client-tauri/plugins/background-sync/android/src/main/java/net/f482/nomie/backgroundsync/BackgroundSyncPlugin.kt:76-79`)。既定は定期なので、許可が無いままの端末はありうる。
+  試作は許可を求めてから試している (`claude-duet/native-firing-spike` の `plugins/media` の `request_notification_permission`)
+- 確かさ: 推測 (Android の許可の振る舞い)。design と spec に、この場合が無いことは確かめた
+- 放置した場合: 許可を求めないプラグインか、許可を断った人の端末で、`alarm` は前面のサービスの音だけが鳴り、止める手段が無いまま 5 分鳴り続ける (ロック中なら画面も出ない)。
+  `notify` は表示されないのに `fired` になり、プラグインは「出した」と扱う。
+  直し方は、許可が無い場合の鳴り方を決めて spec のシナリオ (全画面の通知の許可が無い、と並べて「通知の許可が無い」) を足すこと
 
-### 場合の表の操作の語彙が無く、版ごとにわざと違う振る舞いを表で表せない。Goals と既存の spec にも食い違う
+### web で `notify` を鳴っている一覧から外すと、ページがブラウザの通知を出す道が無くなる
 
-- 根拠:
-  - Goals は「どの版でも … 60 秒より遅れて気づいたら鳴らさずに `missed`、の決まりが同じ」と書く。一方で Decision 5 は、Android で OS が遅れて届けた予約には 60 秒の決まりを当てずに鳴らす。
-    change `device-local-timer` の spec「出来事と二度鳴らさないこと」(「どの版の保存先の口も … 60 秒より過ぎてから気づいたものを … `missed`」) は、この change で MODIFIED されていない
-  - web の帳面は `ring` が false (ページが無い) を返すと予約を待たせる (`client-core/src/firing/firing-book.ts:96`)。Rust と Kotlin には、その場合が無い。
-    `tick` は遅れて呼ばれても `missed` にする (`firing-book.ts:94`)。Android の「OS の配達」に当たる操作は無い
-  - 今の `firing-book.ts` は決まりと保存と口が混ざった 1 つのもの。Decision 7 の「決まりだけを持つ同じ形の部品」の入力 (操作の列)、出力 (出来事・鳴っている一覧・AlarmManager に入れるもの)、状態の形は、design のどこにも無い
-- 確かさ: 確かめた
-- 放置した場合: 表の語彙は実装の途中で、3 つの言語の中で別々に決まる。表に入れられない違い (遅れた配達・鳴らせない時) こそ食い違いやすい箇所で、そこが表の外に残る。spec の文と Android の振る舞いが食い違ったまま archive される
+- 根拠: 今のページは、境の `ringing` の一覧に新しく入った項目を見て通知を出す (`client-web/src/shell/use-ringing.ts:49-56`。`notify` もここを通る)。本体の Worker からページへ鳴らす土台が知らせるのは、この一覧だけ (`client-core/src/terminal-channel/serve.ts:281`・`:292-294` の `ringing`)。
+  Decision 5 は「web: 帯は `alarm` だけを出し…`notify` はブラウザの通知だけ」、Decision 7 の決まりの答えは「溜めた出来事と、鳴っている一覧と、OS に入れる予約の一覧と、次に起きる時刻」で、`notify` を出したことは答えに無い (`ring` の外側が自分で知る形)。
+  web で、出した `notify` を誰が (Worker か、どのページか、ページが複数あるときにどれか) ブラウザの通知にするか、境のメッセージをどう足すかが書かれていない。tasks 1.1 も「`notify` の扱いを web 版に入れる」だけ
+- 確かさ: 確かめた (今の道)。Worker で直接 `new Notification` を出せるかは確かめていない
+- 放置した場合: 実装の途中で境のメッセージの形が決まる (design に書いていない判断)。そのまま一覧から外すだけにすると、web の `notify` は何も出ないまま `fired` になる
 
-### `pnpm run check` に Rust のテストを入れると、今の開発環境で check が通らない
+### 決まりを 3 つの言語に書く判断を、実装を減らす案と比べずに出している
 
-- 根拠: `flake.nix` の default の devShell に Rust は無い (node・pnpm・osv-scanner・fd・openspec だけ。Rust は `android` の devShell だけ)。
-  Impact は `firing_rules.rs` をアプリの crate (`src-tauri/src/`) に置く。その crate は `tauri` (`tray-icon`) に依存する (`src-tauri/Cargo.toml:19`)。Tauri に依らない crate は `store`・`engine` だけ (`Cargo.toml:9`)。
-  この環境では `pkg-config --exists webkit2gtk-4.1` が失敗する。`frontendDist` は `../../client-web/dist` (`tauri.conf.json:7`) で、`generate_context!` はビルドしたものを要る (推測)。
-  今ある Rust のテスト (`cargo test -p nomie-store` など) は check に入っていない
-- 確かさ: 確かめた (devShell・crate の依存・webkit の不在)。ビルドしたものが無いとアプリの crate のテストがコンパイルできないことは推測
-- 放置した場合: `nix develop` での check が、Rust が無くて落ちるか、GTK・WebKit・client-web のビルドを要るようになる。WSL では Tauri の crate の `target` が大きく、ディスクの規則 (空き 20 GB) にも当たる。
-  直し方: 決まりを Tauri に依らない crate (`store` と同じ形) に置き、check が Rust を要るかは明示して決める
+- 根拠: ユーザーが判断する点の 11 と Decision 7 は、TypeScript・Rust・Kotlin の 3 つに同じ決まりを書き、場合の表で縛る案だけを示す。`check` に入るのは TypeScript だけで、Rust (`cargo test -p nomie-firing`) と Kotlin (`gradlew test`) は手で回す (Decision 7、tasks 4.1)。
+  ルートの CLAUDE.md の「1 つの判断は 1 箇所に閉じる」「同じ定義を 2 箇所に書くことを避ける」と「規模の違う案を 2 つ以上」に当たるのに、次のような案と得失を比べていない:
+  - `:ring` の Kotlin が、Rust の決まりの crate を JNI で呼ぶ (Rust を PC と Android で共に使い、2 つにする)。`:ring` は同じアプリのプロセスなので、アプリのネイティブのライブラリか、決まりだけの小さなライブラリを読める (推測。読み込みの時間と、Tauri のライブラリを `:ring` で読んでよいかは確かめていない)
+  - PC は、予約を持つ間は本体を閉じず、web と同じ TypeScript の時計の口を使う (Rust の決まりが要らなくなる。代わりに、窓を閉じてもデータのフォルダが開いたままになる)
+- 確かさ: 確かめた (design に比べた案が無いこと)。代わりの案が成り立つかは推測
+- 放置した場合: ユーザーは「3 つに書く」しか見ずに承認する。決まりを直すたびに 3 か所を直し、2 か所の食い違いは `check` で落ちない (表に無い場合は design 自身が「残りうる」と書く)
 
-### PC の `notify` の鳴り方が決まっていない (版ごとに振る舞いが違う)
+### PC で `ToHost::Firing` を足しても、本体のページの中継が黙って捨てる。Decision 8 の網羅の検査はこの道を見ない
 
-- 根拠: Decision 4 と spec「PC の保存先の口」は、「鳴っているものが 1 つ以上になったら」常に前面でフォーカスを取る窓を開き、音を鳴らす。`ring` の種類で分けていない。
-  web は `notify` も「鳴っている」一覧に入り、帯と通知を出す (音は `alarm` だけ。`client-web/src/shell/use-ringing.ts:59`、`firing-book.ts` は種類を見ずに `ringing` に入れる)。
-  Android の `notify` は、通知を出してすぐ `fired` にする (Decision 5)。5 分の上限・まとめて止めることが `notify` に効くかも、版ごとに違う
-- 確かさ: 確かめた
-- 放置した場合: PC のリマインダー (`notify`) が、作業中にフォーカスを奪う窓と電子音で出るか、何も出ないかが、実装の時に決まる。利用者に見える違いで、ユーザーが判断する点に無い
+- 根拠: PC の本体のページは、Rust の `ToHost` を `close` 以外すべて `{ kind: 'relay', ...message }` にして Worker に渡す (`client-web/src/tauri/host-runner.ts:98-104`)。
+  `rust-host.ts` の `relay` の分岐は `t` が `open`・`msg`・`closed` 以外なら何もしない (`client-web/src/host-side/rust-host.ts:177-196`)。
+  `host-runner.ts` の `ToHost` の型に `{ t: 'firing' }` を足しても、`deliver` の else の枝はそのまま型検査を通る。Rust の enum (`data_folder.rs:29`) と TypeScript の型は別々に書いてあり、照らす仕組みは無い。
+  Decision 8 が足す「`kind` ごとの網羅を型で検査」は `rust-host.ts` の外側の分岐だけで、PC ではそこに `relay` として着く
+- 確かさ: 確かめた (今のコード)
+- 放置した場合: PC で鳴らす窓から止めても、開いている本体はすぐには `peek` せず、次の別のきっかけまで `settle` が遅れる (spec「PC の保存先の口」の「開いていればすぐ知らせ」が破れる)。`check` では落ちず、tasks 4.3 の手の確かめでしか気づけない
 
-### Android の「鳴っている」状態の置き場所が無い
+### 「終了」を選んだ時点で鳴らす thread を止めると、終了を取り消したときに鳴らなくなる
 
-- 根拠: Decision 2 の SQLite の表は、予約・出来事・覚えた `(id, at)` の 3 つ。鳴っているか・鳴り始めた時刻 (5 分の上限の起点) の列は無い。
-  一方で、決まり (Decision 7) は「鳴っている予約が一覧から外れたら止める」「まとめて止める」「5 分で止める」を持ち、止める画面は鳴っているもの全部の題名を出す。試作はサービスのメモリに持っていた (`AlarmService` の `handler.postDelayed(timeout, 5 * 60 * 1000L)`)。
-  5 分の起点 (`at` からか、鳴り始めてからか) も design に無い
-- 確かさ: 確かめた (design の表の列と試作)。食い違いが起こる経路は推測
-- 放置した場合: `:ring` のプロセスが鳴っている間に落ちると、鳴っていた予約は出来事にならず、予約の行として残る。再び鳴るか、そのまま残るかが、表の外で決まる
+- 根拠: Decision 3 は「『終了』を選んだら、Rust は thread を止め、鳴らす窓を閉じる」。今の終了は、各ページに保存していない編集を確かめ、1 つでもやめたら終えずに戻る (`client-tauri/src-tauri/src/tray.rs:143-155` の `confirm_quit` と `cancel_quit`)
+- 確かさ: 取り消しの道があることは確かめた。thread を止める時機は design の文からの推測
+- 放置した場合: 終了を取り消した後、nomie は動き続けるのに、次に起動するまで何も鳴らない。止めるのは確かめが済んだ後 (`confirm_quit` が真の後) に、と書けば済む
 
-### 「60 秒以内に過ぎたものはすぐ鳴らす」の始め方が書かれていない (裏からの前面のサービスの開始)
+### PC の予約の鍵をデータのフォルダのパスにすると、動かしたフォルダの古い予約が終了まで鳴り続ける
 
-- 根拠: Decision 6 と spec「Android の予約し直し」は、予約し直しのときに、60 秒以内に過ぎたものをすぐ鳴らす。Decision 2 は `replace` を裏の同期の 1 回 (WorkManager) からも呼ぶ。
-  鳴らすのは前面のサービス (試作は `foregroundServiceType="mediaPlayback"`)。Android 12 以降は、裏から前面のサービスを始めることを制限する (正確なアラームの配達は例外)。
-  Android 15 以降 (`targetSdk = 37`、`gen/android/app/build.gradle.kts:44`) は、`BOOT_COMPLETED` の受け手から `mediaPlayback` のサービスを始めることを禁じる。確かめた端末 (moto g24) は Android 14
-- 確かさ: 推測 (OS の制限は文書の記憶で、実機では確かめていない)
-- 放置した場合: 裏の同期の `replace` や起動の後の予約し直しで「すぐ鳴らす」と例外になり、鳴らない。
-  直し方の候補: すぐ鳴らすものも `setAlarmClock` に今の時刻で入れ、配達の例外を通す
+- 根拠: Decision 8 は Rust の中の鍵を正規化したパス (`canonical`) にする。データのフォルダは、場所に依らない `id` (UUID) を持つ (`client-tauri/src-tauri/store/src/folder.rs:305`)。
+  nomie を動かしたまま、閉じたデータのフォルダを別の場所に移して開き直すと、新しい鍵に予約ができ、古い鍵の予約は `retain` の対象にならない (`retain` は呼んだ本体の鍵だけを見る)
+- 確かさ: 鍵とフォルダの `id` は確かめた。重なって鳴ることは推測
+- 放置した場合: 同じタイマーが 2 回鳴り、古い鍵で止めた出来事は本体に渡らない。複製したフォルダを同時に開く場合との得失 (`id` だと重なる) を書いて、どちらかに決める
 
-### ロック画面に止める画面を出す許可 (全画面の通知) の扱いが、試作から抜けている
+### Android の表を版の違いで作り直すと、AlarmManager に残った予約を外せない
 
-- 根拠: 試作の manifest は「Android 14 以降は、アラームか通話が中心のアプリでないと既定で許可されない」と書く。`MediaPlugin.kt` は `canUseFullScreenIntent` と設定を開く `open_full_screen_settings` を持つ
-  (`b-media-alarm-proto/claude-duet/media-alarm-proto` の `plugins/media/android/src/main/AndroidManifest.xml`・`MediaPlugin.kt:100-111,223`)。
-  design の Decision 9 の `requestRingPermission` は通知の許可だけを求める。全画面の通知を許されていないときの振る舞いも、design に無い
-- 確かさ: 推測 (配布の経路で既定が違う。新しい識別子で入れたときの既定は確かめていない)。tasks の 0 にも無い
-- 放置した場合: 新しい識別子 (本番か `.debug`) で入れ直したとき、spec のシナリオ「ロック画面の上に止める画面が出て」が通らない。その場合に頼る許可の画面も無い
-
-### 決まりの Kotlin 版のテストは、表を読むのに依存を足す
-
-- 根拠: proposal は「依存を足さない」と書き、Decision 1 は「依存は `androidx.core` だけ」と書く。ローカルの JUnit では、Android の `org.json` は stub で、呼ぶと例外になる (推測)。表 (JSON) を読むには、テスト用の JSON のライブラリか自作のパーサが要る
+- 根拠: Decision 2 は、PendingIntent の request code を行ごとに SQLite で振り、版が違えば表を捨てて作り直す。捨てた表の request code は分からなくなるので、前に入れた `setAlarmClock` の予約は外せずに残る (推測)
 - 確かさ: 推測
-- 放置した場合: Gradle の依存は lockfile が無く、`scan:deps` で調べられない (CLAUDE.md)。「依存を足さない」が実装の途中で崩れる
+- 放置した場合: 古い予約が時刻に受け手を起こす。受け手が知らない予約を無視することを決めておかないと、作り直した後の別の行と取り違えるか、鳴らしてしまう。ステータスバーの目覚ましの印も、その時刻まで残る
 
-### Decision 10 の「データのフォルダを外す操作」は今のコードに無い
+### tasks に web の確かめ (`browser-check.ts`) が無い
 
-- 根拠: `data_folder.rs` のコマンドは `folder_choose`・`folder_open`・`folder_create`・`folder_set_default` などで、外す操作は無い (`grep -n "fn folder_" src/data_folder.rs`)。`firing_retain(dataFolder, [])` を呼ぶきっかけが無い
+- 根拠: この change は境の `stopFiring` (まとめて止める) と、web の本体の時計の口 (5 分・`notify`) を変える (tasks 1.1)。nomie の CLAUDE.md は「client-web の本体・保存先・境を変えたら」`browser-check.ts` を走らせると書くが、tasks 4.1 は `check`・`test:yield`・`mutate` だけ
 - 確かさ: 確かめた
-- 放置した場合: PC の予約はメモリだけなので害は小さい。別のフォルダを選んで開き直さない限り、前のフォルダの予約は nomie を終えるまで鳴る (Decision 3 の意図どおりか、明記が要る)
-
-### PC で終了したとき、鳴った出来事が失われ、`fired` が `missed` になる (60 秒以内なら二度鳴る)。design に無い
-
-- 根拠: Decision 3 で、出来事と覚えた `(id, at)` はメモリだけ。データのフォルダの本体が閉じている間に鳴って止めた出来事は、そのフォルダを開く前に nomie を終えると消える。
-  次の起動の `replace` は同じ `(id, at)` を受け、覚えていないので、60 秒より過ぎていれば `missed`、60 秒以内なら鳴らす
-- 確かさ: 確かめた (design と `firing-book.ts` の決まりからの帰結)
-- 放置した場合: タイマーのプラグインが「鳴った」を「逃した」と記録する。終了と起動が 60 秒以内なら同じタイマーが二度鳴る。Risks に無い
-
-### 終了と鳴らす窓の関係が書かれていない
-
-- 根拠: トレイの「終了」は画面のウィンドウだけを閉じ、「ウィンドウが無くなるとアプリが終わる」に頼る。終わらなければ 10 秒で強制終了する (`tray.rs:150-166`)。
-  `ring` の窓が開いていると、ウィンドウが残る。終了の途中で、Rust の thread が新しく `ring` を開くこともありうる
-- 確かさ: 確かめた (`tray.rs`)。窓が残ることで 10 秒待つことは推測
-- 放置した場合: 鳴っている間に「終了」を選ぶと、10 秒止まってからプロセスが強制終了する
-
-### web の「まとめて止める」は、画面と境の変更も要るが、tasks に無い
-
-- 根拠: web の帯は 1 件ずつ止める (`use-ringing.ts:89` の `stop(item)`、境のメッセージ `stopFiring` は 1 件、`terminal-channel/type.ts:175`)。tasks の 1.1 は `firing-book.ts` だけを挙げる
-- 確かさ: 確かめた
-- 放置した場合: 実装で、帯と境の形を design に無いまま変えることになる
-
-### 本番の版で「裏の同期が予約を書き換える」を確かめる手段が無い
-
-- 根拠: design の「前提を確かめたこと」によると、定期の処理は実機で早められない。試作は外に出した受け手 (`SpikeRunReceiver`) で起こしていた。本番は何も外に出さない (Decision 1)。tasks の 4.2 は手段を書かない
-- 確かさ: 確かめた (design の記述)。常時のサービスで代わりに確かめられるかは推測
-- 放置した場合: spec のシナリオ「裏の同期が予約を書き換える」が、実機で確かめられないまま完了になる
+- 放置した場合: `check` に入らない web の本体の回帰に気づかない (`browser-check.ts` に鳴らす土台のシナリオは無いので、見つけられるのは回帰だけ)
 
 ## ユーザーが判断すべきなのに、design に載っていない点
 
-- PC の `notify` (リマインダー) の出し方: 前面の窓と音で出すか、出さないか、別の出し方か (web は帯と通知、Android は通知だけで、すぐ `fired`)
-- PC で nomie を終えると、鳴って止めた出来事が消えて「逃した」になること (60 秒以内に開き直すと二度鳴ること)
-- 5 分で自然に止めたものを、利用者が止めたものと同じ `fired` にすること。プラグインには区別が見えず、後で分けるとプラグインの口 (`FiringEvent` の `kind`) を変えることになる
-- `pnpm run check` に Rust (と、場合によっては GTK・WebKit・client-web のビルド) を要するようにするか
-- Android でロック画面に止める画面を出す許可が無いときの振る舞い、と、その許可を求める口を持つか
+- Android で通知の許可が無いときの鳴り方 (1 つ目の指摘)。nomie が許可を求めないなら、許可の無い端末でタイマーをどう鳴らすか
+- Android の権限: 試作は `USE_EXACT_ALARM` (入れると自動で許可され、利用者は取り消せない) と、前面のサービスの種類 `mediaPlayback` を使っている (`claude-duet/native-firing-spike` の `plugins/media/android/src/main/AndroidManifest.xml`)。design は `plugins/ring` の権限を書いていない
+- Android の `setAlarmClock` は、待っている `alarm` の時刻を、ステータスバーの目覚ましの印とロック画面などの「次のアラーム」に出す (推測)。タイマーの時刻が OS の「次のアラーム」として見える
+- PC で、閉じた (パスフレーズのある) データのフォルダのタイマーの題名が、そのフォルダを開かないまま鳴らす窓に出る。ユーザーが判断する点の 1 は「鳴る」とだけ書く
 
 ## 確かめられなかったこと
 
-- Android の OS の制限 (裏からの前面のサービスの開始、Android 15 の `BOOT_COMPLETED` の制限、全画面の通知の既定、`org.json` の stub)。実機も文書も見ていない
-- アプリの crate の `cargo test` がこの環境でどこまで進むか (コンパイルは走らせていない)
-- `:ring` のプロセスの起動で、アプリの `Application` や Tauri の初期化が走らないか (manifest は `.MainActivity` だけで、独自の `Application` は見当たらなかった。ほかのプラグインの manifest は見ていない)
-- Windows の WebView2 で、裏のプロセスから開いた常に前面の窓がフォーカスを取れるか、音を鳴らせるか (tasks の 0.4)
+- Android の許可の振る舞い (通知の許可が無いときの全画面の通知と前面のサービスの通知)。実機では試していない
+- WebView2 と WebKitGTK の、開いたばかりの窓の自動再生とフォーカス (tasks 0.4 で確かめる予定のもの)
+- 「apiVersion 2 はまだ出していない」(ユーザーが判断する点の 5) の前提: ユーザーのメモリには、apiVersion 2 の Windows のインストーラーを本番として渡したとある (12-28)。鳴らす土台を使うユーザーのプラグインはまだ無いと読めるので影響は小さいが、出したかどうかは確かめていない
+- Rust と Kotlin のビルドとテスト (この環境で走らせていない)
+- 試作の実機の結果 (design の「前提を確かめたこと」) は、枝のコード (`firing_android.rs` の JNI の `call` と class loader、`engine-host.ts` から `exec` を通る呼び出し) が書かれたとおりの形であることだけを確かめた

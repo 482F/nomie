@@ -9,15 +9,21 @@
 4. **`notify` (音の無いお知らせ。将来のリマインダー) は、出した時点で `fired` にし、鳴っている一覧に入れない** (Decision 5)。
    Android は通知、PC は鳴らす窓にフォーカスを取らず音も無く出す、web はブラウザの通知。web の帯は `alarm` だけを出す (今は `notify` も帯に出している)
 5. **鳴っているもの (`alarm`) は、止めるボタン 1 つでまとめて止め、鳴り始めて 5 分経ったら自然に止める。どちらも `fired`。web・PC・Android のすべてで同じ** (Decision 5)。
-   web 版は今は 1 件ずつ止め、止めるまで鳴り続けるので、この change で直す。自然に止めたものを利用者が止めたものと分けない (分けるなら今のうちに出来事の種類を足す。apiVersion 2 はまだ出していない)
+   web 版は今は 1 件ずつ止め、止めるまで鳴り続けるので、この change で直す。自然に止めたものを利用者が止めたものと分けない (分けるなら出来事の種類を足すので、プラグインの口が変わる。apiVersion 2 は 12-28 の Windows の版で渡したが、鳴らす土台を使うプラグインはまだ無い)
 6. **Android の鳴らす部分は新しいプラグイン `plugins/ring` (プロセス `:ring`) に作り、試作 `plugins/media` は本線に入れない** (Decision 1)。
    試作のアラームの部分だけを写して書き直す。裏の再生 (media3 の依存、外に出したサービス) は、音楽プレイヤーの change で別に決める
 7. **Android は再起動の後、最初にロックを解くまで鳴らない** (Decision 6)。ロック前にも鳴らす (direct boot) のは backlog に残す
-8. **Android でロック画面の上に止める画面を出す許可 (全画面の通知) が無いときは、音と通知だけで鳴らす** (Decision 5)。許可は、通知の許可と一緒に UI プラグインの口から求める (Decision 9)
+8. **Android の許可が無いとき** (Decision 5・9): 全画面の通知の許可が無ければ、音と止めるボタンのある通知で鳴らす。**通知の許可が無ければ、止める手段を出せないので、音を 30 秒だけ鳴らして自然に止める** (`fired`)。
+   通知の許可は、使うプラグインが UI の口で求めるほかに、Android では、画面を開いているときに `alarm` の予約が初めて入ったところで nomie が 1 回だけ求める (断られたら、また求めない)
 9. **Android の残り時間の通知は、Android 14 以降では利用者がスワイプで消せる** (Decision 5)。消しても鳴るが、アプリを開かずに止める手段は無くなる
 10. **音は端末の既定のアラーム音 (Android) と、短い電子音 (PC・web)**。好きな mp3 にするのは backlog に残す
-11. **鳴らす決まりを 3 つの言語 (TypeScript・Rust・Kotlin) に書き、1 つの場合の表を 3 つのテストが読む** (Decision 7)。
-    vitest は `check` に入る。Rust と Kotlin のテストは `check` に入れず (既定の開発環境に Rust が無い。今の `nomie-store` のテストと同じ扱い)、Rust と Android のビルド環境で回す
+11. **鳴らす決まりの実装は TypeScript (web) と Rust (PC と Android) の 2 つにし、Android の `:ring` (Kotlin) は Rust の決まりを JNI で呼ぶ** (Decision 7)。1 つの場合の表を 2 つのテストが読む。
+    比べた案: (a) Kotlin にも同じ決まりを書く (3 つになり、Kotlin のテストは `check` に入らない)。(b) PC は予約がある間は本体を閉じず、web と同じ TypeScript の口を使う (Rust の決まりが要らないが、窓を閉じてもデータのフォルダを開いたままにし、トレイの決まりが変わる)。
+    推す案には、`:ring` のプロセスでアプリの Rust のライブラリを読む時間と副作用の確かめが要る (tasks 0.6)。だめなら (a) にする。Rust のテストは `check` に入れず (既定の開発環境に Rust が無い。`nomie-store` と同じ扱い)、Rust のビルド環境で回す
+12. **Android の権限**: `USE_EXACT_ALARM` (入れると自動で許可され、取り消せない。nomie は Play で配らない)、Android 12 の `SCHEDULE_EXACT_ALARM`、`USE_FULL_SCREEN_INTENT`、`POST_NOTIFICATIONS`、前面のサービス (種類は `systemExempted`。正確なアラームの権限を持つアプリに許される。だめなら `mediaPlayback`)、`WAKE_LOCK`、`RECEIVE_BOOT_COMPLETED`
+13. **Android の `alarm` は `setAlarmClock` なので、待っているタイマーの時刻が、ステータスバーの目覚ましの印とロック画面の「次のアラーム」に出る** (Decision 5)。出したくなければ `setExactAndAllowWhileIdle` にできるが、Doze の間に遅れうる
+14. **PC で、閉じた (合言葉のある) データのフォルダのタイマーも鳴り、その名前が鳴らす窓に出る** (Decision 3・4)。そのデータのフォルダを開いていなくても見える
+
 
 ## 前提を確かめたこと (2026-12-28、moto g24、Android 14、枝 `claude-duet/native-firing-spike`)
 
@@ -74,7 +80,8 @@
 - `noBackupFilesDir` の SQLite (`android.database.sqlite`)。表は 4 つ: 予約 (`data_folder`, `workspace`, `plugin`, `id`, `at`, `title`, `body`, `ring`, `countdown`, `request_code`)・
   鳴っている (`data_folder`, `workspace`, `plugin`, `id`, `at`, `since`)・出来事 (`data_folder`, `workspace`, `plugin`, `kind`, `id`, `at`, `seq`)・覚えた `(id, at)`。
   決まりの状態 (Decision 7) は、この 4 つの表と同じ形で、`:ring` は呼ばれるたびに表から読んで決まりに渡し、決まりの答えを 1 つのトランザクションで書く
-- 形式の版は `SQLiteOpenHelper` の version に持ち、版が違えば表を捨てて作り直す (端末の中の写しなので、本体の次の写しで予約は戻る。溜まっていた出来事は失われ、端末の部分の状態は次の写しで `missed` として整う)
+- 形式の版は `SQLiteOpenHelper` の version に持ち、版が違えば表を捨てて作り直す (端末の中の写しなので、本体の次の写しで予約は戻る。溜まっていた出来事は失われ、端末の部分の状態は次の写しで `missed` として整う)。
+  受け手は、知らせに載った行の番号と時刻が表に無い予約を鳴らさずに捨てる (作り直す前に入れた AlarmManager の予約が残っていても鳴らない)
 - `replace` の後は、**scope のすべての予約を AlarmManager に入れ直す** (設定の「強制停止」で AlarmManager の予約が消えても、本体が起動して写すと戻る)
 - すぐ鳴らすもの (予約し直しで 60 秒以内に過ぎていた、`:ring` が鳴っている間に落ちて 5 分経っていない) も、前面のサービスを直接始めず、`setAlarmClock` に今の時刻 (+1 秒) で入れる
   (裏の同期・起動の後の受け手から前面のサービスを始めることは Android 12 以降で制限され、正確なアラームの配達はその例外のため)
@@ -88,7 +95,7 @@
 
 - Rust の `firing.rs`: アプリのプロセスに 1 つ。データのフォルダごとに、決まり (Decision 7) の状態をメモリに持ち、1 本の thread が次の時刻 (長くても 60 秒ごと) に起きて `tick` する
 - データのフォルダの本体が閉じても予約は残り、鳴る。出来事は、そのデータのフォルダの本体が開いていれば `ToHost::Firing` で知らせ、開いていなければ次に開いたときの写しで `peek` される
-- nomie を終えると、予約・出来事・覚えた `(id, at)` は消える (ユーザーが判断する点の 2)。「終了」を選んだら、Rust は thread を止め、鳴らす窓を閉じる (窓が残って終了を待たせないため)
+- nomie を終えると、予約・出来事・覚えた `(id, at)` は消える (ユーザーが判断する点の 2)。「終了」の確かめ (`confirm_quit`) が済んで終えると決まったら、Rust は thread を止め、鳴らす窓を閉じる (取り消したときは止めない)
 - 本体は、PC も Android も同じ `firing_*` のコマンドと同じ TypeScript の口 (`rust-firing-port.ts`) を使う (Decision 8)
 - 考え直す条件: nomie を閉じている間も鳴らしたくなったとき (自動起動か、OS の予約に写す)。終了をまたいで覚えたくなったとき (暗号化したファイル)
 
@@ -114,7 +121,10 @@
 - Android の `notify`: `setExactAndAllowWhileIdle`。時刻に通知だけを出す
 - Android の `countdown`: 予約したときに消えない通知 (ongoing) を出す (`setUsesChronometer`・`setChronometerCountDown`・`setWhen(at)`)。通知の「止める」は予約を外し、`cancelled` を溜める (本体がいなくても止まる)。
   Android 14 以降は利用者がスワイプで消せる。消しても予約は残って鳴る。鳴ったら、残り時間の通知を消して鳴っている通知に替える
-- web: 帯は `alarm` だけを出し、ボタン 1 つでまとめて止める (境の `stopFiring` を「鳴っているものをまとめて止める」にする)。`notify` はブラウザの通知だけ
+- web: 帯は `alarm` だけを出し、ボタン 1 つでまとめて止める (境の `stopFiring` を「鳴っているものをまとめて止める」にする)。
+  `notify` は、時計の口が出したときに、境の新しい知らせ `notice` (`{ scope, id, at, title, body }`) でつながっているページに送り、ページがブラウザの通知を出す。
+  通知の `tag` を scope と `(id, at)` にするので、ページが複数あっても通知は 1 つにまとまる。ページが 1 つも無ければ出せないが、`fired` にする (出した時点で `fired` の決まりのとおり)
+- Android で通知の許可が無いとき: 前面のサービスの通知も全画面の通知も出ず、止める手段を出せないので、`alarm` は音を 30 秒だけ鳴らして自然に止め (`fired`)、`notify` は出せないまま `fired` にする
 
 ### 6. Android の予約し直し (戻せる。ユーザーが判断する点の 7)
 
@@ -123,26 +133,27 @@
 - SQLite は資格情報で守られる場所に置くので、再起動の後、最初にロックを解くまでは読めず、鳴らない。`BOOT_COMPLETED` はロックを解いた後に届く
 - 考え直す条件: 朝のアラームなど、再起動の後のロック前にも鳴らしたい用途が出たとき (`LOCKED_BOOT_COMPLETED` と device protected storage)
 
-### 7. 鳴らす決まりは、3 つの言語の同じ形の部品にし、1 つの場合の表で縛る (戻せる。ユーザーが判断する点の 11)
+### 7. 鳴らす決まりは、TypeScript と Rust の同じ形の部品にし、1 つの場合の表で縛る (戻せる。ユーザーが判断する点の 11)
 
 - 決まりの部品は、状態 (scope ごとの予約・鳴っている `(id, at, since)`・溜めた出来事・覚えた `(id, at, 忘れる時刻)`) と、時刻を受け取る操作だけを持つ。保存・時計・音・OS の予約には触れない
 - 操作: `replace(scope, firings, now)`・`tick(now)` (過ぎた予約を 60 秒で `missed` か「鳴らす時刻」に分け、5 分経った鳴っているものを止め、1 日過ぎた覚えを忘れる)・
   `ring(scope, id, at, now)` (外側が鳴らせたものを鳴っているにする。`notify` はすぐ `fired`)・`stopAll(now)`・`cancel(scope, id, at)`・`ack(scope, events)`・`retain`・`retainPlugins`・`clearWorkspace`。
   答えは、溜めた出来事と、鳴っている一覧と、OS に入れる予約の一覧と、次に起きる時刻
 - 版ごとの違いは外側に置く: web はページが無い間は `ring` を呼ばない (鳴らせるまで待つ)、Android の受け手は OS の配達で `tick` を通さずに `ring` を呼ぶ、PC の thread は `tick` の「鳴らす時刻」をすぐ `ring` する
-- 場合の表 `client-core/src/firing/firing-cases.json`: 1 つの場合は、操作と時刻の列と、各段の後に期待する答え。TypeScript (`firing-rules.ts`。`firing-book.ts` はその外側になる)・Rust (Tauri に依らない crate `src-tauri/firing`)・
-  Kotlin (`FiringRules.kt`。Android の API に触れない) のテストが同じ表を読む
-- Kotlin のテストは依存を足さずに表を読むため、表から Kotlin のテストのデータ (`FiringCases.kt`) を作る script を置き、vitest が「作ったものが表と同じ」ことを確かめる
-- vitest は `pnpm run check` に入る。Rust (`cargo test -p nomie-firing`) と Kotlin (`gradlew test`) は入れず、Rust と Android のビルド環境で回す (tasks の 4.1)
+- 場合の表 `client-core/src/firing/firing-cases.json`: 1 つの場合は、操作と時刻の列と、各段の後に期待する答え。TypeScript (`firing-rules.ts`。`firing-book.ts` はその外側になる) と Rust (Tauri に依らない crate `src-tauri/firing`) のテストが同じ表を読む
+- Android の `:ring` は決まりを書かず、Rust の crate を JNI で呼ぶ (状態は JSON で渡して答えを受ける。SQLite への読み書きは Kotlin)。`:ring` のプロセスで、アプリの Rust のライブラリを読むか、決まりだけの小さなライブラリを作るかは、tasks 0.6 の結果で決める
+- vitest は `pnpm run check` に入る。Rust (`cargo test -p nomie-firing`) は入れず、Rust のビルド環境で回す (tasks の 4.1)
 - SQLite と AlarmManager と JNI の部分は、実機のシナリオ (tasks 4.2) で確かめる (Robolectric を足さない)
 
 ### 8. Rust のコマンドと TypeScript の口 (戻せる)
 
 - コマンド: `firing_replace` (`{ workspace, plugin, firings }`)・`firing_peek` (`{ workspace, plugin }`)・`firing_ack` (`{ workspace, plugin, events }`)・`firing_retain` (`{ workspaces }`)・`firing_retain_plugins` (`{ workspace, plugins }`)・`firing_clear_workspace` (`{ workspace }`)。
   **データのフォルダは引数で受け取らず、Rust が呼んだ本体 (PC は本体のウィンドウのラベルと世代、Android は QuickJS の本体の `HostRef`) から決める** (今の `db_*`・`shelf_host` と同じ境。本体の中で動くユーザーのプラグインが、ほかのデータのフォルダの予約を読み書きできないように)
-- Rust の中のデータのフォルダの鍵は、データのフォルダの目印のある場所の正規化したパス (`canonical`)。本体を開き直しても同じなので、`retain` で前の予約を片付けられ、`ToHost::Firing` の宛先も引ける
+- Rust の中のデータのフォルダの鍵は、データのフォルダの `id` (UUID。場所に依らない)。本体を開き直しても、フォルダを動かしても同じなので、`retain` で前の予約を片付けられ、`ToHost::Firing` の宛先も引ける。
+  複製したデータのフォルダ (同じ `id`) を同時に開くと、予約は 1 つの鍵に重なる (後から写した本体の一覧になる)
 - `client-core/firing/rust-firing-port.ts` は、呼ぶ関数 (`call`) と、`ToHost::Firing` を受ける登録の関数を受け取って `FiringPort` を作る。`FiringScope.dataFolder` は本体の中だけの値 (`'self'`) にし、Rust には渡さない。答えの JSON は形を確かめ、合わなければ例外にする
-- `rust-host.ts` の、外から来るメッセージの分岐は、`kind` ごとの網羅を型で検査する (知らない `kind` を起動の引数として扱わない)
+- Rust から本体へのメッセージを受ける分岐 (`rust-host.ts` と、PC の本体のページの中継 `host-runner.ts`) は、どちらも種類ごとの網羅を型で検査する (知らない種類を起動の引数として扱ったり、黙って捨てたりしない)。
+  Rust の `ToHost` の種類の一覧は、Rust のテストが書き出す JSON と TypeScript の型を vitest で照らす
 - `engine-host.ts` (Android) と `tauri-host.ts` (PC) は `rust-firing-port.ts` を `startHostSide` に渡す。Linux の確かめの口 (`NOMIE_ENGINE_HOST=1`、`__nomie.platform` が `desktop`) では鳴らす土台を渡さない (`firing: null`)
 
 ### 9. 画面の側の、鳴らす許可を求める口 (戻せる。ユーザーが判断する点の 8)
@@ -166,7 +177,7 @@
 - **本番の版で「裏の同期が予約を書き換える」を実機で早めて確かめるのは debug の版だけ**: release の版は定期の時機を待つ
 - **セキュリティのアプリが試作を「マルウェア」と出した** (moto g24 の Avast/Norton。2026-12-28)。試作は外に出した受け手 (`SpikeRunReceiver`) と、試作 `plugins/media` の外に出したサービス (`PlaybackService`) を持つ。
   本番の `plugins/ring` は何も外に出さない。同じ画面が出るかを tasks の 0.5 で見る
-- **決まりを 3 つの言語に書く** (ユーザーが判断する点の 11): 場合の表で縛るが、表に無い場合の食い違いは残りうる。Rust と Kotlin のテストは `check` に入らない
+- **決まりを 2 つの言語に書く** (ユーザーが判断する点の 11): 場合の表で縛るが、表に無い場合の食い違いは残りうる。Rust のテストは `check` に入らない
 - **Android の強制停止**: 設定の「強制停止」で AlarmManager の予約が消える。次に本体が動いて写すと戻る (Decision 2) が、それまでは鳴らない
 - **JNI の呼び出しは同期で、最初の 1 回は 1 秒ほど止まる**: 本体の QuickJS の thread を止めないよう、コマンドを受ける thread で呼ぶ
 
