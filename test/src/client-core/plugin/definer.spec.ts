@@ -1395,7 +1395,11 @@ describe('端末固有の設定の宣言', () => {
   })
 
   test.each([
-    ['大文字の鍵', { Key: { kind: 'string' }, reason: 'r' }, 'the key must match'],
+    [
+      '大文字の鍵',
+      { Key: { kind: 'string' }, reason: 'r' },
+      'the key must match',
+    ],
     ['数字で始まる鍵', { '1a': { kind: 'string' } }, 'the key must match'],
     ['33 文字の鍵', { ['a'.repeat(33)]: { kind: 'string' } }, 'at most 32'],
   ])('%s は define() がエラーになる', (_, keys, message) => {

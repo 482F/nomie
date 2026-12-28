@@ -193,7 +193,8 @@ export function createDeviceLocalStore({
       )
     },
     /** 鍵の値を消す (「この端末だけの設定」の画面の「消す」) */
-    clear: (plugin: string, key: string) => update(plugin, key, () => undefined),
+    clear: (plugin: string, key: string) =>
+      update(plugin, key, () => undefined),
   }
 }
 

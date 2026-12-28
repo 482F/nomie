@@ -356,9 +356,7 @@ export function createWorkspaceBlobs({
   /** プラグインの一覧の和のうち、使っている record のある中身を、取るものにする */
   function updateWanted() {
     const merged = mergeWants(
-      devices
-        .wantingPlugins()
-        .map((name) => devices.cachedWants(name) ?? [])
+      devices.wantingPlugins().map((name) => devices.cachedWants(name) ?? [])
     )
     sync.setWanted(
       new Map([...merged].filter(([blob]) => referenced?.has(blob)))

@@ -196,7 +196,11 @@ export function createDeviceHost({
       }
     },
     /** 読むだけの関数 (`reads`) を呼ぶ */
-    read(plugin: string, fn: string, args: readonly unknown[]): Promise<unknown> {
+    read(
+      plugin: string,
+      fn: string,
+      args: readonly unknown[]
+    ): Promise<unknown> {
       const entry = entryOf(plugin)
       const reads = entry.part.reads ?? {}
       const read = Object.hasOwn(reads, fn) ? reads[fn] : undefined

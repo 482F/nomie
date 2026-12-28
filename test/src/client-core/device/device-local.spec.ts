@@ -58,10 +58,9 @@ function defineLocalPlugin(v: 1 | 2) {
         },
         async updateAsync(context) {
           // device-local: テスト用 (非同期の関数を渡す)
-          await context.deviceLocal.update(
-            'names',
-            (async () => ['x']) as never
-          )
+          await context.deviceLocal.update('names', (async () => [
+            'x',
+          ]) as never)
           return null
         },
         async keep(context) {
@@ -219,12 +218,10 @@ describe('開くときの片付け', () => {
     await setup.host().close()
     const local = await setup.storage.openDbFile({ localOf: folder })
     try {
-      await local
-        .table(deviceValuesTableDef)
-        .saveAll([
-          { plugin: 'testLocal', key: 'policy', value: 'manual' },
-          { plugin: 'gone', key: 'x', value: 1 },
-        ])
+      await local.table(deviceValuesTableDef).saveAll([
+        { plugin: 'testLocal', key: 'policy', value: 'manual' },
+        { plugin: 'gone', key: 'x', value: 1 },
+      ])
       await local.sql`
         INSERT INTO device_settings (plugin, key, value)
         VALUES ('gone', 'x', '1'), ('testLocal', 'undeclared', '1')
@@ -238,7 +235,9 @@ describe('開くときの片付け', () => {
     const [entry] = terminal.list()
     expect(entry).toMatchObject({ id: handle.id, status: 'opened' })
     const faces =
-      entry?.status === 'opened' ? entry.handle.select({ local: localV2 }) : null
+      entry?.status === 'opened'
+        ? entry.handle.select({ local: localV2 })
+        : null
     expect(await faces!.plugins.local.device.getCount()).toBeNull()
     expect(await faces!.plugins.local.device.getNames()).toEqual(['a'])
     await setup.host().close()
@@ -259,20 +258,21 @@ describe('画面の側の watch', () => {
     const { handle, device } = await open()
     const selected = handle.select({ local: localV1 })!
     const values: (string[] | null)[] = []
-    const stop = selected.watch(
-      async (p) => await p.local.device.getNames(),
-      { next: (value) => values.push(value), error: () => {} }
-    )
+    const stop = selected.watch(async (p) => await p.local.device.getNames(), {
+      next: (value) => values.push(value),
+      error: () => {},
+    })
     await vi.waitFor(() => expect(values).toEqual([null]))
     await device.setNames(['a'])
     await vi.waitFor(() => expect(values).toEqual([null, ['a']]))
     stop()
     expect(
       // @ts-expect-error -- 追跡用の面に書く関数は無い
-      () => selected.watch((p) => p.local.device.setNames(['x']), {
-        next: () => {},
-        error: () => {},
-      })
+      () =>
+        selected.watch((p) => p.local.device.setNames(['x']), {
+          next: () => {},
+          error: () => {},
+        })
     ).toBeTypeOf('function')
   })
 })
@@ -282,7 +282,10 @@ describe('中身を使わないプラグイン', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken: PluginDefinition<any> = {
       ...localV1,
-      device: () => ({ actions: { a: async () => null }, wants: async () => [] }),
+      device: () => ({
+        actions: { a: async () => null },
+        wants: async () => [],
+      }),
     }
     const setup = await setupFileTerminal({ plugins: [broken] })
     disposes.push(() => setup.dispose())

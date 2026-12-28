@@ -228,9 +228,7 @@ export type DevicePart<
   ) => Promisable<void>
 } & (Blob extends true
   ? {
-      wants?: (
-        context: DeviceReadContext<Decls, Blob>
-      ) => Promise<BlobWant[]>
+      wants?: (context: DeviceReadContext<Decls, Blob>) => Promise<BlobWant[]>
     }
   : { wants?: never })
 
@@ -245,10 +243,7 @@ export type AnyDevicePart = {
 
 /** 書く・読む関数の、context を除いた画面から呼ぶ形 */
 export type DeviceFnsWithoutContext<Fns extends DeviceActionFns> = {
-  [fn in keyof Fns]: Fns[fn] extends (
-    context: any,
-    ...args: infer P
-  ) => infer R
+  [fn in keyof Fns]: Fns[fn] extends (context: any, ...args: infer P) => infer R
     ? (...args: P) => R
     : never
 }

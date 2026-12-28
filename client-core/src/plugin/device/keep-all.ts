@@ -45,7 +45,9 @@ export function keepAll() {
 
     return {
       /** 頼んだものを先に、同じ組の中は小さいものから */
-      async wants(context: DeviceReadContext<Decls, true>): Promise<BlobWant[]> {
+      async wants(
+        context: DeviceReadContext<Decls, true>
+      ): Promise<BlobWant[]> {
         const [policy, all] = await Promise.all([
           getPolicy(context),
           context.refs(),
@@ -58,7 +60,10 @@ export function keepAll() {
         for (const { blob } of bySize) {
           const allowMetered = requested.get(blob)
           if (allowMetered !== undefined) {
-            first.push({ blob, allowMetered: policy === 'always' || allowMetered })
+            first.push({
+              blob,
+              allowMetered: policy === 'always' || allowMetered,
+            })
           } else if (policy !== 'manual') {
             automatic.push({ blob, allowMetered: policy === 'always' })
           }

@@ -18,7 +18,9 @@ export type WatchDeviceSource = {
   /** 端末の部分の読むだけの関数を呼ぶ */
   callRead: (plugin: string, fn: string, args: unknown[]) => Promise<unknown>
   /** 端末固有の設定の変化 (`deviceLocalChanged`) を購読し、止める関数を返す */
-  subscribeDeviceLocalChanged: (listener: (plugin: string) => void) => () => void
+  subscribeDeviceLocalChanged: (
+    listener: (plugin: string) => void
+  ) => () => void
 }
 
 /** 依存のうち、端末固有の設定の変化を表す名前 (プラグインの名前と重ならない) */

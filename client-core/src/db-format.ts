@@ -395,9 +395,7 @@ export async function reconcileFormats(
       if (record !== undefined) {
         if (
           spec.addableOnOpen &&
-          !stringsOf(spec.format['names']).every((name) =>
-            names.includes(name)
-          )
+          !stringsOf(spec.format['names']).every((name) => names.includes(name))
         ) {
           // 開く経路で作る持ち主は、記録があって表が無いことも違いにする (記録の有無で作るかを決めるため)
           changed.push(spec.owner)

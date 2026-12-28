@@ -13,6 +13,7 @@
     "scan:deps": "osv-scanner scan source --lockfile=pnpm-lock.yaml --lockfile=client-tauri/src-tauri/Cargo.lock"
   },
   "devDependencies": {
+    "@nomie/eslint-rules": "workspace:*",
     "@vue/eslint-config-prettier": "^10.2.0",
     "@vue/eslint-config-typescript": "^14.6.0",
     "eslint": "^9.39.2",
