@@ -16,6 +16,7 @@ describe('web 版の CSP', () => {
       "worker-src 'self' blob:",
       "connect-src 'self' https: wss: ws:",
       "img-src 'self' blob: data: https:",
+      "media-src 'self' blob:",
       "style-src 'self' 'unsafe-inline'",
       "object-src 'none'",
       "base-uri 'none'",

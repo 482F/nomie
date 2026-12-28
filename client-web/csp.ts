@@ -4,6 +4,7 @@
  * - script-src の blob: は、ユーザーのプラグインの写しと共有のモジュールの再 export (blob: の module)。'wasm-unsafe-eval' は sqlite-wasm
  * - worker-src の blob: は、tsutil の openSqliteWasm が本体の Worker の中で DB の Worker を blob: の入口で作るため
  * - connect-src の https:・wss:・ws: は、中継サーバ (ユーザーが URL を入れる) と https の写しの取得
+ * - media-src の blob: は、中身 (file プラグインの添付や曲) を Blob URL にして <audio>・<video> に渡すため
  * - style-src の 'unsafe-inline' は、Vue の style の束縛と、写しの style を入れる `<style>` の要素
  * dev サーバ (vite の HMR は inline の script を使う) と Tauri 版 (Tauri の CSP の設定は別に決める。backlog) には入れない
  */
@@ -15,6 +16,7 @@ export const contentSecurityPolicy = [
   "worker-src 'self' blob:",
   "connect-src 'self' https: wss: ws:",
   "img-src 'self' blob: data: https:",
+  "media-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   "object-src 'none'",
   "base-uri 'none'",

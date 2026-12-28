@@ -210,8 +210,18 @@ try {
     radio.click()
   })
   await sleep(1000)
+  // 再生する (中身を Blob URL にして <audio> に渡す。CSP の media-src が blob: を許していないと読めない)
+  await page
+    .locator(vis + '.music-tracks__row')
+    .first()
+    .dblclick()
+  await sleep(3000)
+  const playError = (await text(page)).includes('曲を読めませんでした')
   const csp = await cspViolations(page)
-  check(csp.length === 0, `写しの画面で CSP の違反が無い (${csp.join(', ')})`)
+  check(
+    csp.length === 0 && !playError,
+    `写しの画面で曲を再生しても、CSP の違反も「曲を読めませんでした」も出ない (${csp.join(', ')})`
+  )
 
   await go(page, '#/plugins')
   await button(page, '写しを読んで開き直す').click()

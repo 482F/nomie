@@ -202,6 +202,21 @@ try {
   await sleep(1000)
   await checkCsp(s, 'on the plugin screen')
 
+  // 再生する (中身を Blob URL にして <audio> に渡す。CSP の media-src が blob: を許していないと読めない)
+  await s.exec(
+    `const row = document.querySelector('.tab-pane:not(.tab-pane--hidden) .music-tracks__row');
+     row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true`
+  )
+  await sleep(3000)
+  const playback = await s.exec(
+    `return { csp: window.__csp || [], text: document.querySelector('.tab-pane:not(.tab-pane--hidden)').innerText.includes('曲を読めませんでした') }`
+  )
+  log('playback', JSON.stringify(playback))
+  check(
+    playback.csp.length === 0 && !playback.text,
+    `曲を再生しても CSP の違反も「曲を読めませんでした」も出ない (${playback.csp.join(', ')})`
+  )
+
   // 始め直しても残る (本体が写しの DB を開き直す)
   await go(s, '#/plugins')
   await s.waitText('写しを読んで開き直す')

@@ -168,13 +168,14 @@ Non-Goals:
 - web 版のビルド (`vite build`) の `index.html` に、vite の plugin で meta を足す。dev サーバ (Tauri の dev も同じ番号 35942 を読む) と、`TAURI_ENV_PLATFORM` があるビルド (Tauri の CLI から呼ばれたもの) には足さない:
   ```
   default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:;
-  connect-src 'self' https: wss: ws:; img-src 'self' blob: data: https:; style-src 'self' 'unsafe-inline';
+  connect-src 'self' https: wss: ws:; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline';
   object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'
   ```
 
   - `ws:` は、LAN や Tailscale の中継サーバに `ws://` でつなぐため (2026-12-25 にユーザーが、問題が起きるまで今のままと決めた)
   - `connect-src` を https: 全体にするのは、プラグインが外へ取りに行くため (RSS など)
   - `unsafe-eval` は入れない。Vue の template はビルド時にコンパイルする
+  - `media-src` の blob: は、中身を Blob URL にして `<audio>`・`<video>` に渡すため (2026-12-28 に足した。無いと default-src に落ちて、音楽プレイヤーの再生が「曲を読めませんでした」になった)
 - meta の CSP は、Worker (本体) には効かない (Worker の CSP は Worker のスクリプトの応答で決まる)。本体は HTML を描かないので、受け入れる
 - 目的は、本文や後の Markdown の描画からの注入を止めること。プラグインは本体とページの文脈で動くので、CSP はプラグインを縛らない
 - Tauri 版は、保存先の change の後で `app.security.csp` に同じ中身と Tauri の通り道を書き、各 webview で確かめる
