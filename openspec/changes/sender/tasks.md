@@ -1,0 +1,47 @@
+# Tasks
+
+検証は `pnpm run check` (type-check → test → lint)。client-core を変えたら `pnpm run mutate --since <着手したときのコミット>` も走らせる。
+
+## 0. 前提
+
+- [ ] 0.1 pinipi の change `drop-box` と、change `device-local-timer` (`addableOnOpen`) が入っていることを確かめる。`addableOnOpen` が印のある複数の表を扱えることを確かめる (design Decision 7 の条件)。無ければ止める
+- [ ] 0.2 送り手の lamport が小さいことで書き換わる値が、宣言できる type に無いことを、宣言する最初の type の change (RSS) で点検すると決め、backlog に書く
+
+## 1. テスト (先に書き、今の版で落ちることを確かめる)
+
+- [ ] 1.1 `test/src/client-core/plugin/builtin/sender.spec.ts` と、`fixture/sender.ts`・`commands/sender.ts` (収束)。spec `builtin-sender` のシナリオ
+- [ ] 1.2 `test/src/client-core/plugin/sendable.spec.ts` と型のテスト。spec `plugin` の宣言のシナリオ (テスト用のプラグインに宣言を足す)
+- [ ] 1.3 `test/src/client-core/drop-intake.spec.ts` (c2c の helper の中継サーバで、投函口を使う)。spec `drop-intake` のシナリオ (lamport の上限、宣言されていない type、並ぶ取り消し、初めて取り出す端末、暗号の無い端末を含む)
+- [ ] 1.4 `test/src/client-core/sender-register.spec.ts` と `test/src/sender/sender.spec.ts`。spec `sender-runtime` のシナリオ
+- [ ] 1.5 spec `db-format` の、表の無い端末固有の DB を開くシナリオ
+
+## 2. 実装
+
+- [ ] 2.1 定義の builder の `.sendable` (DB の形式の記録には入れない)。投函の本文の形をコアの形式の固定 (`core-format.ts`・`core-format.json`) に足す
+- [ ] 2.2 `client-core/src/plugin/builtin/sender/` と、ビルトインの一覧・形式と収束の固定ファイル (`UPDATE_FORMAT=1 pnpm run test`)
+- [ ] 2.3 `client-core/src/internal-tables.ts` に `drop_cursor` と `drop_pending` (`addableOnOpen`)、`internal-tables.json` を手で直す
+- [ ] 2.4 `plugin-runtime.ts` の `applyReceived` の内側を分け、`applyDropped` (照らし合わせを同じ `exclusive` の中で) を足す。`applied` の出どころ `dropped` と、operationSync が配る対象への追加。欠番の取り寄せが空で終わった欠番を接続の間覚える
+- [ ] 2.5 `client-core/src/drop-intake.ts` (取り出しと照らし直しの 1 本の列・保留・読んだ番号・`dropRejected`・`dropsMissed`・`unsupported`) と、`workspace.ts` の開く手順と接続の手順への組み込み
+- [ ] 2.6 ハンドルの `registerSender`・`revokeSender`・`listSenders` と、接続したときの取り消しの後追い。境 (`terminal-channel/`) を越える口
+- [ ] 2.7 パッケージ `sender/` (`@nomie/sender`: `initSender`・`openSender`・`send`・`flush`・`setServerUrl`。公開の口を 1 本の列に通す)。`eslint.config.ts` に境界 (Node だけ。client-web と test を import しない)
+- [ ] 2.8 client-web の送り手の画面 (vueutil の部品。足りない部品は vueutil に足す)
+
+## 3. 確認
+
+- [ ] 3.1 照らし合わせを 1 つずつ外して、対応するテストが落ちることを確かめる (公開鍵・取り消し・actor・user・allowed・宣言・lamport・seq・lamport の順・本文の形と版・failed)
+- [ ] 3.2 `pnpm run check`、`pnpm run test:yield`、変異テスト。生き残りは理由を報告に書く
+- [ ] 3.3 `node client-web/scripts/browser-check.ts` (本体と境を変えるので)。Chromium で X25519 と Ed25519 の取り込みが動くこと
+- [ ] 3.4 Windows の Tauri 版で、投函を取り込めることを確かめる (WebView2 の X25519・Ed25519)
+
+## 4. 文書
+
+- [ ] 4.1 architecture.md に「送り手は投函口から取り込む」を足し (前提・考え直す条件・守る仕組み)、「サーバは中継のみ」「ユーザとログイン」(自動の取り込みの user) を直す。
+      backlog に残る限界 (欠番、取り消しで捨てる投函、送り手の DB の写し、Android の部品 (段取りの 4)、パスワードを変える画面での取り消しの記録) を書く
+- [ ] 4.2 archive して specs に反映する (operation-sync の「リアルタイムの配布」に、`origin: 'dropped'` を配ることを書き足す)
+
+## この change の後
+
+- [ ] 5.0 パスワードを生成する機能 (backlog) を、5.2 で送り手を VPS に置く前に作る (design の判断の点 9)
+
+- [ ] 5.1 change `android-drop-crypto`: change `android-sync-engine` の後で、QuickJS の本体の polyfill に X25519 と Ed25519 を足す (design の段取りの 4)。最初に Rust の crate と moto g24 での速さを確かめる
+- [ ] 5.2 RSS のプラグインの change で、送ってよい type の宣言と、VPS で動かす送り手の処理を作る。ユーザーのプラグインにするなら、`.sendable` の API への公開と、Node で定義を読むこと
