@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import { computed, shallowRef } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   useEntries,
   useHandleStatus,
@@ -9,6 +10,8 @@ import {
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
 import DeviceLocalPanel from './DeviceLocalPanel.vue'
 import LoginDialog from './LoginDialog.vue'
+import { defaultScreen, uiPlugins } from './ui-plugins.ts'
+import { canLink, workspaceLocation } from './url.ts'
 
 /*
  * ワークスペースの外枠: 名前・サーバの URL・接続の状態・ログイン中のユーザと、ログイン・ログアウト。
@@ -27,6 +30,34 @@ const entries = useEntries()
 const serverUrl = computed(() => {
   const entry = entries.value.find((entry) => entry.id === handle.value?.id)
   return entry?.local ? 'サーバにつながない' : entry?.serverUrl
+})
+/**
+ * 画面への link: 既定の画面と、このワークスペースが使う写しの UI プラグイン (名前が `<作者>.<名前>`) の画面。
+ * Tauri 版には URL の欄が無いので、写しの画面にはここから移る (change tauri-user-plugins)
+ */
+const screens = computed(() => {
+  const entry = entries.value.find((entry) => entry.id === handle.value?.id)
+  const current = handle.value
+  if (!entry || !current || !canLink(entry)) {
+    return []
+  }
+  const used = new Set(current.getPluginNames())
+  const copyScreens = [...uiPlugins.values()]
+    .filter(
+      (ui) =>
+        ui.name.includes('.') &&
+        Object.values(ui.plugins).every((def) => used.has(def.name))
+    )
+    .flatMap((ui) =>
+      Object.keys(ui.components).map((screen) => ({
+        label: `${ui.name} の ${screen}`,
+        to: workspaceLocation(entry, { ui: ui.name, screen }),
+      }))
+    )
+  return [
+    { label: 'タイムライン', to: workspaceLocation(entry, defaultScreen) },
+    ...copyScreens,
+  ]
 })
 const dialogOpen = shallowRef(false)
 /** 「この端末だけの設定」を出しているか */
@@ -75,6 +106,16 @@ async function logout() {
       >
         この端末だけの設定
       </UiButton>
+      <nav v-if="screens.length > 1" class="workspace-screens">
+        <RouterLink
+          v-for="screen in screens"
+          :key="screen.label"
+          :to="screen.to"
+          class="workspace-screen"
+        >
+          {{ screen.label }}
+        </RouterLink>
+      </nav>
       <p v-if="error" class="header-error">{{ error }}</p>
       <DeviceLocalPanel
         v-if="deviceLocalOpen"
@@ -92,3 +133,11 @@ async function logout() {
     </p>
   </header>
 </template>
+
+<style scoped>
+.workspace-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em 1em;
+}
+</style>

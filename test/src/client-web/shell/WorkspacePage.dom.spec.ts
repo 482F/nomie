@@ -1,4 +1,8 @@
 import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
+import { addUserUiPlugins } from '@nomie/client-web/src/shell/ui-plugins.ts'
+import { messagePluginDef } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import type { PluginDefinition } from '@nomie/client-core/plugin/type.ts'
+import { defineComponent, h } from 'vue'
 import { describe, expect, test } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import {
@@ -214,5 +218,45 @@ describe('この端末だけの設定', () => {
 
     await wrapper.find('button.close-device-local').trigger('click')
     await waitUntil(() => !wrapper.find('.device-local-panel').exists())
+  })
+})
+
+describe('画面への link', () => {
+  test('外枠に既定の画面と、このワークスペースが使う写しの UI プラグインの画面への link を出し、押すとその画面に移る', async () => {
+    const screen = defineComponent(
+      () => () => h('p', { class: 'copy-screen' }, '写しの画面')
+    )
+    addUserUiPlugins('f482.seen', [
+      {
+        name: 'f482.seen',
+        plugins: { message: messagePluginDef },
+        components: { main: screen },
+      },
+    ])
+    // このワークスペースが読み込んでいないプラグインを使う UI プラグインの画面は出さない
+    addUserUiPlugins('f482.unseen', [
+      {
+        name: 'f482.unseen',
+        plugins: {
+          absent: { name: 'f482.absent' } as unknown as PluginDefinition<any>,
+        },
+        components: { main: screen },
+      },
+    ])
+    const host = await startHost({ entries: [entry('ws://b:1', 'ws1')] })
+    const { wrapper } = await mountShell(
+      host.terminal,
+      '/w/b:1/ws1/chat/timeline'
+    )
+    await waitUntil(() => wrapper.find('.workspace-screens').exists())
+
+    const links = wrapper.findAll('.workspace-screen')
+    expect(links.map((link) => link.text())).toEqual([
+      'タイムライン',
+      'f482.seen の main',
+    ])
+    await links[1]!.trigger('click')
+    await waitUntil(() => wrapper.find('.copy-screen').exists())
+    expect(currentPath()).toBe('/w/b:1/ws1/f482.seen/main')
   })
 })
