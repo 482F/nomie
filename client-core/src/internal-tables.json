@@ -90,6 +90,20 @@
             ]
           }
         }
+      },
+      {
+        "kind": "device",
+        "name": "device_settings",
+        "format": {
+          "names": ["device_settings"],
+          "table": {
+            "types": { "key": "string", "plugin": "string", "value": "json" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"key\" TEXT NOT NULL,\"plugin\" TEXT NOT NULL,\"value\" TEXT NOT NULL CHECK(\"value\" IS NULL OR CASE WHEN JSON_VALID(\"value\")THEN JSON_TYPE(\"value\")<> 'null' ELSE 0 END),PRIMARY KEY(\"plugin\",\"key\"))STRICT"
+            ]
+          }
+        },
+        "addableOnOpen": true
       }
     ],
     "blob": [

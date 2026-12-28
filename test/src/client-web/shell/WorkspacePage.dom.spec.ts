@@ -190,3 +190,29 @@ describe('ログインのダイアログ', () => {
     expect(wrapper.find('.user').text()).toBe('ログインしていません')
   })
 })
+
+describe('この端末だけの設定', () => {
+  test('外枠のボタンで開くと、ビルトインの file の取り方の設定を値なしで並べ、閉じるで消える', async () => {
+    const host = await startHost({ entries: [entry('ws://b:1', 'ws1')] })
+    const { wrapper } = await mountShell(
+      host.terminal,
+      '/w/b:1/ws1/chat/timeline'
+    )
+    await waitUntil(() => wrapper.find('.workspace-header').exists())
+
+    await wrapper.find('button.open-device-local').trigger('click')
+    await waitUntil(() => wrapper.find('.device-local-plugin').exists())
+    expect(wrapper.find('.device-local-panel h2').text()).toBe(
+      'この端末だけの設定'
+    )
+    expect(wrapper.find('.device-local-empty').exists()).toBe(false)
+    const policy = wrapper.find(
+      '.device-local-entry[data-key="keep-all-policy"]'
+    )
+    expect(wrapper.find('.device-local-plugin h3').text()).toContain('file')
+    expect(policy.find('.device-local-bytes').text()).toBe('値なし')
+
+    await wrapper.find('button.close-device-local').trigger('click')
+    await waitUntil(() => !wrapper.find('.device-local-panel').exists())
+  })
+})

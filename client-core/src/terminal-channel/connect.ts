@@ -9,6 +9,7 @@ import {
 import { describePluginFormat, isSamePluginFormat } from '../plugin-format.ts'
 import type {
   ExposedDevice,
+  ExposedDeviceReads,
   ExposedFace,
   JsonValue,
   LoadedPluginOf,
@@ -20,6 +21,8 @@ import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
 import { watchReads, type WatchReceivers, type WatchSearch } from '../watch.ts'
 import type { LocalConnectInput } from '../local-workspace.ts'
 import type { LoadedPluginInfo } from '../workspace.ts'
+import type { DeviceLocalEntry } from '../device/device-local.ts'
+import type { FiringScope } from '../firing/type.ts'
 import {
   createHandleBlobs,
   type BlobRequester,
@@ -42,6 +45,7 @@ import type {
   Notification,
   OpenFailure,
   Request,
+  RingingItem,
   TerminalPort,
   SecretStoreState,
 } from './type.ts'
@@ -64,7 +68,14 @@ export type Selected<Defs extends PluginDefs> = {
    */
   watch: <T>(
     fn: (
-      p: TrackedFace<{ [key in keyof Defs]: LoadedPluginOf<Defs[key]> }>,
+      p: {
+        [key in keyof Defs]: TrackedFace<{
+          [key in keyof Defs]: LoadedPluginOf<Defs[key]>
+        }>[key] & {
+          /** 端末の部分の読むだけの関数 (`reads`)。呼んだら、端末固有の設定の変化でも実行し直す */
+          device: ExposedDeviceReads<LoadedPluginOf<Defs[key]>>
+        }
+      },
       search: WatchSearch
     ) => Promisable<T>,
     receivers: WatchReceivers<T>
@@ -90,6 +101,9 @@ export type {
   BlobTarget,
 } from '../blob/type.ts'
 export type { HandleBlobs } from './blobs.ts'
+export type { DeviceLocalEntry } from '../device/device-local.ts'
+export type { RingingItem } from './type.ts'
+export type { FiringScope } from '../firing/type.ts'
 
 /** 画面の側のハンドルの event */
 export type WorkspaceHandleEvents = {
@@ -140,6 +154,7 @@ type HandleNotification = Extract<
       | 'broken'
       | 'syncFailed'
       | 'incompatibleAlly'
+      | 'deviceLocalChanged'
       | 'blobsChanged'
   }
 >
@@ -158,8 +173,11 @@ function createHandle(state: HandleState, requester: BlobRequester) {
   let user = state.user
   let connection = state.connection
   const events = createTypedEventTarget<WorkspaceHandleEvents>()
-  /** 本体の `changed` (watch が購読する) */
-  const changes = createTypedEventTarget<{ changed: { plugins: string[] } }>()
+  /** 本体の `changed` と `deviceLocalChanged` (watch が購読する) */
+  const changes = createTypedEventTarget<{
+    changed: { plugins: string[] }
+    deviceLocalChanged: { plugin: string }
+  }>()
   const blobsEvents = createTypedEventTarget<BlobsEvents>()
   /** 動いている watch の止める関数 */
   const watches = new Set<() => void>()
@@ -178,6 +196,25 @@ function createHandle(state: HandleState, requester: BlobRequester) {
     assertOpen()
     assertJsonArgs(args)
     return await request({ type: 'core', workspace: id, plugin, fn, args })
+  }
+
+  /** 端末の部分の関数を、境の要求で呼ぶ */
+  async function callDevice(
+    plugin: string,
+    fn: string,
+    read: boolean,
+    args: unknown[]
+  ) {
+    assertOpen()
+    assertJsonArgs(args)
+    return await request({
+      type: 'device',
+      workspace: id,
+      plugin,
+      fn,
+      read,
+      args,
+    })
   }
 
   /** 検索を、境の要求で行う。`signal` が中止されたら、本体に打ち切りの要求 (`cancelSearch`) を送る */
@@ -265,29 +302,31 @@ function createHandle(state: HandleState, requester: BlobRequester) {
                 (...args: unknown[]) => callCore(def.name, fn, args),
               ])
           ),
-          device: Object.fromEntries(
-            plugins.get(def.name)!.deviceFns.map((fn) => [
-              fn,
-              async (...args: unknown[]) => {
-                assertOpen()
-                assertJsonArgs(args)
-                return await request({
-                  type: 'device',
-                  workspace: id,
-                  plugin: def.name,
-                  fn,
-                  args,
-                })
-              },
-            ])
-          ),
+          device: Object.fromEntries([
+            ...plugins
+              .get(def.name)!
+              .deviceFns.map((fn) => [
+                fn,
+                (...args: unknown[]) => callDevice(def.name, fn, false, args),
+              ]),
+            ...plugins
+              .get(def.name)!
+              .deviceReads.map((fn) => [
+                fn,
+                (...args: unknown[]) => callDevice(def.name, fn, true, args),
+              ]),
+          ]),
         },
       ])
     )
     const watched = Object.fromEntries(
       Object.entries(defs).map(([key, def]) => [
         key,
-        { name: def.name, coreFns: plugins.get(def.name)!.coreFns },
+        {
+          name: def.name,
+          coreFns: plugins.get(def.name)!.coreFns,
+          deviceReads: plugins.get(def.name)!.deviceReads,
+        },
       ])
     )
     return {
@@ -306,6 +345,17 @@ function createHandle(state: HandleState, requester: BlobRequester) {
                 ({ detail }) => listener(detail.plugins)
               )
               return abort
+            },
+            device: {
+              callRead: (plugin, fn, args) =>
+                callDevice(plugin, fn, true, args),
+              subscribeDeviceLocalChanged(listener) {
+                const { abort } = changes.addEventListener(
+                  'deviceLocalChanged',
+                  ({ detail }) => listener(detail.plugin)
+                )
+                return abort
+              },
             },
           },
           watched,
@@ -354,6 +404,30 @@ function createHandle(state: HandleState, requester: BlobRequester) {
     /** 接続の状態 (写し) */
     getConnection(): ConnectionState {
       return connection
+    },
+    /** 端末固有の設定 (「この端末だけの設定」の画面)。プラグインの公開面とは別 */
+    deviceLocal: {
+      /** 読み込んだプラグインの宣言の鍵ごとの、理由と今の値の大きさ (バイト。値が無ければ null) */
+      async describe(): Promise<DeviceLocalEntry[]> {
+        assertOpen()
+        return (await request({
+          type: 'describeDeviceLocal',
+          workspace: id,
+        })) as DeviceLocalEntry[]
+      },
+      /** 鍵の値を消す */
+      async clear(plugin: string, key: string): Promise<void> {
+        assertOpen()
+        await request({ type: 'clearDeviceLocal', workspace: id, plugin, key })
+      },
+      /** 端末固有の設定の変化を購読し、止める関数を返す */
+      onChanged(listener: (plugin: string) => void): () => void {
+        const { abort } = changes.addEventListener(
+          'deviceLocalChanged',
+          ({ detail }) => listener(detail.plugin)
+        )
+        return abort
+      },
     },
     /** handle でログインする。`login` と `logout` は、どの通り道から呼んでも、本体に届いた順に 1 つずつ行う */
     async login(handle: string, displayName: string): Promise<void> {
@@ -411,6 +485,11 @@ function createHandle(state: HandleState, requester: BlobRequester) {
             events.dispatchEvent('incompatibleAlly', {
               detail: { allyId, version },
             })
+        }
+        case 'deviceLocalChanged': {
+          const { plugin } = notification
+          return () =>
+            changes.dispatchEvent('deviceLocalChanged', { detail: { plugin } })
         }
         case 'blobsChanged': {
           const { blobs } = notification
@@ -474,7 +553,11 @@ export async function connectTerminal(port: TerminalPort) {
     changed: { id: string; type: 'added' | 'removed' | 'updated' }
     /** 本体の端末の層が閉じた (か、境の本体の側を終えた)。1 回だけ出す */
     closed: undefined
+    /** 鳴っている予約が変わった (web 版)。event を出す時点で、`ringing()` はその変化を反映している */
+    ringingChanged: undefined
   }>()
+  /** 鳴っている予約 (知らせで受け取る) */
+  let ringing: RingingItem[] = []
   const ready = Promise.withResolvers<void>()
   /** 状態を受け取った */
   let connected = false
@@ -599,6 +682,12 @@ export async function connectTerminal(port: TerminalPort) {
       case 'setupFailed':
         fail(new TerminalSetupFailedError({ reason: notification.reason }))
         return
+      case 'ringing':
+        ringing = notification.ringing
+        later(() =>
+          events.dispatchEvent('ringingChanged', { detail: undefined })
+        )
+        return
       case 'terminalClosed':
         markClosed(later)
         return
@@ -655,6 +744,7 @@ export async function connectTerminal(port: TerminalPort) {
       case 'broken':
       case 'syncFailed':
       case 'incompatibleAlly':
+      case 'deviceLocalChanged':
       case 'blobsChanged': {
         const entry = entries.get(notification.workspace)
         if (entry?.status === 'opened') {
@@ -713,6 +803,14 @@ export async function connectTerminal(port: TerminalPort) {
     /** 閉じた状態か (本体の端末の層が閉じたか、境の本体の側を終えた) */
     isClosed(): boolean {
       return closed
+    },
+    /** 鳴らす土台 (web 版): 鳴っている予約と、止める口 */
+    firing: {
+      ringing: (): RingingItem[] => ringing,
+      /** 鳴っている予約を止める */
+      async stop(scope: FiringScope, id: string, at: number): Promise<void> {
+        await request({ type: 'stopFiring', scope, id, at })
+      },
     },
     /**
      * 接続の設定とプラグインの定義の組でワークスペースを開き、ハンドルと、渡した定義の組の公開面と `watch` を返す。

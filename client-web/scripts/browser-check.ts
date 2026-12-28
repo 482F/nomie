@@ -577,7 +577,7 @@ const samplePlugin = {
   'nomie-plugin.json': JSON.stringify({
     name: 'f482.sample',
     version: '1',
-    apiVersion: 1,
+    apiVersion: 2,
     core: 'core.js',
     ui: 'ui.js',
     style: 'ui.css',
@@ -1044,7 +1044,7 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: '中身の DB を捨てている間に引き継がれても、端末固有の値が残る',
+    name: '中身の DB を捨てている間に引き継がれても、端末固有の DB が残る',
     server: 'dev',
     async run(context, server) {
       const first = await openCheckPage(context, server, 'first')
@@ -1053,7 +1053,7 @@ const scenarios: Scenario[] = [
       await call(first, 'importContent', id, 4, 1)
       await closeTab(first)
       const writer = await openCheckPage(context, server, 'writer')
-      await call(writer, 'writeDeviceValue', 'file', 'policy', 'manual')
+      const registration = await call(writer, 'readRegistration')
       await closeTab(writer)
       const a = await openCheckPage(context, server, 'A')
       expectEqual(await connect(a), connected, 'A: connect')
@@ -1068,10 +1068,15 @@ const scenarios: Scenario[] = [
       await closeTab(a)
       await closeTab(b)
       const reader = await openCheckPage(context, server, 'reader')
+      // 開くときに足すビルトインの名前 (user) で、開くプラグインの名前の一覧は伸びる。actorId と端末の印が変わらないことを見る
+      const actorOf = (rows: unknown) =>
+        (rows as { actorId: string; deviceMark: string }[]).map(
+          ({ actorId, deviceMark }) => ({ actorId, deviceMark })
+        )
       expectEqual(
-        await call(reader, 'readDeviceValues'),
-        [{ plugin: 'file', key: 'policy', value: 'manual' }],
-        'device values after the takeover'
+        actorOf(await call(reader, 'readRegistration')),
+        actorOf(registration),
+        'registration after the takeover'
       )
     },
   },

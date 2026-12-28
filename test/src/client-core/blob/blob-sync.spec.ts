@@ -374,6 +374,7 @@ describe('相手の失敗', () => {
     const blob = await a.save('f', chunksContent(2))
     const b = await createDevice(settings)
     await b.waitForStatus(blob, 'stored')
+    await b.plugins.file.device.setPolicy('manual')
     await b.plugins.file.device.evict([blob])
     // a は、中身の DB を開く前につながる
     const stop = a.setup.storage.gate.stop({ call: 'openBlobDb' })
@@ -787,6 +788,7 @@ describe('この端末から消す', () => {
     const imported = await b.save('g', chunksContent(3, 1))
     await a.waitForStatus(imported, 'stored')
     await a.setup.host().close()
+    await b.plugins.file.device.setPolicy('manual')
     expect(await b.plugins.file.device.evict([fetched, imported])).toEqual({
       kept: [],
     })
@@ -806,6 +808,7 @@ describe('この端末から消す', () => {
     })
     expect(await a.status(blob)).toBe('stored')
     await a.plugins.repository.device.select('r')
+    await a.plugins.file.device.setPolicy('manual')
     expect(await a.plugins.file.device.evict([blob])).toEqual({ kept: [blob] })
     await a.plugins.repository.device.unselect('r')
     expect(await a.status(blob)).toBe('notRequested')
@@ -815,13 +818,16 @@ describe('この端末から消す', () => {
     const { settings } = newWorkspace()
     const a = await createDevice(settings)
     const blob = await a.save('f', chunksContent(30))
-    const b = await createDevice(settings)
+    const b = await createDevice(settings, { metering: 'reported' })
+    await b.plugins.file.device.setPolicy('manual')
+    await b.terminal.setMetered(false)
     const evicted = Promise.withResolvers<unknown>()
     b.onChunk((writes) => {
       if (writes === 5) {
         evicted.resolve(b.plugins.file.device.evict([blob]))
       }
     })
+    await b.plugins.file.device.fetch([blob], { allowMetered: false })
     await evicted.promise
     expect(await b.status(blob)).toBe('notRequested')
     await expectStopped(b, 30)
@@ -891,11 +897,11 @@ describe('何を取るか', () => {
         const part = keepAll()(context)
         return {
           ...part,
-          async wants() {
+          async wants(context: Parameters<typeof part.wants>[0]) {
             if (fails) {
               throw new Error('broken wants')
             }
-            return await part.wants()
+            return await part.wants(context)
           },
         }
       },
@@ -936,7 +942,7 @@ describe('何を取るか', () => {
     expect(await b.status(source.blob)).toBe('notRequested')
   })
 
-  test('検索の結果の画像をすべて取り、開き直しても続きから取る', async () => {
+  test('検索の結果の画像をすべて取る。頼んだことは開き直すと消え、もう一度頼むと続きから取る', async () => {
     const { settings } = newWorkspace()
     const a = await createDevice(settings)
     const wanted = [
@@ -993,6 +999,13 @@ describe('何を取るか', () => {
     await reached.promise
     await b.restart()
     await b.terminal.setMetered(false)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(b.chunkWrites()).toBeLessThan(40)
+    expect(
+      (await b.blobs.states(wanted)).every(
+        ({ status }) => status !== 'stored' && status !== 'fetching'
+      )
+    ).toBe(true)
     const stored = new Set<string>()
     b.blobs.addEventListener('changed', ({ detail }) => {
       for (const { blob, state } of detail.blobs) {
@@ -1001,6 +1014,7 @@ describe('何を取るか', () => {
         }
       }
     })
+    await b.plugins.file.device.fetch(wanted, { allowMetered: false })
     await vi.waitFor(() => expect(stored.size).toBe(2), { timeout: 5000 })
     expect([...stored].toSorted()).toEqual(wanted.toSorted())
     expect(b.chunkWrites()).toBe(40)
@@ -1010,7 +1024,7 @@ describe('何を取るか', () => {
     ])
   })
 
-  test('検索の結果の画像を消すと、開き直しても自動では取り直さない。開くか求めると戻る', async () => {
+  test('取り方が manual の端末で検索の結果の画像を消すと、開き直しても取らない。開くか頼むと戻る', async () => {
     const { settings } = newWorkspace()
     const a = await createDevice(settings)
     const images = [
@@ -1037,6 +1051,7 @@ describe('何を取るか', () => {
       },
       { mediaTypes: ['image/*'] }
     )
+    await b.plugins.file.device.setPolicy('manual')
     await b.plugins.file.device.evict(listed.map(({ blob }) => blob))
     await b.restart()
     await b.waitForConnected()

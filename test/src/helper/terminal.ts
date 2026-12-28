@@ -1,4 +1,6 @@
 import type { RegistrationPasswords } from '@nomie/client-core/registration-password.ts'
+import type { FiringPort } from '@nomie/client-core/firing/type.ts'
+import type { Ringer } from '@nomie/client-core/terminal-channel/type.ts'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
@@ -770,6 +772,8 @@ export function serveSetup(
     passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
     ensurePluginsByFolder?: ReadonlyMap<string, readonly string[]>
+    firing?: { port: FiringPort; dataFolder: string } | null
+    ringer?: Ringer
   } = {}
 ) {
   const setup = createTerminal({
@@ -783,8 +787,9 @@ export function serveSetup(
     ensurePlugins: options.ensurePlugins,
     ensurePluginsByFolder: options.ensurePluginsByFolder,
     blobOptions: { ...defaultBlobOptions, ...options.blobOptions },
+    firing: options.firing ?? null,
   })
-  const served = serveTerminal(setup)
+  const served = serveTerminal(setup, { ringer: options.ringer })
   let ports: MessagePort[] = []
 
   function closePorts() {
@@ -866,11 +871,15 @@ export async function setupTerminal(
     deviceMark?: string
     passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
+    /** 鳴らす土台の保存先の口とデータのフォルダ (省略すると写さない。用意し直すときも同じ口) */
+    firing?: { port: FiringPort; dataFolder: string } | null
+    /** 鳴っている予約を画面の側に知らせるもの (省略すると知らせない) */
+    ringer?: Ringer
   } = {}
 ) {
   const storage = options.storage ?? createMemoryStorage()
-  const { reconnect, metering, blobOptions } = options
-  const rest = { storage, reconnect, metering, blobOptions }
+  const { reconnect, metering, blobOptions, firing, ringer } = options
+  const rest = { storage, reconnect, metering, blobOptions, firing, ringer }
   let plugins = options.plugins ?? Object.values(builtinPluginDefs)
   let deviceMark = options.deviceMark ?? testDeviceMark
   let ensurePlugins = options.ensurePlugins
@@ -948,6 +957,8 @@ export async function setupFileTerminal(
     deviceMark?: string
     passwords?: RegistrationPasswords
     ensurePlugins?: readonly string[]
+    firing?: { port: FiringPort; dataFolder: string } | null
+    ringer?: Ringer
   } & Parameters<typeof createFileStorage>[0] = {}
 ) {
   const { beforeWorkspaceStatement, ...rest } = options

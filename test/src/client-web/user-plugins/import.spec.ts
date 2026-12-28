@@ -21,7 +21,7 @@ import {
 const manifest = {
   name: 'f482.bookmark',
   version: '1',
-  apiVersion: 1,
+  apiVersion: 2,
   core: 'core.js',
   ui: null,
 }
@@ -52,6 +52,52 @@ describe('取り込む', () => {
     ).toStrictEqual({ name: 'f482.bookmark', changed: ['core.js'] })
     expect((await shelf.list()).map((entry) => entry.name)).toStrictEqual([
       'f482.bookmark',
+    ])
+  })
+
+  test('この端末だけに持つものを宣言した写しは、その一覧を見せて、断ったら入れない。取り込み直しでは増えた鍵だけを見せる', async () => {
+    const { shelf } = setup()
+    const asked: unknown[] = []
+    let answer = false
+    const run = (files: Map<string, Uint8Array>) =>
+      importCopy({
+        shelf,
+        files,
+        source,
+        importModule: importDataUrl,
+        confirmDeviceLocal: async (declarations) => {
+          asked.push(declarations)
+          return answer
+        },
+      })
+    const draft = "draft: { schema: string(), reason: '書きかけ' }"
+    expect(
+      await run(
+        copyFiles(manifest, { 'core.js': coreEntry({ deviceLocal: draft }) })
+      )
+    ).toStrictEqual({ cancelled: 'f482.bookmark' })
+    expect(asked).toStrictEqual([
+      [{ plugin: 'f482.bookmark', key: 'draft', reason: '書きかけ' }],
+    ])
+    expect(await shelf.list()).toStrictEqual([])
+    answer = true
+    await run(
+      copyFiles(manifest, { 'core.js': coreEntry({ deviceLocal: draft }) })
+    )
+    expect(await shelf.list()).toHaveLength(1)
+    asked.length = 0
+    await run(
+      copyFiles(
+        { ...manifest, version: '2' },
+        {
+          'core.js': coreEntry({
+            deviceLocal: `${draft}, mode: { schema: string(), reason: '表示' }`,
+          }),
+        }
+      )
+    )
+    expect(asked).toStrictEqual([
+      [{ plugin: 'f482.bookmark', key: 'mode', reason: '表示' }],
     ])
   })
 

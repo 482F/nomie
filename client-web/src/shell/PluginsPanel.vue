@@ -23,6 +23,7 @@ import {
   fetchCopyFiles,
   importCopy,
   readFolderFiles,
+  type DeviceLocalDeclaration,
 } from '../user-plugins/import.ts'
 import { useEntries } from '../workspace/use-workspace.ts'
 import { errorLabel } from './labels.ts'
@@ -93,16 +94,38 @@ async function act(run: () => Promise<string | null | Untouched>) {
   }
 }
 
+/** 取り込む前に見せている、この端末だけに持つもの (答えを待っている) */
+const deviceLocalAsk = shallowRef<{
+  declarations: DeviceLocalDeclaration[]
+  answer: (ok: boolean) => void
+} | null>(null)
+
+function askDeviceLocal(declarations: DeviceLocalDeclaration[]) {
+  return new Promise<boolean>((resolve) => {
+    deviceLocalAsk.value = {
+      declarations,
+      answer(ok) {
+        deviceLocalAsk.value = null
+        resolve(ok)
+      },
+    }
+  })
+}
+
 async function install(
   files: ReadonlyMap<string, Uint8Array>,
   source: CopySource
-) {
+): Promise<string | Untouched> {
   const result = await importCopy({
     shelf: props.shelf,
     files,
     source,
     importModule: props.importModule,
+    confirmDeviceLocal: askDeviceLocal,
   })
+  if ('cancelled' in result) {
+    return { untouched: `${result.cancelled} を取り込みませんでした` }
+  }
   return result.changed.length === 0
     ? `${result.name} は変わっていません`
     : `${result.name} を取り込みました (変わったファイル: ${result.changed.join(', ')})`
@@ -308,6 +331,27 @@ const removeUsers = computed(() =>
       写しを変えました。再読み込みで反映します
       <UiButton @click="reload">再読み込み</UiButton>
     </p>
+    <UiConfirmDialog
+      v-if="deviceLocalAsk"
+      class="device-local-confirm"
+      confirm-label="取り込む"
+      cancel-label="取り込まない"
+      @confirm="deviceLocalAsk.answer(true)"
+      @cancel="deviceLocalAsk.answer(false)"
+    >
+      このプラグインは、次のものをこの端末だけに持ちます
+      (ほかの端末には送りません)。
+      ワークスペースの「この端末だけの設定」で、大きさを見て消せます。
+      <ul>
+        <li
+          v-for="item in deviceLocalAsk.declarations"
+          :key="`${item.plugin}.${item.key}`"
+          class="device-local-declaration"
+        >
+          {{ item.plugin }} の {{ item.key }}: {{ item.reason }}
+        </li>
+      </ul>
+    </UiConfirmDialog>
     <UiConfirmDialog
       v-if="confirming?.kind === 'rollback'"
       confirm-label="前の版に戻す"

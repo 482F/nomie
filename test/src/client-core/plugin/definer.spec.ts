@@ -269,7 +269,7 @@ describe('プラグインの構成', () => {
     ).toThrowError('body of x.a cannot use bytes (at parts)')
   })
 
-  test('lazy を使うのに blobRefs を宣言しない定義と、端末の部分だけを持つ定義は define() がエラーになる', () => {
+  test('lazy を使うのに blobRefs を宣言しない定義は define() がエラーになり、blobRefs を宣言しない端末の部分は wants を返せない', () => {
     const withLazy = definePlugin()
       .name('x')
       .schema(({ nullable, lazy }) => ({
@@ -286,10 +286,20 @@ describe('プラグインの構成', () => {
       .schema(({ string }) => ({ a: { version: 1, body: { name: string() } } }))
       .consumer(() => ({ async a() {} }))
       .operation(() => ({ a: () => [{ name: '' }] }))
-      .device(() => ({ wants: async () => [], actions: {} }))
-    expect(() => withDevice.define()).toThrowError(
-      'device of x plugin requires the index blobRefs'
-    )
+    expect(
+      withDevice.device(() => ({ actions: {} })).define().device
+    ).not.toBeNull()
+    withDevice.device(() => ({
+      actions: {},
+      // @ts-expect-error -- blobRefs を宣言しないプラグインは wants を返せない
+      wants: async () => [],
+    }))
+    withDevice.device(() => ({
+      actions: {
+        // @ts-expect-error -- blobRefs を宣言しないプラグインの context に refs は無い
+        refs: async ({ refs }) => await refs(),
+      },
+    }))
   })
 })
 
@@ -1362,5 +1372,114 @@ describe('allow の定義', () => {
     const { pluginDef } = createRecordingPluginDef()
 
     expect(pluginDef.allow({ repo: {} })).toStrictEqual({})
+  })
+})
+
+describe('端末固有の設定の宣言', () => {
+  const base = () =>
+    definePlugin()
+      .name('x')
+      .schema(({ string }) => ({ a: { version: 1, body: { id: string() } } }))
+      .consumer(() => ({ async a() {} }))
+      .operation(() => ({ a: (id: string) => [{ id }] }))
+
+  test('宣言は定義の deviceLocal に載り、書かなければ空', () => {
+    expect(base().define().deviceLocal).toEqual({})
+    const { deviceLocal } = base()
+      .deviceLocal(({ integer }) => ({
+        'run-count': { schema: integer(), reason: '数える' },
+      }))
+      .define()
+    expect(Object.keys(deviceLocal)).toEqual(['run-count'])
+    expect(deviceLocal['run-count']!.reason).toBe('数える')
+  })
+
+  test.each([
+    [
+      '大文字の鍵',
+      { Key: { kind: 'string' }, reason: 'r' },
+      'the key must match',
+    ],
+    ['数字で始まる鍵', { '1a': { kind: 'string' } }, 'the key must match'],
+    ['33 文字の鍵', { ['a'.repeat(33)]: { kind: 'string' } }, 'at most 32'],
+  ])('%s は define() がエラーになる', (_, keys, message) => {
+    const decls = Object.fromEntries(
+      Object.keys(keys)
+        .filter((key) => key !== 'reason')
+        .map((key) => [key, { schema: { kind: 'string' }, reason: 'r' }])
+    )
+    expect(() =>
+      base()
+        .deviceLocal(() => decls as never)
+        .define()
+    ).toThrowError(message)
+  })
+
+  test('17 個の鍵・空か 201 文字の理由・一番外側の nullable・jsonObject・bytes・lazy は define() がエラーになる', () => {
+    const define = (decls: unknown) => () =>
+      base()
+        .deviceLocal(() => decls as never)
+        .define()
+    const string = { kind: 'string' }
+    expect(
+      define(
+        Object.fromEntries(
+          Array.from({ length: 17 }, (_, i) => [
+            `k${i}`,
+            { schema: string, reason: 'r' },
+          ])
+        )
+      )
+    ).toThrowError('declares 17 keys (at most 16)')
+    expect(define({ a: { schema: string, reason: ' ' } })).toThrowError(
+      'the reason must be'
+    )
+    expect(
+      define({ a: { schema: string, reason: 'あ'.repeat(201) } })
+    ).toThrowError('the reason must be')
+    expect(
+      define({ a: { schema: string, reason: 'あ'.repeat(200) } })
+    ).not.toThrow()
+    expect(
+      define({ a: { schema: { kind: 'nullable', of: string }, reason: 'r' } })
+    ).toThrowError('cannot be nullable at the top')
+    for (const [schema, kind] of [
+      [jsonObject(), 'jsonObject'],
+      [bytes(), 'bytes'],
+      [{ kind: 'array', of: { kind: 'lazy' } }, 'lazy'],
+    ] as const) {
+      expect(define({ a: { schema, reason: 'r' } })).toThrowError(
+        `cannot use ${kind}`
+      )
+    }
+  })
+
+  test('端末の部分の context の deviceLocal は、宣言した鍵とその値の型だけを受け付ける', () => {
+    base()
+      .deviceLocal(({ integer }) => ({
+        count: { schema: integer(), reason: '数える' },
+      }))
+      .device(() => ({
+        actions: {
+          async a(context) {
+            assertIsNotAny(await context.deviceLocal.get('count')).is<
+              number | undefined
+            >()
+            await context.deviceLocal.set('count', 1)
+            // @ts-expect-error -- 宣言に無い鍵
+            await context.deviceLocal.get('other')
+            // @ts-expect-error -- 宣言のスキーマに合わない値
+            await context.deviceLocal.set('count', 'one')
+            return null
+          },
+        },
+        reads: {
+          async b(context) {
+            // @ts-expect-error -- 読む関数の context では書けない
+            await context.deviceLocal.set('count', 1)
+            return null
+          },
+        },
+      }))
   })
 })

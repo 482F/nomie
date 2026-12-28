@@ -2,6 +2,7 @@
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { RouterLink, RouterView } from 'vue-router'
 import { provideTerminal } from '../workspace/use-workspace.ts'
+import RingingBanner from './RingingBanner.vue'
 import { provideSecretReset, type SecretReset } from './secret-store.ts'
 import TabbedShell from './tabs/TabbedShell.vue'
 import { homeLocation } from './url.ts'
@@ -18,6 +19,7 @@ provideSecretReset(props.resetSecret)
 </script>
 
 <template>
+  <RingingBanner />
   <TabbedShell v-if="tabbed" />
   <template v-else>
     <nav class="shell-nav">

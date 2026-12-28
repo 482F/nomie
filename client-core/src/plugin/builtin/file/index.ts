@@ -292,5 +292,6 @@ export const filePluginDef = definePlugin()
       }))
     },
   }))
+  .deviceLocal(() => ({ ...keepAll.deviceLocal }))
   .device(keepAll())
   .define()

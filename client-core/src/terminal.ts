@@ -47,6 +47,7 @@ import { describePluginFormat, type PluginFormat } from './plugin-format.ts'
 import { userPluginDef } from './plugin/builtin/user/index.ts'
 import { collectDefinitions } from './plugin-manager.ts'
 import type { PluginDefinition } from './plugin/type.ts'
+import type { FiringPort } from './firing/type.ts'
 import {
   createWorkspaceOnServer,
   openSqlStore,
@@ -194,6 +195,7 @@ export async function createTerminal({
   blobOptions = defaultBlobOptions,
   reassignFolders = new Set(),
   onReassigned,
+  firing = null,
 }: {
   plugins: readonly PluginDefinition<any>[]
   storage: TerminalStorage
@@ -210,6 +212,8 @@ export async function createTerminal({
   blobOptions?: BlobOptions
   reassignFolders?: ReadonlySet<string>
   onReassigned?: (folder: string) => Promise<void>
+  /** 鳴らす土台の保存先の口と、この端末の層のデータのフォルダ (web は 1 つ)。null なら鳴らす一覧を写さない */
+  firing?: { port: FiringPort; dataFolder: string } | null
 }) {
   // 依存先と宣言した索引の提供者までたどり、同じ名前の別の定義があれば失敗する
   const definitions = new Map(
@@ -346,6 +350,22 @@ export async function createTerminal({
       }
     })
   )
+  // このデータのフォルダの、フォルダの無いワークスペースの予約を消す (開けなかったワークスペースの予約は消さない)
+  if (firing) {
+    await firing.port
+      .retain(
+        firing.dataFolder,
+        reads.flatMap(({ folder, read }) =>
+          read.kind === 'leftover' ? [] : [folder]
+        )
+      )
+      .catch((error: unknown) => {
+        console.error(
+          'failed to remove the firings of removed workspaces',
+          error
+        )
+      })
+  }
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
   /**
    * 登録の行の端末の印が今の印と違えば (フォルダを別の端末に写した)、開く前に actorId を新しくし、行の actorId と印を 1 つの文で書き換える。
@@ -487,6 +507,13 @@ export async function createTerminal({
     device: blobDevice,
     options: blobOptions,
   })
+  const firingOf = (folder: string) =>
+    firing
+      ? {
+          port: firing.port,
+          scope: { dataFolder: firing.dataFolder, workspace: folder },
+        }
+      : null
 
   /** 次に登録する行の、登録した順の整数 */
   let nextPosition =
@@ -594,6 +621,7 @@ export async function createTerminal({
         checkReadScope,
         reconnect,
         blobs: blobsOf(folder, local),
+        firing: firingOf(folder),
       })
       if (names.length !== row.plugins.length) {
         await savePlugins(local, names)
@@ -728,6 +756,7 @@ export async function createTerminal({
           checkReadScope,
           reconnect,
           blobs: blobsOf(id, local),
+          firing: firingOf(id),
         })
         await writeState(local, 'ready')
       } catch (error) {
@@ -927,6 +956,12 @@ export async function createTerminal({
           await entry.local.close()
         }
       }
+      // 外したワークスペースの予約を消す (用意し直さなくても鳴らないように)
+      await firing?.port
+        .clearWorkspace(firing.dataFolder, id)
+        .catch((error: unknown) => {
+          console.error('failed to remove the firings of the workspace', error)
+        })
       await deleteFolder(id)
     })()
     if (key !== undefined) {

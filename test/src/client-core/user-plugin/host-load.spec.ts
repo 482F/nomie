@@ -31,7 +31,7 @@ async function install(
   }: { core?: string | null; ui?: string | null } = {}
 ) {
   const files = copyFiles(
-    { name, version: '1', apiVersion: 1, core, ui },
+    { name, version: '1', apiVersion: 2, core, ui },
     entries
   )
   await shelf.install(copyFilesOf(files), source, files.get(manifestFileName)!)

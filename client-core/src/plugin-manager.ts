@@ -377,6 +377,7 @@ function instantiate(
       ])
     ),
     core: def.core({ repo: read, plugins }),
+    deviceLocal: def.deviceLocal,
     device: def.device,
     table,
   }

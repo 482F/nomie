@@ -638,6 +638,20 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - record 単位の変更の購読 (`useRecord(table, id)`): 遅くなってから最適化として足す
 - 特定のワークスペースだけ接続しない設定: 要るようになってから
 
+## 端末固有の設定と鳴らす土台の続き
+
+change `device-local-timer` (2026-12-28) で、端末固有の設定・鳴らす土台の口・web 版を作った。残り (作る順は change の tasks の「この change の後」):
+
+1. Tauri (PC と Android の QuickJS の本体) でユーザーのプラグインを読む change
+2. Android と PC の鳴らす土台 (`openspec/changes/device-local-timer/firing-native-draft.md`)。最初に、QuickJS の本体から JNI で `:ring` の ContentProvider に書けることと逆の知らせ、
+   アプリの更新の後の予約、Chronometer の逆算を moto g24 で確かめる。前提の枝 (トレイ・`background-sync-core`・`media-alarm-proto`) を入れる順も決める
+3. タイマー `f482.clock` (`482f/nomie-plugins` の `plugins/clock/`。`openspec/changes/device-local-timer/clock-timer-draft.md`)。アラームを同じプラグインに足し、リマインダーは別のプラグイン
+- `482f/nomie-plugins` に eslint の設定を入れ、規則 `nomie/device-local-reason` を有効にする (change の tasks 2.3。nomie の `@nomie/eslint-rules` を読む)。手本 (`nomie-plugin-sample`) にも eslint を入れる
+- ワークスペースからプラグインを外す操作 (ログに残るそのプラグインの operation・ほかの端末・依存するプラグインの扱いを決める)。外せば、開くときの端末固有の設定の片付けがそのまま「外したら消す」になる
+- 鳴らす土台の残り: PC の自動起動、端末の最初のロック解除の前の予約し直し (direct boot)、mp3 の音、スヌーズ
+- web 版の鳴らす土台の確かめ (browser-check のシナリオ): 閉じている間に過ぎた予約が `missed` になること、操作の無い開き直しの後に音を断られたときの表示、裏のタブで Worker の timer が間引かれすぎないこと
+- web 版の予約と出来事はメモリだけに持つので、鳴った後に `settle` が書き終える前にページを閉じると、開き直した後は `missed` として届く (`fired` ではない)
+
 ## client-tauri
 
 - 済み (2026-12-25。change `client-tauri-base`): client-web の画面と本体を、変えずに Windows と Android のアプリ (Tauri 2、1 つのウィンドウ、識別子 `net.f482.nomie`、データは webview の OPFS) に載せた。

@@ -9,7 +9,6 @@ import {
   openSqliteWasm,
 } from '@my/util/sql-store/sqlite-wasm.ts'
 import {
-  deviceValuesTableDef,
   registrationTableDef,
   tableFormatsTableDef,
 } from '@nomie/client-core/internal-tables.ts'
@@ -430,17 +429,6 @@ const nomieCheck = {
     discard().catch(() => {})
   },
   discarded: () => discarded,
-  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB に、プラグインの端末固有の値を書く */
-  writeDeviceValue: async (plugin: string, key: string, value: string) =>
-    withDb(`${await onlyWorkspaceDirectory()}/local`, (store) =>
-      store.table(deviceValuesTableDef).saveAll([{ plugin, key, value }])
-    ),
-  /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、プラグインの端末固有の値を読む */
-  readDeviceValues: async () =>
-    withDb(
-      `${await onlyWorkspaceDirectory()}/local`,
-      (store) => store.table(deviceValuesTableDef).select``
-    ),
   /** 本体を通さずに、ただ 1 つのワークスペースの端末固有の DB の、登録の行の actorId・端末の印・開くプラグインの名前を読む */
   readRegistration: async () =>
     withDb(`${await onlyWorkspaceDirectory()}/local`, async (store) =>

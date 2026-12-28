@@ -1,6 +1,5 @@
 import type { SqlConnection, SqlStore } from '@my/util/sql-store/interface.ts'
 import { createQueue } from '../queue.ts'
-import type { LoadedPlugin } from '../plugin/type.ts'
 import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
 import {
   BlobsUnavailableError,
@@ -19,11 +18,8 @@ import {
   type BlobStore,
 } from './blob-store.ts'
 import { createBlobSync } from './blob-sync.ts'
-import { createDeviceParts, mergeWants, refreshWants } from './device-parts.ts'
-import type { LocalDb } from '../local-db.ts'
-import {
-  createDeviceValues,
-} from './device-values.ts'
+import { mergeWants } from './device-parts.ts'
+import type { BlobWant } from '../plugin/type.ts'
 import type {
   BlobFilter,
   BlobListItem,
@@ -64,6 +60,18 @@ function matchesMediaType(
 
 export type WorkspaceBlobs = ReturnType<typeof createWorkspaceBlobs>
 
+/** 端末の部分のうち、この端末に要る中身を決めるもの (`device/device-host.ts`) */
+export type DeviceWantsPort = {
+  /** `wants` を持つプラグインの名前 */
+  wantingPlugins(): string[]
+  /** 最後に成功した一覧。1 度も成功していなければ undefined */
+  cachedWants(plugin: string): readonly BlobWant[] | undefined
+  /** 一覧を作り直す (プラグインの列に入る) */
+  refreshWants(plugin: string): Promise<void>
+  /** 写しから中身を外す */
+  forgetWants(plugin: string, blobs: readonly string[]): void
+}
+
 /**
  * ワークスペース 1 つの、中身 (blob) の口。中身の DB・取り寄せ・プラグインの端末の部分・使われなくなった中身の片付けを組み合わせる。
  * 作ると、中身の DB を開き始める (待たない)。開けなくても、ワークスペースと operation の同期は使える
@@ -72,33 +80,28 @@ export type WorkspaceBlobs = ReturnType<typeof createWorkspaceBlobs>
  */
 export function createWorkspaceBlobs({
   storage,
-  values,
+  devices,
   openSqlStore,
   describeFailure,
   c2c,
   device,
   references,
-  plugins,
   getDependencies,
-  coreOf,
   search,
   options,
   onChanged,
 }: {
   storage: BlobStorage
-  /** プラグインの端末固有の値を置く、端末固有の DB (中身の DB とは別。捨てても残る) */
-  values: LocalDb
+  /** 端末の部分の、要る中身の一覧 */
+  devices: DeviceWantsPort
   openSqlStore: (connection: SqlConnection) => Promise<SqlStore>
   /** 中身の DB を開けなかった理由を、境を越える値にする */
   describeFailure: (error: unknown) => OpenFailure
   c2c: Parameters<typeof createBlobSync>[0]['c2c']
   device: BlobDevice
   references: BlobReferences
-  plugins: readonly LoadedPlugin<any>[]
   /** 自分と推移的な依存先の名前 */
   getDependencies: (plugin: string) => ReadonlySet<string>
-  /** 1 回の呼び出しごとに順に読む core */
-  coreOf: (plugin: LoadedPlugin<any>) => {}
   search: (
     tree: SearchTree,
     page: SearchPage,
@@ -269,28 +272,6 @@ export function createWorkspaceBlobs({
 
   // --- 端末の部分と、参照の読み直し ---
 
-  const parts = createDeviceParts(plugins, (plugin) => ({
-    core: coreOf(plugin),
-    refs: () => references.ofPlugin(plugin.name),
-    values: {
-      get: (key) => valuesOf(plugin.name).get(key),
-      entries: (prefix) => valuesOf(plugin.name).entries(prefix),
-      async set(changes) {
-        await valuesOf(plugin.name).set(changes)
-        // 使う人が求めるものを変えた。容量不足で止まっていれば、再開を試みる
-        await device.resume()
-      },
-    },
-    drop: (blobs) => drop(plugin.name, blobs),
-  }))
-
-  function valuesOf(plugin: string) {
-    assertOpen()
-    return createDeviceValues(values, plugin, () =>
-      requestRefresh(new Set([plugin]))
-    )
-  }
-
   /** 使われている中身 (番号 → 登録された大きさ)。1 度も読めていなければ undefined */
   let referenced: ReadonlyMap<string, number> | undefined
   /** 参照を読み直すか */
@@ -307,7 +288,7 @@ export function createWorkspaceBlobs({
     if (closing) {
       return
     }
-    for (const name of parts.keys()) {
+    for (const name of devices.wantingPlugins()) {
       if (
         changed === null ||
         [...getDependencies(name)].some((dependency) => changed.has(dependency))
@@ -348,7 +329,7 @@ export function createWorkspaceBlobs({
         const sizes = rereads ? await references.sizes() : undefined
         referenced = sizes ?? referenced
         for (const name of names) {
-          await refreshWants(parts.get(name)!).catch((error: unknown) => {
+          await devices.refreshWants(name).catch((error: unknown) => {
             if (!closing) {
               console.error(
                 `failed to list the blobs that ${name} plugin wants on this device`,
@@ -375,7 +356,7 @@ export function createWorkspaceBlobs({
   /** プラグインの一覧の和のうち、使っている record のある中身を、取るものにする */
   function updateWanted() {
     const merged = mergeWants(
-      [...parts.values()].map(({ wants }) => wants ?? [])
+      devices.wantingPlugins().map((name) => devices.cachedWants(name) ?? [])
     )
     sync.setWanted(
       new Map([...merged].filter(([blob]) => referenced?.has(blob)))
@@ -404,17 +385,23 @@ export function createWorkspaceBlobs({
     })
   }
 
-  /** 端末の部分に渡す `drop` */
+  /**
+   * 端末の部分に渡す `drop`。端末の部分の列の中から呼ばれるので、その列に入る処理 (`wants` の作り直し) を待たない。
+   * 消す中身を、頼んだプラグインの一覧の写しと取り寄せの要る一覧から先に外し (取っている途中なら止まる)、
+   * ほかのプラグインが要ると言っていなければ消す。頼んだプラグインの一覧は、列を出た後で作り直す
+   */
   async function drop(plugin: string, blobs: readonly string[]) {
     const { store: current } = await ready()
-    // 消した中身を取り直さないように、頼んだプラグインの一覧を先に作り直す
-    staleParts.add(plugin)
-    await refresh()
-    const others = [...parts.values()].filter((part) => part.plugin !== plugin)
+    devices.forgetWants(plugin, blobs)
+    updateWanted()
     const kept = new Set<string>()
-    for (const { plugin: other, wants } of others) {
+    for (const other of devices.wantingPlugins()) {
+      if (other === plugin) {
+        continue
+      }
       // 一覧をまだ作れていないプラグインが使っている中身は、要るかが分からないので残す
-      const needed = wants ?? (await references.ofPlugin(other))
+      const needed =
+        devices.cachedWants(other) ?? (await references.ofPlugin(other))
       for (const { blob } of needed) {
         kept.add(blob)
       }
@@ -422,6 +409,7 @@ export function createWorkspaceBlobs({
     await current.remove(blobs.filter((blob) => !kept.has(blob)))
     // 空いたので、容量不足で止まっていれば、再開を試みる
     await device.resume()
+    requestRefresh(new Set([plugin]))
     return { kept: blobs.filter((blob) => kept.has(blob)) }
   }
 
@@ -497,27 +485,29 @@ export function createWorkspaceBlobs({
     /** 読み込んだプラグインの変化 (plugin-runtime の `changed`) を受ける */
     onPluginsChanged: (names: readonly string[]) =>
       requestRefresh(new Set(names)),
-    /** 端末の部分の、画面から呼ぶ関数の名前 */
-    deviceFnsOf: (plugin: string): string[] =>
-      Object.keys(parts.get(plugin)?.part.actions ?? {}),
-    /** 端末の部分の関数を呼ぶ */
-    async callDevice(
-      plugin: string,
-      fn: string,
-      args: unknown[]
-    ): Promise<unknown> {
-      assertOpen()
-      const actions = parts.get(plugin)?.part.actions
-      const action =
-        actions && Object.hasOwn(actions, fn) ? actions[fn] : undefined
-      if (action === undefined) {
-        throw new Error(
-          `there is no device function '${fn}' in ${plugin} plugin`
-        )
+    /** 端末固有の設定が変わった。そのプラグインの要る中身を作り直し、容量不足で止まっていれば再開を試みる */
+    async onDeviceLocalChanged(plugin: string): Promise<void> {
+      if (closing) {
+        return
       }
-      await ready()
-      return await action(...args)
+      requestRefresh(new Set([plugin]))
+      await device.resume()
     },
+    /** 端末の部分の書く関数を呼び終えた。そのプラグインの要る中身を作り直し、容量不足で止まっていれば再開を試みる */
+    async afterAction(plugin: string): Promise<void> {
+      if (closing) {
+        return
+      }
+      requestRefresh(new Set([plugin]))
+      await device.resume()
+    },
+    /** 端末の部分の `refs`。中身の DB を待つ */
+    async refs(plugin: string) {
+      await ready()
+      return await references.ofPlugin(plugin)
+    },
+    /** 端末の部分の `drop` */
+    drop,
 
     /**
      * 中身を入れ始め、入れる口の ID を返す。`size` は中身の大きさ (バイト)。
@@ -619,13 +609,14 @@ export function createWorkspaceBlobs({
       const { store: current } = await ready()
       const sizes = new Map<string, number>()
       if ('wanted' in target) {
-        const part = parts.get(target.wanted)
-        if (part === undefined) {
+        if (!devices.wantingPlugins().includes(target.wanted)) {
           throw new Error(`${target.wanted} plugin has no device part`)
         }
         // 開いた直後か、設定を変えた直後でも、今の一覧で答える
         await refresh()
-        const wants = new Set(part.wants?.map(({ blob }) => blob))
+        const wants = new Set(
+          devices.cachedWants(target.wanted)?.map(({ blob }) => blob)
+        )
         for (const ref of await references.ofPlugin(target.wanted)) {
           if (wants.has(ref.blob) && matchesMediaType(ref.mediaType, filter)) {
             sizes.set(ref.blob, ref.size)

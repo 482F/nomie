@@ -1,13 +1,31 @@
 import type { Promisable } from '@my/util/type/utility.ts'
 import type { SearchPage, SearchResult, SearchTree } from './search.ts'
 
-/** 追跡用の面で読むプラグイン。追跡用の面のキーごとに、プラグインの名前と core の関数の名前 */
+/**
+ * 追跡用の面で読むプラグイン。追跡用の面のキーごとに、プラグインの名前と core の関数の名前。
+ * 画面の側だけ、端末の部分の読むだけの関数 (`reads`) の名前も持つ (面の `device` に出る)
+ */
 export type WatchedPlugins = {
   readonly [key in string]: {
     readonly name: string
     readonly coreFns: readonly string[]
+    readonly deviceReads?: readonly string[]
   }
 }
+
+/** 端末の部分の読むだけの関数を呼ぶのに要るもの (画面の側だけが渡す) */
+export type WatchDeviceSource = {
+  /** 端末の部分の読むだけの関数を呼ぶ */
+  callRead: (plugin: string, fn: string, args: unknown[]) => Promise<unknown>
+  /** 端末固有の設定の変化 (`deviceLocalChanged`) を購読し、止める関数を返す */
+  subscribeDeviceLocalChanged: (
+    listener: (plugin: string) => void
+  ) => () => void
+}
+
+/** 依存のうち、端末固有の設定の変化を表す名前 (プラグインの名前と重ならない) */
+const deviceLocalPrefix = '\u0000deviceLocal:'
+const deviceLocalKey = (plugin: string) => deviceLocalPrefix + plugin
 
 /** 読む関数を実行し直すのに要るもの。本体の側 (plugin-runtime) と画面の側 (境の向こう) がそれぞれ渡す */
 export type WatchSource = {
@@ -30,6 +48,8 @@ export type WatchSource = {
   subscribeChanged: (
     listener: (plugins: readonly string[]) => void
   ) => () => void
+  /** 端末の部分の読むだけの関数 (画面の側だけ) */
+  device?: WatchDeviceSource
 }
 
 /** 読む関数が追跡用の面の次に受け取る、検索の口。追跡用の面と同じく、読む関数の実行が終わるまでだけ使える */
@@ -49,6 +69,8 @@ export type WatchReceivers<T> = {
  * - `fn` は追跡用の面 (`plugins` のキーごとに `core` だけを持つ) を受け取る。その core の関数は `source.callCore` で呼び、Promise を返す
  * - 依存は、その実行で追跡用の面を通して呼んだ core のプラグインと、その推移的な依存先 (例外の前に呼んだものを含む)。実行のたびに求め直す
  * - 検索した実行は、読み込んだすべてのプラグインを依存にする (結果は、葉のプラグインに限らず、searchable に登録するどのプラグインの変化でも変わる)
+ * - 画面の側では、面の `device` の関数 (端末の部分の `reads`) も呼べる。呼んだ実行は、そのプラグインの端末固有の設定の変化 (`deviceLocalChanged`) と、
+ *   そのプラグインと推移的な依存先の `changed` を依存にする
  * - 実行中に依存に当たる `changed` が出たら、その実行の結果 (と例外) を渡さずに捨て、実行し直す (実行中の複数の `changed` は 1 回にまとめる)。
  *   依存は実行が終わるまで決まらないので、終わってから突き合わせる。`changed` の購読は最初の実行より先に始める
  *   (core の応答と `changed` の届く順が入れ替わっても取りこぼさない。入れ替わると余分に実行し直すことはある)
@@ -105,10 +127,32 @@ export function watchReads<Face, T>(
       searched = true
       return await source.search(tree, page, signal)
     }
+    const device = source.device
     const face = Object.fromEntries(
-      Object.entries(plugins).map(([key, { name, coreFns }]) => [
+      Object.entries(plugins).map(([key, { name, coreFns, deviceReads }]) => [
         key,
         {
+          ...(device && deviceReads
+            ? {
+                device: Object.fromEntries(
+                  deviceReads.map((readFn) => [
+                    readFn,
+                    async (...args: unknown[]) => {
+                      if (finished) {
+                        throw new Error(
+                          `${name}.device.${readFn} of the tracked face was called after the read function of watch finished`
+                        )
+                      }
+                      touched.add(deviceLocalKey(name))
+                      for (const dependency of source.getDependencies(name)) {
+                        touched.add(dependency)
+                      }
+                      return await device.callRead(name, readFn, args)
+                    },
+                  ])
+                ),
+              }
+            : {}),
           core: Object.fromEntries(
             coreFns.map((coreFn) => [
               coreFn,
@@ -155,13 +199,16 @@ export function watchReads<Face, T>(
     )
   }
 
-  const unsubscribe = source.subscribeChanged((changed) => {
+  function onChanged(changed: readonly string[]) {
     if (state === 'running') {
       for (const name of changed) {
         changedWhileRunning.add(name)
       }
       // 検索した実行は読み込んだすべてのプラグインを依存にするので、この実行の結果は捨てると決まる
-      if (searched && 0 < changed.length) {
+      if (
+        searched &&
+        changed.some((name) => !name.startsWith(deviceLocalPrefix))
+      ) {
         runAbort.abort(new Error('the search was discarded by a change'))
       }
     } else if (
@@ -170,7 +217,17 @@ export function watchReads<Face, T>(
     ) {
       run()
     }
-  })
+  }
+  const unsubscribes = [
+    source.subscribeChanged(onChanged),
+    ...(source.device
+      ? [
+          source.device.subscribeDeviceLocalChanged((plugin) =>
+            onChanged([deviceLocalKey(plugin)])
+          ),
+        ]
+      : []),
+  ]
   run()
 
   return () => {
@@ -180,6 +237,8 @@ export function watchReads<Face, T>(
     state = 'stopped'
     runAbort.abort(new Error('the watch was stopped'))
     // リスナは明示的に外す
-    unsubscribe()
+    for (const unsubscribe of unsubscribes) {
+      unsubscribe()
+    }
   }
 }

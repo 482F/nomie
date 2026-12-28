@@ -8,6 +8,7 @@ import eslintComment from 'eslint-plugin-eslint-comments'
 import pluginVue from 'eslint-plugin-vue'
 import vueTsEslintConfig from '@vue/eslint-config-typescript'
 import skipFormatting from '@vue/eslint-config-prettier/skip-formatting'
+import nomieRules from '@nomie/eslint-rules/device-local-reason.ts'
 
 /**
  * import を禁じる pattern。regex は、パッケージ名と相対パスで書いた import の両方を押さえる。
@@ -309,6 +310,21 @@ export default defineConfig([
       ],
       '@typescript-eslint/no-this-alias': ['off'],
     },
+  },
+  // 端末固有の設定 (deviceLocal) を使う行に、使う理由の注記を求める (change device-local-timer の Decision 4)。
+  // 対象はプラグインのコード (ビルトイン・共通の端末の部分・テスト用のプラグイン・UI プラグイン)。
+  // 規則のテストは test/src/eslint-rules/device-local-reason.spec.ts。
+  // 本体の端末固有の設定の口と「この端末だけの設定」の画面は、プラグインの使用でないので対象にしない
+  {
+    files: [
+      'client-core/src/plugin/**/*.ts',
+      'client-web/src/ui/**/*.{ts,vue}',
+      'test/src/helper/**/*.ts',
+    ],
+    // 定義の builder は宣言を扱うだけで、端末固有の設定を使わない
+    ignores: ['client-core/src/plugin/definer/**'],
+    plugins: { nomie: nomieRules },
+    rules: { 'nomie/device-local-reason': 'error' },
   },
   // パッケージの依存の向きと、動く環境の境界 (CLAUDE.md の「規約」)。
   // 同じファイルに当たる設定では、同じ規則は後のものが前のものを置き換えるので、ファイルの組ごとに、当たる pattern をすべて並べる
