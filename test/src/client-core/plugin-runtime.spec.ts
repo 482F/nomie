@@ -38,7 +38,7 @@ const uuidv7Pattern =
 function recordEvents(pluginRuntime: PluginRuntime) {
   const applied: {
     operations: StampedOperation[]
-    origin: 'local' | 'received'
+    origin: 'local' | 'received' | 'dropped'
   }[] = []
   const broken: { operation: StampedOperation; error: unknown }[] = []
   const invalidOperation: { operation: unknown; error: string }[] = []

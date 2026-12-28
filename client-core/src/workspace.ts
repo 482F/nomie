@@ -20,6 +20,7 @@ import {
   type BlobStorage,
 } from './blob/workspace-blobs.ts'
 import type { LocalDb } from './local-db.ts'
+import { createDropIntake, type DropIntakeEvents } from './drop-intake.ts'
 import {
   createDeviceLocalStore,
   pruneDeviceLocal,
@@ -217,6 +218,10 @@ export type WorkspaceEvents = {
   blobsChanged: { blobs: { blob: string; state: BlobState }[] }
   /** コアの形式の版が合わない ally。`version` は ally の値が JSON の値でなければ null */
   incompatibleAlly: { allyId: string; version: JsonValue }
+  /** 投函口から取り出した投函を捨てた (change sender) */
+  dropRejected: DropIntakeEvents['dropRejected']
+  /** この端末が読めなかった投函がある (change sender) */
+  dropsMissed: DropIntakeEvents['dropsMissed']
 }
 
 type C2cCommunicator = ExtractAnnotatedPropTypes<
@@ -475,10 +480,60 @@ export async function openWorkspace({
     })
   )
 
+  // 投函口からの取り込み (change sender)。取り出しと照らし直しを 1 本の列で行う
+  const dropIntake = createDropIntake({
+    applyDropped: (drops) => pluginRuntime.applyDropped(drops),
+    local: deviceValuesDb,
+    now: () => Date.now(),
+    dispatch(type, detail) {
+      if (closing) {
+        return
+      }
+      if (type === 'dropRejected') {
+        events.dispatchEvent('dropRejected', {
+          detail: detail as DropIntakeEvents['dropRejected'],
+        })
+      } else {
+        events.dispatchEvent('dropsMissed', {
+          detail: detail as DropIntakeEvents['dropsMissed'],
+        })
+      }
+    },
+  })
+  /** 接続していて同期を許した接続 (投函を取り出してよい接続)。無ければ undefined */
+  let dropConnection: C2cConnection | undefined
+  /** 今の接続で投函を取り出す。投函の暗号の無い実行環境では取り出さない (Decision 9) */
+  function pullDrops(connection: C2cConnection) {
+    void (async () => {
+      if (
+        connection !== dropConnection ||
+        !(await connection.dropSupported())
+      ) {
+        return
+      }
+      await dropIntake.pull(connection)
+    })().catch((error: unknown) => {
+      if (!closing && connection === dropConnection) {
+        console.warn('failed to take in the drops', error)
+      }
+    })
+  }
+  function recheckDrops() {
+    dropIntake.recheck().catch((error: unknown) => {
+      if (!closing) {
+        console.warn('failed to recheck the pending drops', error)
+      }
+    })
+  }
+
   // 閉じるときに明示的に外すリスナ
   const listenerAborts = [
     pluginRuntime.addEventListener('changed', ({ detail }) => {
       events.dispatchEvent('changed', { detail: { plugins: detail.plugins } })
+      // 送り手の登録か取り消しが届いたら、保留した投函を照らし直す
+      if (detail.plugins.includes('sender')) {
+        recheckDrops()
+      }
       blobs.onPluginsChanged(detail.plugins)
       firings?.onPluginsChanged(detail.plugins)
     }),
@@ -509,7 +564,13 @@ export async function openWorkspace({
     currentUser.addEventListener('changed', ({ detail }) => {
       events.dispatchEvent('userChanged', { detail })
     }),
+    c2c.addEventListener('dropsAvailable', ({ detail }) => {
+      if (detail.connection === dropConnection) {
+        pullDrops(detail.connection)
+      }
+    }),
   ]
+  recheckDrops()
 
   // 閉じた印と、閉じ終わり
   let closing = false
@@ -643,12 +704,17 @@ export async function openWorkspace({
       operationSync.allowSync()
       blobs.allowSync()
       report({ status: 'connected' })
+      dropConnection = connection
+      pullDrops(connection)
       await waitAbort(connection.hac.signal)
       report({ status: 'disconnected' })
       return { retry: true, connected: true }
     } catch (error) {
       return failed(true, error)
     } finally {
+      if (dropConnection === connection) {
+        dropConnection = undefined
+      }
       connection?.hac.abort()
     }
   }
@@ -917,6 +983,8 @@ export async function openWorkspace({
         }
         // 中身の口はログの列を使うので、ログより先に閉じる
         const [blobsResult] = await blobsClosed
+        // 取り込みはログの列と端末固有の DB を使うので、ログより先に止める (端末固有の DB は呼ぶ側が閉じる)
+        await dropIntake.close()
         await operationLog.close()
         await connection.close()
         if (blobsResult.status === 'rejected') {

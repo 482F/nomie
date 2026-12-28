@@ -5,12 +5,15 @@ import {
   coreFormatVersion,
   type Messages,
 } from '@nomie/client-core/core-format.ts'
+import { createDropBody } from '@nomie/client-core/drop-body.ts'
+import { senderPluginDef } from '@nomie/client-core/plugin/builtin/sender/index.ts'
 import { tagPluginDef } from '@nomie/client-core/plugin/builtin/tag/index.ts'
 import { UnsupportedOperationError } from '@nomie/client-core/plugin/definer/index.ts'
 import type { StampedOperation } from '@nomie/client-core/plugin/type.ts'
 import type { AllyId } from '@pinipi/client/type/ally-id.ts'
 import { createWorkspace, startRelayServer } from '../helper/c2c.ts'
 import {
+  itemPluginDef,
   itemPluginDefs,
   itemV2PluginDefs,
   labelPluginDefs,
@@ -300,6 +303,59 @@ describe('リアルタイムの配布', () => {
 
     await waitFor(() => expect(distributed).toContain(b.actorId))
     expect(distributed.sort()).toEqual([a.actorId, b.actorId].sort())
+  })
+
+  test('投函から取り込んで適用した operation は、ally に配る', async () => {
+    const workspace = createWorkspace(server)
+    const distributed: string[] = []
+    await workspace.joinProbe({
+      getPluginNames: () => pluginNamesResponse('item', 'sender', 'user'),
+      getOperationsAfter: noOperationsResponse,
+      operate: (_, { operations }) => {
+        distributed.push(...operations.map(({ id }) => id))
+        return null
+      },
+    })
+    const a = await workspace.join(
+      { item: itemPluginDef, sender: senderPluginDef },
+      { user: 'alice' }
+    )
+    await workspace.waitForAllies()
+    const dropperId = '0190f4a2-0000-7000-8000-00000000000a'
+    const publicKey = 'P'.repeat(43)
+    const exposed = a.pluginRuntime.expose(a.plugins)
+    await exposed.sender.operator.register({
+      senderId: dropperId,
+      publicKey,
+      actor: 'sender-actor',
+      handle: 'feed',
+      displayName: 'Feed',
+      allowed: [{ plugin: 'item', type: 'addItem' }],
+    })
+    const operation: StampedOperation = {
+      id: uuidv7(),
+      plugin: 'item',
+      actor: 'sender-actor',
+      seq: 1,
+      lamport: 1,
+      type: 'addItem',
+      version: 1,
+      user: 'feed',
+      body: { id: 'i1', name: 'dropped' },
+    }
+
+    expect(
+      await a.pluginRuntime.applyDropped([
+        {
+          seq: 1,
+          dropperId,
+          dropperPublicKey: publicKey,
+          dropId: crypto.randomUUID(),
+          body: createDropBody('item', [operation]),
+        },
+      ])
+    ).toStrictEqual([{ result: 'accepted' }])
+    await waitFor(() => expect(distributed).toContain(operation.id))
   })
 
   test('ally が読み込んでいないプラグインの operation は送らない', async () => {

@@ -1,3 +1,4 @@
+import type { DropIntakeEvents } from '../drop-intake.ts'
 import type {
   BlobFilter,
   BlobRecords,
@@ -268,6 +269,17 @@ export type Notification =
       workspace: string
       allyId: string
       version: JsonValue
+    }
+  /** 投函口から取り出した投函を捨てた (change sender) */
+  | ({
+      type: 'dropRejected'
+      workspace: string
+    } & DropIntakeEvents['dropRejected'])
+  /** この端末が読めなかった投函がある (change sender) */
+  | {
+      type: 'dropsMissed'
+      workspace: string
+      missed: DropIntakeEvents['dropsMissed']
     }
   /** プラグインの端末固有の設定が変わった */
   | { type: 'deviceLocalChanged'; workspace: string; plugin: string }

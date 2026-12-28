@@ -104,6 +104,41 @@
           }
         },
         "addableOnOpen": true
+      },
+      {
+        "kind": "local",
+        "name": "drop_cursor",
+        "format": {
+          "names": ["drop_cursor"],
+          "table": {
+            "types": { "seq": "integer", "slot": "integer" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"seq\" INTEGER NOT NULL,\"slot\" INTEGER PRIMARY KEY NOT NULL)STRICT"
+            ]
+          }
+        },
+        "addableOnOpen": true
+      },
+      {
+        "kind": "local",
+        "name": "drop_pending",
+        "format": {
+          "names": ["drop_pending"],
+          "table": {
+            "types": {
+              "body": "json",
+              "drop_id": "string",
+              "dropper_id": "string",
+              "dropper_public_key": "string",
+              "received_at": "integer",
+              "seq": "integer"
+            },
+            "sql": [
+              "CREATE TABLE \"t\"(\"body\" TEXT NOT NULL CHECK(\"body\" IS NULL OR CASE WHEN JSON_VALID(\"body\")THEN JSON_TYPE(\"body\")<> 'null' ELSE 0 END),\"drop_id\" TEXT NOT NULL,\"dropper_id\" TEXT NOT NULL,\"dropper_public_key\" TEXT NOT NULL,\"received_at\" INTEGER NOT NULL,\"seq\" INTEGER PRIMARY KEY NOT NULL)STRICT"
+            ]
+          }
+        },
+        "addableOnOpen": true
       }
     ],
     "blob": [

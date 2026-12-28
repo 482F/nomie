@@ -113,6 +113,8 @@ describe('内部の表の形式の固定', () => {
         'local registration',
         'device device_values',
         'device device_settings',
+        'local drop_cursor',
+        'local drop_pending',
       ],
       blob: ['formats table_formats', 'blob blob_contents', 'blob blob_chunks'],
       sender: [

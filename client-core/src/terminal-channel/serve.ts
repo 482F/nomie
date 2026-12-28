@@ -195,6 +195,12 @@ export function serveTerminal(
       handle.addEventListener('incompatibleAlly', ({ detail }) => {
         broadcast({ type: 'incompatibleAlly', workspace: id, ...detail })
       }),
+      handle.addEventListener('dropRejected', ({ detail }) => {
+        broadcast({ type: 'dropRejected', workspace: id, ...detail })
+      }),
+      handle.addEventListener('dropsMissed', ({ detail }) => {
+        broadcast({ type: 'dropsMissed', workspace: id, missed: detail })
+      }),
       handle.addEventListener('deviceLocalChanged', ({ detail }) => {
         broadcast({ type: 'deviceLocalChanged', workspace: id, ...detail })
       }),

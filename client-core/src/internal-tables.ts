@@ -293,6 +293,38 @@ export const senderOutboxTableDef = createTableDef(
 senderOutboxTableDef.setUniques(senderOutboxTableDef.columns.dropId)
 
 /**
+ * 投函口から読んだ番号 (change sender の design の Decision 7)。1 行だけ (`slot` は 1)。取り込みを確定してから書く。
+ * 前の版の端末固有の DB には無いので、開くときに作る (`addableOnOpen`)
+ */
+export const dropCursorTableDef = createTableDef(
+  'dropCursor',
+  ({ integer }) => ({
+    slot: { type: integer(), notNull: true },
+    seq: { type: integer(), notNull: true },
+  }),
+  { primaryKey: ['slot'] }
+)
+
+/**
+ * 保留した投函 (change sender の design の Decision 5)。送り手の登録か、送ってよい type の定義がまだ無いもの。
+ * 受けた時刻から 30 日で捨てる。前の版の端末固有の DB には無いので、開くときに作る (`addableOnOpen`)
+ */
+export const dropPendingTableDef = createTableDef(
+  'dropPending',
+  ({ integer, string, json }) => ({
+    /** 投函口の番号 */
+    seq: { type: integer(), notNull: true },
+    dropperId: { type: string(), notNull: true },
+    dropperPublicKey: { type: string(), notNull: true },
+    dropId: { type: string(), notNull: true },
+    body: { type: json(), notNull: true },
+    /** 受けた時刻 (ミリ秒) */
+    receivedAt: { type: integer(), notNull: true },
+  }),
+  { primaryKey: ['seq'] }
+)
+
+/**
  * DB の種類。`local` はワークスペースのフォルダごとの端末固有の DB。
  * `sender` は送り手 (`@nomie/sender`) の DB (ワークスペース DB を持たない)
  */
@@ -315,6 +347,8 @@ export const internalOwners: {
     tableOwner('local', registrationTableDef),
     tableOwner('device', deviceValuesTableDef),
     { ...tableOwner('device', deviceSettingsTableDef), addableOnOpen: true },
+    { ...tableOwner('local', dropCursorTableDef), addableOnOpen: true },
+    { ...tableOwner('local', dropPendingTableDef), addableOnOpen: true },
   ],
   blob: [
     formatsOwner,

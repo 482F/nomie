@@ -6,6 +6,12 @@ import type { Promisable } from '@my/util/type/utility.ts'
 import { isBlobId } from './blob/blob-id.ts'
 import { checkStampedOperation } from './core-format.ts'
 import { currentUserI } from './current-user.ts'
+import {
+  checkDrop,
+  type DropPendingReason,
+  type DropRejectReason,
+  type DroppedEntry,
+} from './drop-check.ts'
 import { NotAllowedError } from './errors.ts'
 import {
   operationLogI,
@@ -13,6 +19,7 @@ import {
   type UnappliedStatus,
 } from './operation-log.ts'
 import { pluginManagerI } from './plugin-manager.ts'
+import type { SenderView } from './plugin/builtin/sender/index.ts'
 import { searchableIndexDef } from './plugin/builtin/searchable/index.ts'
 import {
   runSearch,
@@ -52,6 +59,12 @@ type ConsumeFailure = {
   error: unknown
 }
 
+/** 投函ごとの照らし合わせの結果 (`applyDropped`) */
+export type DropOutcome =
+  | { result: 'accepted' }
+  | { result: 'pending'; reason: DropPendingReason }
+  | { result: 'rejected'; reason: DropRejectReason }
+
 export const pluginRuntimeI = di.defineInjectable({
   dependencies: {
     pluginManager: pluginManagerI,
@@ -66,7 +79,10 @@ export const pluginRuntimeI = di.defineInjectable({
        * operation を適用 (applied) してコミットした。手元の operator は 1 回の呼び出しの全部を `origin: 'local'` で 1 回、
        * 受信した operation (再試行を含む) は、まとめてコミットした後に、1 件ずつ `origin: 'received'` で出す。ignored と失敗したものでは出さない
        */
-      applied: { operations: StampedOperation[]; origin: 'local' | 'received' }
+      applied: {
+        operations: StampedOperation[]
+        origin: 'local' | 'received' | 'dropped'
+      }
       /** 受信した (または再試行した) operation の consume が、`WaitingError` 以外の例外で失敗した (broken) */
       broken: { operation: StampedOperation; error: unknown }
       /** 受信した operation の外枠が不正なので、記録せずに捨てた */
@@ -293,7 +309,8 @@ export const pluginRuntimeI = di.defineInjectable({
     async function applyTogether(
       operations: readonly StampedOperation[],
       toRebuild: Set<string>,
-      changed: Set<string>
+      changed: Set<string>,
+      origin: 'received' | 'dropped'
     ): Promise<number> {
       let results: (
         | { status: 'applied'; operation: StampedOperation }
@@ -328,7 +345,8 @@ export const pluginRuntimeI = di.defineInjectable({
               appliedCount += await applyTogether(
                 [operation],
                 toRebuild,
-                changed
+                changed,
+                origin
               )
             }
           }
@@ -349,7 +367,7 @@ export const pluginRuntimeI = di.defineInjectable({
           appliedCount++
           changed.add(operation.plugin)
           events.dispatchEvent('applied', {
-            detail: { operations: [operation], origin: 'received' },
+            detail: { operations: [operation], origin },
           })
         } else if (status === 'broken') {
           events.dispatchEvent('broken', {
@@ -366,13 +384,19 @@ export const pluginRuntimeI = di.defineInjectable({
      */
     async function applyAll(
       operations: readonly StampedOperation[],
-      changed: Set<string>
+      changed: Set<string>,
+      origin: 'received' | 'dropped' = 'received'
     ) {
       if (operations.length <= 0) {
         return 0
       }
       const toRebuild = new Set<string>()
-      const appliedCount = await applyTogether(operations, toRebuild, changed)
+      const appliedCount = await applyTogether(
+        operations,
+        toRebuild,
+        changed,
+        origin
+      )
       for (const name of toRebuild) {
         await rebuild(name, false, changed)
       }
@@ -588,6 +612,49 @@ export const pluginRuntimeI = di.defineInjectable({
             await retry(['waiting'], changed)
           }
           return recorded
+        })
+      },
+      /**
+       * 投函口から取り出した投函を照らし合わせ (`checkDrop`)、取り込めるものの operation を、`applyReceived` と同じく記録して適用する。
+       * 照らし合わせと記録・適用を 1 回の exclusive の中で行う (照らし合わせのあとで送り手の取り消しが適用される隙間を作らない)。
+       * applied になった operation は `applied` を `origin: 'dropped'` で出す (operationSync が ally に配る)。
+       * 投函ごとの照らし合わせの結果を、受け取った順に返す (保留と捨てたものの扱いは呼ぶ側が決める)
+       */
+      async applyDropped(
+        drops: readonly DroppedEntry[]
+      ): Promise<DropOutcome[]> {
+        return await exclusive(async (changed) => {
+          const senderCore = getPlugin('sender').core as {
+            getSender(senderId: string): Promise<SenderView | null>
+          }
+          const isSendable = (plugin: string, type: string) =>
+            pluginManager.getPluginByName(plugin)?.sendable.includes(type) ??
+            false
+          const outcomes: DropOutcome[] = []
+          const accepted: StampedOperation[] = []
+          for (const drop of drops) {
+            const checked = checkDrop(drop, {
+              sender: await senderCore.getSender(drop.dropperId),
+              isSendable,
+            })
+            if (checked.result === 'accepted') {
+              accepted.push(...checked.operations)
+              outcomes.push({ result: 'accepted' })
+            } else {
+              outcomes.push(checked)
+            }
+          }
+          const loadedPlugins = new Set(pluginManager.getPluginNames())
+          const { recorded, conflicts } = await writer.transaction(() =>
+            writer.recordReceived(accepted, loadedPlugins)
+          )
+          for (const conflict of conflicts) {
+            events.dispatchEvent('seqConflict', { detail: conflict })
+          }
+          if (0 < (await applyAll(recorded, changed, 'dropped'))) {
+            await retry(['waiting'], changed)
+          }
+          return outcomes
         })
       },
       /** waiting と broken の operation を (lamport, id) の順に再試行する (起動時など)。作り直しを待つプラグインは、その前に作り直す */

@@ -89,7 +89,8 @@ function assertRequest<S extends ObjectSchema>(
  *
  * - c2c の受信ハンドラ (`getPluginNames` / `getOperationsAfter` / `operate`) を登録する
  * - ally を検知したら、プラグインの一覧を問い合わせ、持っていない operation を取り寄せる (1 台ずつ順に)
- * - 手元の operator が operation を記録して適用したら (`applied` の `origin: 'local'`)、そのプラグインを読み込んでいる ally に送る
+ * - 手元の operator が operation を記録して適用したら (`applied` の `origin: 'local'`)、そのプラグインを読み込んでいる ally に送る。
+ *   投函口から取り込んで適用したもの (`origin: 'dropped'`) も同じく送る
  * - 受信した operation に欠番があれば、接続中の ally から取り寄せる
  *
  * メッセージは最上位にコアの形式の版 `version` を持つ。受信したメッセージは、版、形の順に検査してから使う。
@@ -452,8 +453,9 @@ export const operationSyncI = di.defineInjectable({
       pendingAllies.length = 0
     })
     pluginRuntime.addEventListener('applied', ({ detail }) => {
-      // 受信した operation は配り直さない (送った端末か、取り寄せで届く)
-      if (detail.origin !== 'local') {
+      // 受信した operation は配り直さない (送った端末か、取り寄せで届く)。
+      // 投函から取り込んだものは配る (投函を取り込めない ally に、次に ally を検知するまで届かないため)
+      if (detail.origin === 'received') {
         return
       }
       for (const ally of allies.values()) {

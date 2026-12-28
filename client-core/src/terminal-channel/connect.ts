@@ -1,3 +1,4 @@
+import type { DropIntakeEvents } from '../drop-intake.ts'
 import { createTypedEventTarget } from '@my/util/event/typed-event.ts'
 import type { Promisable } from '@my/util/type/utility.ts'
 import {
@@ -112,6 +113,10 @@ export type WorkspaceHandleEvents = {
   broken: { operation: StampedOperation; error: ErrorSummary }
   syncFailed: { allyId: string; method: string; error: ErrorSummary }
   incompatibleAlly: { allyId: string; version: JsonValue }
+  /** 投函口から取り出した投函を捨てた (change sender) */
+  dropRejected: DropIntakeEvents['dropRejected']
+  /** この端末が読めなかった投函がある (change sender) */
+  dropsMissed: DropIntakeEvents['dropsMissed']
 }
 
 export type WorkspaceHandle = ReturnType<typeof createHandle>['handle']
@@ -154,6 +159,8 @@ type HandleNotification = Extract<
       | 'broken'
       | 'syncFailed'
       | 'incompatibleAlly'
+      | 'dropRejected'
+      | 'dropsMissed'
       | 'deviceLocalChanged'
       | 'blobsChanged'
   }
@@ -486,6 +493,17 @@ function createHandle(state: HandleState, requester: BlobRequester) {
               detail: { allyId, version },
             })
         }
+        case 'dropRejected': {
+          const { reason, dropperId, seq } = notification
+          return () =>
+            events.dispatchEvent('dropRejected', {
+              detail: { reason, dropperId, seq },
+            })
+        }
+        case 'dropsMissed': {
+          const { missed } = notification
+          return () => events.dispatchEvent('dropsMissed', { detail: missed })
+        }
         case 'deviceLocalChanged': {
           const { plugin } = notification
           return () =>
@@ -744,6 +762,8 @@ export async function connectTerminal(port: TerminalPort) {
       case 'broken':
       case 'syncFailed':
       case 'incompatibleAlly':
+      case 'dropRejected':
+      case 'dropsMissed':
       case 'deviceLocalChanged':
       case 'blobsChanged': {
         const entry = entries.get(notification.workspace)

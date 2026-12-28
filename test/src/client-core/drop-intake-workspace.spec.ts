@@ -1,0 +1,166 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  afterEach,
+  beforeAll,
+  afterAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
+import type { DropIntakeEvents } from '@nomie/client-core/drop-intake.ts'
+import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import { senderPluginDef } from '@nomie/client-core/plugin/builtin/sender/index.ts'
+import { encodeSenderCredential } from '@nomie/client-core/sender-credential.ts'
+import type { WorkspaceHandle } from '@nomie/client-core/terminal-channel/connect.ts'
+import { initSender, openSender, type Sender } from '@nomie/sender/index.ts'
+import {
+  createWorkspace,
+  startRelayServer,
+  type RelayServer,
+} from '../helper/c2c.ts'
+import { itemPluginDef } from '../helper/plugin.ts'
+import { setupTerminal } from '../helper/terminal.ts'
+
+const openable = [...Object.values(builtinPluginDefs), itemPluginDef]
+
+let server: RelayServer
+let dir: string
+beforeAll(async () => {
+  server = await startRelayServer(48727)
+  dir = await mkdtemp(join(tmpdir(), 'nomie-drop-intake-'))
+})
+afterAll(async () => {
+  server.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const disposes: (() => unknown)[] = []
+afterEach(async () => {
+  for (const dispose of disposes.splice(0).reverse()) {
+    await dispose()
+  }
+})
+
+async function waitConnected(handle: WorkspaceHandle) {
+  await vi.waitFor(
+    () => expect(handle.getConnection()).toEqual({ status: 'connected' }),
+    { timeout: 10_000 }
+  )
+}
+
+/**
+ * メンバーの端末 1 台 (ログイン済み) と、投函者を登録した送り手を用意する。送り手の登録の operation はまだ記録しない
+ */
+async function setup() {
+  const workspace = createWorkspace(server)
+  // 投函者を登録するメンバー (ワークスペースもこれがサーバに作る)
+  const probe = await workspace.joinProbe({})
+  disposes.push(() => probe.disconnect())
+  const dropper = await probe.connection().registerDropper()
+
+  const member = await setupTerminal({ plugins: openable })
+  disposes.push(member.dispose)
+  const { handle, plugins } = await member.terminal.open(workspace.settings, {
+    item: itemPluginDef,
+    sender: senderPluginDef,
+  })
+  await waitConnected(handle)
+  await handle.login('alice', 'Alice')
+  const events: { [K in keyof DropIntakeEvents]: DropIntakeEvents[K][] } = {
+    dropRejected: [],
+    dropsMissed: [],
+  }
+  handle.addEventListener('dropRejected', ({ detail }) => {
+    events.dropRejected.push(detail)
+  })
+  handle.addEventListener('dropsMissed', ({ detail }) => {
+    events.dropsMissed.push(detail)
+  })
+
+  const dbPath = join(dir, `${crypto.randomUUID()}.db`)
+  await initSender({
+    credential: encodeSenderCredential({
+      url: server.url,
+      dropper: dropper.credential,
+      actor: 'sender-actor',
+      handle: 'feed',
+      allowed: [{ plugin: 'item', type: 'addItem' }],
+    }),
+    dbPath,
+  })
+  const sender: Sender = await openSender({
+    dbPath,
+    plugins: { item: itemPluginDef },
+  })
+  disposes.push(() => sender.close())
+
+  async function register() {
+    await plugins.sender.operator.register({
+      senderId: dropper.dropperId,
+      publicKey: dropper.publicKey,
+      actor: 'sender-actor',
+      handle: 'feed',
+      displayName: 'Feed',
+      allowed: [{ plugin: 'item', type: 'addItem' }],
+    })
+  }
+  async function itemNames() {
+    return (await plugins.item.core.getItemNames()).toSorted()
+  }
+  return { handle, plugins, sender, dropper, events, register, itemNames }
+}
+
+describe('投函口からの取り込み', () => {
+  test('登録した送り手の投函を、接続中の端末が取り込む', async () => {
+    const s = await setup()
+    await s.register()
+    await s.sender.send([
+      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'first' } },
+    ])
+    await vi.waitFor(
+      async () => expect(await s.itemNames()).toStrictEqual(['first']),
+      {
+        timeout: 10_000,
+      }
+    )
+  })
+
+  test('登録が届く前の投函は保留し、登録が届いたら取り込む', async () => {
+    const s = await setup()
+    await s.sender.send([
+      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'early' } },
+    ])
+    // 取り出して保留するまで待つ (取り込まれない)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await s.itemNames()).toStrictEqual([])
+
+    await s.register()
+    await vi.waitFor(
+      async () => expect(await s.itemNames()).toStrictEqual(['early']),
+      {
+        timeout: 10_000,
+      }
+    )
+    expect(s.events.dropRejected).toStrictEqual([])
+  })
+
+  test('取り消した送り手の投函は捨てて知らせる', async () => {
+    const s = await setup()
+    await s.register()
+    await s.plugins.sender.operator.revoke(s.dropper.dropperId)
+    await s.sender.send([
+      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'late' } },
+    ])
+    await vi.waitFor(
+      () =>
+        expect(s.events.dropRejected).toStrictEqual([
+          { reason: 'revoked', dropperId: s.dropper.dropperId, seq: 1 },
+        ]),
+      { timeout: 10_000 }
+    )
+    expect(await s.itemNames()).toStrictEqual([])
+  })
+})
