@@ -1177,7 +1177,7 @@ pub fn engines_open() -> bool {
 }
 
 /// 裏の同期 (定期の 1 回・常時のサービス) が QuickJS の本体を持っているか。
-/// Android で戻るキーで画面を閉じると終える求め (ExitRequested) が来るが、そのあいだはプロセスを終えない
+/// Android で戻るキーで画面を閉じたとき (ExitRequested)、本体が閉じ終えるのを待つかを決める
 pub fn background_held() -> bool {
   state().inner.lock().unwrap().slots.values().any(|s| s.engine && !s.holds.is_empty())
 }
