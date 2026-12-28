@@ -202,7 +202,10 @@ export async function resolveGithubSource(
 ): Promise<ResolvedGithubSource> {
   const get = githubFetcher(fetcher)
   const repoPath = `${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`
-  /** ref の commit の sha。無い ref (422 か 404) なら null */
+  /**
+   * ref の commit の sha と、その commit の根の木の sha。無い ref (422 か 404) なら null。
+   * 根の木の sha は commit の応答から取る (木の一覧の応答の `sha` は、引いた commit の sha をそのまま返す。2026-12-28 に本物の GitHub で確かめた)
+   */
   const commitOf = async (ref: string) => {
     const url = `https://api.github.com/repos/${repoPath}/commits/${encodeURIComponent(ref)}`
     const response = await get(url)
@@ -212,16 +215,20 @@ export async function resolveGithubSource(
     if (!response.ok) {
       throw new InvalidPluginError(`failed to fetch ${url}: ${response.status}`)
     }
-    return ((await response.json()) as { sha: string }).sha
+    const body = (await response.json()) as {
+      sha: string
+      commit: { tree: { sha: string } }
+    }
+    return { commit: body.sha, rootTree: body.commit.tree.sha }
   }
   /** `/tree/<ref>/<フォルダ>`: 短い ref から順に、当たるまで試す */
   const resolveTreePath = async (treePath: string) => {
     const segments = treePath.split('/')
     for (let i = 1; i <= segments.length; i++) {
       const ref = segments.slice(0, i).join('/')
-      const commit = await commitOf(ref)
-      if (commit !== null) {
-        return { ref, path: segments.slice(i).join('/'), commit }
+      const found = await commitOf(ref)
+      if (found !== null) {
+        return { ref, path: segments.slice(i).join('/'), ...found }
       }
     }
     throw new InvalidPluginError(
@@ -239,15 +246,15 @@ export async function resolveGithubSource(
           await okResponse(get, `https://api.github.com/repos/${repoPath}`)
         ).json()) as { default_branch: string }
       ).default_branch
-    const commit = await commitOf(target)
-    if (commit === null) {
+    const found = await commitOf(target)
+    if (found === null) {
       throw new InvalidPluginError(
         `${source.owner}/${source.repo} has no branch, tag or commit named ${target}`
       )
     }
-    return { ref: at.ref, path: at.path, commit }
+    return { ref: at.ref, path: at.path, ...found }
   }
-  const { ref, path, commit } =
+  const { ref, path, commit, rootTree } =
     'treePath' in source.at
       ? await resolveTreePath(source.at.treePath)
       : await resolveRefAndPath(source.at)
@@ -257,7 +264,6 @@ export async function resolveGithubSource(
       `https://api.github.com/repos/${repoPath}/git/trees/${commit}?recursive=1`
     )
   ).json()) as {
-    sha: string
     truncated: boolean
     tree: { path: string; type: string; sha: string; size?: number }[]
   }
@@ -268,7 +274,7 @@ export async function resolveGithubSource(
   }
   const tree =
     path === ''
-      ? listing.sha
+      ? rootTree
       : listing.tree.find(
           (entry) => entry.type === 'tree' && entry.path === path
         )?.sha

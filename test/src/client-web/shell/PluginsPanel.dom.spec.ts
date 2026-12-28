@@ -263,7 +263,7 @@ describe('プラグインの画面', () => {
       'fetch',
       vi.fn(async (url: string) =>
         url === 'https://api.github.com/repos/a/b/commits/main'
-          ? Response.json({ sha: commit })
+          ? Response.json({ sha: commit, commit: { tree: { sha: 'root' } } })
           : url.startsWith('https://api.github.com/repos/a/b/git/trees/')
             ? Response.json({
                 sha: 'root',

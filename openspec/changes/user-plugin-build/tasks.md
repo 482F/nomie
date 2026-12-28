@@ -21,9 +21,9 @@
 - [x] 4.2 フォルダの下だけを集め、フォルダの木の sha を返す (確かめ: 偽の応答のテスト)
 - [x] 4.3 取り込み元に木の sha を残し、作り直すときに同じなら作らない。前の版に戻すと取り込み元も戻す (確かめ: DOM のテストと置き場所のテスト)
 - [x] 4.4 architecture.md と backlog
-- [ ] 4.5 本物の GitHub で、`/` を含む ref の URL とフォルダの木の sha を確かめる (`482f/nomie-plugins` ができてから)
+- [x] 4.5 本物の GitHub で、`/` を含む ref の URL とフォルダの木の sha を確かめる (2026-12-28、482F/nomie で。根の木の sha を commit の応答から取るように直した)
 
 ## 5. 文書と確かめ
 
 - [x] 5.1 `pnpm run check`、architecture.md と backlog (2026-12-27 のフォルダの後にも通した)
-- [ ] 5.2 本物の GitHub からの取り込みの最後まで (プラグインの形の公開リポジトリができてから)
+- [x] 5.2 本物の GitHub からの取り込みの最後まで (2026-12-28、482f/nomie-plugins の main の plugins/bookmark から。Node の fetch と esbuild-wasm で、取得・ビルド・取り込み・ui の読み込みまで。ブラウザの画面からは、この環境では api.github.com に届かないので走らせていない (CORS は 2026-12-26 に WSL のブラウザで確かめた))
