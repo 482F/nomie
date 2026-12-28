@@ -39,7 +39,7 @@ function folderFiles(dir, label) {
 function workspaceFolders() {
   const out = adb(
     'shell',
-    `run-as ${pkg} sh -c 'ls -d data-folder/* files/data-folder/* 2>/dev/null'`
+    `run-as ${pkg} sh -c 'ls -d data-folder/* 2>/dev/null; true'`
   )
   return out
     .split(/\s+/)
@@ -98,10 +98,17 @@ const watchCsp = (page) =>
     )
   })
 const text = (page) => page.evaluate(() => document.body.innerText)
-const waitText = (page, t, timeout = 90000) =>
-  page.getByText(t).first().waitFor({ timeout })
-const button = (page, name) =>
-  page.getByRole('button', { name, exact: true }).first()
+/** 見えているタブ (タブが無ければページ全体)。隠れたタブも描いたままなので、探すのはここに限る */
+const root = async (page) =>
+  (await page.locator('.tab-pane').count()) > 0
+    ? page.locator('.tab-pane:not(.tab-pane--hidden)').first()
+    : page.locator('body')
+const waitText = async (page, t, timeout = 90000) =>
+  await (await root(page)).getByText(t).first().waitFor({ timeout })
+/** ページの中から押す (この webview では、playwright のクリックが「見えていない・動いている」と待ち続けることがある) */
+const press = (locator) => locator.evaluate((element) => element.click())
+const button = async (page, name) =>
+  (await root(page)).getByRole('button', { name, exact: true }).first()
 /** 開き直した後の画面 (本体を始め直すと画面も読み直す) */
 const currentPage = async () =>
   await (await device.webView({ pkg }, { timeout: 60000 })).page()
@@ -113,47 +120,66 @@ try {
   page = await currentPage()
   // 開いたデータのフォルダの外枠 (合言葉を聞かれたら止める)
   await page
-    .locator('.tab-pane, form[data-form="local"], .workspace-header')
+    .locator(
+      '.tab-pane:not(.tab-pane--hidden), form[data-form="local"], .workspace-header'
+    )
     .first()
     .waitFor({ timeout: 90000 })
   log('home:', (await text(page)).slice(0, 200).replace(/\n/g, ' | '))
 
+  // 使うのは、ここで作るつながないワークスペースだけ (ほかのワークスペースには足さない。足したものは外せない)
+  // 流し直すときは、前に作ったワークスペースのフォルダの ID を WORKSPACE_FOLDER に渡す (もう 1 つ作らない)
+  let s = await scope(page)
+  let folder = process.env.WORKSPACE_FOLDER ?? ''
+  if (folder === '') {
+    const before = new Set(workspaceFolders())
+    await go(page, '#/')
+    s = await scope(page)
+    const local = page.locator(s + 'form[data-form="local"]')
+    await local.waitFor({ timeout: 60000 })
+    await local.locator('input[name="name"]').fill(workspace)
+    await press(local.locator('button[type="submit"]'))
+    await waitText(page, 'ログインして投稿')
+    const added = workspaceFolders().filter((f) => !before.has(f))
+    check(added.length === 1, `つながないワークスペースを作った (${added})`)
+    folder = added[0]
+  }
+  const segment = `~${folder}`
+
   await go(page, '#/plugins')
   await waitText(page, '写し')
   await watchCsp(page)
-  let s = await scope(page)
+  s = await scope(page)
   let started = Date.now()
   await pickFolder(
     page,
     s + '.ui-folder-picker input[type="file"]',
     folderFiles(plugin, 'dist')
   )
-  await waitText(page, 'f482.music を取り込みました')
+  // 前に取り込んだ同じ写しなら「変わっていません」
+  await (
+    await root(page)
+  )
+    .getByText(/f482\.music (を取り込みました|は変わっていません)/)
+    .first()
+    .waitFor({ timeout: 90000 })
   log(`写しの取り込み ${Date.now() - started} ms`)
-  await button(page, '使う').click()
-  await waitText(page, '次の起動で足す')
+  const row = async () =>
+    (await root(page))
+      .locator('.copy-workspaces li', { hasText: workspace })
+      .first()
+  await press((await row()).getByRole('button', { name: '使う', exact: true }))
+  await (await row()).getByText('次の起動で足す').waitFor({ timeout: 30000 })
   started = Date.now()
-  await button(page, '再読み込み').click()
+  await press(await button(page, '再読み込み'))
   await sleep(1000)
   page = await currentPage()
-  await waitText(page, '使用中')
+  await (await row()).locator('text=使用中').waitFor({ timeout: 90000 })
   log(`本体の始め直し (QuickJS) と画面の読み直し ${Date.now() - started} ms`)
   check(
     !(await text(page)).includes('読めませんでした'),
     '本体と画面が写しを読んだ'
   )
-
-  const before = new Set(workspaceFolders())
-  await go(page, '#/')
-  s = await scope(page)
-  const local = page.locator(s + 'form[data-form="local"]')
-  await local.waitFor({ timeout: 60000 })
-  await local.locator('input[name="name"]').fill(workspace)
-  await local.locator('button[type="submit"]').click()
-  await waitText(page, 'ログインして投稿')
-  const added = workspaceFolders().filter((f) => !before.has(f))
-  check(added.length === 1, `つながないワークスペースを作った (${added})`)
-  const segment = `~${added[0]}`
 
   await go(
     page,
@@ -187,7 +213,7 @@ try {
 
   await go(page, '#/plugins')
   started = Date.now()
-  await button(page, '写しを読んで開き直す').click()
+  await press(await button(page, '写しを読んで開き直す'))
   await sleep(1000)
   page = await currentPage()
   await waitText(page, '使用中')
@@ -211,12 +237,12 @@ try {
   check(rated === '4', `開き直した後も評価が残った (${rated})`)
 
   await go(page, '#/plugins')
-  await button(page, '写しを読まずに開き直す').click()
+  await press(await button(page, '写しを読まずに開き直す'))
   await sleep(1000)
   page = await currentPage()
   await waitText(page, 'この起動では写しを読んでいません')
   check(true, '写しを読まずに開き直した')
-  await button(page, '写しを読んで開き直す').click()
+  await press(await button(page, '写しを読んで開き直す'))
   await sleep(1000)
   page = await currentPage()
   await waitText(page, '使用中')

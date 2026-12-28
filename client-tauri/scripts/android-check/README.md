@@ -37,3 +37,15 @@ SERIAL=emulator-5590 APK=<app-universal-debug.apk> RELAY_MAIN=<pinipi/server/src
 cp client-tauri/scripts/android-check/connect-time.mjs client-web/scripts/
 SERIAL=<IP:port> nix develop .#android -c node client-web/scripts/connect-time.mjs
 ```
+
+## ユーザーのプラグインの写し (`plugins.mjs`。change tauri-user-plugins)
+
+開いているデータのフォルダに、つながないワークスペース (`WORKSPACE`、既定「プラグインの確かめ」) を作り、写し (ビルドした dist) を取り込んでそのワークスペースだけで使う →
+本体 (QuickJS) を始め直す → 写しの画面で曲を取り込み評価する → 写しを読んで開き直しても残る → 写しを読まずに開き直す → 戻す。取り込みと始め直しの時間と、CSP の違反を出す。
+写しとワークスペースがデータのフォルダに残るので、実機に流すのは使う人に了承をもらってから。流し直すときは、作ったワークスペースのフォルダの ID を `WORKSPACE_FOLDER` に渡す (もう 1 つ作らない)。
+この webview では playwright のクリックが待ち続けることがあるので、ボタンはページの中から押す。
+
+```sh
+cp client-tauri/scripts/android-check/plugins.mjs client-web/scripts/android-plugins.mjs
+SERIAL=<IP:port> E2E_PLUGIN=<写しの dist> E2E_TRACKS=<曲のフォルダ> nix develop .#android -c node client-web/scripts/android-plugins.mjs
+```
