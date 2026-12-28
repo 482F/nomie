@@ -42,6 +42,7 @@ const same = (await deviceLocal.get('a')) === (await deviceLocal.get('b'))
 `,
     // 同じ名前のまま受け取る分割代入は見ない
     `const part = ({ deviceLocal }) => deviceLocal`,
+    `const part = ({ deviceLocal = null }) => deviceLocal`,
     // 定義の builder と宣言の spread は使用でない
     `definePlugin().deviceLocal(() => ({ ...keepAll.deviceLocal }))`,
     `keepAll.deviceLocal = decls`,
@@ -81,6 +82,7 @@ await deviceLocal.set('b', 1)
     { code: `const local = context.deviceLocal`, errors: [error] },
     { code: `let local; local = deviceLocal`, errors: [error] },
     { code: `const { deviceLocal: local } = context`, errors: [error] },
+    { code: `const { deviceLocal: local = null } = context`, errors: [error] },
     { code: `helper(context.deviceLocal)`, errors: [error] },
     { code: `call({ store: deviceLocal })`, errors: [error] },
   ],

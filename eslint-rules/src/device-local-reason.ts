@@ -106,10 +106,14 @@ export const deviceLocalReasonRule: Rule.RuleModule = {
             ? node.key.name
             : undefined
         if (node.parent.type === 'ObjectPattern') {
-          // 分割代入で別の名前に移す: { deviceLocal: x }。同じ名前 ({ deviceLocal }) は見ない
+          // 分割代入で別の名前に移す: { deviceLocal: x }。同じ名前 ({ deviceLocal }・{ deviceLocal = d }) は見ない
+          const target =
+            node.value.type === 'AssignmentPattern'
+              ? node.value.left
+              : node.value
           if (
             keyName === name &&
-            !(node.value.type === 'Identifier' && node.value.name === name)
+            !(target.type === 'Identifier' && target.name === name)
           ) {
             check(node)
           }
