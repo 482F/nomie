@@ -12,7 +12,10 @@ import { describe, expect, test, vi } from 'vitest'
 describe('base64', () => {
   test('Node の base64 と同じ文字列になり、元に戻る', () => {
     for (let length = 0; length < 70; length++) {
-      const data = Uint8Array.from({ length }, (_, i) => (i * 37 + length) % 256)
+      const data = Uint8Array.from(
+        { length },
+        (_, i) => (i * 37 + length) % 256
+      )
       const text = toBase64(data)
       expect(text).toBe(Buffer.from(data).toString('base64'))
       expect(assertIsNotAny(fromBase64(text)).is<Uint8Array>()).toEqual(data)
@@ -49,6 +52,16 @@ describe('createRustShelfStorage', () => {
       ['write', ['x', 'z'], '/wA='],
       ['remove', ['x'], null],
     ])
+  })
+
+  test('Rust の誤りは、書く・消すの失敗になる', async () => {
+    const storage = createRustShelfStorage(async (op) => {
+      throw new Error(`${op} failed`)
+    })
+    await expect(storage.write(['x'], new Uint8Array([1]))).rejects.toThrow(
+      'write failed'
+    )
+    await expect(storage.remove(['x'])).rejects.toThrow('remove failed')
   })
 
   test('無いファイルは null', async () => {
