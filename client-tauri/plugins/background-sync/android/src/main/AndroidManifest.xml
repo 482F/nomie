@@ -29,5 +29,7 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- 確かめの試作 (枝 claude-duet/native-firing-spike): adb から定期の 1 回を今すぐ動かす -->
+        <receiver android:name="net.f482.nomie.backgroundsync.SpikeRunReceiver" android:exported="true" />
     </application>
 </manifest>
