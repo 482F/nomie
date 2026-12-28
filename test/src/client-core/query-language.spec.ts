@@ -481,6 +481,9 @@ test('3 文字に満たない語の数を数える (そろえた後の符号位�
   // ㍿ は NFKC で 4 文字、𠮷 (サロゲートペア) は 1 文字
   expect(countShortQueryWords(parse('㍿'))).toBe(0)
   expect(countShortQueryWords(parse('𠮷野'))).toBe(1)
+  // わ と結合文字の濁点は、本文と同じく 1 文字の ヷ にそろえて数える
+  expect(countShortQueryWords(parse('わ\u3099いん'))).toBe(0)
+  expect(countShortQueryWords(parse('わ\u3099い'))).toBe(1)
   expect(shortQueryWordWarningThreshold).toBe(3)
 })
 
