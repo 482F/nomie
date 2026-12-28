@@ -16,7 +16,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2.13.1", features = [] }
+tauri = { version = "2.13.1", features = ["tray-icon"] }
 # 端末の印 (OS の端末の ID のハッシュ。src/device_mark.rs)
 sha2 = "0.10"
 # 保管庫の口 (src/secret_store.rs。change os-secret-store の design の Decision 1)。OS ごとの保管庫は下の target ごとの依存

@@ -8,7 +8,7 @@
 
 ### Requirement: URL の組み立てと解析
 
-client-web の URL は vue-router の hash history で、次の route を持 SHALL つ:
+client-web の URL は、web 版は vue-router の hash history、Tauri 版は画面の中のタブごとのメモリの履歴 (「画面の中のタブ」の要件) で、どちらも同じ route と同じ path の形で次の route を持 SHALL つ:
 `#/` (一覧)、`#/w/<server>/<ws>` (既定の画面に置き換える)、`#/w/<server>/<ws>/r/<type>/<id>` (1 件へのリンク。「1 件へのリンク」の要件)、`#/w/<server>/<ws>/<UI プラグイン>/<画面>` (ワークスペースの画面)、それ以外 (「この画面はありません」)。
 `<server>` はサーバの URL から scheme (`^[a-z][a-z0-9+.-]*://`) を落とした文字列、`<ws>` はワークスペースの名前で、どちらも 1 つの区間に符号化 SHALL し、解析すると元の文字列に戻 SHALL る。
 部品は URL を文字列で組み立てず、route の名前と params を返す関数を使 SHALL う。

@@ -13,6 +13,9 @@ mod device_mark;
 #[cfg(desktop)]
 mod dialog;
 pub mod secret_store;
+#[cfg(desktop)]
+mod tray;
+mod ui_session;
 
 /// tauri.conf.json の `identifier` (保管庫の項目を引く。画面の無い起動では Tauri の設定を読まない)
 pub const IDENTIFIER: &str = "net.f482.nomie";
@@ -82,15 +85,23 @@ pub fn run() {
     data_folder::shelf_ui,
     data_folder::shelf_host,
     data_folder::folder_restart_host,
+    ui_session::ui_session_load,
+    ui_session::ui_session_save,
+    ui_session::ui_quit_listen,
+    ui_session::ui_quit_answer,
   ]);
   // Android だけ: 裏での同期の外側。画面は plugin:background-sync のコマンドを Kotlin に直接送る (capabilities/background-sync.json で許す)
   #[cfg(target_os = "android")]
   let builder = builder.plugin(tauri_plugin_background_sync::init());
-  // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)
+  // Windows と Linux で 2 回目に起動したら、目印のパスがあればそのフォルダの窓を、無ければ最後に前に出たフォルダの窓を足す (spec の「目印から開く」)。
+  // トレイに常駐して隠したウィンドウがあれば、足さずにそれを出す (change tauri-tray)
   #[cfg(desktop)]
-  let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-    data_folder::on_second_instance(app, args);
-  }));
+  let builder = builder
+    .manage(tray::TrayState::default())
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+      data_folder::on_second_instance(app, args);
+    }));
   builder
     .setup(|app| {
       // 保管庫の項目を引く識別子。store はここで作らない (作る失敗をアプリの異常終了にしないため。secret_store の doc)
@@ -109,6 +120,8 @@ pub fn run() {
       {
         // 起動の引数に目印のパスがあればそれを、無ければ使う人が決めた既定のデータのフォルダを開く。どちらも無ければ選ぶ画面
         let handle = app.handle().clone();
+        // 最後のウィンドウを閉じてもトレイに残す (change tauri-tray)。ウィンドウより先に作る
+        tray::init(&handle);
         let arg = std::env::args().skip(1).map(std::path::PathBuf::from).find(|p| p.exists());
         let chosen = arg.or_else(|| data_folder::default_folder());
         data_folder::create_ui_window(&handle, None, chosen)?;
@@ -124,13 +137,26 @@ pub fn run() {
     })
     .on_window_event(|window, event| {
       use tauri::Manager;
-      if let tauri::WindowEvent::Destroyed = event {
-        data_folder::on_window_destroyed(window.app_handle(), window.label());
+      match event {
+        // 見えている最後の画面のウィンドウは、閉じずに隠す (トレイに常駐する)
+        #[cfg(desktop)]
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          if tray::hide_instead_of_close(window) {
+            api.prevent_close();
+          }
+        }
+        tauri::WindowEvent::Destroyed => data_folder::on_window_destroyed(window.app_handle(), window.label()),
+        _ => {}
       }
     })
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app, event| {
+      // 終わる前に、残すタブの書き込みを待つ (change tab-shell)
+      if let tauri::RunEvent::Exit = event {
+        ui_session::flush();
+        return;
+      }
       // 最後のウィンドウを閉じても、QuickJS の本体が閉じ終える (DB を閉じる) までアプリを終えない (PC の確かめの NOMIE_ENGINE_HOST=1。
       // 本体のウィンドウを使う PC 版では、本体のウィンドウが閉じ終えるまで残るので要らない)
       if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {

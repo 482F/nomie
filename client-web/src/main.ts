@@ -19,6 +19,7 @@ import { loadPageUserPluginsOnce } from './user-plugins/page-boot.ts'
 // ブラウザ版は、このページの Worker が OPFS の本体を持つ。
 // ブラウザ版は、本体の用意を始めてから、mount の前にユーザーのプラグインの写しの ui を読む (change user-plugins。URL の `safe` で開いたら読まない)。
 // Tauri 版は、データのフォルダを開いてから外枠を描く前に読む (change tauri-user-plugins。DataFolderRoot.vue)
+// Tauri 版は画面の中のタブごとに router を持つので、アプリに router を入れない (change tab-shell の Decision 2。入れると、タブが provide し忘れた値を黙って埋める)
 // CSP の違反をコンソールのエラーにする (web 版のビルドしたものだけが CSP を持つ。browser-check は console.error で失敗する)
 document.addEventListener('securitypolicyviolation', (event) => {
   console.error(
@@ -27,12 +28,10 @@ document.addEventListener('securitypolicyviolation', (event) => {
     event.lineNumber
   )
 })
-const router = createShellRouter(createWebHashHistory())
 if (isTauri()) {
   // Android 版だけにある裏での同期の口は、外枠の設定の部品が使う (ほかの版では null)
   createApp(DataFolderRoot, { resetSecret: resetRegistrationSecret })
     .provide(backgroundSyncKey, connectBackgroundSync())
-    .use(router)
     .mount('#app')
 } else {
   const terminal = startTerminal()
@@ -40,6 +39,6 @@ if (isTauri()) {
     await loadPageUserPluginsOnce()
   }
   createApp(ShellRoot, { terminal, resetSecret: null })
-    .use(router)
+    .use(createShellRouter(createWebHashHistory()))
     .mount('#app')
 }

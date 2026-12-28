@@ -6,6 +6,15 @@ import {
 } from '@nomie/client-core/terminal-channel/connect.ts'
 import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
 import { createShellRouter } from '@nomie/client-web/src/shell/router.ts'
+import {
+  tabSessionStoreKey,
+  type TabSessionStore,
+} from '@nomie/client-web/src/shell/tabs/session.ts'
+import {
+  quitHostKey,
+  type QuitConfirmer,
+  type QuitHost,
+} from '@nomie/client-web/src/shell/tabs/quit.ts'
 import ShellRoot from '@nomie/client-web/src/shell/ShellRoot.vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach } from 'vitest'
@@ -114,6 +123,57 @@ export async function mountShell(
   await router.isReady()
   await flushPromises()
   return { wrapper, router }
+}
+
+/**
+ * 画面の中にタブを持つ外枠を mount する (change tab-shell)。本番の Tauri 版と同じく、アプリに router を入れない
+ * (タブが provide し忘れた値は、ここで表に出る)。`tabSession` があればタブを残す口として provide する
+ */
+export async function mountTabbedShell(
+  terminal: Promise<ConnectedTerminal>,
+  tabSession: TabSessionStore | null = null,
+  quitHost: QuitHost | null = null
+) {
+  const provide: Record<symbol, unknown> = {}
+  if (tabSession) {
+    provide[tabSessionStoreKey as symbol] = tabSession
+  }
+  if (quitHost) {
+    provide[quitHostKey as symbol] = quitHost
+  }
+  const wrapper = mount(ShellRoot, {
+    props: { terminal, resetSecret: null, tabbed: true },
+    global: { provide },
+    attachTo: document.body,
+  })
+  cleanups.push(() => wrapper.unmount())
+  await flushPromises()
+  return { wrapper }
+}
+
+/** アプリを終える前の確かめの口 (DOM のテスト用)。外枠が渡した確かめる関数を持つ */
+export function memoryQuitHost() {
+  const host = {
+    confirmer: null as QuitConfirmer | null,
+    setConfirmer(confirmer: QuitConfirmer | null) {
+      host.confirmer = confirmer
+    },
+  }
+  return host
+}
+
+/** メモリのタブを残す口 (DOM のテスト用)。`saved` は最後に送られた state */
+export function memoryTabSession(initial: string | null = null) {
+  const session = {
+    saved: initial,
+    saves: 0,
+    load: () => Promise.resolve(session.saved),
+    save(state: string) {
+      session.saved = state
+      session.saves += 1
+    },
+  }
+  return session
 }
 
 /** 画面の URL の hash の後 (`#` を除く。符号化したまま) */

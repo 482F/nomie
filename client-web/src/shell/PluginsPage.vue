@@ -14,6 +14,7 @@ import {
 import { pageSharedVersions } from '../user-plugins/page-load.ts'
 import type { SourceFiles } from '../user-plugins/build/source.ts'
 import PluginsPanel from './PluginsPanel.vue'
+import { reloadPage } from './reload.ts'
 import { routeNames } from './url.ts'
 
 /*
@@ -43,7 +44,7 @@ async function restart(safe: boolean) {
   if (tauri) {
     await invoke('folder_restart_host', { safe })
   }
-  window.location.reload()
+  reloadPage()
 }
 
 function reload() {

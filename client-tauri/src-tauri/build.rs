@@ -33,6 +33,10 @@ const COMMANDS: &[&str] = &[
   "shelf_ui",
   "shelf_host",
   "folder_restart_host",
+  "ui_session_load",
+  "ui_session_save",
+  "ui_quit_listen",
+  "ui_quit_answer",
 ];
 
 fn main() {

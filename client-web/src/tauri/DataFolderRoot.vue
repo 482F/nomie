@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
-import { onMounted, onScopeDispose, shallowRef } from 'vue'
+import { onMounted, onScopeDispose, provide, shallowRef } from 'vue'
 import ShellRoot from '../shell/ShellRoot.vue'
 import type { SecretReset } from '../shell/secret-store.ts'
 import {
@@ -12,6 +12,12 @@ import {
 import { minPassphraseLength, randomPassphrase } from './passphrase.ts'
 import { setTauriSafeMode } from '../user-plugins/enabled.ts'
 import { loadPageUserPluginsOnce } from '../user-plugins/page-boot.ts'
+import { createBackKeyHost } from './back-button.ts'
+import { createTabSessionStore } from './tab-session.ts'
+import { createQuitHost } from './quit.ts'
+import { quitHostKey } from '../shell/tabs/quit.ts'
+import { backKeyHostKey } from '../shell/tabs/back-key.ts'
+import { tabSessionStoreKey } from '../shell/tabs/session.ts'
 
 /*
  * Tauri 版の画面のウィンドウの根 (change tauri-data-folder の tasks 3.1)。
@@ -24,6 +30,14 @@ import { loadPageUserPluginsOnce } from '../user-plugins/page-boot.ts'
 defineProps<{ resetSecret: SecretReset | null }>()
 
 const android = /Android/.test(navigator.userAgent)
+// 画面の中のタブ (change tab-shell): タブを残す口と、Android の戻るキーを外枠に渡す
+provide(tabSessionStoreKey, createTabSessionStore())
+if (android) {
+  provide(backKeyHostKey, createBackKeyHost())
+} else {
+  // PC: トレイの「終了」の前に、保存していない編集を確かめる
+  provide(quitHostKey, createQuitHost())
+}
 /** 文言の「この PC」 */
 const thisDevice = android ? 'この端末' : 'この PC'
 
@@ -536,7 +550,7 @@ function clearDefault() {
           </UiButton>
         </div>
       </form>
-      <ShellRoot :terminal="terminal" :reset-secret="resetSecret" />
+      <ShellRoot :terminal="terminal" :reset-secret="resetSecret" tabbed />
     </template>
   </div>
 </template>

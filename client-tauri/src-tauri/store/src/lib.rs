@@ -6,3 +6,4 @@ pub mod db;
 pub mod index;
 pub mod folder;
 pub mod shelf;
+pub mod ui_session;

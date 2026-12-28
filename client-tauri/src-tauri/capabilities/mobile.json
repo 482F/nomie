@@ -16,6 +16,10 @@
     "allow-folder-force-end",
     "allow-folder-set-default",
     "allow-shelf-ui",
-    "allow-folder-restart-host"
+    "allow-folder-restart-host",
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener",
+    "allow-ui-session-load",
+    "allow-ui-session-save"
   ]
 }

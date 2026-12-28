@@ -153,8 +153,9 @@ try {
   }
   await waitSel(s, '.home, [data-shell="connected"]', 60000)
   await sleep(2000)
+  // 前に開いていたタブが戻る (change tab-shell)。戻らなければ一覧から開く
   await s.exec(
-    `const a=[...document.querySelectorAll('a')].find(a=>a.innerText.includes('e2e')); if(!a) throw new Error('no link: '+document.body.innerText.slice(0,300)); a.click(); return true`
+    `if (document.body.innerText.includes('posted from the first window')) return true; const a=[...document.querySelectorAll('a')].find(a=>a.innerText.includes('e2e')); if(!a) throw new Error('no link: '+document.body.innerText.slice(0,300)); a.click(); return true`
   )
   await s.waitText('posted from the first window', 30000)
   log('reopened: the post remains')
