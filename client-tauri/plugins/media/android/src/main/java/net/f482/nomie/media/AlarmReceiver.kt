@@ -11,13 +11,19 @@ class AlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != ACTION_FIRE) return
     val sound = intent.getStringExtra(AlarmService.EXTRA_SOUND)
-    Log.i(TAG, "alarm fired (sound=$sound)")
-    AlarmStore(context).saveAlarm(null)
+    val firing = intent.getStringExtra(RingSchedule.EXTRA_FIRING)
+    Log.i(TAG, "alarm fired (sound=$sound firing=$firing)")
+    if (firing != null) {
+      RingSchedule.addEvent(context, "rang", firing)
+    } else {
+      AlarmStore(context).saveAlarm(null)
+    }
     ContextCompat.startForegroundService(
       context,
       Intent(context, AlarmService::class.java)
         .setAction(AlarmService.ACTION_RING)
-        .putExtra(AlarmService.EXTRA_SOUND, sound),
+        .putExtra(AlarmService.EXTRA_SOUND, sound)
+        .putExtra(RingSchedule.EXTRA_FIRING, firing),
     )
   }
 

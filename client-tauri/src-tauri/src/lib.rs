@@ -10,6 +10,8 @@ mod android_log;
 mod background;
 mod data_folder;
 mod device_mark;
+#[cfg(target_os = "android")]
+mod firing_android;
 #[cfg(desktop)]
 mod dialog;
 pub mod secret_store;

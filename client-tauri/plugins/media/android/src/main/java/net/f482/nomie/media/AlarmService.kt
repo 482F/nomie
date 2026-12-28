@@ -33,6 +33,7 @@ class AlarmService : Service() {
   private var focus: AudioFocusRequest? = null
   private val handler = Handler(Looper.getMainLooper())
   private val timeout = Runnable { stopRinging() }
+  private var firing: String? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,6 +47,7 @@ class AlarmService : Service() {
         createChannel(this)
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), type)
+        firing = intent.getStringExtra(RingSchedule.EXTRA_FIRING)
         ring(intent.getStringExtra(EXTRA_SOUND))
         handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, 5 * 60 * 1000L)
@@ -102,6 +104,8 @@ class AlarmService : Service() {
 
   private fun stopRinging() {
     handler.removeCallbacks(timeout)
+    firing?.let { RingSchedule.addEvent(this, "stopped", it) }
+    firing = null
     player?.let {
       runCatching { it.stop() }
       it.release()

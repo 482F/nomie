@@ -58,7 +58,51 @@ const host = startRustHost({
   },
 })
 
+/*
+ * 確かめの試作 (枝 claude-duet/native-firing-spike): 本体が起きるたびに、:media の鳴らす予約の口を JNI で呼ぶ。
+ * アプリのデータのディレクトリに firing-spike.json ([{ id, inSeconds, title }]) があれば、今からの秒数で予約し直す (読んだら消す)。
+ * 本番の形は change「Android と PC の鳴らす土台」で決める
+ */
+async function spikeFiring() {
+  if (__nomie.platform !== 'android') {
+    return
+  }
+  try {
+    await call('firing_watch')
+    const plan = await call<string | null>('firing_spike_plan')
+    if (plan !== null) {
+      const entries = JSON.parse(plan) as {
+        id: string
+        inSeconds: number
+        title: string
+      }[]
+      const list = entries.map((e) => ({
+        id: e.id,
+        at: Date.now() + e.inSeconds * 1000,
+        title: e.title,
+      }))
+      console.info(
+        'firing spike: replace',
+        JSON.stringify(list),
+        await call('firing_call', {
+          method: 'replace',
+          arg: JSON.stringify(list),
+        })
+      )
+    }
+    console.info(
+      'firing spike: list',
+      await call('firing_call', { method: 'list', arg: '' }),
+      'events',
+      await call('firing_call', { method: 'peek', arg: '' })
+    )
+  } catch (error) {
+    console.error('firing spike failed', error)
+  }
+}
+
 async function main() {
+  spikeFiring().catch(() => {})
   // 起動の引数を最初に渡す (振り直しの知らせより前に来てもよい。用意は振り直しの知らせを待つ)
   host.receive(
     await decideHostStart({

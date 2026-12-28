@@ -666,6 +666,34 @@ fn exec(r: HostRef, cmd: &str, a: &Value) -> PageResult<Value> {
       do_shelf(&*host_shelf(r)?, &str_of("op")?, &path, a["data"].as_str())?
     }
     "device_mark" => json!(crate::device_mark::device_mark()),
+    // 確かめの試作 (枝 claude-duet/native-firing-spike)
+    "firing_call" => {
+      #[cfg(target_os = "android")]
+      {
+        json!(crate::firing_android::call(&str_of("method")?, &str_of("arg")?).map_err(|e| PageError::new("firing", e))?)
+      }
+      #[cfg(not(target_os = "android"))]
+      {
+        return Err(PageError::new("firing", "only on Android"));
+      }
+    }
+    "firing_watch" => {
+      #[cfg(target_os = "android")]
+      {
+        crate::firing_android::watch().map_err(|e| PageError::new("firing", e))?;
+      }
+      Value::Null
+    }
+    "firing_spike_plan" => {
+      let path = app_data()?.join("firing-spike.json");
+      match std::fs::read_to_string(&path) {
+        Ok(text) => {
+          let _ = std::fs::remove_file(&path);
+          json!(text)
+        }
+        Err(_) => Value::Null,
+      }
+    }
     "secret_get_or_create" => {
       let name = str_of("name")?;
       crate::secret_store::check_page_name(&name).map_err(|e| PageError::new("secret", e))?;

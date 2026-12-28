@@ -54,6 +54,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- 確かめの試作: 鳴らす予約の口。本体 (アプリのプロセス) が ContentResolver.call で呼ぶ (RingProvider.kt) -->
+        <provider
+            android:name="net.f482.nomie.media.RingProvider"
+            android:authorities="${applicationId}.ring"
+            android:process=":media"
+            android:exported="false" />
+
         <!-- 鳴っている間、ロック画面の上に出す画面 -->
         <activity
             android:name="net.f482.nomie.media.AlarmActivity"

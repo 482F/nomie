@@ -47,7 +47,7 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".spike"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
