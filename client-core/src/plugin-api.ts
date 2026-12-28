@@ -34,8 +34,15 @@ export { userPluginDef as user } from './plugin/builtin/user/index.ts'
 export { searchableIndexDef as searchable } from './plugin/builtin/searchable/index.ts'
 export { textIndexDef as text } from './plugin/builtin/text/index.ts'
 export { blobRefsIndexDef as blobRefs } from './plugin/builtin/blobRefs/index.ts'
+export { filePluginDef as file } from './plugin/builtin/file/index.ts'
+export type {
+  FileEntry,
+  FileInput,
+  RemovedFile,
+} from './plugin/builtin/file/index.ts'
 export * as tagTable from './plugin/builtin/tag/table.ts'
 export * as messageTable from './plugin/builtin/message/table.ts'
 export * as userTable from './plugin/builtin/user/table.ts'
 export * as searchableTable from './plugin/builtin/searchable/table.ts'
 export * as textTable from './plugin/builtin/text/table.ts'
+export * as fileTable from './plugin/builtin/file/table.ts'

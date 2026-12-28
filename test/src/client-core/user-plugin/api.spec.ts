@@ -18,6 +18,8 @@ describe('公開する API の入口', () => {
       'createTableDef',
       'defineIndex',
       'definePlugin',
+      'file',
+      'fileTable',
       'keepAll',
       'message',
       'messageTable',

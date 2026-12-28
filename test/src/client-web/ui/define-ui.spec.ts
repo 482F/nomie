@@ -217,6 +217,33 @@ describe('宣言の composable', () => {
     expect(() => result.search.value).toThrow(WorkspaceNotReadyError)
   })
 
+  test('useBlobs は今のワークスペースの中身の口で、入れた中身を読み返せ、読み込み済みでなければ読んだときに例外', async () => {
+    const { terminal } = await setup()
+    const a = await terminal.open(unreachableSettings(), { tag: tagPluginDef })
+    const b = await terminal.open(unreachableSettings(), { tag: tagPluginDef })
+    const id = shallowRef<string | null>(a.handle.id)
+    const { result: blobs } = mountUsing(terminal, id, () =>
+      testUi.useBlobs()
+    )
+    const bytes = new TextEncoder().encode('a song')
+    const { blob, size } = await blobs.value.import(new Blob([bytes]))
+    expect(size).toBe(bytes.length)
+    const read = await blobs.value.open(blob)
+    expect(new Uint8Array(await read.arrayBuffer())).toEqual(bytes)
+
+    id.value = b.handle.id
+    await nextTick()
+    expect(await blobs.value.states([blob])).toEqual(
+      await b.handle.blobs.states([blob])
+    )
+    expect(await blobs.value.states([blob])).not.toEqual(
+      await a.handle.blobs.states([blob])
+    )
+    id.value = null
+    await nextTick()
+    expect(() => blobs.value).toThrow(WorkspaceNotReadyError)
+  })
+
   test('useCurrentUser は今のワークスペースのログイン中のユーザに追従する', async () => {
     const { terminal } = await setup()
     const a = await terminal.open(unreachableSettings(), { tag: tagPluginDef })
