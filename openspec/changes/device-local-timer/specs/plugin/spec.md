@@ -4,7 +4,7 @@
 
 プラグインの定義は、任意の部分 `.device(関数)` を持てる。関数は自分の `core` だけを受け取り、画面から呼ぶ関数 `actions` と、省略できる `reads` (画面が `watch` の中でも呼べる、読むだけの関数)・`firings` (鳴らす一覧。firing を参照)・`settle` (鳴らす土台の出来事を受け取る) を返 SHALL し、
 `blobRefs` を宣言したプラグインでは `wants` (要る中身の一覧) も返す。
-返した関数は、呼ばれるたびに context を引数で受け取る。`actions` と `settle` の context は端末固有の設定の口 `deviceLocal` (宣言した鍵だけ。device-local を参照) の読み書きと、`blobRefs` を宣言したプラグインでは中身の参照を読む口・上限の無い端末固有の値の口 `values`・手元から消す口を持つ。
+返した関数は、呼ばれるたびに context を引数で受け取る。`actions` と `settle` の context は端末固有の設定の口 `deviceLocal` (宣言した鍵だけ。device-local を参照) の読み書きと、`blobRefs` を宣言したプラグインでは中身の参照を読む口・手元から消す口を持つ。
 `reads`・`firings`・`wants` の context は読むだけの口を持つ。context はその呼び出しの間だけ使え、終わった後に使うと失敗する。どの context も自分の `actions` を持たない。`blobRefs` を宣言しないプラグインが `wants` を返すのは型エラーで、型を外して返したら、ワークスペースは開き、その端末の部分だけを使わずに (呼び出しは失敗する) 理由を本体のコンソールに出す。
 `core` と参照を読む口は、画面向けの公開と同じく、1 回の呼び出しごとにほかの処理と並ばずに読む。作り直しの途中の表は見えない。
 1 つのプラグインの端末の部分の呼び出し (`actions`・`reads`・`wants`・`firings`・`settle`) は 1 本の列に通る。手元から消す口は、消す中身を取り寄せの要る一覧から先に外してから消し、`wants` の呼び直しは今の呼び出しが列を出た後に行う。中身の DB を待つのは、参照を読む口・手元から消す口・`wants` だけである。
@@ -28,7 +28,7 @@
 
 #### Scenario: 消すと止まらない
 
-- **WHEN** `.device(keepAll())` のプラグインの action で中身を手元から消す
+- **WHEN** 取り方が `manual` の `.device(keepAll())` のプラグインの action で中身を手元から消す
 - **THEN** action は終わり、消した中身は取り寄せの要る一覧に無く、その後で `wants` が呼び直される
 
 #### Scenario: 終わった後の context

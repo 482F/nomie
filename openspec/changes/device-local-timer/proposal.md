@@ -19,12 +19,13 @@
   置き場所は端末固有の DB の新しい表 `device_settings`。今の端末固有の DB には、開くときにこの表だけを足す (db-format の決まりを端末固有の DB に限って変える。登録し直しは要らない)。宣言から外れた鍵の値は、開くときに消す
 - **eslint の規則 `nomie/device-local-reason`**: `deviceLocal` を使う文の直前に `// device-local: 理由` のコメントが無ければエラー。nomie の eslint の設定で使う (手本と自作のプラグインのリポジトリには eslint が無く、入れるのは別の作業)
 - **設定の画面で見せる**: ワークスペースの画面に「この端末だけの設定」を出す (プラグイン・鍵・理由・大きさ・消す)。ユーザーのプラグインは、取り込みの確かめで宣言の一覧を見せる
-- **上限の無い `values` は中身を使うプラグインだけ**: 中身を使わないプラグインの端末の部分は `deviceLocal` だけを受け取る。`.device()` は `blobRefs` の無いプラグインにも書ける (`wants` を除く)
+- **上限の無い `values` を無くし、中身ごとの選択を端末に持たない**: `keepAll` は取り方だけを端末固有の設定に持ち、`fetch` で頼んだ中身は本体の記憶だけに持つ (閉じると止まる)。`evict` は取り方が `manual` のときだけ。
+  今の端末の `keepAll` の値は捨てる。`.device()` は `blobRefs` の無いプラグインにも書ける (`wants` を除く)
 - **端末の部分を中身の DB から切り離す**: 中身の DB が開けなくても、`deviceLocal`・`actions`・鳴らす一覧は動く。1 つのプラグインの端末の部分の呼び出しは 1 本の列に通す
 - **鳴らす土台 (firing)**: 端末の部分が `firings()` で「この端末で、いつ・何を鳴らすか」の一覧を返し、本体がそれを OS の予約に写す。
   OS の側で起きたこと (通知から止めた・鳴らして止めた・時刻に鳴らせなかった) は `settle(events)` で端末の部分に返す。
-  Android は試作の Kotlin のプラグインを本番の形 (`client-tauri/plugins/ring`) にし、予約をアプリの非公開の小さな DB に持って、再起動・更新・時計の変更の後に予約し直す。PC は Rust の予約、web は本体の Worker の timer
-- **タイマー**: ビルトインのプラグイン `clock` の最初の機能。タイマーの定義 (名前・長さ) は operation で同期し、動いているもの (終わる時刻・一時停止の残り) はその端末の `deviceLocal` に置く。
+  この change で作るのは口と web 版 (本体の Worker の timer)。Android (Kotlin のプラグイン `client-tauri/plugins/ring`) と PC (Rust の予約) は、Tauri でユーザーのプラグインを読む change の後の change で作る (下書き `firing-native-draft.md`)
+- **タイマー (この change の外)**: ユーザーのプラグイン `f482.clock` (`482f/nomie-plugins` の `plugins/clock/`)。Tauri でユーザーのプラグインを読む change の後に作る。設計は design の Decision 7〜11、spec の下書きは `clock-timer-draft.md`。タイマーの定義 (名前・長さ) は operation で同期し、動いているもの (終わる時刻・一時停止の残り) はその端末の `deviceLocal` に置く。
   鳴らすのは始めた端末だけ。Android では動いている間、通知に残り時間を出し、通知から止められる。アプリだけが再起動しても、画面は `deviceLocal` から残り時間を戻す
 
 ## Capabilities
@@ -33,7 +34,6 @@
 
 - `device-local`: 端末固有の設定の宣言・読み書き・上限・消すこと・eslint の規則
 - `firing`: 鳴らす土台 (端末の部分の `firings` と `settle`、本体の写し、各版の予約)
-- `clock-timer`: タイマー (ビルトインのプラグイン `clock`)
 
 ### Modified Capabilities
 
@@ -41,14 +41,16 @@
 - `user-plugin`: 取り込みの確かめで端末固有の設定の宣言を見せる (この capability は change `user-plugins` の中にある)
 - `ui-shell`: 「この端末だけの設定」の画面
 - `change-notification`: 画面の側の追跡用の面に端末の部分の読むだけの関数 (`reads`) を足す
+- `blob-sync`: `keepAll` が中身ごとの選択を持たない
 - `db-format`: 端末固有の DB の `device_settings` に限り、表も記録も無ければ開くときに作る
 
 ## Impact
 
 - client-core: `plugin/definer/` (`.deviceLocal`、`.device()` の型)、`plugin/type.ts`、`internal-tables.ts` (`device_settings`)、`db-format.ts` (端末固有の DB に表を足す)、新しい `device/device-local.ts` (上限、宣言の照合、消すこと)、
-  新しい `device/device-host.ts` (端末の部分を `workspace-blobs.ts` から移す)、新しい `firing/` (本体の写し・出来事・保存先の口 `FiringPort`)、`plugin/builtin/clock/`、`plugin-api.ts`
-- client-web: 本体の Worker の `FiringPort` (web)、ページの通知と音、`shell/` の「この端末だけの設定」、`ui/clock/`、取り込みの画面
-- client-tauri: `plugins/ring` (Kotlin。試作の `plugins/media` の鳴らす部分を移す)、PC の Rust の予約と鳴らす窓、QuickJS の本体からの JNI (change `android-sync-engine` の後)
-- eslint: `eslint-rules/device-local-reason.ts` (nomie の設定)
+  新しい `device/device-host.ts` (端末の部分を `workspace-blobs.ts` から移す)、新しい `firing/` (本体の写し・出来事・保存先の口 `FiringPort`)、`plugin/device/keep-all.ts`、`plugin-api.ts`
+- client-web: 本体の Worker の `FiringPort` (web)、ページの通知と音、`shell/` の「この端末だけの設定」、取り込みの画面
+- client-tauri: この change では変えない (後の change)
+- eslint: `eslint-rules/device-local-reason.ts` (nomie の設定と `482f/nomie-plugins` の設定)
+- `482f/nomie-plugins`: eslint の設定 (この change)。`plugins/clock/` は後
 - 端末固有の DB に表 `device_settings` が増える。今のワークスペースはそのまま開け、表が足される (この表に限って開くときに作る例外。前の版の nomie でもそのまま開ける)
 - 公開する API の `.device()` の形と `keepAll` の型が変わるので、`apiVersion` を 2 に上げる。入れてあるユーザーのプラグインは取り込み直し

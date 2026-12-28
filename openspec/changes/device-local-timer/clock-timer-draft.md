@@ -1,8 +1,12 @@
+# タイマー (f482.clock) の spec の下書き
+
+482f/nomie-plugins に置く。Tauri でユーザーのプラグインを読む change の後に作る。
+
 ## ADDED Requirements
 
 ### Requirement: タイマーの定義を同期する
 
-ビルトインのプラグイン `clock` は、タイマーの定義 (ID・名前・長さ・作った user) を operation `addTimer`・`updateTimer`・`removeTimer` で持 SHALL つ。
+ユーザーのプラグイン `f482.clock` (`482f/nomie-plugins` の `plugins/clock/`) は、タイマーの定義 (ID・名前・長さ・作った user) を operation `addTimer`・`updateTimer`・`removeTimer` で持 SHALL つ。
 長さ `durationMs` は 1000 以上 360000000 以下の整数、名前は 1〜100 文字。`updateTimer` と `removeTimer` は、その定義を作った user だけが許される。
 
 #### Scenario: ほかの端末に届く

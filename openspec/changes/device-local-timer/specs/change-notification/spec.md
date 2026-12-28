@@ -14,7 +14,7 @@ plugin-runtime は、読み込んだプラグインと、読む関数と、結�
 
 #### Scenario: 追跡用の面に書く関数が無い
 
-- **WHEN** 追跡用の面の `message` の `operator` や `can`、`clock` の `device` の書く関数 (`start`) を参照する
+- **WHEN** 追跡用の面の `message` の `operator` や `can`、端末の部分を持つテスト用のプラグインの `device` の書く関数 を参照する
 - **THEN** 型エラーになり、実行時にも undefined である
 
 #### Scenario: 追跡用の面の core の型
@@ -24,8 +24,8 @@ plugin-runtime は、読み込んだプラグインと、読む関数と、結�
 
 #### Scenario: 端末の部分の読む関数で取り直す
 
-- **WHEN** 追跡用の面の `clock.device.runs()` を返す読む関数で `watch` を呼び、別の通り道からタイマーを始める
-- **THEN** 読む関数が実行し直され、始めたタイマーを含む結果が渡される
+- **WHEN** 追跡用の面の テスト用のプラグインの `device` の読むだけの関数 を返す読む関数で `watch` を呼び、別の通り道からそのプラグインの action で端末固有の設定を書く
+- **THEN** 読む関数が実行し直され、書いた値を含む結果が渡される
 
 ### Requirement: 取り直しの依存
 
@@ -61,7 +61,7 @@ plugin-runtime は、読み込んだプラグインと、読む関数と、結�
 
 #### Scenario: 関わりの無い端末固有の設定
 
-- **WHEN** `message.core.getTimeline()` だけを読む `watch` の後で、`clock` の端末固有の設定を書く
+- **WHEN** `message.core.getTimeline()` だけを読む `watch` の後で、別のプラグインの端末固有の設定を書く
 - **THEN** 読む関数は実行し直されない
 
 ### Requirement: 実行中の変化
@@ -81,5 +81,5 @@ plugin-runtime は、読み込んだプラグインと、読む関数と、結�
 
 #### Scenario: 実行中に端末固有の設定が変わる
 
-- **WHEN** `clock.device.runs()` を読んだ後に外から与えた Promise を待つ読む関数で、待っている間にタイマーを始め、その後で Promise を解決する
-- **THEN** 初めの実行の結果は渡されず、始めたタイマーを含む結果だけが渡される
+- **WHEN** テスト用のプラグインの `device` の読むだけの関数 を読んだ後に外から与えた Promise を待つ読む関数で、待っている間にそのプラグインの action で端末固有の設定を書き、その後で Promise を解決する
+- **THEN** 初めの実行の結果は渡されず、書いた値を含む結果だけが渡される

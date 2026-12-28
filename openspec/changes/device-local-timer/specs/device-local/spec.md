@@ -46,7 +46,7 @@
 ### Requirement: 端末固有の設定の上限
 
 1 つのプラグインの、宣言した鍵の値の JSON の UTF-8 の長さの合計は、4096 バイトを超えて SHALL はならない。
-超える書き込みは、何も書かずに `DeviceLocalTooLargeError` で失敗する。設定は端末固有の DB の表 `device_settings` に置き、上限はその表の中だけで数える。上限の無い値 (`device_values`。中身を手元に置く共通の部分 `keepAll` など) は数えない。
+超える書き込みは、何も書かずに `DeviceLocalTooLargeError` で失敗する。設定は端末固有の DB の表 `device_settings` に置き、上限はその表の中だけで数える。
 
 #### Scenario: 上限を超える
 
@@ -61,8 +61,13 @@
 ### Requirement: 開くときに使われない設定を消す
 
 ワークスペースを開くとき、端末の部分を作る前に、次の端末固有の設定を 1 つのトランザクションで消 SHALL す:
-読み込んだプラグインに無いプラグインの端末固有の値 (`device_settings` と `device_values` の行)、宣言に無い鍵の設定、宣言のスキーマに合わない設定。読み込んだプラグインの `device_values` の行は消さない。
+読み込んだプラグインに無いプラグインの設定、宣言に無い鍵の設定、宣言のスキーマに合わない設定。
 消したプラグインがあれば、`deviceLocalChanged` を出す。ワークスペースからプラグインを外す操作は無いので、読み込んだプラグインに無い値は、名前を変えた定義で開いたときなどに生じる。
+
+#### Scenario: 外す操作ができたら
+
+- **WHEN** テストで登録の行のプラグインの一覧から、端末固有の設定を書いたプラグインを除いて開き直す (外す操作はまだ無いので、テストで書き換える)
+- **THEN** そのプラグインの設定は端末固有の DB に無い
 
 #### Scenario: 宣言から鍵を消す
 
@@ -70,25 +75,20 @@
 - **THEN** `a` の値は消え、`b` の値は残る
 
 
-### Requirement: 上限の無い置き場は中身を使うプラグインだけ
+### Requirement: 上限の無い置き場を渡さない
 
-上限の無い端末固有の値の口 `values` は、`blobRefs` を宣言したプラグインの端末の部分だけが受け取 SHALL る。中身を使わないプラグインの端末の部分は `deviceLocal` だけを受け取る。
-`values` は `device_values` の表だけを読み書きし、端末固有の設定 (`device_settings`) には届かない。
+プラグインの端末の部分が受け取る端末固有の口は `deviceLocal` だけで SHALL ある。中身を使うプラグインも、鍵や値を自由に置ける端末固有の口を受け取らない。
+今の端末固有の DB の `device_values` の行 (前の版の `keepAll` の値) は、開くときに消す。表の形式は変えない。
 
-#### Scenario: 中身を使わないプラグインの型
+#### Scenario: 端末の部分の型
 
-- **WHEN** `blobRefs` を宣言しないプラグインの端末の部分の関数で、受け取ったものの `values` を読む
-- **THEN** 型エラーになる
+- **WHEN** `blobRefs` を宣言したプラグインの端末の部分の関数で、受け取った context の `values` を読む
+- **THEN** 型エラーになり、実行時にも undefined である
 
-#### Scenario: values から設定は見えない
+#### Scenario: 前の keepAll の値
 
-- **WHEN** `blobRefs` を宣言し、鍵 `runs` の設定を書いたプラグインの端末の部分が、`values.entries('')` を読む
-- **THEN** `runs` は含まれない
-
-#### Scenario: keepAll は今までどおり
-
-- **WHEN** `.device(keepAll())` のプラグインで、取り方を `manual` にして、開き直す
-- **THEN** 取り方は `manual` のままで、その値は端末固有の設定の上限に数えない
+- **WHEN** この change の前の `keepAll` が書いた値 (鍵 `policy` と `blob:<番号>`) のある端末固有の DB を開く
+- **THEN** 開け、`device_values` の行は無く、取り方は既定 (`unmetered`) である
 
 ### Requirement: 使う箇所に注記を求める lint の規則
 
@@ -124,6 +124,11 @@ eslint の規則 `nomie/device-local-reason` は、識別子かメンバーの `
 
 - **WHEN** コメントの無い `.device(({ deviceLocal }) => ({ ... }))` を lint する (中の呼び出しには注記がある)
 - **THEN** エラーにならない
+
+#### Scenario: context のメンバー
+
+- **WHEN** 直前の行にコメントの無い `await context.deviceLocal.update('runs', fn)` を lint する
+- **THEN** エラーになる
 
 #### Scenario: 注記がある
 
