@@ -133,13 +133,21 @@ pub fn run() {
       if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
         if data_folder::engines_open() {
           api.prevent_exit();
+          // Android で戻るキーで画面を閉じても、裏の同期 (常時のサービス・定期の 1 回) が本体を持っていれば終えない。
+          // 終えると常時のサービスが落ち、OS が落ちたサービスとして始め直す (2026-12-28、moto g24)
+          if data_folder::background_held() {
+            return;
+          }
           let app = app.clone();
           std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while data_folder::engines_open() && std::time::Instant::now() < deadline {
               std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            app.exit(0);
+            // 待つあいだに定期の 1 回が始まっていれば終えない
+            if !data_folder::background_held() {
+              app.exit(0);
+            }
           });
         }
       }
