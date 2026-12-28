@@ -29,16 +29,7 @@ function toBase64Url(bytes: Uint8Array) {
   return btoa(binary)
     .replaceAll('+', '-')
     .replaceAll('/', '_')
-    .replace(/=+$/, '')
-}
-
-function fromBase64Url(text: string) {
-  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
-    return undefined
-  }
-  const padded = text.replaceAll('-', '+').replaceAll('_', '/')
-  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    .replaceAll('=', '')
 }
 
 export function encodeSenderCredential(credential: SenderCredential): string {
@@ -61,18 +52,28 @@ export function encodeSenderCredential(credential: SenderCredential): string {
   )
 }
 
+function invalid() {
+  return new Error('The sender credential has an unknown form.')
+}
+
 /** 資格を読む。形が違えば投げる */
 export function decodeSenderCredential(text: string): SenderCredential {
-  const bytes = text.startsWith(prefix)
-    ? fromBase64Url(text.slice(prefix.length))
-    : undefined
-  const invalid = () => new Error('The sender credential has an unknown form.')
-  if (!bytes) {
+  if (!text.startsWith(prefix)) {
     throw invalid()
   }
+  const encoded = text.slice(prefix.length)
+  // base64url (詰め物の `=` なし) だけを受け付ける。atob は詰め物の無い入力も読む
+  if (!/^[A-Za-z0-9_-]*$/.test(encoded) || encoded.length % 4 === 1) {
+    throw invalid()
+  }
+  const binary = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'))
   let value: unknown
   try {
-    value = JSON.parse(new TextDecoder().decode(bytes))
+    value = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Uint8Array.from(binary, (char) => char.charCodeAt(0))
+      )
+    )
   } catch {
     throw invalid()
   }

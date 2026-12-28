@@ -19,25 +19,37 @@ describe('送り手が送ってよい type の宣言', () => {
     expect(itemPluginDef.sendable).toStrictEqual(['addItem'])
     const def = base()
       .sendable({ edit: true, add: true })
-      .operation(() => ({ add: () => [{ text: '' }], edit: () => [{ text: '' }] }))
+      .operation(() => ({
+        add: () => [{ text: '' }],
+        edit: () => [{ text: '' }],
+      }))
       .define()
     expect(def.sendable).toStrictEqual(['add', 'edit'])
   })
 
   test('宣言しなければ空', () => {
     const def = base()
-      .operation(() => ({ add: () => [{ text: '' }], edit: () => [{ text: '' }] }))
+      .operation(() => ({
+        add: () => [{ text: '' }],
+        edit: () => [{ text: '' }],
+      }))
       .define()
     expect(def.sendable).toStrictEqual([])
   })
 
   test('宣言は DB の形式に入らない (変えても作り直さない)', () => {
     const without = base()
-      .operation(() => ({ add: () => [{ text: '' }], edit: () => [{ text: '' }] }))
+      .operation(() => ({
+        add: () => [{ text: '' }],
+        edit: () => [{ text: '' }],
+      }))
       .define()
     const withSendable = base()
       .sendable({ add: true })
-      .operation(() => ({ add: () => [{ text: '' }], edit: () => [{ text: '' }] }))
+      .operation(() => ({
+        add: () => [{ text: '' }],
+        edit: () => [{ text: '' }],
+      }))
       .define()
     expect(describePluginFormat(withSendable)).toStrictEqual(
       describePluginFormat(without)
@@ -49,15 +61,30 @@ describe('送り手が送ってよい type の宣言', () => {
       base()
         // @ts-expect-error -- memo に type remove は無い
         .sendable({ remove: true })
-        .operation(() => ({ add: () => [{ text: '' }], edit: () => [{ text: '' }] }))
+        .operation(() => ({
+          add: () => [{ text: '' }],
+          edit: () => [{ text: '' }],
+        }))
         .define()
     ).toThrow('sendable of memo plugin must be a subset')
   })
 
+  test('値が true でない宣言は型エラー', () => {
+    expect(() =>
+      base()
+        // @ts-expect-error -- 宣言の値は true だけ
+        .sendable({ add: false })
+        .operation(() => ({
+          add: () => [{ text: '' }],
+          edit: () => [{ text: '' }],
+        }))
+        .define()
+    ).toThrow('sendable of memo.add must be true: false')
+  })
+
   test('中身の番号を持つ type の宣言は、定義の時点で例外', async () => {
-    const { blobRefsIndexDef } = await import(
-      '@nomie/client-core/plugin/builtin/blobRefs/index.ts'
-    )
+    const { blobRefsIndexDef } =
+      await import('@nomie/client-core/plugin/builtin/blobRefs/index.ts')
     expect(() =>
       definePlugin()
         .name('album')

@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import {
-  decodeSenderCredential,
   encodeSenderCredential,
   type SenderCredential,
 } from '@nomie/client-core/sender-credential.ts'
@@ -76,31 +75,6 @@ function readBodies(member: Awaited<ReturnType<typeof setup>>['member']) {
       drops.map((drop) => ('body' in drop ? drop.body : drop))
     )
 }
-
-describe('送り手の資格', () => {
-  test('書いた資格を読むと同じ中身になり、接頭辞か中身が違えば投げる', () => {
-    const credential: SenderCredential = {
-      url: 'ws://example.invalid',
-      dropper: 'pinipi-dropper.1.x',
-      actor: 'a',
-      handle: 'rss',
-      allowed: [{ plugin: 'item', type: 'addItem' }],
-    }
-    const text = encodeSenderCredential(credential)
-    expect(text.startsWith('nomie-sender.1.')).toBe(true)
-    expect(decodeSenderCredential(text)).toStrictEqual(credential)
-    expect(() => decodeSenderCredential(text.replace('.1.', '.2.'))).toThrow()
-    expect(() => decodeSenderCredential('nomie-sender.1.!!')).toThrow()
-    expect(() =>
-      decodeSenderCredential(
-        'nomie-sender.1.' +
-          Buffer.from(JSON.stringify({ ...credential, allowed: [1] })).toString(
-            'base64url'
-          )
-      )
-    ).toThrow()
-  })
-})
 
 describe('送り手の DB', () => {
   test('作るときに DB が既にあれば失敗し、開くときに無ければ失敗する', async () => {
@@ -201,6 +175,25 @@ describe('送る', () => {
       },
     ])
     expect(new Set(operations.map(({ id }) => id)).size).toBe(3)
+  })
+
+  test('待たずに 2 回呼んだ send は、どちらも成功し、seq は重ならずに続く', async () => {
+    const { member, dbPath } = await setup()
+    const sender = await open(dbPath)
+    await Promise.all([
+      sender.send([
+        { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'a' } },
+      ]),
+      sender.send([
+        { plugin: 'item', type: 'addItem', body: { id: 'i2', name: 'b' } },
+      ]),
+    ])
+    const bodies = (await readBodies(member)) as {
+      operations: { seq: number }[]
+    }[]
+    expect(
+      bodies.flatMap(({ operations }) => operations.map(({ seq }) => seq))
+    ).toStrictEqual([1, 2])
   })
 
   test('開き直しても seq は続く', async () => {

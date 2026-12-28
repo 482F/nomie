@@ -12,7 +12,9 @@ async function setup({ user = null }: { user?: string | null } = {}) {
 }
 
 const senderId = '0190f4a2-0000-7000-8000-00000000000a'
-const registerBody = (overrides: Partial<{ publicKey: string; actor: string; handle: string }> = {}) => ({
+const registerBody = (
+  overrides: Partial<{ publicKey: string; actor: string; handle: string }> = {}
+) => ({
   senderId,
   publicKey: 'A'.repeat(43),
   actor: 'actor-s',
@@ -72,6 +74,12 @@ describe('sender', () => {
     await pluginRuntime.applyReceived([
       remote('register', registerBody({ handle: 'Feed' }), { seq: 1 }),
       remote('register', registerBody({ publicKey: 'short' }), { seq: 2 }),
+      remote('register', registerBody({ publicKey: '!' + 'A'.repeat(43) }), {
+        seq: 5,
+      }),
+      remote('register', registerBody({ publicKey: 'A'.repeat(43) + '!' }), {
+        seq: 6,
+      }),
       remote('register', { ...registerBody(), allowed: [] }, { seq: 3 }),
       remote(
         'register',
@@ -112,15 +120,23 @@ describe('sender', () => {
   })
 
   test('重なった登録は、ログの順で前の登録が残る', async () => {
-    const first = remote('register', registerBody({ publicKey: 'A'.repeat(43) }), {
-      seq: 1,
-      lamport: 5,
-    })
-    const second = {
-      ...remote('register', registerBody({ publicKey: 'B'.repeat(43), actor: 'actor-t' }), {
+    const first = remote(
+      'register',
+      registerBody({ publicKey: 'A'.repeat(43) }),
+      {
         seq: 1,
-        lamport: 7,
-      }),
+        lamport: 5,
+      }
+    )
+    const second = {
+      ...remote(
+        'register',
+        registerBody({ publicKey: 'B'.repeat(43), actor: 'actor-t' }),
+        {
+          seq: 1,
+          lamport: 7,
+        }
+      ),
       actor: 'Z',
     }
     const a = await setup()
@@ -130,7 +146,9 @@ describe('sender', () => {
     await b.pluginRuntime.applyReceived([second])
     await b.pluginRuntime.applyReceived([first])
     for (const terminal of [a, b]) {
-      expect(await terminal.plugins.sender.core.getSender(senderId)).toMatchObject({
+      expect(
+        await terminal.plugins.sender.core.getSender(senderId)
+      ).toMatchObject({
         publicKey: 'A'.repeat(43),
         actor: 'actor-s',
       })
