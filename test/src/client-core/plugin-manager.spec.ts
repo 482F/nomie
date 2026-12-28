@@ -67,7 +67,7 @@ describe('getPluginNames', () => {
 
     expect(
       assertIsNotAny(pluginManager.getPluginNames()).is<string[]>().sort()
-    ).toEqual(['file', 'message', 'tag', 'user'])
+    ).toEqual(['file', 'message', 'sender', 'tag', 'user'])
   })
 
   test('他のプラグインの依存として読み込んだプラグインも含む', async () => {
@@ -119,6 +119,7 @@ describe('同じ名前のプラグイン', () => {
     expect(pluginManager.getPluginNames().sort()).toEqual([
       'file',
       'message',
+      'sender',
       'tag',
       'user',
     ])

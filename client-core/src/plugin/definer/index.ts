@@ -369,6 +369,18 @@ interface SchemaDefiner<Def extends DefType, S extends SchemaDef> {
     }
   ) => Definer<Def>
   /**
+   * 送り手 (sender-runtime) が送ってよい自分の type を宣言する (`{ <type>: true }`)。自分の type でない名前は型エラー。
+   * 宣言する type は、新しい record を作るだけで既存の record を書き換えず、operation の関数を通らないスキーマに合うだけの body でも
+   * consume と allow が壊れず、body に中身 (blob) の番号を持たないものに限る。中身の番号を持つ type の宣言は、定義の時点で例外になる。
+   * ほかの 2 つは検査では守れず、プラグインの点検で守る。DB の形式の記録には入らない
+   */
+  sendable: <const Sendable extends { [type in keyof S]?: true }>(
+    sendable: Sendable & {
+      // schema に無い type を落とす
+      [type in Exclude<keyof Sendable, keyof S>]: never
+    }
+  ) => Definer<Def>
+  /**
    * schema の type ごとに、引数から body (と、他のプラグインの operation) を生成する関数。
    * 引数の型は type ごとに推論し、operator の引数になる。引数は JSON の値 (`JsonValue`) に限る (画面と本体の境を越えるため)
    */
@@ -414,6 +426,7 @@ type RuntimeDef = {
   query?: PluginDefinition<any>['query']
   deviceLocal?: unknown
   device?: PluginDefinition<any>['device']
+  sendable?: { [type in string]?: unknown }
 }
 
 function isSchemaNode(value: unknown): value is SchemaNode {
@@ -641,6 +654,34 @@ function normalizeDeviceLocal(
   )
 }
 
+/**
+ * 送り手が送ってよい type の宣言を確かめ、type の名前の一覧 (名前の順) にする。
+ * schema に無い type・true でない値・body に中身 (blob) の番号 (`lazy`) を持つ type は例外にする (送り手は中身を運べない)
+ */
+function assertSendable(
+  pluginName: string,
+  schema: PluginSchema,
+  sendable: { [type in string]?: unknown }
+): readonly string[] {
+  assertSubsetTypes(pluginName, 'sendable', schema, sendable)
+  const types = Object.keys(sendable).sort()
+  for (const type of types) {
+    if (sendable[type] !== true) {
+      throw new Error(
+        `sendable of ${pluginName}.${type} must be true: ${String(sendable[type])}`
+      )
+    }
+    const entry = schema[type]
+    const lazy = entry && findKind(entry.body, ['lazy'])
+    if (lazy) {
+      throw new Error(
+        `${pluginName}.${type} cannot be sendable because its body has a blob (at ${formatSchemaPath(lazy.path)})`
+      )
+    }
+  }
+  return types
+}
+
 /** allow の type が schema の type の一部であることを確かめる */
 function assertSubsetTypes(
   pluginName: string,
@@ -731,6 +772,8 @@ export function definePlugin(): Definer<{}> {
         _definePlugin({ ...def, deviceLocal: deviceLocal(schemaTypes) }),
       device: (device: RuntimeDef['device']) =>
         _definePlugin({ ...def, device }),
+      sendable: (sendable: RuntimeDef['sendable']) =>
+        _definePlugin({ ...def, sendable }),
       define(): PluginDefinition<any> {
         const { name, consumer, operation } = def
         if (typeof name !== 'string') {
@@ -772,6 +815,7 @@ export function definePlugin(): Definer<{}> {
         assertSameTypes(name, 'operation', schema, operation({ repo, plugins }))
         const allow = def.allow ?? (() => ({}))
         assertSubsetTypes(name, 'allow', schema, allow({ repo }))
+        const sendable = assertSendable(name, schema, def.sendable ?? {})
         const definition: PluginDefinition<any> = {
           name,
           dependencies,
@@ -789,6 +833,7 @@ export function definePlugin(): Definer<{}> {
           query: def.query ?? (() => ({})),
           deviceLocal,
           device: def.device ?? null,
+          sendable,
         }
         pluginDefinitions.add(definition)
         return definition

@@ -3,6 +3,7 @@ import type { Commands } from '../../../../helper/generated-convergence.ts'
 import { fileCommands } from './file.ts'
 import { messageCommands } from './message.ts'
 import { tagCommands } from './tag.ts'
+import { senderCommands } from './sender.ts'
 import { userCommands } from './user.ts'
 
 /**
@@ -14,4 +15,5 @@ export const builtinCommands = {
   message: messageCommands,
   user: userCommands,
   file: fileCommands,
+  sender: senderCommands,
 } satisfies { [name in keyof typeof builtinPluginDefs]: Commands<any> }

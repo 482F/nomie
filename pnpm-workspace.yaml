@@ -2,6 +2,7 @@ packages:
   - client-core
   - client-web
   - client-tauri
+  - sender
   - test
   - eslint-rules
 

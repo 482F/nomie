@@ -68,6 +68,19 @@ const corePatterns: ImportPattern[] = [
   },
 ]
 
+/** sender: Node で動く送り手。画面・test・ほかのアプリに依存しない */
+const senderPatterns: ImportPattern[] = [
+  {
+    regex:
+      '^@nomie/(client-web|client-tauri|test)(/|$)|(^|/)\\.\\./(client-web|client-tauri|test)/',
+    message: 'sender は client-web・client-tauri・test に依存しない。',
+  },
+  {
+    regex: '^(vue$|vue/|@vue/)',
+    message: 'sender は画面に依存しない。',
+  },
+]
+
 /** client-web: test に依存しない */
 const webPatterns: ImportPattern[] = [
   {
@@ -331,6 +344,10 @@ export default defineConfig([
   {
     files: ['client-core/**/*.ts'],
     rules: withPasswordColumnRules(restrictImports(corePatterns)),
+  },
+  {
+    files: ['sender/**/*.ts'],
+    rules: restrictImports(senderPatterns),
   },
   // user を指定して operator を呼ぶ内部の口は、本体のログイン (workspace.ts) だけが使う
   // (手元の operation の user をログイン中のユーザ以外にできるため)

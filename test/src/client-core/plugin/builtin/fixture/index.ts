@@ -3,6 +3,7 @@ import type { Fixture } from '../../../../helper/convergence.ts'
 import { fileFixture } from './file.ts'
 import { messageFixture } from './message.ts'
 import { tagFixture } from './tag.ts'
+import { senderFixture } from './sender.ts'
 import { userFixture } from './user.ts'
 
 /**
@@ -14,4 +15,5 @@ export const builtinFixtures = {
   message: messageFixture,
   user: userFixture,
   file: fileFixture,
+  sender: senderFixture,
 } satisfies { [name in keyof typeof builtinPluginDefs]: Fixture<any> }

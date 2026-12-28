@@ -5,6 +5,7 @@
     { "path": "./eslint-rules" },
     { "path": "./client-core" },
     { "path": "./client-web" },
+    { "path": "./sender" },
     { "path": "./test" }
   ]
 }

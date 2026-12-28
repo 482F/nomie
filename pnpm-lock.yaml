@@ -130,6 +130,22 @@ importers:
         specifier: ^9.39.2
         version: 9.39.2(jiti@2.6.1)
 
+  sender:
+    dependencies:
+      '@my/util':
+        specifier: link:../../tsutil
+        version: link:../../tsutil
+      '@nomie/client-core':
+        specifier: workspace:*
+        version: link:../client-core
+      '@pinipi/client':
+        specifier: link:../../pinipi/client
+        version: link:../../pinipi/client
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.10.13
+
   test:
     dependencies:
       '@my/util':
@@ -141,6 +157,9 @@ importers:
       '@nomie/client-web':
         specifier: workspace:*
         version: link:../client-web
+      '@nomie/sender':
+        specifier: workspace:*
+        version: link:../sender
       '@pinipi/client':
         specifier: link:../../pinipi/client
         version: link:../../pinipi/client

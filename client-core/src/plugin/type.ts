@@ -307,6 +307,11 @@ export interface PluginDefinition<T extends PluginTypes> {
   readonly deviceLocal: DeviceLocalDecls
   /** 端末の部分。受け取るのは自分の core だけで、ほかは呼び出しごとの context で受け取る。書かないプラグインは null */
   readonly device: ((context: { core: any }) => AnyDevicePart) | null
+  /**
+   * 送り手 (sender-runtime) が送ってよい type の名前 (名前の順)。`.sendable` で宣言する。
+   * DB の形式の記録には入らない (変えても作り直さない)
+   */
+  readonly sendable: readonly string[]
 }
 
 /** 定義から生成する operation の関数。テーブルを変えずに operation の配列を返す */
@@ -341,6 +346,8 @@ export interface LoadedPlugin<T extends PluginTypes> {
   operation: Operations<T['operationArgs']>
   core: T['core']
   table: T['table']
+  /** 送り手が送ってよい type の名前 (`.sendable`) */
+  sendable: readonly string[]
   /** 端末固有の設定の宣言 */
   deviceLocal: DeviceLocalDecls
   /** 端末の部分を作る関数 (本体が組み立てる) */
