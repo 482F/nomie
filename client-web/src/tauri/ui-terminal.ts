@@ -81,6 +81,5 @@ export const folderCommands = {
    * 開いたフォルダの本体を始め直す (写しを変えたのを読ませる。`safe` なら写しを読まない)。
    * 同じフォルダのほかの画面のウィンドウは、閉じた状態になる。呼んだ側は続けてページを読み直す
    */
-  restartHost: (safe: boolean) =>
-    invoke<void>('folder_restart_host', { safe }),
+  restartHost: (safe: boolean) => invoke<void>('folder_restart_host', { safe }),
 }

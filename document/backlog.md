@@ -613,8 +613,11 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     本物の GitHub からは、取得までをユーザーの WSL のブラウザで確かめた (2026-12-26。プラグインの形の公開リポジトリが無いので、取り込みの最後までは確かめていない)。npm のパッケージの解決、非公開のリポジトリ (鍵)、
     手元のソースのフォルダを File System Access API で覚えて見張ること (Chromium だけ)、esbuild と vite の出力の違い (同じソースでも写しの sha が違う)
   - リポジトリの中のフォルダ (`482f/nomie-plugins` の `plugins/<名前>/`) から作ることは済み (2026-12-27)。本物の GitHub では、482F/nomie で `/` を含む ref の URL とフォルダの木の sha を、
-    482f/nomie-plugins の plugins/bookmark で取り込みの最後までを Node で確かめた (2026-12-28)。ブラウザの画面からの通しは未確認。Tauri の Rust で zip を取る道は、Tauri 版が写しの置き場所を持つまで作らない (今の Tauri 版はプラグインの画面を出さない)
-  - Tauri 版の写しの置き場所 (データのフォルダの中) と、Tauri の CSP。今の Tauri 版は写しを読まず、プラグインの画面は「まだ使えない」と出す
+    482f/nomie-plugins の plugins/bookmark で取り込みの最後までを Node で確かめた (2026-12-28)。ブラウザの画面からの通しは未確認。Tauri の Rust で zip を取る道は作っていない (Tauri 版もページの fetch で取る)
+  - Tauri 版の写しの置き場所 (データのフォルダの中の暗号化した DB) と、Tauri の CSP は済み (2026-12-28。change `tauri-user-plugins`。Linux の Tauri で、本体のウィンドウと QuickJS の両方で確かめた)。残り:
+    Windows と Android の実機での確かめ (WebView2 と Android System WebView で blob: の module・CSP・音楽の再生)。写しの UI プラグインはページの登録に残るので、
+    同じ画面のウィンドウで別のデータのフォルダを開き直すと前のフォルダの写しの画面が残る (ページを読み直せば消える)。本体の用意が終わらない写しで外枠が出ないときに、写しを読まずに開き直す口 (今はプラグインの画面にだけある)。
+    中身を base64 の JSON で運ぶ (大きくなったら生のバイト列の応答にする)。Tauri の Rust で GitHub の zip を取る道は作っていない (今は web と同じくページの fetch)
   - 写しを使う登録から名前を外す口 (今は写しを消すと、それを使う登録はこの端末で開けなくなる)。今あるワークスペースを写して試す用を作る口
   - apiVersion を上げるとき (共有のモジュールの名前を消すとき) の扱い。型の変化は入口の名前の固定のテストで落とせない
   - 共有のモジュールの版の約束 (`builtWith`) と、Vue を写しに入れたことを断ること、アイコン (`@mdi/js`・`UiIcon`) は済み (2026-12-27。change `plugin-shared-libs`)。残り:

@@ -4,6 +4,7 @@
 // 本体を QuickJS で動かす確かめ (Android と同じ形) は、tauri-driver を NOMIE_ENGINE_HOST=1 で立てて流す (run.sh の環境がアプリに渡る)。
 //
 //   E2E_PLUGIN=<写しの dist> E2E_TRACKS=<曲のフォルダ> E2E_DATA=<新しい場所> ./run.sh plugins.mjs
+import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { session, S, sleep } from './wd.mjs'
@@ -64,9 +65,10 @@ async function waitCount(s, selector, count, ms = 30000) {
   const end = Date.now() + ms
   let last = -1
   while (Date.now() < end) {
-    last = await s.exec('return document.querySelectorAll(arguments[0]).length', [
-      selector,
-    ])
+    last = await s.exec(
+      'return document.querySelectorAll(arguments[0]).length',
+      [selector]
+    )
     if (last === count) return
     await sleep(300)
   }
@@ -91,6 +93,7 @@ function check(ok, what) {
   log(`ok: ${what}`)
 }
 
+// 画面は TAURI_ENV_PLATFORM を付けてビルドしておく (付けないと web 版の CSP の meta が入り、IPC が止まる)
 const s = S(await session(app, {}))
 try {
   await s.waitText('データのフォルダ')
@@ -125,7 +128,12 @@ try {
   await s.exec(`location.hash = '#/plugins'; return true`)
   await s.waitText('写しはまだありません')
   await watchCsp(s)
-  await pickFolder(s, '.ui-folder-picker input[type="file"]', 0, folderFiles(plugin, 'dist'))
+  await pickFolder(
+    s,
+    '.ui-folder-picker input[type="file"]',
+    0,
+    folderFiles(plugin, 'dist')
+  )
   await s.waitText('f482.music を取り込みました', 60000)
   check(true, 'データのフォルダの置き場所に写しを取り込んだ')
   await s.clickButton('使う')
@@ -139,7 +147,10 @@ try {
   await s.exec(`location.hash = '#/plugins'; return true`)
   await s.waitText('使用中', 60000)
   let text = await s.text()
-  check(!text.includes('読めませんでした'), `本体と画面が写しを読んだ (${short(text)})`)
+  check(
+    !text.includes('読めませんでした'),
+    `本体と画面が写しを読んだ (${short(text)})`
+  )
 
   // 写しの画面
   await s.exec(`location.hash = arguments[0]; return true`, [
@@ -147,13 +158,21 @@ try {
   ])
   await s.waitText('すべての曲', 60000)
   await watchCsp(s)
-  await pickFolder(s, '.music .ui-folder-picker input[type="file"]', 0, folderFiles(tracks, 'album'))
+  await pickFolder(
+    s,
+    '.music .ui-folder-picker input[type="file"]',
+    0,
+    folderFiles(tracks, 'album')
+  )
   await waitCount(s, '.music-tracks__row', 3, 60000)
   const titles = await s.exec(
     `return [...document.querySelectorAll('.music-tracks__title')].map((e) => e.innerText)`
   )
   log('titles', JSON.stringify(titles))
-  check(titles.length === 3, '写しの画面で 3 曲を取り込んだ (file プラグインと music の DB)')
+  check(
+    titles.length === 3,
+    '写しの画面で 3 曲を取り込んだ (file プラグインと music の DB)'
+  )
   await s.exec(
     `const radio = [...document.querySelectorAll('.music-tracks__row')][1].querySelector('[role="radio"][aria-label="4"], input[type="radio"][value="4"]');
      if (!radio) throw new Error('no rating radio'); radio.click(); return true`
@@ -194,13 +213,32 @@ try {
   await s.clickButton('写しを読んで開き直す')
   await sleep(3000)
   await s.waitText('使用中', 60000)
-  check(!(await s.text()).includes('この起動では写しを読んでいません'), '写しを読んで開き直した')
+  check(
+    !(await s.text()).includes('この起動では写しを読んでいません'),
+    '写しを読んで開き直した'
+  )
 
   // 置き場所は暗号化した DB で、写しの中身が平文で残らない
   const files = readdirSync(data)
-  check(files.includes('plugins.db'), `データのフォルダに plugins.db がある (${files.join(', ')})`)
+  check(
+    files.includes('plugins.db'),
+    `データのフォルダに plugins.db がある (${files.join(', ')})`
+  )
   const raw = readFileSync(join(data, 'plugins.db'))
-  check(!raw.includes(Buffer.from('f482.music')), 'plugins.db に写しの名前が平文で無い')
+  check(
+    !raw.includes(Buffer.from('f482.music')),
+    'plugins.db に写しの名前が平文で無い'
+  )
+
+  // 最後のウィンドウを閉じると、置き場所の DB も閉じて -wal が残らない
+  execFileSync('wmctrl', ['-c', 'E2E プラグイン - nomie'])
+  let left = []
+  for (let i = 0; i < 30; i++) {
+    await sleep(500)
+    left = readdirSync(data).filter((f) => f.endsWith('-wal'))
+    if (left.length === 0) break
+  }
+  check(left.length === 0, `閉じた後に -wal が残らない (${left.join(', ')})`)
   log('done')
 } catch (e) {
   console.error('FAILED', e)

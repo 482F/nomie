@@ -25,7 +25,10 @@ declare const __nomie: {
    * module のテキストに名前を付けて宣言して評価する (ユーザーのプラグインの写し。change tauri-user-plugins)。
    * `done` は評価の終わり、`ns` は名前空間。ほかの module はこの名前で import できる
    */
-  importModule(name: string, text: string): { done: Promise<unknown>; ns: object }
+  importModule(
+    name: string,
+    text: string
+  ): { done: Promise<unknown>; ns: object }
 }
 
 async function call<T>(cmd: string, args: object = {}): Promise<T> {

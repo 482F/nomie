@@ -644,7 +644,21 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 試す用のワークスペース: サーバの URL を `local://<フォルダの ID>` にした登録 (DB の形式は変えない)。接続を始めず、URL の区間は `~<フォルダの ID>`。
     プラグインの試しを本物のワークスペースで行わないため
   - 手本は別のリポジトリ `nomie-plugin-sample` (ブックマーク)。nomie の隣に置き、nomie のソースと test の helper をそのまま使って型・テスト (端末の層をメモリの DB で用意する・形式の固定)・ビルドをする
-  - Tauri 版は写しの置き場所を持たず、写しを読まない (backlog)
+  - Tauri 版 (change `tauri-user-plugins`、2026-12-28): 写しの置き場所は、データのフォルダの直下の暗号化した DB `plugins.db` (鍵はワークスペースの DB と同じフォルダの鍵。
+    Rust の `nomie-store` の `shelf.rs` がパスとバイト列だけを持ち、中の形は web 版と同じ `shelf.ts`)。画面のウィンドウ (`shelf_ui`) と本体 (PC の本体のウィンドウの `shelf_host`、QuickJS の `exec`) が
+    同じ JSON の形 (中身は base64。`client-core/src/user-plugin/rust-shelf-storage.ts`) で読み書きする。写しはそのフォルダのワークスペースと一緒に別の端末へ写る。
+    写しを読み込む関数 (`ImportModule`) は URL と名前空間を返す: PC の Worker とページは blob:、Android の QuickJS は名前 (`nomie-module:<番号>`) を付けて宣言した module
+    (QuickJS は相対でない名前をそのまま使い、宣言した module を名前で見つける。`engine/src/natives.rs` の `import_module`)。
+    写しを変えたら、プラグインの画面が `folder_restart_host` で本体を始め直してからページを読み直す (PC は本体のウィンドウのページを読み直し、QuickJS は新しい世代で始める。裏の持ち分は残る)。
+    `safe` で始め直すと、次の本体と画面は写しを読まない (web 版の `?safe` に当たる。プラグインの画面の「写しを読まずに開き直す」)。
+    Tauri の CSP は web 版と同じ中身に、IPC の通り道 (`ipc:`・`http://ipc.localhost`) を `connect-src` に足したもの。Tauri が `style-src` に nonce を足すと `'unsafe-inline'` が効かなくなるので、
+    `dangerousDisableAssetCspModification` で `style-src` を変えさせない。
+    - 理由: 写しは開いたデータを読めるコードなので、平文でフォルダに置くと、フォルダに書ける人がコードを差し込める (フォルダの DB と同じく暗号化して認証する)。
+      PC の側 (アプリのデータ) に置くと、フォルダの ID の一覧が PC に残り、別の端末へフォルダを写すと写しが無くなる
+    - 前提: 写しの数と大きさは小さい (1 つの DB にファイルを丸ごと持ち、読むたびに全部を base64 で運ぶ。音楽の ui.js で 660 KB)
+    - 考え直す条件: 写しが大きくなって起動が目に見えて遅くなったとき (中身を Rust の生のバイト列の応答で運ぶ)。別のデータのフォルダで同じ写しを使いたいと分かったとき
+    - 守る仕組み: `cargo test -p nomie-store` (`shelf.rs`: パスの検査・暗号化・重なり)、`cargo test -p nomie-engine` (`import_module_by_name`)、`test/src/client-tauri/config.spec.ts` (CSP)、
+      Linux の Tauri の台本 `client-tauri/scripts/linux-check/plugins.mjs` (本体のウィンドウと QuickJS の両方。`check` に入らない)
   - nomie の中のビルド (`client-web/src/user-plugins/build/`): esbuild-wasm (Vue の SFC は `vue/compiler-sfc`。nomie の vue と同じ版) を、初めてビルドするときにだけ読み込む (約 15 MB の wasm はアプリの起動では取らない)。
     ソースの約束は手本と同じ (`public/nomie-plugin.json` か `nomie-plugin.json`、`src/core.ts`・`src/ui.ts`)。集めるのは manifest と `src/` の下だけ (500 ファイル・10 MB まで)。
     import できるのは相対のパスと共有のモジュールだけ (npm のパッケージは解決しない。使うなら手元でビルドする)。
@@ -661,6 +675,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### web 版の CSP
 
 - web 版のビルドしたもの (`vite build`) だけに、CSP の meta を入れる (`client-web/csp.ts`。vite の plugin が入れる)。dev サーバ (HMR の inline の script) と Tauri 版 (Tauri の CLI が `TAURI_ENV_PLATFORM` を渡す) には入れない
+  (Tauri 版の CSP は `tauri.conf.json` の `app.security.csp`。上の「ユーザーのプラグイン」の Tauri 版。Tauri の CLI を通さずにビルドした画面を Tauri に載せるときは `TAURI_ENV_PLATFORM` を付ける。
+  付けないと web 版の meta が入り、`connect-src` に IPC の通り道が無いので、Tauri の IPC が postMessage に落ちて生のバイト列の応答が配列で届く)
 - 目的は、本文や後の Markdown の描画からの注入を止めること。プラグインは本体とページの文脈で動くので、CSP はプラグインを縛らない。
   blob: (写しと再 export の module・DB の Worker の入口)、`'wasm-unsafe-eval'` (sqlite-wasm)、`connect-src` の https:・wss:・ws: (中継サーバと写しの取得)、`style-src` の `'unsafe-inline'` (Vue の style の束縛と写しの style) を許す
 - 守る仕組み: 中身と入れる条件のテスト (`test/src/client-web/csp.spec.ts`)、違反をページの console.error に出す (browser-check のビルドしたもののシナリオが落ちる。browser-check は `check` に入らない)
@@ -1252,5 +1268,5 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     本文の保存を待たずにその場で operator を呼び、呼んでいる間は重ねて呼ばない (連打をまとめる汎用の composable は未実装)。付けたタグは watch の読み直しで並ぶ (change `note-tags`)
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
 - 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`)、note の画面のタグの付け外し (change `note-tags`) は実装済み。
-  ユーザーのプラグインの写しの ui の読み込み (change `user-plugins`) は web 版だけ実装済み。
+  ユーザーのプラグインの写しの ui の読み込みは、web 版 (change `user-plugins`) と Tauri 版 (change `tauri-user-plugins`。データのフォルダを開いてから外枠を描く前に読む) で実装済み。
   使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、付け外しの composable は未実装。
