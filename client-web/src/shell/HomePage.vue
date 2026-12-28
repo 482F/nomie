@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 import { useEntries } from '../workspace/use-workspace.ts'
+import BackgroundSyncSettings from './BackgroundSyncSettings.vue'
 import EntryItem from './EntryItem.vue'
 import LocalWorkspaceForm from './LocalWorkspaceForm.vue'
 import SecretStoreNotice from './SecretStoreNotice.vue'
@@ -40,5 +41,6 @@ const entries = useEntries()
         プラグイン
       </RouterLink>
     </p>
+    <BackgroundSyncSettings />
   </main>
 </template>

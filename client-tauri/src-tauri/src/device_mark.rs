@@ -56,14 +56,12 @@ fn machine_id() -> Option<String> {
 /// change tauri-data-folder の design のユーザーが判断する点の 9 (共有ストレージのフォルダを別の端末で開けるようになるので、Android も印を持つ)
 #[cfg(target_os = "android")]
 fn machine_id() -> Option<String> {
-  use jni::objects::{JObject, JString, JValue};
-  let context = ndk_context::android_context();
-  // SAFETY: ndk-context は、tao が onCreate で入れたプロセスの JavaVM と Context を返す (secret_store.rs と同じ)
-  let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.ok()?;
+  use jni::objects::{JString, JValue};
+  // アプリの context (画面の起動では tao が入れたもの、画面の無い起動では裏での同期の JNI が入れたもの。src/android_context.rs)
+  let (vm, activity) = crate::android_context::get()?;
   let mut env = vm.attach_current_thread().ok()?;
-  let activity = unsafe { JObject::from_raw(context.context().cast()) };
   let result = (|| -> jni::errors::Result<Option<String>> {
-    let resolver = env.call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+    let resolver = env.call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
     let key = env.new_string("android_id")?;
     let id = env
       .call_static_method(

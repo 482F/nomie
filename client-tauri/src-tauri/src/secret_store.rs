@@ -246,16 +246,29 @@ mod os {
     ])
   }
 
-  /// tao が `onCreate` で ndk-context に入れたアプリの context (credential-protected の領域) の store
+  fn platform_failure(error: jni::errors::Error) -> SecretError {
+    SecretError::Store(KeyringError::PlatformFailure(Box::new(error)))
+  }
+
+  /// アプリの context (画面の起動では tao が入れたもの、画面の無い起動では裏での同期の JNI が入れたもの。src/android_context.rs) を
+  /// crate に渡す形にする。`ndk_context` は使わない (画面の無い起動では入らないため。change android-sync-engine の Decision 8)
+  fn keyring_context() -> Result<android_native_keyring_store::AndroidContext> {
+    let (vm, context) = crate::android_context::get().ok_or(SecretError::NotInitialized)?;
+    let mut env = vm.attach_current_thread().map_err(platform_failure)?;
+    Ok(android_native_keyring_store::AndroidContext::new(&mut env, context)?)
+  }
+
+  /// アプリの context (credential-protected の領域) の store
   pub fn open_store() -> Result<Arc<CredentialStore>> {
-    Ok(android_native_keyring_store::Store::new_with_configuration(&configuration())?)
+    let config = android_native_keyring_store::by_store::store::StoreConfig::from_configuration(&configuration())?;
+    Ok(android_native_keyring_store::Store::new_with_context(keyring_context()?, config)?)
   }
 
   /// store (SharedPreferences のファイルと Keystore の鍵) ごと消す。同じプロセスで使った store は crate が消さない。
   /// ファイルが無いと crate は何も消さないが、Keystore の鍵だけが残っていると、crate は鍵を上書きせずに store を作れない
   /// (「Encryption key already exists」)。そのときは残った鍵を消す (鍵の別名はファイル名。crate の `create_key`)
   pub fn delete_store() -> Result<bool> {
-    if android_native_keyring_store::Store::delete(&configuration())? {
+    if android_native_keyring_store::Store::delete_with_context(&keyring_context()?, &configuration())? {
       return Ok(true);
     }
     delete_left_key(STORE_FILENAME)
@@ -264,10 +277,8 @@ mod os {
   /// Keystore (`AndroidKeyStore`) の別名の鍵を消す。消したら真
   fn delete_left_key(alias: &str) -> Result<bool> {
     use jni::objects::{JObject, JValue};
-    let failure = |error: jni::errors::Error| SecretError::Store(KeyringError::PlatformFailure(Box::new(error)));
-    let context = ndk_context::android_context();
-    // SAFETY: ndk-context は、tao が onCreate で入れたプロセスの JavaVM を返す (crate の android_context と同じ)
-    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(failure)?;
+    let failure = platform_failure;
+    let (vm, _) = crate::android_context::get().ok_or(SecretError::NotInitialized)?;
     let mut env = vm.attach_current_thread().map_err(failure)?;
     let result = (|| -> jni::errors::Result<bool> {
       let provider = env.new_string("AndroidKeyStore")?;

@@ -3,6 +3,10 @@ import { importBlobModule } from '@nomie/client-core/user-plugin/blob-module.ts'
 import { createApp } from 'vue'
 import { createWebHashHistory } from 'vue-router'
 import './style.css'
+import {
+  backgroundSyncKey,
+  connectBackgroundSync,
+} from './shell/background-sync.ts'
 import { createShellRouter } from './shell/router.ts'
 import ShellRoot from './shell/ShellRoot.vue'
 import { addUserUiPlugins } from './shell/ui-plugins.ts'
@@ -30,7 +34,9 @@ document.addEventListener('securitypolicyviolation', (event) => {
 })
 const router = createShellRouter(createWebHashHistory())
 if (isTauri()) {
+  // Android 版だけにある裏での同期の口は、外枠の設定の部品が使う (ほかの版では null)
   createApp(DataFolderRoot, { resetSecret: resetRegistrationSecret })
+    .provide(backgroundSyncKey, connectBackgroundSync())
     .use(router)
     .mount('#app')
 } else {

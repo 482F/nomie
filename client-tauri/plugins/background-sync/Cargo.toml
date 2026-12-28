@@ -1,0 +1,14 @@
+[package]
+name = "tauri-plugin-background-sync"
+version = "0.1.0"
+description = "nomie の Android 版の裏での同期 (定期と常時の切り替え、通知、権限、従量制の回線の判定)"
+edition = "2024"
+rust-version = "1.92"
+links = "tauri-plugin-background-sync"
+publish = false
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2.8.1", features = ["build"] }

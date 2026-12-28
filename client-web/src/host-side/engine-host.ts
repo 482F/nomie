@@ -1,0 +1,69 @@
+import {
+  decideHostStart,
+  registrationSecretName,
+} from '@nomie/client-core/host-start.ts'
+import { rustError, startRustHost } from './rust-host.ts'
+
+/*
+ * Android の本体の入口 (change android-sync-engine の Decision 1・3)。Rust の中の QuickJS (crate `nomie-engine`) で動く。
+ * esbuild で 1 つの JS にまとめ (`build:engine`)、`nomie-engine` が埋め込む。Web の API の足りない分は `nomie-engine` の polyfill が補う。
+ *
+ * Rust との約束 (`rust-host.ts` の約束を、native の `__nomie` で運ぶ):
+ * - `__nomie.call(cmd, argsJson)` は Rust のコマンドを呼び、`{ ok }` か `{ error: { code, message } }` の JSON を返す
+ * - `__nomie.recv()` は外からのメッセージ (JSON) を 1 つ待って返す。外が閉じたら undefined (Rust の None)
+ * - `__nomie.post(json)` は外へ送る
+ * - 起動の引数は Rust から受けず、ここで決める (端末の印と保管庫の秘密は Rust のコマンドで取る)
+ */
+
+declare const __nomie: {
+  /** `android` か、Linux で確かめるときの `desktop` */
+  platform: string
+  call(cmd: string, args: string): Promise<string>
+  recv(): Promise<string | undefined>
+  post(message: string): void
+}
+
+async function call<T>(cmd: string, args: object = {}): Promise<T> {
+  const result = JSON.parse(await __nomie.call(cmd, JSON.stringify(args))) as {
+    ok?: unknown
+    error?: { code: string; message: string }
+  }
+  if (result.error) {
+    throw rustError(result.error)
+  }
+  return result.ok as T
+}
+
+const post = (message: unknown) => __nomie.post(JSON.stringify(message))
+
+const host = startRustHost({ call, post })
+
+async function main() {
+  // 起動の引数を最初に渡す (振り直しの知らせより前に来てもよい。用意は振り直しの知らせを待つ)
+  host.receive(
+    await decideHostStart({
+      tauri: true,
+      android: __nomie.platform === 'android',
+      invokeDeviceMark: () => call('device_mark'),
+      invokeSecret: async () =>
+        new Uint8Array(
+          await call<number[]>('secret_get_or_create', {
+            name: registrationSecretName,
+          })
+        ).buffer,
+    })
+  )
+  for (;;) {
+    const message = await __nomie.recv()
+    if (message === undefined) {
+      return
+    }
+    host.receive(JSON.parse(message))
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error('the engine host failed', error)
+  post({ kind: 'failed', message: String(error) })
+})
+post('started')

@@ -1,0 +1,33 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 常時の同期のサービスと、その通知 (Android 13 以降は通知の許可が要る。許可が無くてもサービスは動く) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 常時の同期を、端末の起動とアプリの更新の後に始め直す (定期の処理は WorkManager が自分で続ける) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 常時の同期が省電力 (Doze) の間も通信できるよう、電池の最適化から外すことをユーザーに求める画面を開く -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 従量制の回線かを読む -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application>
+        <!-- specialUse にするのは、dataSync だと Android 15 以降 (targetSdk 35 以上) で 24 時間に 6 時間までしか動けないため -->
+        <service
+            android:name="net.f482.nomie.backgroundsync.SyncService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="ユーザーが選んだときだけ、自分の端末どうしのメモを中継サーバと常に同期し続ける" />
+        </service>
+        <receiver
+            android:name="net.f482.nomie.backgroundsync.RestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

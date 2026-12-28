@@ -7,6 +7,10 @@ import type {
   ErrorSummary,
   OpenFailure,
 } from '@nomie/client-core/terminal-channel/type.ts'
+import type {
+  BackgroundSyncMode,
+  BackgroundSyncState,
+} from './background-sync.ts'
 
 /* 外枠が出す文言のうち、状態から決まるもの */
 
@@ -84,4 +88,41 @@ export function openFailureLabel(reason: OpenFailure): string {
     case 'error':
       return `開けません (${errorLabel(reason.error)})`
   }
+}
+
+/** 裏での同期の仕方の選択肢 (Android 版の設定) */
+export const backgroundSyncModeOptions = [
+  {
+    value: 'periodic',
+    label: '定期 (15 分ごと)',
+    description:
+      'そのとき相手の端末がつながっていれば届きます。省電力の間は間隔が延びます',
+  },
+  {
+    value: 'always',
+    label: '常時',
+    description: '数秒で届きます。通知が常に出て、電池を多めに使います',
+  },
+  {
+    value: 'off',
+    label: 'しない',
+    description: 'アプリを開いている間だけ同期します',
+  },
+] as const satisfies readonly {
+  value: BackgroundSyncMode
+  label: string
+  description: string
+}[]
+
+/** 最後の裏での同期の結果の文言 */
+export const backgroundSyncRunLabel: Record<
+  NonNullable<BackgroundSyncState['lastRun']>['result'],
+  string
+> = {
+  'not-connected': '本体が未接続のため何もしていません',
+  'synced': '同期しました',
+  'time-limit': '3 分で切り上げました。続きは次の回に同期します',
+  'no-folder': 'データのフォルダがまだありません',
+  'needs-passphrase': '合言葉を入れてアプリを開くと、裏での同期が始まります',
+  'failed': '失敗しました',
 }

@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.92"
 
 [workspace]
-members = ["store"]
+members = ["store", "engine"]
 
 [lib]
 name = "nomie_lib"
@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # データのフォルダと暗号化した DB (change tauri-data-folder)
 nomie-store = { path = "store" }
+# 本体の JS を Rust の中の QuickJS で動かす (change android-sync-engine。Android と、PC の確かめの NOMIE_ENGINE_HOST=1)
+nomie-engine = { path = "engine" }
 
 # Windows の端末の ID (レジストリの MachineGuid) を読む。保管庫は資格情報マネージャー
 [target.'cfg(windows)'.dependencies]
@@ -39,6 +41,8 @@ android-native-keyring-store = "2.0.0"
 # 保管庫のファイルが失われて Keystore の鍵だけが残ったときに、その鍵を消す (src/secret_store.rs)。android-native-keyring-store と同じ版
 jni = "0.21"
 ndk-context = "0.1"
+# 裏での同期の外側 (定期と常時の切り替え、通知、権限、従量制の回線の判定)。Kotlin の側にある
+tauri-plugin-background-sync = { path = "../plugins/background-sync" }
 
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -57,4 +61,25 @@ webkit2gtk-sys = { version = "3.1.0", features = ["v2_42"] }
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# QuickJS の本体 (change android-sync-engine) も debug のビルドで速くする。最適化しないと、実機 (moto g24) で
+# ワークスペースの鍵の PBKDF2 (60 万回) と QuickJS の解釈が中継サーバへの接続の時間切れ (約 17 秒) を越え、つながらない (2026-12-27)
+[profile.dev.package.nomie-engine]
+opt-level = 3
+
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.hkdf]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.ghash]
 opt-level = 3
