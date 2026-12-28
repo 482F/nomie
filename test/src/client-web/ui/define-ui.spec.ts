@@ -222,9 +222,7 @@ describe('宣言の composable', () => {
     const a = await terminal.open(unreachableSettings(), { tag: tagPluginDef })
     const b = await terminal.open(unreachableSettings(), { tag: tagPluginDef })
     const id = shallowRef<string | null>(a.handle.id)
-    const { result: blobs } = mountUsing(terminal, id, () =>
-      testUi.useBlobs()
-    )
+    const { result: blobs } = mountUsing(terminal, id, () => testUi.useBlobs())
     const bytes = new TextEncoder().encode('a song')
     const { blob, size } = await blobs.value.import(new Blob([bytes]))
     expect(size).toBe(bytes.length)
