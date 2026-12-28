@@ -4,14 +4,14 @@
 
 端末は、接続して同期を許したあとと、投函の知らせを受けたときに、投函口から読んだ番号のあとの投函を取り出し、次をすべて満たす投函の operation を、受信した operation と同じ経路でログに入れ SHALL る。
 
-- 本文が `{ version, operations }` で、`version` が手元のコアの形式の版と等しく (手元より新しければ保留する)、`operations` が operation の外枠の配列である
+- 本文が `{ version, coreVersion, plugin, operations }` で、`version` が 1、`operations` が `plugin` の operation の外枠の配列である。`coreVersion` が手元より新しければ保留し、古ければ今の外枠に変えてから確かめる
 - 投函者の ID の送り手が `sender` の一覧にあり、取り消されておらず、登録の公開鍵が投函者の公開鍵と等しい
 - 各 operation の actor が登録の actor、user が登録の handle、(plugin, type) が登録の `allowed` にあり、読み込んだ定義で送り手が送ってよいと宣言されている
-- 各 operation の lamport と seq が 2^32 以下で、同じ (plugin, actor) の中で seq の順に lamport が増えている (同じ投函の中と、ログにある前後の seq の operation と比べる)
+- 各 operation の lamport が seq と等しく、2^32 以下である
 
 満たさない投函と、pinipi が確かめられなかった投函 (`failed`) は、ログに入れずに `dropRejected` の event (理由・送り手の ID・番号) で知らせる。
 ただし、一覧にまだ無い送り手の投函と、`allowed` にある (plugin, type) を読み込んでいないか読み込んだ定義が宣言していない投函は、保留する。
-取り込んで適用した operation は、手元で作った operation と同じく、接続中の ally に配る。
+取り込んで applied になった operation は、手元で作った operation と同じく、接続中の ally に配る。
 取り出しはログの列の外で行い、照らし合わせと記録と適用は 1 回のログの列の中で行う。1 つのハンドルで取り出しは同時に 1 つだけ走り、`lastSeq` に届くまで繰り返す。
 取り込みを確定したあとで、読んだ番号を端末固有の DB に書く。
 
@@ -32,13 +32,18 @@
 
 #### Scenario: 大きすぎる lamport
 
-- **WHEN** 送り手が lamport 2^32 + 1 の operation を投函する
+- **WHEN** 送り手が seq と lamport が 2^32 + 1 の operation を投函する
 - **THEN** 投函はログに入らず、`dropRejected` が出て、そのあとの手元の operation の lamport は影響を受けない
 
-#### Scenario: seq の順と逆の lamport
+#### Scenario: seq と違う lamport
 
-- **WHEN** 送り手が、ログにある同じ (plugin, actor) の seq 3 の lamport より小さい lamport を付けた seq 4 の operation を投函する
+- **WHEN** 送り手が、seq 4 で lamport 3 の operation を投函する
 - **THEN** 投函はログに入らず、`dropRejected` が出る
+
+#### Scenario: 古いコアの形式の投函
+
+- **WHEN** コアの形式の版を上げた端末が、前の版の外枠の operation の投函を取り出す
+- **THEN** 外枠を今の版に変えてから照らし合わせ、取り込む
 
 #### Scenario: 宣言されていない type
 

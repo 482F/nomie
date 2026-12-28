@@ -33,7 +33,7 @@
 `@nomie/sender` の `initSender({ credential, dbPath })` は送り手の DB を作って資格を取り込み、DB が既にあれば失敗 SHALL する。`openSender({ dbPath, plugins })` は DB を開き、無ければ失敗する。
 送り手の公開の口 (`send`・`flush`・`setServerUrl`) は 1 本の列で順に行う。`setServerUrl(url)` は送り手の DB の中継サーバの URL を書き換える。
 送り手の `send(items)` は、`{ plugin, type, body }` の一覧から、1 回の DB のトランザクションで operation を作り (id・actor・seq・lamport・user・版を付け、body をスキーマで確かめる)、pinipi の `seal` で封をして、`tooLarge` でなければ封をした投函を未送の列に書き、1 件の投函として投函する。送り直しは同じ封を送る。
-大きすぎるとき、資格の `allowed` に無い type か、渡した定義で送ってよいと宣言されていない type があるときは、何も書かずに失敗する。seq は (plugin, actor) ごとに 1 から、lamport は送り手の数を 1 ずつ増やす。
+大きすぎるとき、資格の `allowed` に無い type か、渡した定義で送ってよいと宣言されていない type があるときは、何も書かずに失敗する。seq は (plugin, actor) ごとに 1 から振り、lamport は seq と同じ値にする。1 回の `send` の `items` は 1 つのプラグインのものに限る。送り手の DB は nomie の形式の記録で照合し、形が違えば開かない。
 未送の列は古い順に送り、結果が `stored` か `duplicate` なら消し、つながらないか `quotaExceeded` なら残して、次の `send` か `flush()` で同じ投函 ID で送り直す。`unknownDropper` なら残したまま止まり、`SenderRevokedError` を投げる。
 送り手はワークスペースのデータを読まず、operation を作る関数を呼ばない。
 

@@ -37,6 +37,8 @@ RSS の取り込みのように、ほかの端末の情報を一切読まずに�
 
 - `plugin`: 送り手が送ってよい type の宣言 (`.sendable`) を足す
 - `db-format`: 端末固有の DB に、投函の取り込みの 2 つの表 (開くときに足す) を足す
+- `operation-log`: `applied` の出どころに `dropped` を足す
+- `operation-sync`: 取り込んだ operation を配り、空に終わった欠番の取り寄せを接続の間繰り返さない
 
 ## Impact
 

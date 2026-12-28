@@ -17,18 +17,18 @@
 
 ## 2. 実装
 
-- [ ] 2.1 定義の builder の `.sendable` (DB の形式の記録には入れない)。投函の本文の形をコアの形式の固定 (`core-format.ts`・`core-format.json`) に足す
+- [ ] 2.1 定義の builder の `.sendable` (DB の形式の記録には入れない)。投函の本文の形 (`version`・`coreVersion`・`plugin`) をコアの形式の固定 (`core-format.ts`・`core-format.json`) に足し、コアの版を上げるときに古い外枠を変える関数が要ることをテストで固定する
 - [ ] 2.2 `client-core/src/plugin/builtin/sender/` と、ビルトインの一覧・形式と収束の固定ファイル (`UPDATE_FORMAT=1 pnpm run test`)
 - [ ] 2.3 `client-core/src/internal-tables.ts` に `drop_cursor` と `drop_pending` (`addableOnOpen`)、`internal-tables.json` を手で直す
 - [ ] 2.4 `plugin-runtime.ts` の `applyReceived` の内側を分け、`applyDropped` (照らし合わせを同じ `exclusive` の中で) を足す。`applied` の出どころ `dropped` と、operationSync が配る対象への追加。欠番の取り寄せが空で終わった欠番を接続の間覚える
 - [ ] 2.5 `client-core/src/drop-intake.ts` (取り出しと照らし直しの 1 本の列・保留・読んだ番号・`dropRejected`・`dropsMissed`・`unsupported`) と、`workspace.ts` の開く手順と接続の手順への組み込み
 - [ ] 2.6 ハンドルの `registerSender`・`revokeSender`・`listSenders` と、接続したときの取り消しの後追い。境 (`terminal-channel/`) を越える口
-- [ ] 2.7 パッケージ `sender/` (`@nomie/sender`: `initSender`・`openSender`・`send`・`flush`・`setServerUrl`。公開の口を 1 本の列に通す)。`eslint.config.ts` に境界 (Node だけ。client-web と test を import しない)
+- [ ] 2.7 パッケージ `sender/` (`@nomie/sender`: `initSender`・`openSender`・`send`・`flush`・`setServerUrl`。公開の口を 1 本の列に通す。送り手の DB を形式の記録で照合する)。`eslint.config.ts` に境界 (Node だけ。client-web と test を import しない)
 - [ ] 2.8 client-web の送り手の画面 (vueutil の部品。足りない部品は vueutil に足す)
 
 ## 3. 確認
 
-- [ ] 3.1 照らし合わせを 1 つずつ外して、対応するテストが落ちることを確かめる (公開鍵・取り消し・actor・user・allowed・宣言・lamport・seq・lamport の順・本文の形と版・failed)
+- [ ] 3.1 照らし合わせを 1 つずつ外して、対応するテストが落ちることを確かめる (公開鍵・取り消し・actor・user・allowed・宣言・lamport = seq・上限・本文の形と版・1 つのプラグイン・failed)
 - [ ] 3.2 `pnpm run check`、`pnpm run test:yield`、変異テスト。生き残りは理由を報告に書く
 - [ ] 3.3 `node client-web/scripts/browser-check.ts` (本体と境を変えるので)。Chromium で X25519 と Ed25519 の取り込みが動くこと
 - [ ] 3.4 Windows の Tauri 版で、投函を取り込めることを確かめる (WebView2 の X25519・Ed25519)
@@ -37,11 +37,11 @@
 
 - [ ] 4.1 architecture.md に「送り手は投函口から取り込む」を足し (前提・考え直す条件・守る仕組み)、「サーバは中継のみ」「ユーザとログイン」(自動の取り込みの user) を直す。
       backlog に残る限界 (欠番、取り消しで捨てる投函、送り手の DB の写し、Android の部品 (段取りの 4)、パスワードを変える画面での取り消しの記録) を書く
-- [ ] 4.2 archive して specs に反映する (operation-sync の「リアルタイムの配布」に、`origin: 'dropped'` を配ることを書き足す)
+- [ ] 4.2 archive して specs に反映する
 
 ## この change の後
 
-- [ ] 5.0 パスワードを生成する機能 (backlog) を、5.2 で送り手を VPS に置く前に作る (design の判断の点 9)
+- [ ] 5.0 (勧める) パスワードを生成する機能 (backlog)。投函の鍵に識別子を混ぜたので、資格だけでは総当たりされないが、サーバの運用者には今も総当たりされうる
 
 - [ ] 5.1 change `android-drop-crypto`: change `android-sync-engine` の後で、QuickJS の本体の polyfill に X25519 と Ed25519 を足す (design の段取りの 4)。最初に Rust の crate と moto g24 での速さを確かめる
 - [ ] 5.2 RSS のプラグインの change で、送ってよい type の宣言と、VPS で動かす送り手の処理を作る。ユーザーのプラグインにするなら、`.sendable` の API への公開と、Node で定義を読むこと
