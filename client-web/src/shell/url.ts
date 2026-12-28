@@ -139,7 +139,7 @@ export type FindResult<Entry> =
 /**
  * URL の区間と名前から登録を探す。サーバの区間と名前がともに合う項目、無ければ名前だけが合う項目を求め、
  * 1 つなら見つかった、2 つ以上なら選ばせる、0 なら無い。名前は pinipi の正規化 (NFKC) を通して比べる。登録を読めない項目は探さない。
- * つながない項目は、区間 (`~<フォルダの ID>`) と名前がともに合うときだけ当てる (名前だけでは当てない)
+ * `~<フォルダの ID>` の区間は、ID と名前がともに合う項目に当てる (つながない項目と、つないだ後の項目。名前だけの探し方は、つながない項目を当てない)
  */
 export function findWorkspace<Entry extends EntryAddress>(
   entries: readonly Entry[],
@@ -149,10 +149,11 @@ export function findWorkspace<Entry extends EntryAddress>(
     .filter(isAddressed)
     .filter((entry) => isSameWorkspaceName(entry.workspaceName, address.ws))
   if (isLocalSegment(address.server)) {
-    const local = named.find(
-      (entry) => entry.local && segmentOf(entry) === address.server
+    // つないだ後の項目にも当てる (change connect-local-workspace。画面は今の URL に置き換える)
+    const byId = named.find(
+      (entry) => `${localSegmentPrefix}${entry.id}` === address.server
     )
-    return local ? { kind: 'found', entry: local } : { kind: 'none' }
+    return byId ? { kind: 'found', entry: byId } : { kind: 'none' }
   }
   const servers = named.filter((entry) => !entry.local)
   const exact = servers.filter((entry) => segmentOf(entry) === address.server)

@@ -7,6 +7,7 @@ import {
   type TableDef,
 } from '@my/util/sql-store/interface.ts'
 import {
+  AlreadyConnectedError,
   AlreadyOpenError,
   LocalWorkspaceError,
   PasswordRequiredError,
@@ -18,6 +19,7 @@ import {
   isLocalConnection,
   isLocalServerUrl,
   localServerUrlOf,
+  type LocalConnectInput,
   type LocalConnection,
 } from './local-workspace.ts'
 import {
@@ -85,9 +87,13 @@ export type TerminalStorage = BlobSpace & {
   deleteFolderIfEmpty(folder: string): Promise<void>
 }
 
-/** 本体の側の端末の層が返すハンドル。自分を閉じる口と、接続の設定を替える口を持たない
- * (閉じるのは端末の層の `remove` と `close` だけ。設定を替えるのは、登録も書き換える `changeConnection` だけ) */
-export type TerminalHandle = Omit<OpenedWorkspace, 'close' | 'reconnectWith'>
+/** 本体の側の端末の層が返すハンドル。自分を閉じる口と、接続の設定を替える口と、つながないハンドルの接続を始める口を持たない
+ * (閉じるのは端末の層の `remove` と `close` だけ。設定を替えるのは、登録も書き換える `changeConnection` だけ。
+ * つながないハンドルをつなぐのは、サーバに作れたときだけ登録を書き換える `connectLocal` だけ) */
+export type TerminalHandle = Omit<
+  OpenedWorkspace,
+  'close' | 'reconnectWith' | 'startConnection' | 'hasWorkspaceId'
+>
 
 /**
  * 一覧の項目。識別子はフォルダの ID。開いた項目はハンドルを、開けなかった項目は理由を持つ。
@@ -821,6 +827,86 @@ export async function createTerminal({
   }
 
   /**
+   * つながない項目をサーバにつなぐ (`connectLocal` の中身。change connect-local-workspace の design の Decision 1)。
+   * 検査と暗号文 → サーバに作る (`changing` の列の外) → 列の中で検査し直す → 登録の行の URL とパスワードを書き換える → 項目とハンドル。
+   * 作れたときだけ書き換える (作ったワークスペースはまだどの端末の operation も持たず、最初のログインで保存する識別子がほかのワークスペースと混ざらない)
+   */
+  async function connectLocalEntry(
+    id: string,
+    connection: LocalConnectInput,
+    options: { timeoutMs?: number }
+  ): Promise<void> {
+    /** 開いたつながない項目と、つないだ後の接続の設定とキー。違えば失敗する */
+    const target = () => {
+      const entry = entries.get(id)
+      if (entry?.status !== 'opened') {
+        throw new WorkspaceClosedError()
+      }
+      if (!isLocalConnection(entry.settings)) {
+        throw new AlreadyConnectedError()
+      }
+      const next: ConnectionSettings = {
+        server: { url: connection.serverUrl, pass: connection.serverPass },
+        workspace: {
+          name: entry.settings.local.name,
+          pass: connection.workspacePass,
+        },
+      }
+      const key = workspaceKey(next.server.url, next.workspace.name)
+      if (
+        opening.has(key) ||
+        [...entries.values()].some(
+          (other) => other.status !== 'unreadable' && other.key === key
+        )
+      ) {
+        throw new AlreadyOpenError()
+      }
+      return { entry, next, key }
+    }
+    if (isLocalServerUrl(connection.serverUrl)) {
+      throw new LocalWorkspaceError()
+    }
+    const { entry, next } = target()
+    // 識別子を持つ DB は、どれかのサーバのワークスペースのものになっている (サーバに作る前に断る)
+    if (await entry.handle.hasWorkspaceId()) {
+      throw new AlreadyConnectedError()
+    }
+    // 保管庫を使えなければ、作っても登録に書けない。暗号文は作る前に作る (作った後に失敗する道を増やさない)
+    const columns = await passwordColumns(passwords, {
+      serverPass: connection.serverPass,
+      workspacePass: connection.workspacePass,
+    })
+    await createWorkspaceOnServer(next, options)
+    const write = changing.then(async () => {
+      // 作る間に外された・別の connectLocal でつながった・同じキーが現れた、を断る (サーバに作ったワークスペースは残る)。
+      // 端末の層が閉じ始めていても断らない (閉じる処理がこの決着を待つ)
+      const checked = target()
+      const { local } = checked.entry
+      opening.add(checked.key)
+      try {
+        await removingByKey.get(checked.key)
+        // パスワードの列を書くのは `writePasswords` だけ (`registration-password.ts` の不変条件)
+        await local.run((store) =>
+          writePasswords(store, columns, checked.next.server.url)
+        )
+        // 書く間に外されていたら失敗にする
+        const opened = entries.get(id)
+        if (opened?.status !== 'opened') {
+          throw new WorkspaceClosedError()
+        }
+        opened.key = checked.key
+        opened.settings = checked.next
+        events.dispatchEvent('changed', { detail: { id, type: 'updated' } })
+        opened.handle.startConnection(checked.next)
+      } finally {
+        opening.delete(checked.key)
+      }
+    })
+    changing = write.catch(() => {})
+    await write
+  }
+
+  /**
    * 項目を外す (`remove` の中身)。一覧から除いて知らせる → ハンドルを閉じる → 登録の行を消しかけの印にして端末固有の DB を閉じる →
    * 中身 → ワークスペース → 端末固有 → 空のフォルダ の順に消す。途中で失敗したら、そこで止めて reject する (残りは次の用意で消す)。
    * 登録を読めない項目は、印を書かずに DB を消す
@@ -901,6 +987,22 @@ export async function createTerminal({
       const result = changing.then(() => saveConnection(id, change))
       changing = result.catch(() => {})
       await trackPending(result)
+    },
+    /**
+     * つながない開いた項目を、サーバに新しく作ったワークスペースにつなぐ (change connect-local-workspace)。名前は項目の名前のまま。
+     * サーバに作れたときだけ、登録の行の URL とパスワードを書き換え、一覧の項目をつながる項目にして `updated` を出し、
+     * ハンドルの接続を始めてから resolve する (接続の結果は待たない)。作れなければ (`WorkspaceExistsError`・`ResultUnknownError` など) 何も変えずに失敗する。
+     * つながる項目か識別子を持つ項目なら `AlreadyConnectedError`、`local://` の URL なら `LocalWorkspaceError`、保管庫を使えなければ `SecretStoreUnavailableError`、
+     * つないだ後が一覧の別の項目か開いている途中と同じなら `AlreadyOpenError`、項目が無いか外されたら `WorkspaceClosedError` で失敗する。
+     * 呼んだ時点から、閉じる処理が決着を待つ。閉じた後は `TerminalClosedError` で失敗する
+     */
+    async connectLocal(
+      id: string,
+      connection: LocalConnectInput,
+      options: { timeoutMs?: number } = {}
+    ): Promise<void> {
+      assertOpen()
+      await trackPending(connectLocalEntry(id, connection, options))
     },
     /** 識別子の開いた項目のハンドル。一覧に無いか、開けなかった項目なら undefined */
     get(id: string): TerminalHandle | undefined {

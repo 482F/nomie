@@ -18,6 +18,7 @@ import type {
 } from '../plugin/type.ts'
 import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
 import { watchReads, type WatchReceivers, type WatchSearch } from '../watch.ts'
+import type { LocalConnectInput } from '../local-workspace.ts'
 import type { LoadedPluginInfo } from '../workspace.ts'
 import {
   createHandleBlobs,
@@ -624,7 +625,8 @@ export async function connectTerminal(port: TerminalPort) {
         if (entry?.status !== 'opened') {
           return
         }
-        entry.serverUrl = notification.serverUrl
+        entry.serverUrl = notification.address.serverUrl
+        entry.local = notification.address.local
         const id = notification.workspace
         later(() =>
           events.dispatchEvent('changed', { detail: { id, type: 'updated' } })
@@ -777,6 +779,17 @@ export async function connectTerminal(port: TerminalPort) {
       change: ConnectionChange
     ): Promise<void> {
       await request({ type: 'changeConnection', workspace: id, change })
+    },
+    /**
+     * つながない開いた項目を、サーバに新しく作ったワークスペースにつなぐ (change connect-local-workspace)。名前は項目の名前のまま。
+     * resolve した時点で、一覧の項目はつながる項目で、サーバの URL を持つ。接続の結果は待たない。
+     * サーバに同じ名前があれば `WorkspaceExistsError`、作れたか分からなければ `ResultUnknownError` で、何も変えずに失敗する
+     */
+    async connectLocal(
+      id: string,
+      connection: LocalConnectInput
+    ): Promise<void> {
+      await request({ type: 'connectLocal', workspace: id, connection })
     },
     /**
      * この端末の回線が従量制かを、本体に知らせる (中身の取り寄せが使う)。変わるたびに呼ぶ。

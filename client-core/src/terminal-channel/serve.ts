@@ -245,7 +245,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
             broadcast({
               type: 'updated',
               workspace: id,
-              serverUrl: entry.serverUrl,
+              address: { serverUrl: entry.serverUrl, local: entry.local },
             })
           }
           return
@@ -334,6 +334,9 @@ export function serveTerminal(setup: Promise<Terminal>) {
       }
       case 'createWorkspaceOnServer':
         await terminal.createWorkspaceOnServer(request.connection)
+        return undefined
+      case 'connectLocal':
+        await terminal.connectLocal(request.workspace, request.connection)
         return undefined
       case 'changeConnection':
         await terminal.changeConnection(request.workspace, request.change)

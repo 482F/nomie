@@ -5,6 +5,7 @@ import type {
   BlobTarget,
 } from '../blob/type.ts'
 import type { FormatOwner } from '../db-format.ts'
+import type { LocalConnectInput } from '../local-workspace.ts'
 import type { Failure } from '../errors.ts'
 import type { PluginFormat } from '../plugin-format.ts'
 import type { JsonValue, StampedOperation } from '../plugin/type.ts'
@@ -103,6 +104,12 @@ export type Request =
       plugins: { name: string; format: PluginFormat }[]
     }
   | { type: 'createWorkspaceOnServer'; connection: ConnectionSettings }
+  /** 端末の層の connectLocal (change connect-local-workspace) */
+  | {
+      type: 'connectLocal'
+      workspace: string
+      connection: LocalConnectInput
+    }
   /** 端末の層の changeConnection */
   | {
       type: 'changeConnection'
@@ -211,8 +218,15 @@ export type Notification =
    * 画面の側は、開いた項目のハンドルを閉じたにし、watch を止め、一覧から除く
    */
   | { type: 'removed'; workspace: string }
-  /** 開いた項目の接続の設定を変えた (パスワードは知らせない) */
-  | { type: 'updated'; workspace: string; serverUrl: string | null }
+  /**
+   * 開いた項目の接続の設定を変えた (パスワードは知らせない)。サーバの URL とつながないかは同じ事実を 2 つの値で持つので、
+   * 組で運び、画面の側は両方を一緒に替える (つながない項目をつなぐと両方が変わる。change connect-local-workspace)
+   */
+  | {
+      type: 'updated'
+      workspace: string
+      address: Pick<HandleState, 'serverUrl' | 'local'>
+    }
   | { type: 'changed'; workspace: string; plugins: string[] }
   | {
       type: 'userChanged'

@@ -10,7 +10,7 @@ import { defaultScreen } from './ui-plugins.ts'
 import { canLink, workspaceLocation } from './url.ts'
 
 /*
- * サーバにつながないワークスペース (試す用。change user-plugins の spec の ui-shell の「つながないワークスペースを作るフォーム」)。
+ * サーバにつながないワークスペース (change user-plugins の spec の ui-shell の「つながないワークスペースを作るフォーム」。後からつなげる: change connect-local-workspace)。
  * 名前だけで作って開き、その項目の既定の画面に移る。同じ名前を何度でも作れる (フォルダの ID で区別する)
  */
 

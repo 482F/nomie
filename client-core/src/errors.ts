@@ -112,6 +112,18 @@ export class LocalWorkspaceError extends Error {
 }
 
 /**
+ * サーバにつながないワークスペースをサーバにつなぐ口 (`connectLocal`。change connect-local-workspace) を、既につながっている項目か、
+ * ワークスペース DB が識別子を持つ (どれかのサーバのワークスペースのものになっている) 項目に呼んだことを表すエラー
+ */
+export class AlreadyConnectedError extends Error {
+  override name = 'AlreadyConnectedError'
+
+  constructor() {
+    super('the workspace is already tied to a workspace on a server')
+  }
+}
+
+/**
  * 登録のパスワードの保管庫を使えない (起動の引数の扱いが「使えない」) ので、パスワードを書く要求 (`open`・`createWorkspaceOnServer`) を行わなかったことを表すエラー。
  * 平文では書かない (design の Decision 5)
  */
@@ -200,6 +212,7 @@ type ErrorFields = {
   passwordRequired: {}
   secretStoreUnavailable: {}
   localWorkspace: {}
+  alreadyConnected: {}
 }
 type ErrorKind = keyof ErrorFields
 
@@ -315,6 +328,12 @@ const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
     LocalWorkspaceError,
     () => ({}),
     () => new LocalWorkspaceError()
+  ),
+  alreadyConnected: entry(
+    'alreadyConnected',
+    AlreadyConnectedError,
+    () => ({}),
+    () => new AlreadyConnectedError()
   ),
 }
 
