@@ -9,14 +9,19 @@ import { filePluginDef } from '../../../helper/blob-plugin.ts'
 import { setupPlugins } from '../../../helper/client-core.ts'
 
 describe('ビルトインのプラグインの一覧', () => {
-  test('プラグインの一覧には message・tag・user が、索引の提供者の一覧には blobRefs・searchable・text があり、キーはそれぞれの名前と等しい', async () => {
+  test('プラグインの一覧には message・sender・tag・user が、索引の提供者の一覧には blobRefs・searchable・text があり、キーはそれぞれの名前と等しい', async () => {
     const { plugins, pluginManager } = await setupPlugins(builtinPluginDefs)
     // 中身を使うビルトインのプラグインはまだ無いので、blobRefs はテスト用のプラグインで読み込む
     const { pluginManager: withFile } = await setupPlugins({
       testFile: filePluginDef,
     })
 
-    expect(Object.keys(plugins).sort()).toEqual(['message', 'tag', 'user'])
+    expect(Object.keys(plugins).sort()).toEqual([
+      'message',
+      'sender',
+      'tag',
+      'user',
+    ])
     for (const [key, plugin] of Object.entries(plugins)) {
       expect(plugin.name).toBe(key)
     }

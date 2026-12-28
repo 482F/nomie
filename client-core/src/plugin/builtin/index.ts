@@ -1,6 +1,7 @@
 import { blobRefsIndexDef } from './blobRefs/index.ts'
 import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
+import { senderPluginDef } from './sender/index.ts'
 import { tagPluginDef } from './tag/index.ts'
 import { textIndexDef } from './text/index.ts'
 import { userPluginDef } from './user/index.ts'
@@ -14,6 +15,7 @@ export const builtinPluginDefs = {
   tag: tagPluginDef,
   message: messagePluginDef,
   user: userPluginDef,
+  sender: senderPluginDef,
 }
 
 /**

@@ -1,0 +1,238 @@
+{
+  "format": {
+    "versions": { "register": 1, "revoke": 1 },
+    "tables": "45d28cbfa261b7e7963d0ef22e07d518e97c8715fd220659b04f020b162e93c5"
+  },
+  "operations": [
+    {
+      "id": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+      "plugin": "sender",
+      "actor": "actor-a",
+      "seq": 1,
+      "lamport": 1,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000a",
+        "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "actor": "actor-a",
+        "handle": "feed-a",
+        "displayName": "Feed A",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a802-7a66-af67-b0643516d628",
+      "plugin": "sender",
+      "actor": "actor-b",
+      "seq": 1,
+      "lamport": 1,
+      "type": "register",
+      "version": 1,
+      "user": "bob",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000a",
+        "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "actor": "actor-b",
+        "handle": "feed-b",
+        "displayName": "Feed B",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a803-715c-9e23-a0ea225e520b",
+      "plugin": "sender",
+      "actor": "actor-a",
+      "seq": 2,
+      "lamport": 2,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000b",
+        "publicKey": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "actor": "actor-c",
+        "handle": "feed-c",
+        "displayName": "",
+        "allowed": [
+          { "plugin": "rss", "type": "addItem" },
+          { "plugin": "rss", "type": "addFeed" }
+        ]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a804-7cf1-865b-58b739d9efbc",
+      "plugin": "sender",
+      "actor": "actor-b",
+      "seq": 2,
+      "lamport": 3,
+      "type": "revoke",
+      "version": 1,
+      "user": "bob",
+      "body": { "senderId": "0190f4a2-0000-7000-8000-00000000000b" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a805-72ed-9a9b-f581dd6a08f2",
+      "plugin": "sender",
+      "actor": "actor-a",
+      "seq": 3,
+      "lamport": 4,
+      "type": "register",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000b",
+        "publicKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+        "actor": "actor-d",
+        "handle": "feed-d",
+        "displayName": "again",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a806-7173-b1a2-26af27fa9573",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 1,
+      "lamport": 5,
+      "type": "register",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000c",
+        "publicKey": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "actor": "actor-e",
+        "handle": "Feed",
+        "displayName": "",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a806-72f0-8d4d-b31f71144e24",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 2,
+      "lamport": 6,
+      "type": "register",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000c",
+        "publicKey": "short",
+        "actor": "actor-e",
+        "handle": "feed-e",
+        "displayName": "",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 3,
+      "lamport": 7,
+      "type": "register",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000c",
+        "publicKey": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "actor": "actor-e",
+        "handle": "feed-e",
+        "displayName": "",
+        "allowed": []
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a806-7c18-843e-f8b00bb6d3b8",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 4,
+      "lamport": 8,
+      "type": "register",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000c",
+        "publicKey": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "actor": "actor-e",
+        "handle": "feed-e",
+        "displayName": "",
+        "allowed": [
+          { "plugin": "rss", "type": "addItem" },
+          { "plugin": "rss", "type": "addItem" }
+        ]
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a807-79ff-94f4-45ff1dbbbbf5",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 5,
+      "lamport": 9,
+      "type": "register",
+      "version": 1,
+      "user": null,
+      "body": {
+        "senderId": "0190f4a2-0000-7000-8000-00000000000c",
+        "publicKey": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "actor": "actor-e",
+        "handle": "feed-e",
+        "displayName": "",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }]
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a807-719c-bfae-e03682eb755e",
+      "plugin": "sender",
+      "actor": "actor-forged",
+      "seq": 6,
+      "lamport": 10,
+      "type": "revoke",
+      "version": 1,
+      "user": null,
+      "body": { "senderId": "0190f4a2-0000-7000-8000-00000000000a" },
+      "status": "ignored"
+    }
+  ],
+  "rows": {
+    "senders": [
+      {
+        "actor": "actor-a",
+        "allowed": [{ "plugin": "rss", "type": "addItem" }],
+        "displayName": "Feed A",
+        "handle": "feed-a",
+        "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "registerLamport": 1,
+        "registerOperationId": "019b76da-a801-7f8c-8a69-1de86bdd17ec",
+        "revoked": false,
+        "senderId": "0190f4a2-0000-7000-8000-00000000000a"
+      },
+      {
+        "actor": "actor-c",
+        "allowed": [
+          { "plugin": "rss", "type": "addItem" },
+          { "plugin": "rss", "type": "addFeed" }
+        ],
+        "displayName": "",
+        "handle": "feed-c",
+        "publicKey": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "registerLamport": 2,
+        "registerOperationId": "019b76da-a803-715c-9e23-a0ea225e520b",
+        "revoked": true,
+        "senderId": "0190f4a2-0000-7000-8000-00000000000b"
+      }
+    ]
+  }
+}

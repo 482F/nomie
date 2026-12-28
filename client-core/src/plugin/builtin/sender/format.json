@@ -1,0 +1,47 @@
+{
+  "bodies": {
+    "register": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "actor": { "kind": "string" },
+          "allowed": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "plugin": { "kind": "string" },
+                "type": { "kind": "string" }
+              }
+            }
+          },
+          "displayName": { "kind": "string" },
+          "handle": { "kind": "string" },
+          "publicKey": { "kind": "string" },
+          "senderId": { "kind": "string" }
+        }
+      }
+    },
+    "revoke": {
+      "1": { "kind": "object", "entries": { "senderId": { "kind": "string" } } }
+    }
+  },
+  "tables": {
+    "senders": {
+      "types": {
+        "actor": "string",
+        "allowed": "json",
+        "display_name": "string",
+        "handle": "string",
+        "public_key": "string",
+        "register_lamport": "integer",
+        "register_operation_id": "string",
+        "revoked": "boolean",
+        "sender_id": "string"
+      },
+      "sql": [
+        "CREATE TABLE \"t\"(\"actor\" TEXT,\"allowed\" TEXT CHECK(\"allowed\" IS NULL OR CASE WHEN JSON_VALID(\"allowed\")THEN JSON_TYPE(\"allowed\")<> 'null' ELSE 0 END),\"display_name\" TEXT,\"handle\" TEXT,\"public_key\" TEXT,\"register_lamport\" INTEGER,\"register_operation_id\" TEXT,\"revoked\" INTEGER NOT NULL CHECK(\"revoked\" IN(0,1)),\"sender_id\" TEXT PRIMARY KEY NOT NULL)STRICT"
+      ]
+    }
+  }
+}

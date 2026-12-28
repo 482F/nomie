@@ -170,6 +170,8 @@ function defineItemPlugin(addItemVersion: number) {
         return creator === user
       },
     }))
+    // 送り手が送ってよい type (spec plugin の「送り手が送ってよい type の宣言」のテスト)
+    .sendable({ addItem: true })
     .operation(({ plugins }) => ({
       async addItem(name: string, thenFail: boolean) {
         return [

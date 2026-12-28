@@ -205,6 +205,11 @@ export interface PluginDefinition<T extends PluginTypes> {
   readonly device:
     | ((context: DeviceContext<any>) => DevicePart<T['device']>)
     | null
+  /**
+   * 送り手 (sender-runtime) が送ってよい type の名前 (名前の順)。`.sendable` で宣言する。
+   * DB の形式の記録には入らない (変えても作り直さない)
+   */
+  readonly sendable: readonly string[]
 }
 
 /** 定義から生成する operation の関数。テーブルを変えずに operation の配列を返す */
