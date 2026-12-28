@@ -31,9 +31,10 @@
 
 ## 3. 確認
 
-- [ ] 3.1 照らし合わせを 1 つずつ外して、対応するテストが落ちることを確かめる (公開鍵・取り消し・actor・user・allowed・宣言・lamport = seq・上限・本文の形と版・1 つのプラグイン・failed)
-- [ ] 3.2 `pnpm run check`、`pnpm run test:yield`、変異テスト。生き残りは理由を報告に書く
+- [x] 3.1 照らし合わせを 1 つずつ外して、対応するテストが落ちることを確かめる (公開鍵・取り消し・actor・user・allowed・宣言・lamport = seq・上限・本文の形と版・1 つのプラグイン・failed)
+- [x] 3.2 `pnpm run check`、`pnpm run test:yield`、変異テスト。生き残りは理由を報告に書く
   - 済 (2.1・2.2・2.7 の分): 変異テスト 97.7% (2 つの条件とも)。生き残り 3 件は等価として `mutator.accepted.json` に記録した (先勝ちの比較の `<=` と `<`、saveSender の await)
+  - 済 (取り込みと登録の分、--since ac899a3): 2 つの条件とも、`mutator.accepted.json` に記録した等価なもの (列の中の await、早い戻り、今の接続かの防御、dropSupported が false の経路、境の二重の検査) のほかに生き残りは無い。変異テストで、取り出しのたびの照らし直しが抜けていたことが分かり、足した
 - [ ] 3.3 `node client-web/scripts/browser-check.ts` (本体と境を変えるので)。Chromium で X25519 と Ed25519 の取り込みが動くこと
 - [ ] 3.4 Windows の Tauri 版で、投函を取り込めることを確かめる (WebView2 の X25519・Ed25519)
 
