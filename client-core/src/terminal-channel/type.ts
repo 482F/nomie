@@ -7,7 +7,8 @@ import type {
 import type { FormatOwner } from '../db-format.ts'
 import type { Failure } from '../errors.ts'
 import type { PluginFormat } from '../plugin-format.ts'
-import type { JsonValue, StampedOperation } from '../plugin/type.ts'
+import type { FiringScope } from '../firing/type.ts'
+import type { Firing, JsonValue, StampedOperation } from '../plugin/type.ts'
 import type { SearchPage, SearchTree } from '../search.ts'
 import type {
   ConnectionChange,
@@ -163,6 +164,8 @@ export type Request =
       displayName: string
     }
   | { type: 'logout'; workspace: string }
+  /** 鳴っている予約を止める (鳴る前なら、通知から止めたことにする) */
+  | { type: 'stopFiring'; scope: FiringScope; id: string; at: number }
 
 /** 中身 (blob) の口の要求 */
 export type BlobRequest =
@@ -212,6 +215,8 @@ export type Notification =
    * 閉じた後につないだ通り道には、状態と同じメッセージで、状態の後に送る
    */
   | { type: 'terminalClosed' }
+  /** 鳴っている予約 (鳴らす土台の帳面を持つ版だけ。web)。つないだときと、変わるたびに送る */
+  | { type: 'ringing'; ringing: RingingItem[] }
   /** 境の本体の側を終えた (最後の知らせ。これより後に、この通り道に応答も知らせも届かない) */
   | { type: 'terminalEnded' }
   /** 開いた項目を一覧に加えた */
@@ -258,6 +263,18 @@ export type Notification =
       workspace: string
       blobs: { blob: string; state: BlobState }[]
     }
+
+/** 鳴っている予約 1 件 */
+export type RingingItem = { scope: FiringScope; firing: Firing }
+
+/** 鳴っている予約を持つもの (web 版の本体の帳面) */
+export type Ringer = {
+  ringing(): RingingItem[]
+  /** 止める。鳴っていなければ (鳴る前なら通知から止めたことにして) false を返すことがある */
+  stop(scope: FiringScope, id: string, at: number): boolean
+  /** 鳴っている予約が変わったことを知らせるリスナを足し、外す関数を返す */
+  subscribe(listener: () => void): () => void
+}
 
 /** JSON の値に限る型 (メッセージの型に JSON の値でない型を足すと、型エラーになる) */
 type JsonOnly<T extends JsonValue> = T

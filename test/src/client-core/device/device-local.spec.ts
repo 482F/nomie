@@ -266,14 +266,16 @@ describe('画面の側の watch', () => {
     await device.setNames(['a'])
     await vi.waitFor(() => expect(values).toEqual([null, ['a']]))
     stop()
-    expect(
-      // @ts-expect-error -- 追跡用の面に書く関数は無い
-      () =>
-        selected.watch((p) => p.local.device.setNames(['x']), {
-          next: () => {},
-          error: () => {},
-        })
-    ).toBeTypeOf('function')
+    const errors: unknown[] = []
+    const stopWrite = selected.watch(
+      (p) =>
+        // @ts-expect-error -- 追跡用の面に書く関数は無い
+        p.local.device.setNames(['x']),
+      { next: () => {}, error: (error) => errors.push(error) }
+    )
+    await vi.waitFor(() => expect(errors).toHaveLength(1))
+    stopWrite()
+    expect(await device.getNames()).toEqual(['a'])
   })
 })
 

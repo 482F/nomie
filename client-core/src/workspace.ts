@@ -26,6 +26,8 @@ import {
   type DeviceLocalEntry,
 } from './device/device-local.ts'
 import { createDeviceHost } from './device/device-host.ts'
+import { createFiringMirror } from './firing/firing-mirror.ts'
+import type { FiringPort, FiringScope } from './firing/type.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
@@ -288,6 +290,7 @@ export type OpenedWorkspace = Awaited<ReturnType<typeof openWorkspace>>
  * @param options.user ログイン中のユーザの初期値。規則に合わなければ reject する
  * @param options.checkReadScope プラグインの読む範囲を検査するか
  * @param options.blobs 中身の DB の保存先と、端末に 1 つの取り寄せの列
+ * @param options.firing 鳴らす土台の保存先の口と、このワークスペースの予約の範囲。null なら鳴らす一覧を写さない
  */
 export async function openWorkspace({
   connection: initialSettings,
@@ -304,6 +307,7 @@ export async function openWorkspace({
     device: blobDevice,
     options: blobOptions,
   },
+  firing = null,
 }: {
   /** 接続の設定。パスワードの無い (読めない) 設定なら、`reconnectWith` まで接続を試さない。つながない設定なら、接続を試さない */
   connection: StoredConnection | LocalConnection
@@ -322,6 +326,10 @@ export async function openWorkspace({
     device: BlobDevice
     options?: BlobOptions
   }
+  firing?: {
+    port: FiringPort
+    scope: Omit<FiringScope, 'plugin'>
+  } | null
 }) {
   const connection = await storage()
   let injecteds: {
@@ -419,6 +427,7 @@ export async function openWorkspace({
         return
       }
       events.dispatchEvent('deviceLocalChanged', { detail: { plugin } })
+      firings?.onDeviceLocalChanged(plugin)
       blobs.onDeviceLocalChanged(plugin).catch((error: unknown) => {
         console.error('failed to resume fetching blobs', error)
       })
@@ -446,6 +455,14 @@ export async function openWorkspace({
       events.dispatchEvent('blobsChanged', { detail: { blobs: changes } })
     },
   })
+  const firings = firing
+    ? createFiringMirror({
+        port: firing.port,
+        scope: firing.scope,
+        devices,
+        getDependencies: (name) => pluginManager.getDependencies(name),
+      })
+    : undefined
   const loadedPluginInfos: LoadedPluginInfo[] = [...loadedPlugins].map(
     ([name, plugin]) => ({
       name,
@@ -462,6 +479,7 @@ export async function openWorkspace({
     pluginRuntime.addEventListener('changed', ({ detail }) => {
       events.dispatchEvent('changed', { detail: { plugins: detail.plugins } })
       blobs.onPluginsChanged(detail.plugins)
+      firings?.onPluginsChanged(detail.plugins)
     }),
     pluginRuntime.addEventListener('broken', ({ detail }) => {
       events.dispatchEvent('broken', {
@@ -866,7 +884,7 @@ export async function openWorkspace({
       currentAttempt?.abort(new WorkspaceClosedError())
       endWait?.()
       // 待っている `open` と、入れている途中のものを、ここで決着させる
-      const blobsClosed = Promise.allSettled([blobs.close()])
+      const blobsClosed = Promise.allSettled([blobs.close(), firings?.close()])
       void (async () => {
         // 受け付けた login と logout の変化を知らせてから、リスナを外す (外してから終わると、成功した login が知らされない)
         await userQueue(async () => {})

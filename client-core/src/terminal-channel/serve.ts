@@ -19,6 +19,7 @@ import type {
   Request,
   RequestMessage,
   Result,
+  Ringer,
   TerminalPort,
 } from './type.ts'
 
@@ -40,7 +41,10 @@ function toRequestFailure(error: unknown) {
  * reject したら、理由が `TerminalClosedError` なら閉じたことを、それ以外なら用意の失敗を、つないだ通り道とその後につないだ通り道に知らせる。
  * 通り道ごとのリスナや購読は足さない (購読は画面の側で行う)。1 つの本体に複数の通り道をつなげる
  */
-export function serveTerminal(setup: Promise<Terminal>) {
+export function serveTerminal(
+  setup: Promise<Terminal>,
+  { ringer }: { ringer?: Ringer } = {}
+) {
   const ports = new Set<TerminalPort>()
   /** 用意の結果。決着するまでは undefined */
   let outcome:
@@ -254,11 +258,23 @@ export function serveTerminal(setup: Promise<Terminal>) {
       workspaces: terminal.list().map(entryStateOf),
       secretStore: terminal.secretStore(),
     }
+    const ringing: Notification[] = ringer
+      ? [{ type: 'ringing', ringing: ringer.ringing() }]
+      : []
     send(port, {
       kind: 'notifications',
-      notifications: closed ? [state, { type: 'terminalClosed' }] : [state],
+      notifications: closed
+        ? [state, ...ringing, { type: 'terminalClosed' }]
+        : [state, ...ringing],
     })
   }
+
+  // 鳴っている予約が変わったら、つないだ通り道に知らせる
+  const unsubscribeRinger = ringer?.subscribe(() => {
+    if (outcome?.status === 'ready') {
+      broadcast({ type: 'ringing', ringing: ringer.ringing() })
+    }
+  })
 
   setup.then(
     (terminal) => {
@@ -383,6 +399,12 @@ export function serveTerminal(setup: Promise<Terminal>) {
         return undefined
       case 'setMetered':
         terminal.setMetered(request.metered)
+        return undefined
+      case 'stopFiring':
+        if (!ringer) {
+          throw new Error('this host has no ringer')
+        }
+        ringer.stop(request.scope, request.id, request.at)
         return undefined
       case 'device': {
         const { device } = handleOf(request.workspace)
@@ -568,6 +590,7 @@ export function serveTerminal(setup: Promise<Terminal>) {
     end(): Promise<void> {
       ending ??= (async () => {
         await Promise.allSettled([...inflight])
+        unsubscribeRinger?.()
         broadcast({ type: 'terminalEnded' })
         for (const port of ports) {
           flush(port)

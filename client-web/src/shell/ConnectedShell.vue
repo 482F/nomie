@@ -2,6 +2,7 @@
 import type { ConnectedTerminal } from '@nomie/client-core/terminal-channel/connect.ts'
 import { RouterLink, RouterView } from 'vue-router'
 import { provideTerminal } from '../workspace/use-workspace.ts'
+import RingingBanner from './RingingBanner.vue'
 import { provideSecretReset, type SecretReset } from './secret-store.ts'
 import { homeLocation } from './url.ts'
 
@@ -19,5 +20,6 @@ provideSecretReset(props.resetSecret)
   <nav class="shell-nav">
     <RouterLink :to="homeLocation()">ワークスペースの一覧</RouterLink>
   </nav>
+  <RingingBanner />
   <RouterView />
 </template>

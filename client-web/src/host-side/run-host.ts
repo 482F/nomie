@@ -3,7 +3,9 @@ import { loadUserPlugins } from '@nomie/client-core/user-plugin/host-load.ts'
 import type { ImportModule } from '@nomie/client-core/user-plugin/load.ts'
 import type { PluginShelf } from '@nomie/client-core/user-plugin/shelf.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
+import type { FiringPort } from '@nomie/client-core/firing/type.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
+import type { Ringer } from '@nomie/client-core/terminal-channel/type.ts'
 import {
   createTerminal,
   type TerminalHandle,
@@ -37,7 +39,8 @@ async function setupTerminal(
     folders: ReadonlySet<string>
     done: (folder: string) => Promise<void>
   },
-  userPlugins: UserPluginSource | null
+  userPlugins: UserPluginSource | null,
+  firing: HostFiring | null
 ) {
   const builtins = Object.values(builtinPluginDefs)
   // ユーザーのプラグインの写し (change user-plugins)。置き場所の無い入口 (Tauri) と、URL の safe で開いたときは読まない
@@ -60,6 +63,7 @@ async function setupTerminal(
     ensurePluginsByFolder: user.ensurePluginsByFolder,
     reassignFolders: reassign.folders,
     onReassigned: reassign.done,
+    firing: firing && { port: firing.port, dataFolder: firing.dataFolder },
   })
   for (const entry of terminal.list()) {
     if (entry.status === 'opened') {
@@ -73,6 +77,13 @@ async function setupTerminal(
     }
   })
   return terminal
+}
+
+/** 鳴らす土台の保存先の口と、鳴っている予約をページに知らせるもの、この本体のデータのフォルダ (web 版の入口が渡す) */
+export type HostFiring = {
+  port: FiringPort
+  ringer: Ringer | null
+  dataFolder: string
 }
 
 /** ユーザーのプラグインの写しの置き場所と、module のテキストを評価する関数 (web 版の入口が渡す) */
@@ -90,6 +101,7 @@ export function startHostSide({
   gate,
   reassign = { folders: new Set(), done: async () => {} },
   userPlugins = null,
+  firing = null,
 }: {
   storage: TerminalStorage
   gate: Promise<unknown>
@@ -99,12 +111,20 @@ export function startHostSide({
   }
   /** ユーザーのプラグインの写し。無い入口 (Tauri) は null */
   userPlugins?: UserPluginSource | null
+  /** 鳴らす土台。無い入口 (今の Tauri) は null */
+  firing?: HostFiring | null
 }) {
   const hostStart = Promise.withResolvers<HostStart>()
   const setup = gate.then(async () =>
-    setupTerminal(storage, await hostStart.promise, reassign, userPlugins)
+    setupTerminal(
+      storage,
+      await hostStart.promise,
+      reassign,
+      userPlugins,
+      firing
+    )
   )
-  const served = serveTerminal(setup)
+  const served = serveTerminal(setup, { ringer: firing?.ringer ?? undefined })
   let startReceived = false
   return {
     setup,

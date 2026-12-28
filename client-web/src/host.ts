@@ -5,6 +5,7 @@ import {
   SqliteWasmNotFoundError,
 } from '@my/util/sql-store/sqlite-wasm.ts'
 import { TerminalClosedError } from '@nomie/client-core/errors.ts'
+import { createTimerFiringPort } from '@nomie/client-core/firing/timer-firing-port.ts'
 import type { TerminalStorage } from '@nomie/client-core/terminal.ts'
 import { importBlobModule } from '@nomie/client-core/user-plugin/blob-module.ts'
 import { createOpfsShelfStorage } from '@nomie/client-core/user-plugin/opfs-storage.ts'
@@ -258,9 +259,12 @@ const locked = new Promise<void>((resolve, reject) => {
 })
 
 // 用意の結果 (失敗と、引き継がれたことを含む) は、境の本体の側がつないだ通り道に知らせる
+// 鳴らす土台は本体の Worker の時計で鳴らす (予約はメモリだけ。ページが 1 つも無い間は鳴らない)。web はデータのフォルダを 1 つとして扱う
+const firing = createTimerFiringPort()
 const { setup, served, receiveStart } = startHostSide({
   storage: opfsStorage,
   gate: locked,
+  firing: { port: firing.port, ringer: firing.ringer, dataFolder: 'web' },
   // ユーザーのプラグインの写しは OPFS の /nomie/plugins に置き、blob: の URL で評価する (change user-plugins の design の Decision 2・4)
   userPlugins: {
     shelf: createPluginShelf(createOpfsShelfStorage()),

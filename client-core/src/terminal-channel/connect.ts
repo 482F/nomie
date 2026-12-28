@@ -21,6 +21,7 @@ import type { SearchPage, SearchResult, SearchTree } from '../search.ts'
 import { watchReads, type WatchReceivers, type WatchSearch } from '../watch.ts'
 import type { LoadedPluginInfo } from '../workspace.ts'
 import type { DeviceLocalEntry } from '../device/device-local.ts'
+import type { FiringScope } from '../firing/type.ts'
 import {
   createHandleBlobs,
   type BlobRequester,
@@ -43,6 +44,7 @@ import type {
   Notification,
   OpenFailure,
   Request,
+  RingingItem,
   TerminalPort,
   SecretStoreState,
 } from './type.ts'
@@ -99,6 +101,8 @@ export type {
 } from '../blob/type.ts'
 export type { HandleBlobs } from './blobs.ts'
 export type { DeviceLocalEntry } from '../device/device-local.ts'
+export type { RingingItem } from './type.ts'
+export type { FiringScope } from '../firing/type.ts'
 
 /** 画面の側のハンドルの event */
 export type WorkspaceHandleEvents = {
@@ -548,7 +552,11 @@ export async function connectTerminal(port: TerminalPort) {
     changed: { id: string; type: 'added' | 'removed' | 'updated' }
     /** 本体の端末の層が閉じた (か、境の本体の側を終えた)。1 回だけ出す */
     closed: undefined
+    /** 鳴っている予約が変わった (web 版)。event を出す時点で、`ringing()` はその変化を反映している */
+    ringingChanged: undefined
   }>()
+  /** 鳴っている予約 (知らせで受け取る) */
+  let ringing: RingingItem[] = []
   const ready = Promise.withResolvers<void>()
   /** 状態を受け取った */
   let connected = false
@@ -673,6 +681,12 @@ export async function connectTerminal(port: TerminalPort) {
       case 'setupFailed':
         fail(new TerminalSetupFailedError({ reason: notification.reason }))
         return
+      case 'ringing':
+        ringing = notification.ringing
+        later(() =>
+          events.dispatchEvent('ringingChanged', { detail: undefined })
+        )
+        return
       case 'terminalClosed':
         markClosed(later)
         return
@@ -787,6 +801,14 @@ export async function connectTerminal(port: TerminalPort) {
     /** 閉じた状態か (本体の端末の層が閉じたか、境の本体の側を終えた) */
     isClosed(): boolean {
       return closed
+    },
+    /** 鳴らす土台 (web 版): 鳴っている予約と、止める口 */
+    firing: {
+      ringing: (): RingingItem[] => ringing,
+      /** 鳴っている予約を止める */
+      async stop(scope: FiringScope, id: string, at: number): Promise<void> {
+        await request({ type: 'stopFiring', scope, id, at })
+      },
     },
     /**
      * 接続の設定とプラグインの定義の組でワークスペースを開き、ハンドルと、渡した定義の組の公開面と `watch` を返す。
