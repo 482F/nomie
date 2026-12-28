@@ -16,6 +16,14 @@
       "types": "./dist-types/src/shell/*.vue.d.ts",
       "default": "./src/shell/*.vue"
     },
+    "./csp.ts": {
+      "types": "./dist-types/csp.d.ts",
+      "default": "./csp.ts"
+    },
+    "./src/user-plugins/*.ts": {
+      "types": "./dist-types/src/user-plugins/*.d.ts",
+      "default": "./src/user-plugins/*.ts"
+    },
     "./src/ui/*.ts": {
       "types": "./dist-types/src/ui/*.d.ts",
       "default": "./src/ui/*.ts"
@@ -31,12 +39,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mdi/js": "7.4.47",
     "@my/util": "link:../../tsutil",
     "@my/vue": "link:../../vueutil",
     "@nomie/client-core": "workspace:*",
     "@pinipi/client": "link:../../pinipi/client",
     "@pinipi/server": "link:../../pinipi/server",
     "@tauri-apps/api": "2.13.0",
+    "esbuild-wasm": "0.28.2",
     "vue": "^3.5.47",
     "vue-router": "^4.6.5"
   },

@@ -138,6 +138,33 @@ function versionsOf(bodies: Json): Map<string, number> {
   return versions
 }
 
+/** 記録と今の形式で、版が等しいのに body のスキーマが違う type (change user-plugins の design の Decision 9) */
+function sameVersionChangedTypes(recorded: Json, current: Json): string[] {
+  const entryOf = (bodies: Json, type: string) => {
+    if (
+      typeof bodies !== 'object' ||
+      bodies === null ||
+      Array.isArray(bodies)
+    ) {
+      return undefined
+    }
+    const entry = bodies[type]
+    return typeof entry === 'object' && entry !== null && !Array.isArray(entry)
+      ? entry
+      : undefined
+  }
+  return [...versionsOf(current).keys()].filter((type) => {
+    const before = entryOf(recorded, type)
+    const after = entryOf(current, type)
+    return (
+      before !== undefined &&
+      after !== undefined &&
+      before['version'] === after['version'] &&
+      !isSameJson(before['body'], after['body'])
+    )
+  })
+}
+
 function union(...lists: readonly string[][]): string[] {
   return [...new Set(lists.flat())]
 }
@@ -419,15 +446,24 @@ export async function reconcileFormats(
             recordIndexes(recordOf(spec))
           ).some((index) => differedProviders.has(index)))
     )
-    // 記録の違うプラグインのうち、古い版か無くなった type の operation がログにあるもの
+    // 記録の違うプラグインのうち、古い版か無くなった type の operation、または同じ版のまま body のスキーマが変わった type の operation がログにあるもの
     for (const spec of differed) {
       if (spec.owner.kind !== 'plugin') {
         continue
       }
-      const versions = versionsOf(spec.format['bodies'] ?? {})
-      const removed = [
-        ...versionsOf(recordBodies(recordOf(spec))).keys(),
-      ].filter((type) => !versions.has(type))
+      const currentBodies = spec.format['bodies'] ?? {}
+      const recordedBodies = recordBodies(recordOf(spec))
+      const versions = versionsOf(currentBodies)
+      const removed = [...versionsOf(recordedBodies).keys()].filter(
+        (type) => !versions.has(type)
+      )
+      // 同じ版で body が違う type は、今の版の operation も古いとみなす (作り直しの replay で今のスキーマに合わない)
+      for (const type of sameVersionChangedTypes(
+        recordedBodies,
+        currentBodies
+      )) {
+        versions.set(type, (versions.get(type) ?? 0) + 1)
+      }
       if (
         await options.log.hasStaleOperations(tx, spec.owner.name, {
           versions,

@@ -75,9 +75,12 @@ const webPatterns: ImportPattern[] = [
   },
 ]
 
-/** client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・端末の印と本体の起動の引数・定義と型) */
+/**
+ * client-core のうち、画面の側が使える module (境の画面の側・エラー・同じワークスペースのキー・handle の規則・端末の印と本体の起動の引数・定義と型、
+ * つながないワークスペースの判定・ユーザーのプラグインの写しと読み込みと公開する API (change user-plugins。DB と接続を持たない))
+ */
 const uiCoreModules =
-  '(terminal-channel/(connect|type|text-packet)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type)\\.ts$|plugin/(definer|builtin)/'
+  '(terminal-channel/(connect|type|text-packet)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type|local-workspace|plugin-api|plugin-format)\\.ts$|plugin/(definer|builtin)/|user-plugin/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {
@@ -234,13 +237,13 @@ const testDomToolPatterns: ImportPattern[] = [
  * DOM のテスト (`*.dom.spec.ts`) が import できるもの (許す一覧)。本体の側は helper/dom.ts が Worker で動かすので、
  * DOM のテストは本体の側の module も、本体の側を同じプロセスで動かす helper も使わない
  */
-const domSpecAllowed = `(vitest|vue|vue-router|@vue/test-utils)$|@nomie/client-web/src/(workspace|shell|ui)/|@nomie/client-core/(${uiCoreModules})|(\\.\\./)+helper/dom\\.ts$|\\./dom\\.ts$|\\./[^/]+\\.dom\\.spec\\.ts$`
+const domSpecAllowed = `(vitest|vue|vue-router|@vue/test-utils)$|@nomie/client-web/src/(workspace|shell|ui|user-plugins)/|@nomie/client-core/(${uiCoreModules})|(\\.\\./)+helper/(dom|user-plugin)\\.ts$|\\./dom\\.ts$|\\./[^/]+\\.dom\\.spec\\.ts$`
 
 const domSpecPatterns: ImportPattern[] = [
   {
     regex: `^(?!${domSpecAllowed})`,
     message:
-      'DOM のテストが import できるのは vitest・vue・vue-router・@vue/test-utils・client-web の src/workspace・src/shell・src/ui・client-core の画面の module・helper/dom.ts だけ (本体の側は helper/dom.ts が Worker で動かす)。',
+      'DOM のテストが import できるのは vitest・vue・vue-router・@vue/test-utils・client-web の src/workspace・src/shell・src/ui・src/user-plugins・client-core の画面の module・helper/dom.ts・helper/user-plugin.ts だけ (本体の側は helper/dom.ts が Worker で動かす)。',
   },
 ]
 

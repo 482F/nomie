@@ -23,10 +23,12 @@ import type { LocalDb } from './local-db.ts'
 import { currentUserI, initCurrentUser } from './current-user.ts'
 import type { DbOpenMode } from './db-format.ts'
 import {
+  LocalWorkspaceError,
   ResultUnknownError,
   WorkspaceClosedError,
   WorkspaceExistsError,
 } from './errors.ts'
+import { isLocalConnection, type LocalConnection } from './local-workspace.ts'
 import { failureOf, toErrorSummary } from './open-failure.ts'
 import { readWorkspaceId, saveWorkspaceId } from './internal-tables.ts'
 import { initOperationLog, operationLogI } from './operation-log.ts'
@@ -109,6 +111,8 @@ export type ConnectionState =
   | { status: 'connected' }
   | { status: 'failed'; stage: ConnectionStage; retrying: boolean }
   | { status: 'disconnected' }
+  /** サーバにつながないワークスペース (接続を試さない) */
+  | { status: 'local' }
   | { status: 'closed' }
 
 /**
@@ -279,8 +283,8 @@ export async function openWorkspace({
     options: blobOptions,
   },
 }: {
-  /** 接続の設定。パスワードの無い (読めない) 設定なら、`reconnectWith` まで接続を試さない */
-  connection: StoredConnection
+  /** 接続の設定。パスワードの無い (読めない) 設定なら、`reconnectWith` まで接続を試さない。つながない設定なら、接続を試さない */
+  connection: StoredConnection | LocalConnection
   plugins: readonly PluginDefinition<any>[]
   storage: () => Promise<SqlConnection>
   mode: DbOpenMode
@@ -460,8 +464,10 @@ export async function openWorkspace({
     stage: 'password',
     retrying: false,
   }
-  let state: ConnectionState =
-    connectionSettingsOf(initialSettings) === null
+  const local = isLocalConnection(initialSettings)
+  let state: ConnectionState = local
+    ? { status: 'local' }
+    : connectionSettingsOf(initialSettings) === null
       ? passwordMissing
       : { status: 'connecting' }
   function setState(next: ConnectionState) {
@@ -469,7 +475,10 @@ export async function openWorkspace({
     events.dispatchEvent('connectionChanged', { detail: { state: next } })
   }
   // 今の接続の設定。替えるたびに新しい値にし、試行は自分が始まったときの値と同じかで、設定を替えられたかを見分ける
-  let settings: StoredConnection = { ...initialSettings }
+  // つながないワークスペースは設定を持たず、接続の試行のループを始めない (`runConnection`)
+  let settings: StoredConnection | null = isLocalConnection(initialSettings)
+    ? null
+    : { ...initialSettings }
   // 今の試行の AbortController と、次の試行までの待ちを終える関数。閉じる処理と設定を替える処理だけが外から使う
   let currentAttempt: AbortController | undefined
   let endWait: (() => void) | undefined
@@ -590,6 +599,9 @@ export async function openWorkspace({
     let timer: ReturnType<typeof setTimeout> | undefined
     for (;;) {
       const own = settings
+      if (own === null) {
+        return
+      }
       const usable = connectionSettingsOf(own)
       if (usable === null) {
         // パスワードの無い設定では接続を試さず、設定を替えられるか閉じるまで待つ
@@ -662,11 +674,15 @@ export async function openWorkspace({
     return fn
   }
 
-  runConnection().catch((e: unknown) => console.error(e))
+  if (!local) {
+    runConnection().catch((e: unknown) => console.error(e))
+  }
 
   return {
     /** ワークスペースの名前 (開いたときの文字列のまま) */
-    workspaceName: initialSettings.workspace.name,
+    workspaceName: isLocalConnection(initialSettings)
+      ? initialSettings.local.name
+      : initialSettings.workspace.name,
     /** 読み込んだプラグイン (依存先として読み込んだものと user を含む)。開いた後は変わらない */
     plugins: loadedPluginInfos,
     addEventListener: events.addEventListener,
@@ -681,6 +697,9 @@ export async function openWorkspace({
     reconnectWith(next: ConnectionSettings): void {
       if (closing) {
         return
+      }
+      if (local) {
+        throw new LocalWorkspaceError()
       }
       settings = { ...next }
       setState({ status: 'connecting' })

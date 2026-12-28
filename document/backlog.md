@@ -530,14 +530,19 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    パスワードの置き場所は「client-tauri」に移した。前の版の端末 DB (`/nomie/terminal`。平文のパスワードを含む) は、残すと 2026-12-25 にユーザーが決めた (起動時に消す処理は足さない)
 2. ~~登録にプラグインを足す口~~ (済み。2026-12-25。change `ensure-plugins`): 用意のときに、ビルトインのすべての名前のうち登録に無いものを足して開く。足したプラグインの過去の operation は、つながったときの取り寄せで届く。
    外す口と、ユーザーが選んで入れる口は作っていない (将来の余地は ensure-plugins の design に書いた)
-3. **file プラグイン**: `keepAll` を使う最初のプラグイン。ファイルの record (名前・種類・大きさ・中身・小さなプレビュー) と、record への付け外し。message の `post` の body は変えない
-   (版を上げると、upcaster がまだ無いので既存のワークスペースが開けない)。決めること: プレビューの大きさと形式、message を消したときに添付も消すか
+3. ~~file プラグイン~~ (済み。2026-12-25。change `builtin-file`。architecture.md の「大きい中身は blob にしてログの外に置く」): ファイルの record (名前・大きさ・元の更新日時・元の作成日時 (取れるときだけ)・中身) と、任意の record への付け外し、足した人だけが消せる。
+   中身のバイト列から取れない情報だけを持ち、元と同じファイルに戻せる。種類 (MIME) は持たず、拡張子から決める。message の `post` の body は変えず、message を消しても添付は消さない
    - ファイルはメッセージの一形態にはしない (メッセージにすると物理削除ができなくなる)
-   - 受けた中身の読み取り (プレビューや曲名など) は、中身を足した端末で operator を呼ぶ前に 1 回だけ行い、結果を operator の引数で渡す (consume は blob を読まない)。
-     プラグイン固有の処理 (mp3 の解析を wasm か rust で、など) は、UI プラグインが要る interface を宣言し、アプリの組み立て (client-web / client-tauri) が登録時に実装を渡す
 4. **画面**: 添付の選択と D&D、timeline と note での表示、取り方の設定、進み具合、まとめて読み込む・消すボタン (チャンネルの画面ができるまでは検索の結果に置く)
+   - ファイルの名前の検索 (本文の索引 `text` に名前を載せる)。message を消すときに添付も消すかを、確かめのダイアログで選べるようにするか
+   - 保存の口: 名前に `/` や `..` などがあっても保存先の外に出さない。ブラウザのダウンロードは日時を付けられない。Tauri 版で元の更新日時と作成日時を付けられるか、作成日時を取れる入り口 (Tauri のファイルの選択) を作れるかを確かめる
+   - Android の webview で File の `lastModified` に何が入るかを確かめる
    - Tauri の画面も webview なので、D&D は HTML5 の D&D で受ければ File で扱える見込み (Tauri のウィンドウの設定による。未確認)
 5. **Tauri の従量制の判定** (→ 「client-tauri」)
+6. **image か media のプラグイン**: サムネイル・EXIF・曲名などを扱う (2026-12-25 のユーザーの指示: file はサムネイルや EXIF を持たない)。file のファイルを参照する
+   - 中身の読み取り (サムネイルや曲名など) は、中身を足した端末で operator を呼ぶ前に 1 回だけ行い、結果を operator の引数で渡す (consume は blob を読まない)。
+     プラグイン固有の処理 (mp3 の解析を wasm か rust で、など) は、UI プラグインが要る interface を宣言し、アプリの組み立て (client-web / client-tauri) が登録時に実装を渡す
+   - 決めること: サムネイルの大きさと形式と置き場所 (body に入れるか、blob にするか)。file の change で測った値: 長い辺 64 px の JPEG (品質 0.6) の data URL は、写真で約 2,200 文字・図で約 1,500 文字・乱雑な画素で 3,247 文字 (Chromium)
 
 考え直すかもしれないこと:
 
@@ -552,11 +557,11 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 
 ## 他のビルトインプラグイン
 
-- reaction / file。message は reaction と file に依存する
+- reaction。file は済み (「遅延読み込みと添付ファイル」の 3)。message は file に依存しない (付け外しは file の側に持つ)
   - リアクションは reaction プラグイン経由で `records_reactions` テーブルに保存し、`@has:reaction:` で検索できるようにする
   - リアクションは、ファイルと同じ構造 (登録した絵文字を参照する) にもできるが、特別扱いした方が良さそう
   - 付け外しの連打は画面でまとめる (architecture.md の「UI 側のプラグインと描画用プラグイン」)
-  - 未決: 依存の向き (message → reaction / file) を、汎用的な機能を contribution で足す形 (「任意の record に使える汎用的な機能」) と合わせて見直すか
+  - 未決: 依存の向き (message → reaction) を、汎用的な機能を contribution で足す形 (「任意の record に使える汎用的な機能」) と合わせて見直すか
 - user の退会 (一覧から外す)。change `builtin-user` の範囲外にした。外したあとに遅れて届いた `register` で戻らないよう、行を残して印を付ける形
   (tag の付け外しと同じ) と、退会したユーザの message の表示を決める
 - 任意の record に使える汎用的な機能 (TODO、バッジなど)。形は architecture.md の「任意の record に使える汎用的な機能」
@@ -602,8 +607,22 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - ~~本体の用意の失敗と、後から開いたタブに引き継がれたことの画面での扱い~~ (済み。2026-12-15、change `ui-shell`: 外枠が全体を差し替えて、用意の失敗 (形式の変化なら変わった持ち主と戻し方) か、
   別のタブが使い始めたことと再読み込みのボタンを出す)
 - スタイル: 色の変数の定義と利用。i18n
-- 描画用プラグインの動的な読み込み: plugin-dir / plugin-endpoint を設定して取得・適用する。
-  Vue と client-core を本体と共有させる仕組み (import map など) が要る。まずはビルド時に import する
+- ユーザーのプラグイン: 1 段目 (ビルドしたものをフォルダか https から取り込む、試す用のワークスペース、プラグインの画面、web 版の CSP) は済み (2026-12-26。change `user-plugins`。
+  architecture.md の「ユーザーのプラグイン」「web 版の CSP」。手本は別のリポジトリ `nomie-plugin-sample`)。残り:
+  - 2 段目・3 段目 (nomie の中でソースからビルドする・GitHub の公開リポジトリから取る) は済み (2026-12-26。change `user-plugin-build`)。残り:
+    本物の GitHub からは、取得までをユーザーの WSL のブラウザで確かめた (2026-12-26。プラグインの形の公開リポジトリが無いので、取り込みの最後までは確かめていない)。npm のパッケージの解決、非公開のリポジトリ (鍵)、
+    手元のソースのフォルダを File System Access API で覚えて見張ること (Chromium だけ)、esbuild と vite の出力の違い (同じソースでも写しの sha が違う)
+  - リポジトリの中のフォルダ (`482f/nomie-plugins` の `plugins/<名前>/`) から作ることは済み (2026-12-27)。本物の GitHub で、`/` を含む ref の URL とフォルダの木の sha を確かめること
+    (`482f/nomie-plugins` ができてから)。Tauri の Rust で zip を取る道は、Tauri 版が写しの置き場所を持つまで作らない (今の Tauri 版はプラグインの画面を出さない)
+  - Tauri 版の写しの置き場所 (データのフォルダの中) と、Tauri の CSP。今の Tauri 版は写しを読まず、プラグインの画面は「まだ使えない」と出す
+  - 写しを使う登録から名前を外す口 (今は写しを消すと、それを使う登録はこの端末で開けなくなる)。今あるワークスペースを写して試す用を作る口
+  - apiVersion を上げるとき (共有のモジュールの名前を消すとき) の扱い。型の変化は入口の名前の固定のテストで落とせない
+  - 共有のモジュールの版の約束 (`builtWith`) と、Vue を写しに入れたことを断ること、アイコン (`@mdi/js`・`UiIcon`) は済み (2026-12-27。change `plugin-shared-libs`)。残り:
+    vue-router を写しに入れたことを見分けること (注入の鍵が別の Symbol になり、ルートを使う画面が壊れる)。vueutil の部品の props の変化を落とす仕組み。
+    `import * as` から名前で引いたアイコンが `@mdi/js` の更新で消えても、ビルドが通ること (名前付きの import だけが誤りになる)
+  - 写しが `@my/util` などをまとめてビルドしたことは、読み込みでは見分けられない (定義が `definePlugin` で作ったものでなければ断るので、多くはそこで落ちる)
+  - 端末ごとに別の版の写しを入れたときの、同じワークスペースでの形式の食い違い (同じ版で body を変えないことは取り込みと開くときに確かめるが、版の違う写しが混ざる)
+  - 写しの UI プラグインが使うプラグインを読み込んでいないワークスペースでは「このワークスペースでは使えません」と出る (ビルトインと同じ)
   - 他の type について、関連登録や関連検索のボタン・フォームを追加できる導線も欲しい (contribution の action で足せそう)
   - 最終的には mp3 プレイヤーや画像ビューア、タイマーなども含められるかもしれない (本質はデータの保存・共有と描画)
 - record 単位の変更の購読 (`useRecord(table, id)`): 遅くなってから最適化として足す
@@ -623,7 +642,8 @@ message の allow が使うのは operation の付帯情報の user (文字列�
 - Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
   2026-12-25 の時点では一覧は出る (端末固有の DB を保存できていない) が、ワークスペースを作ると「Backend does not support this operation」で開けない。
   確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
-- CSP (`client-tauri-base` の design の Decision 6): ユーザーのプラグインの読み込みを作るときに一緒に考える (2026-12-25 のユーザーの判断)。Gradle の依存は lockfile が無く、依存の検査の外にある
+- CSP (`client-tauri-base` の design の Decision 6)。web 版のビルドしたものの CSP は済み (2026-12-26。change `user-plugins`。architecture.md の「web 版の CSP」)。Tauri 版の値はそれを元に決める。
+  Gradle の依存は lockfile が無く、依存の検査の外にある
 - ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:
   - 裏の同期 (Android) は、Rust の `secret_store::get_or_create("registration-passwords-v1")` で同じ鍵を読み、同じ形式 (`client-core/src/registration-password.ts`) で開く。Rust で開く口はまだ無い
   - 確かめたのは Windows (WSL 経由の native-check)、Android のエミュレーター、Linux の Secret Service (WebKitGTK ではワークスペースを開けないので、作って起動し直す流れは除く)。

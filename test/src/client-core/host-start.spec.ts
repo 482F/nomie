@@ -20,11 +20,13 @@ describe('扱いを決める', () => {
       android: false,
       invokeDeviceMark: never,
       invokeSecret: never,
+      userPlugins: true,
     })
     expect(start).toEqual({
       kind: 'nomieHostStart',
       deviceMark: unknownDeviceMark,
       passwords: { kind: 'plain' },
+      userPlugins: true,
     })
   })
 
@@ -34,6 +36,7 @@ describe('扱いを決める', () => {
       android: false,
       invokeDeviceMark: async () => mark,
       invokeSecret: async () => new ArrayBuffer(32),
+      userPlugins: false,
     })
     expect(start.deviceMark).toBe(mark)
     expect(start.passwords.kind).toBe('sealed')
@@ -56,6 +59,7 @@ describe('扱いを決める', () => {
       android: true,
       invokeDeviceMark: async () => null,
       invokeSecret,
+      userPlugins: false,
     })
     expect(start.passwords).toMatchObject({
       kind: 'unavailable',
@@ -71,6 +75,7 @@ describe('名前の往復 (起動の引数)', () => {
       android: false,
       invokeDeviceMark: async () => mark,
       invokeSecret: async () => new ArrayBuffer(32),
+      userPlugins: false,
     })
     const message = structuredClone(sealed)
     expect(readHostStart(message)).toEqual(sealed)
@@ -78,8 +83,21 @@ describe('名前の往復 (起動の引数)', () => {
       kind: 'nomieHostStart',
       deviceMark: unknownDeviceMark,
       passwords: { kind: 'unavailable', error: { name: 'E', message: 'm' } },
+      userPlugins: true,
     }
     expect(readHostStart(unavailable)).toEqual(unavailable)
+  })
+
+  test('写しを読むかが無いか true でなければ読まない', () => {
+    const base = {
+      kind: 'nomieHostStart',
+      deviceMark: mark,
+      passwords: { kind: 'plain' },
+    }
+    expect(readHostStart(base).userPlugins).toBe(false)
+    expect(readHostStart({ ...base, userPlugins: 'yes' }).userPlugins).toBe(
+      false
+    )
   })
 
   test.each([

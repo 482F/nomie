@@ -8,11 +8,11 @@
 ## What Changes
 
 - ビルトインのプラグイン `file` を足す。`keepAll()` を使う最初のプラグイン
-  - ファイルの record: 名前・種類 (MIME)・大きさ・元の更新日時・中身 (blob)。中身のバイト列から取れない情報だけを持ち、元と同じファイルに戻せるようにする
+  - ファイルの record: 名前・大きさ・元の更新日時・元の作成日時 (取れるときだけ)・中身 (blob)。中身のバイト列から取れない情報だけを持ち、元と同じファイルに戻せるようにする
   - プレビュー・サムネイル・EXIF は持たない (後で作る image か media のプラグインが扱う。2026-12-25 のユーザーの指示)
   - 足すときに 1 つの record に付けられ、後から任意の record に付け外しできる (record の ID はただの文字列。tag の付け外しと同じ形。message は file を知らない)
   - 消す: 足した人だけ。ファイルの record を消し、中身を使う record から外す (中身は blob の規則で 7 日後に各端末から消える)
-- consume は blob を読まない。名前・種類・更新日時は、足す端末の画面が File から取って operator に渡す
+- consume は blob を読まない。名前・日時は、足す端末の画面が File から取って operator に渡す
 - message の `post` の body は変えない (版を上げると、upcaster がまだ無いので今のワークスペースが開けない)
 - `builtinPluginDefs` に足すので、今の登録にも、次の起動で足される (change `ensure-plugins`)
 

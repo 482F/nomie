@@ -99,6 +99,19 @@ export class PasswordRequiredError extends Error {
 }
 
 /**
+ * サーバにつながないワークスペース (change user-plugins) に接続の設定を渡したか、`local://` のサーバの URL で登録しようとしたことを表すエラー
+ */
+export class LocalWorkspaceError extends Error {
+  override name = 'LocalWorkspaceError'
+
+  constructor() {
+    super(
+      'a workspace that does not connect to a server has no connection settings'
+    )
+  }
+}
+
+/**
  * 登録のパスワードの保管庫を使えない (起動の引数の扱いが「使えない」) ので、パスワードを書く要求 (`open`・`createWorkspaceOnServer`) を行わなかったことを表すエラー。
  * 平文では書かない (design の Decision 5)
  */
@@ -142,6 +155,8 @@ function describeOpenFailure(reason: OpenFailure): string {
       return 'the DB is missing'
     case 'localMissing':
       return 'the local DB of the workspace folder is missing'
+    case 'missingPlugins':
+      return `the plugins are not installed: ${reason.names.join(', ')}`
     case 'error':
       return `${reason.error.name}: ${reason.error.message}`
   }
@@ -184,6 +199,7 @@ type ErrorFields = {
   blobsUnavailable: { reason: OpenFailure }
   passwordRequired: {}
   secretStoreUnavailable: {}
+  localWorkspace: {}
 }
 type ErrorKind = keyof ErrorFields
 
@@ -293,6 +309,12 @@ const errorKinds: { [K in ErrorKind]: ErrorKindEntry<K> } = {
     SecretStoreUnavailableError,
     () => ({}),
     () => new SecretStoreUnavailableError()
+  ),
+  localWorkspace: entry(
+    'localWorkspace',
+    LocalWorkspaceError,
+    () => ({}),
+    () => new LocalWorkspaceError()
   ),
 }
 

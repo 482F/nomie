@@ -23,9 +23,10 @@ const handle = computed(() =>
 const status = useHandleStatus(handle)
 const entries = useEntries()
 /** 項目のサーバの URL (接続の設定を変えると替わるので、ハンドルでなく一覧から読む) */
-const serverUrl = computed(
-  () => entries.value.find((entry) => entry.id === handle.value?.id)?.serverUrl
-)
+const serverUrl = computed(() => {
+  const entry = entries.value.find((entry) => entry.id === handle.value?.id)
+  return entry?.local ? 'サーバにつながない (試す用)' : entry?.serverUrl
+})
 const dialogOpen = shallowRef(false)
 const error = shallowRef<string | null>(null)
 
@@ -45,7 +46,7 @@ async function logout() {
       <h1 class="workspace-name">{{ handle.workspaceName }}</h1>
       <span class="workspace-server">{{ serverUrl }}</span>
       <span
-        v-if="status.connection"
+        v-if="status.connection && status.connection.status !== 'local'"
         class="connection"
         :data-connection="status.connection.status"
       >

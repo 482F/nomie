@@ -3,6 +3,7 @@ import type {
   TrackedFace,
 } from '@nomie/client-core/plugin/type.ts'
 import type {
+  HandleBlobs,
   PluginDefs,
   SearchPage,
   SearchResult,
@@ -108,6 +109,11 @@ export type UiDefinition<
   useSearch(): LiveValue<
     (tree: SearchTree, page: SearchPage) => Promise<SearchResult>
   >
+  /**
+   * 今のワークスペースの中身 (blob) の口 (ハンドルの `blobs`。ファイルを入れて番号を得る `import`、中身を読む `open`、この端末での状態の `states` など)。
+   * 読んだ時点で読み込み済みでなければ例外
+   */
+  useBlobs(): LiveValue<HandleBlobs>
   /** 今の URL の、画面の引数。今の route がこの UI プラグインのこの画面でなければ例外 */
   useParams<S extends keyof Screens & string>(
     screen: S
@@ -267,6 +273,14 @@ function createDefinition<
       return {
         get value() {
           return ready.value.handle.search
+        },
+      }
+    },
+    useBlobs() {
+      const ready = useReady()
+      return {
+        get value() {
+          return ready.value.handle.blobs
         },
       }
     },

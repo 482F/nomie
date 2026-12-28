@@ -1,4 +1,7 @@
 import { readHostStart, type HostStart } from '@nomie/client-core/host-start.ts'
+import { loadUserPlugins } from '@nomie/client-core/user-plugin/host-load.ts'
+import type { ImportModule } from '@nomie/client-core/user-plugin/load.ts'
+import type { PluginShelf } from '@nomie/client-core/user-plugin/shelf.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import { serveTerminal } from '@nomie/client-core/terminal-channel/serve.ts'
 import {
@@ -33,10 +36,17 @@ async function setupTerminal(
   reassign: {
     folders: ReadonlySet<string>
     done: (folder: string) => Promise<void>
-  }
+  },
+  userPlugins: UserPluginSource | null
 ) {
+  const builtins = Object.values(builtinPluginDefs)
+  // ユーザーのプラグインの写し (change user-plugins)。置き場所の無い入口 (Tauri) と、URL の safe で開いたときは読まない
+  const user =
+    userPlugins !== null && start.userPlugins
+      ? await loadUserPlugins({ ...userPlugins, builtins })
+      : { plugins: [], ensurePluginsByFolder: new Map<string, string[]>() }
   const terminal = await createTerminal({
-    plugins: Object.values(builtinPluginDefs),
+    plugins: [...builtins, ...user.plugins],
     storage,
     // 開発時だけ、プラグインの読む範囲を検査する
     checkReadScope: import.meta.env.DEV,
@@ -46,6 +56,8 @@ async function setupTerminal(
     passwords: start.passwords,
     // ビルトインのプラグインは、どの登録でも開く (コードの更新で足したビルトインを、今の登録にも足す)
     ensurePlugins: Object.keys(builtinPluginDefs),
+    // 写しを使うワークスペースに選んだフォルダには、その写しのプラグインを足す
+    ensurePluginsByFolder: user.ensurePluginsByFolder,
     reassignFolders: reassign.folders,
     onReassigned: reassign.done,
   })
@@ -63,6 +75,12 @@ async function setupTerminal(
   return terminal
 }
 
+/** ユーザーのプラグインの写しの置き場所と、module のテキストを評価する関数 (web 版の入口が渡す) */
+export type UserPluginSource = {
+  shelf: PluginShelf
+  importModule: ImportModule
+}
+
 /**
  * 本体を組み立てる。起動の引数 (ページの最初の、通り道でないメッセージ) を `receiveStart` で受け、`gate` が resolve してから端末の層を用意する。
  * 用意の結果 (失敗を含む) は、境の本体の側がつないだ通り道に知らせる
@@ -71,6 +89,7 @@ export function startHostSide({
   storage,
   gate,
   reassign = { folders: new Set(), done: async () => {} },
+  userPlugins = null,
 }: {
   storage: TerminalStorage
   gate: Promise<unknown>
@@ -78,10 +97,12 @@ export function startHostSide({
     folders: ReadonlySet<string>
     done: (folder: string) => Promise<void>
   }
+  /** ユーザーのプラグインの写し。無い入口 (Tauri) は null */
+  userPlugins?: UserPluginSource | null
 }) {
   const hostStart = Promise.withResolvers<HostStart>()
   const setup = gate.then(async () =>
-    setupTerminal(storage, await hostStart.promise, reassign)
+    setupTerminal(storage, await hostStart.promise, reassign, userPlugins)
   )
   const served = serveTerminal(setup)
   let startReceived = false

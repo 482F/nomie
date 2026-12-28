@@ -178,7 +178,7 @@
     - 届かないもの: dom の spec が worker_threads の Worker で動かす本体の側 (Node の型の除去で直接読み、Vite を通らない) には変異が入らない。そこでしか通らない箇所は、生き残りか not reached に見える
     - 生き残りは 3 つに分かれる: not detected (実行するが、どのテストも落ちない)、not infected (実行するが、値が変わる入力で実行していない)、not reached (実行するテストが無い)。
       ログだけの呼び出し (`console.*` など) は変異させない。等価な変異は `pnpm exec mutator accept <key> --reason <理由>` で `mutator.accepted.json` に記録する
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-file, builtin-searchable, search-executor, query-language, convergence-test)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

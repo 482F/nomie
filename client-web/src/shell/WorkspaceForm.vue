@@ -54,7 +54,11 @@ const existing = computed(() => {
   }
   return entries.value
     .filter(canLink)
-    .find((entry) => workspaceKey(entry.serverUrl, entry.workspaceName) === key)
+    .find(
+      (entry) =>
+        !entry.local &&
+        workspaceKey(entry.serverUrl, entry.workspaceName) === key
+    )
 })
 
 const label = computed(() => (props.mode === 'open' ? '開く' : '作って開く'))
@@ -110,8 +114,9 @@ async function submit() {
         return
       }
     }
+    let openedId: string
     try {
-      await terminal.open(settings, appPluginDefs)
+      openedId = (await terminal.open(settings, appPluginDefs)).handle.id
     } catch (error) {
       const described = describe(error, settings)
       message.value =
@@ -126,11 +131,8 @@ async function submit() {
     // パスワードは開いた後に残さない (保存は本体が端末 DB に持つ)
     values.serverPass = ''
     values.workspacePass = ''
-    const opened = {
-      serverUrl: settings.server.url,
-      workspaceName: settings.workspace.name,
-    }
-    if (props.navigate && canLink(opened)) {
+    const opened = terminal.list().find((entry) => entry.id === openedId)
+    if (props.navigate && opened !== undefined && canLink(opened)) {
       await router.push(workspaceLocation(opened, defaultScreen))
     }
   } finally {

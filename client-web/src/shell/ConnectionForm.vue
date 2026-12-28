@@ -16,6 +16,8 @@ import { serverUrlProblem } from './url.ts'
 
 const props = defineProps<{
   entry: Extract<WorkspaceEntry, { status: 'opened' }>
+  /** 項目の今のサーバの URL (つながない項目には、このフォームを出さない) */
+  serverUrl: string
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -30,7 +32,7 @@ const passwordsRequired = computed(() => {
   return connection?.status === 'failed' && connection.stage === 'password'
 })
 const values = reactive({
-  serverUrl: props.entry.serverUrl,
+  serverUrl: props.serverUrl,
   serverPass: '',
   workspacePass: '',
 })

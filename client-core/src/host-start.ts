@@ -15,6 +15,8 @@ export type HostStart = {
   kind: 'nomieHostStart'
   deviceMark: string
   passwords: RegistrationPasswords
+  /** ユーザーのプラグインの写しを読むか (URL の `safe` で開いたら読まない。change user-plugins の design の Decision 5) */
+  userPlugins: boolean
 }
 
 /** 登録のパスワードの秘密の、保管庫での名前 (戻せない。Rust の `PAGE_SECRETS` と同じ) */
@@ -42,11 +44,14 @@ export async function decideHostStart(environment: {
   android: boolean
   invokeDeviceMark: () => Promise<unknown>
   invokeSecret: () => Promise<unknown>
+  /** ユーザーのプラグインの写しを読むか */
+  userPlugins: boolean
 }): Promise<HostStart> {
   const deviceMark = await decideDeviceMark(environment)
   return {
     kind: 'nomieHostStart',
     deviceMark,
+    userPlugins: environment.userPlugins,
     passwords: environment.tauri
       ? await sealedOrUnavailable(environment.invokeSecret)
       : { kind: 'plain' },
@@ -85,12 +90,15 @@ export function readHostStart(data: unknown): HostStart {
     throw new Error('the host start message is malformed')
   }
   const passwords = data['passwords']
+  // 無いか真でなければ読まない (読まない側に倒す)
+  const userPlugins = data['userPlugins'] === true
   switch (passwords['kind']) {
     case 'plain':
       return {
         kind: 'nomieHostStart',
         deviceMark: data['deviceMark'],
         passwords: { kind: 'plain' },
+        userPlugins,
       }
     case 'sealed':
       if (!(passwords['key'] instanceof CryptoKey)) {
@@ -100,6 +108,7 @@ export function readHostStart(data: unknown): HostStart {
         kind: 'nomieHostStart',
         deviceMark: data['deviceMark'],
         passwords: { kind: 'sealed', key: passwords['key'] },
+        userPlugins,
       }
     case 'unavailable': {
       const error = passwords['error']
@@ -117,6 +126,7 @@ export function readHostStart(data: unknown): HostStart {
           kind: 'unavailable',
           error: { name: error['name'], message: error['message'] },
         },
+        userPlugins,
       }
     }
   }

@@ -81,12 +81,14 @@ export function serveTerminal(setup: Promise<Terminal>) {
 
   function stateOf(
     id: string,
-    serverUrl: string,
+    serverUrl: string | null,
+    local: boolean,
     handle: TerminalHandle
   ): HandleState {
     return {
       id,
       serverUrl,
+      local,
       workspaceName: handle.workspaceName,
       plugins: handle.plugins,
       user: handle.getUser(),
@@ -95,10 +97,20 @@ export function serveTerminal(setup: Promise<Terminal>) {
   }
 
   function entryStateOf(entry: TerminalEntry): EntryState {
-    const { id, serverUrl, workspaceName } = entry
+    const { id, serverUrl, workspaceName, local } = entry
     return entry.status === 'opened'
-      ? { status: 'opened', ...stateOf(id, entry.serverUrl, entry.handle) }
-      : { status: 'failed', id, serverUrl, workspaceName, reason: entry.reason }
+      ? {
+          status: 'opened',
+          ...stateOf(id, entry.serverUrl, local, entry.handle),
+        }
+      : {
+          status: 'failed',
+          id,
+          serverUrl,
+          workspaceName,
+          local,
+          reason: entry.reason,
+        }
   }
 
   /**
@@ -217,7 +229,12 @@ export function serveTerminal(setup: Promise<Terminal>) {
             attach(id, entry.handle)
             broadcast({
               type: 'added',
-              workspace: stateOf(id, entry.serverUrl, entry.handle),
+              workspace: stateOf(
+                id,
+                entry.serverUrl,
+                entry.local,
+                entry.handle
+              ),
             })
           }
           return
@@ -295,7 +312,8 @@ export function serveTerminal(setup: Promise<Terminal>) {
     // 画面の側は状態を受け取ってから要求を送るので、ここでは用意が resolve している
     const terminal = await setup
     switch (request.type) {
-      case 'open': {
+      case 'open':
+      case 'openLocal': {
         for (const { name, format } of request.plugins) {
           const own = terminal.formatOf(name)
           if (own === undefined) {
@@ -307,10 +325,11 @@ export function serveTerminal(setup: Promise<Terminal>) {
             throw new FormatMismatchError({ plugin: name })
           }
         }
-        const { id } = await terminal.open(
-          request.connection,
-          request.plugins.map(({ name }) => name)
-        )
+        const names = request.plugins.map(({ name }) => name)
+        const { id } =
+          request.type === 'open'
+            ? await terminal.open(request.connection, names)
+            : await terminal.openLocal(request.name, names)
         return { value: id }
       }
       case 'createWorkspaceOnServer':

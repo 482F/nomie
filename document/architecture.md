@@ -544,7 +544,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### 大きい中身は blob にしてログの外に置く
 
 - ファイルや画像などの大きい中身は、内容から導いたハッシュを ID にした blob にして、ログの外に置く。
-  operation の body には参照とプレビュー (画像の荒いサムネイル、mp3 のタイトル・アーティストなど) を入れ、読み込む前はプレビューを出す。
+  operation の body には参照と、中身から取れない情報 (file では名前と日時) を入れる。
+  サムネイルや曲名など、中身から読み取れる情報は、file ではなく後で作る image か media のプラグインが扱う (2026-12-25 のユーザーの指示)。
 - body を持たない operation は作らない (consume できず、端末ごとにテーブルが変わるため)。ログの形式は変わらない。
 - 番号は `b1-` + 64 桁の 16 進。256 KiB ずつのかたまりのハッシュと大きさを並べた manifest の SHA-256。同じ中身はどの端末でも同じ番号になり、かたまりごとに検証して、ally を替えて再開できる。
   operation の body に残るので変えられない (変えるときは印を `b2-` にして足す。書式は `client-core/src/blob/blob-id.ts` にだけ書く)
@@ -568,7 +569,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 「Wi-Fi のとき」は「従量制でない回線のとき」と読む。知る手段の無い環境 (web 版) は、従量制でないとみなす。
 - 列は 2 本: ログの列と、中身の DB の列。ログの列の中から中身の DB の列に入ってよく、逆は待ち合って止まる (`blob/blob-db.ts`)。
 - consumer に blob を読む口を渡さない。そのため、blob の中身の全文索引は consume では作れない。
-- 状態: 土台は実装済み (2026-12-24。change `blob-store`。`client-core/src/blob/`)。使うプラグインと画面はまだ無い (backlog の「遅延読み込みと添付ファイル」)。
+- file プラグイン (`client-core/src/plugin/builtin/file/`): 中身のバイト列から取れない情報 (名前・元の更新日時・元の作成日時 (取れるときだけ)) と中身の番号を持ち、元と同じファイルに戻せる。
+  種類 (MIME) は拡張子から決め (`file/media-type.ts`)、body に持たない。任意の record への付け外しは tag と同じ形。消せるのは足した人だけで、中身の列を空にし、中身を使わなくなる (名前と日時はログに残る)。
+  同じ ID の `add` が重なれば前のものを残し、前のものが後から届いたら作り直す (足した人は `remove` の allow が読む事実)。手元に置く既定は `keepAll()`
+- 状態: 土台は実装済み (2026-12-24。change `blob-store`。`client-core/src/blob/`)。file プラグインも実装済み (2026-12-25。change `builtin-file`)。画面と image / media のプラグインはまだ無い (backlog の「遅延読み込みと添付ファイル」)。
   確かめていない: 実機 (Android・Windows の Tauri)、実際の無線の回線、数十 GB。
 
 ### 使い始めと形式の変更
@@ -584,6 +588,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 ### プラグインは信頼するコードとし、規約は仕組みで守る
 
 - プラグインの作者はユーザだけなので、プラグインは信頼するコードとして扱い、隔離しない。
+  ユーザーのプラグイン (手元のフォルダか https から取り込む写し。下の「ユーザーのプラグイン」) も、ビルトインと同じ力で本体とページの文脈で動く (権限の仕組みは作らない)。
 - そのぶん、規約は型・テスト・実行時の検査で守る (作者が自分だけでも忘れる前提)。規約と、それを守る仕組み:
   - body は JSON で往復できる値だけ: m1 と、手元の body の JSON の往復 (「operation の形式の版」)。型もスキーマから導く
   - body の形を変えない: m1 + m2
@@ -610,6 +615,56 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   (`client-core/src/plugin/store.ts`、`client-core/src/plugin-manager.ts`)。派生データの書き口は実装済み (change `derived-index-writer`。
   `client-core/src/plugin/definer/define-index.ts`、`client-core/src/plugin/store.ts` の `createIndexWriteStore`)。
   収束のテストは実装済み (change `convergence-test`。`test/src/helper/convergence.ts`)。
+
+### ユーザーのプラグイン
+
+- 手元のフォルダ (ビルドしたもの) か https の `nomie-plugin.json` の URL から、写しを端末に取り込んで動かす (change `user-plugins`)。
+  ソースのフォルダか GitHub の公開リポジトリから、nomie の中でビルドして取り込むこともできる (change `user-plugin-build`。下の「nomie の中のビルド」)。
+  - 写しの形: `nomie-plugin.json` (`name` は `<作者>.<名前>`、`version`、`apiVersion`、`core`・`ui`・`style` のファイル名か null) と、入口の 1 ファイルずつ。
+    core の入口は `plugins` (定義の配列) を、ui の入口は `uiPlugins` を名前付きで export する
+  - 共有のモジュール: 写しが import できるのは `@nomie/plugin-api` (本体とページ。`client-core/src/plugin-api.ts`)、`@nomie/ui-api` (ページだけ。`client-web/src/ui/plugin-api.ts`。vueutil の部品の再 export を含む)、`vue`・`vue-router` (ページだけ) の指定子だけ。
+    読み込み (`client-core/src/user-plugin/load.ts`) は es-module-lexer で指定子を、大域の表 (`Symbol.for('nomie.shared-modules')`) から名前空間を再 export する module の URL に書き換え、blob: の module として評価する
+    (Worker は import map を持たないので使わない)。ほかの指定子・相対・URL・文字列でない動的な import は評価の前に断る
+  - 共有のモジュールの版 (change plugin-shared-libs、2026-12-27): Vue・vue-router・vueutil (`@nomie/ui-api` 経由) は写しに入れず nomie のものを使う (容量と、provide/inject の同一性のため)。
+    manifest の `builtWith` に写しをビルドした `vue`・`vue-router` の版を、ビルドが書く (nomie の中のビルドは nomie の版、手本は vite の plugin が解決した版)。
+    読み込み手は評価の前に、写しが import する版を持つ共有のモジュールごとに、1 つ目の桁が同じで nomie の 2 つ目の桁がそれ以上かを照らし (`user-plugin/version-range.ts`。patch は比べない)、合わなければ断る。
+    取り込みも ui を評価せずに同じく確かめる。`vue` を共有に持つ文脈は、入口に Vue の実体の印 (`__v_isRef`) があれば断る (external のし忘れ)。
+    MDI は共有しない: 写しが `@mdi/js` から名前付きで import したアイコンだけを持つ。nomie の中のビルドは `@mdi/js` だけを nomie の持つ写しで解決し (初めて使うときに `?raw` で読む。約 2.8 MB の chunk)、64 KB を超えれば断る。アイコンの部品は vueutil の `UiIcon`。
+    状態: 実装済み。前提: Vue は patch の版で template の helper を足さない (確かめていない。3.5.28・3.5.47・3.5.48 の helper の名前の集合が同じことは確かめた)。`builtWith` の名前と書き方は manifest を読むときに確かめない (読めない manifest の写しは一覧から消えるため)。
+    考え直す条件: Vue が patch で helper を足したとき。ref の印の名前が変わったとき。vue-router を写しに入れた写し (注入の鍵が別になり壊れる) が実際に出たとき。
+    守る仕組み: `test/src/client-core/user-plugin/version-range.spec.ts`・`manifest.spec.ts`、`test/src/client-web/user-plugins/import.spec.ts`・`page-load.spec.ts`・`build.spec.ts` (builtWith の書き直し・アイコン)、browser-check の「nomie の中でビルドする」(アイコン)。
+    vueutil の部品の props・emits・slot の変化を落とす仕組みは無い (名前だけを固定している)
+  - 写しの置き場所: web 版は OPFS の `/nomie/plugins/<名前>/<版のハッシュ>/` (ワークスペースのフォルダの外)。版は中身のハッシュで、前の版を 3 つまで残して戻せる (戻るのはコードだけ)。
+    `current.json` に今の版・取り込み元・使うワークスペースを、`status.json` に本体の読み込みの結果を置く (`client-core/src/user-plugin/shelf.ts`)
+  - 本体は用意の前にだけ写しの core を読み、ビルトインと照らし合わせて (`admit.ts`。名前の規則・`definePlugin` で作った定義か・重なり) 通ったものを開けるプラグインに加える。
+    写しの失敗で用意全体を失敗させない (結果を `status.json` に書く)。使うワークスペースに選んだフォルダには、用意のときにその名前を足し、
+    入っていない写しを使う登録は開けなかった登録 (`missingPlugins`) にする。読み込みは 10 秒で失敗にする。URL に `?safe` を付けて開くと、本体もページも写しを読まない
+  - 取り込む (プラグインの画面 `#/plugins`) ときに、ページで core を読み込んで同じ照らし合わせと、前の版との形式の比べ (同じ版で body のスキーマを変えていないか) をする。
+    開くときにも、同じ版で body を変えた定義と、記録にある既存の operation があれば、形式の違う DB として開かない (`db-format.ts`)
+  - 試す用のワークスペース: サーバの URL を `local://<フォルダの ID>` にした登録 (DB の形式は変えない)。接続を始めず、URL の区間は `~<フォルダの ID>`。
+    プラグインの試しを本物のワークスペースで行わないため
+  - 手本は別のリポジトリ `nomie-plugin-sample` (ブックマーク)。nomie の隣に置き、nomie のソースと test の helper をそのまま使って型・テスト (端末の層をメモリの DB で用意する・形式の固定)・ビルドをする
+  - Tauri 版は写しの置き場所を持たず、写しを読まない (backlog)
+  - nomie の中のビルド (`client-web/src/user-plugins/build/`): esbuild-wasm (Vue の SFC は `vue/compiler-sfc`。nomie の vue と同じ版) を、初めてビルドするときにだけ読み込む (約 15 MB の wasm はアプリの起動では取らない)。
+    ソースの約束は手本と同じ (`public/nomie-plugin.json` か `nomie-plugin.json`、`src/core.ts`・`src/ui.ts`)。集めるのは manifest と `src/` の下だけ (500 ファイル・10 MB まで)。
+    import できるのは相対のパスと共有のモジュールだけ (npm のパッケージは解決しない。使うなら手元でビルドする)。
+    GitHub は、指定の ref を commit の sha にして、api.github.com の木と raw.githubusercontent.com の中身から集める (鍵を使わない。公開リポジトリだけ)。ビルドしたものは、手元のビルドと同じ取り込みの確かめを通る
+  - GitHub のリポジトリの中のフォルダからも作れる (`<owner>/<repo>/<フォルダ>[@<ref>]`、`https://github.com/<owner>/<repo>/tree/<ref>/<フォルダ>`。2026-12-27)。
+    状態: 実装済み。前提: 自作のプラグインは 1 つのリポジトリ `482f/nomie-plugins` に `plugins/<名前>/` でまとめる (ユーザーの決定。不都合が出たら分ける)。
+    写しの取り込み元に、commit に加えてフォルダの git の木の sha を残し、画面はそれで写しを見分ける。「GitHub から作り直す」は木の sha が同じなら作らない
+    (ほかのプラグインのフォルダだけを直した commit で、写しを変えない)。前の版に戻すと取り込み元も戻る。
+    考え直す条件: プラグインを別々のリポジトリに分けたとき (根の指定は今までどおり動く)、木が切り詰められるほどリポジトリが大きくなったとき。
+    守る仕組み: `test/src/client-web/user-plugins/source.spec.ts` (指定の読みと往復・フォルダの下だけを取る・ref の候補)、`PluginsPanel.dom.spec.ts` (作り直さない)、`shelf.spec.ts` (戻すと取り込み元も戻る)
+- 守る仕組み: 入口の名前の固定のテスト (`test/src/client-core/user-plugin/api.spec.ts`・`test/src/client-web/user-plugins/api.spec.ts`。名前を消したら `apiVersion` を上げるかを決める)、
+  読み込み・照らし合わせ・置き場所・取り込み・画面のテスト、browser-check の「ユーザーのプラグイン」(dev とビルドしたもの。blob: の module・共有のモジュール・CSP)
+
+### web 版の CSP
+
+- web 版のビルドしたもの (`vite build`) だけに、CSP の meta を入れる (`client-web/csp.ts`。vite の plugin が入れる)。dev サーバ (HMR の inline の script) と Tauri 版 (Tauri の CLI が `TAURI_ENV_PLATFORM` を渡す) には入れない
+- 目的は、本文や後の Markdown の描画からの注入を止めること。プラグインは本体とページの文脈で動くので、CSP はプラグインを縛らない。
+  blob: (写しと再 export の module・DB の Worker の入口)、`'wasm-unsafe-eval'` (sqlite-wasm)、`connect-src` の https:・wss:・ws: (中継サーバと写しの取得)、`style-src` の `'unsafe-inline'` (Vue の style の束縛と写しの style) を許す
+- 守る仕組み: 中身と入れる条件のテスト (`test/src/client-web/csp.spec.ts`)、違反をページの console.error に出す (browser-check のビルドしたもののシナリオが落ちる。browser-check は `check` に入らない)
+- Tauri 版の CSP は別に決める (backlog)
 
 ### プラグインの 3 つの面
 
@@ -777,7 +832,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     core に宣言した提供者のテーブルを許さないのは、索引の行は提供者を宣言した全プラグインが書くので、許すと依存が「触ったプラグインと推移的な依存先」で足りなくなるため
   - テーブル名の一意性: `getPlugins` は、プラグインと索引の提供者をまたいでテーブル名が重なる場合と、ログの `operations` と重なる場合をエラーにし、何も加えない。
     テーブル名に持ち主の接頭辞は付けない (案 P1)。`EXPLAIN` で求めたテーブル名から持ち主を pluginManager の登録で引ければ足り、それには一意性だけが要る
-  - 接頭辞の規則 (案 P2) は、プラグインの作者がユーザだけである前提で採らなかった。描画用プラグインの動的な読み込みで他人のプラグインを入れる想定が出たら考え直す
+  - 接頭辞の規則 (案 P2) は、ビルトインには採らなかった (プラグインの作者がユーザだけである前提)。
+    ユーザーのプラグインには、名前の名前空間として部分的に採った (change `user-plugins`): プラグインの名前は `<作者>.<名前>`、テーブルの SQL の名前は `<作者>__` で始める
+    (ビルトインの名前は `.` を、テーブル名は `__` を含まないので重ならない)。後でビルトインに同じ名前を足して、過去の operation が新しいビルトインに渡ることを防ぐため
   - 採らなかった案: SQLite の authorizer (tsutil の `createTagStore` がキャッシュした文の 2 回目の実行で呼ばれない。文のキャッシュを止めると本番の速さに響く)、
     (2026-11-19: tsutil の sql-store の作り直しで、実装は文を呼び出しのたびに準備するようになり、キャッシュは無くなった。この理由の前提が変わったので、authorizer を考え直す余地がある)
     生 SQL の字面からテーブル名を拾う (サブクエリ・`WITH`・別名で漏れる)。書き込みは、書く側の store が既に定義の同一性で限っている
@@ -1085,7 +1142,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 表示は contribution (badge / accent / action) で足し、message は相手を知らない。
   contribution は表示中の ID をまとめて受け取り (`decorate(recordIds) -> Map`)、CSS ではなく意味 (`accent: 'todo'` など) を返す。
 - 比べた案: message に外から書けるバッジの属性 (他のプラグインのデータを変えることになり、consume で自分のリポジトリだけを書くことと合わない)。
-- 状態: 未実装。
+- 状態: 付け外しは tag と file が実装済み (file はファイルを任意の record に付ける。change `builtin-file`)。contribution は未実装。
 
 ### ルーティングと URL
 
@@ -1186,8 +1243,8 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     Firefox・Safari・スマートフォンと実際の IME では確かめていない
   - 読み直しの時間 (2026-12-15、headless chromium・sqlite-wasm・OPFS、1,000 件): 最新の 51 件が 7〜22 ms、500 件の範囲が 28〜53 ms (2 回走らせ、5 回ずつ読んだ値)。
     検索に替えた後 (2026-12-22、同じ条件。別の計算機なので前の数とは比べられない): 最新の 51 件が 16〜38 ms、500 件の範囲 (古い件の有無と新着の数も引く) が、message の一覧で 65〜71 ms、全件に付いたタグの検索で 75〜85 ms
-- 描画用プラグインは、まずビルド時に import する。plugin-dir / endpoint からの動的な読み込みは後回し
-  (Vue と client-core を本体と共有させる仕組み (import map など) が要る)。
+- ビルトインの UI プラグインはビルド時に import する。ユーザーのプラグインの写しの ui は、ページが mount の前に読み込んで、ビルトインの後に登録に加える
+  (下の「ユーザーのプラグイン」。名前が `<作者>.<名前>` でない・重なる写しは加えずに、その写しの失敗とする)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
 - note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
   本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
@@ -1195,4 +1252,5 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     本文の保存を待たずにその場で operator を呼び、呼んでいる間は重ねて呼ばない (連打をまとめる汎用の composable は未実装)。付けたタグは watch の読み直しで並ぶ (change `note-tags`)
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)
 - 状態: `defineUi`・登録と画面の置き場所・chat の timeline と投稿欄 (change `message-timeline`)、`useLink`・`at`・note の画面 (change `note-screen`)、検索の結果の timeline・検索欄・タグのリンク (change `search-timeline`)、note の画面のタグの付け外し (change `note-tags`) は実装済み。
-  使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、描画用プラグインの動的な読み込み、付け外しの composable は未実装。
+  ユーザーのプラグインの写しの ui の読み込み (change `user-plugins`) は web 版だけ実装済み。
+  使えないワークスペースでリンクを出さないこと (今は chat と note が同じ組を宣言するので起きない)、付け外しの composable は未実装。

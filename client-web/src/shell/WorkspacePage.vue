@@ -9,8 +9,9 @@ import WorkspaceForm from './WorkspaceForm.vue'
 import WorkspaceHeader from './WorkspaceHeader.vue'
 import {
   findWorkspace,
+  isLocalSegment,
   screenLocation,
-  serverSegment,
+  segmentOf,
   serverUrlOfSegment,
   type Addressed,
 } from './url.ts'
@@ -36,7 +37,7 @@ provideWorkspaceId(() =>
 /** 候補を選ぶと、その項目の URL (同じ画面と query) に移る */
 function choose(entry: Addressed<WorkspaceEntry>) {
   void router.push(
-    screenLocation(serverSegment(entry.serverUrl), entry.workspaceName, {
+    screenLocation(segmentOf(entry), entry.workspaceName, {
       ui: String(route.params.ui),
       screen: String(route.params.screen),
       query: route.query,
@@ -64,6 +65,12 @@ function choose(entry: Addressed<WorkspaceEntry>) {
           </UiButton>
         </li>
       </ul>
+    </section>
+    <section v-else-if="isLocalSegment(address.server)" data-local-missing>
+      <p>
+        このサーバにつながないワークスペースは、この端末にありません
+        (外したか、別の端末の URL です)
+      </p>
     </section>
     <section v-else>
       <p>このワークスペースは開いていません</p>

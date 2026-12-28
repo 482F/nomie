@@ -46,6 +46,8 @@ export async function startHost(relay: HostRelay) {
     invokeDeviceMark: () => invoke('device_mark'),
     invokeSecret: () =>
       invoke('secret_get_or_create', { name: registrationSecretName }),
+    // Tauri 版はユーザーのプラグインの写しを持たない (change user-plugins)
+    userPlugins: false,
   })
   const worker = new Worker(
     new URL('../host-side/tauri-host.ts', import.meta.url),

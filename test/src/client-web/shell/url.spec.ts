@@ -4,6 +4,9 @@ import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import {
   canLink,
   findWorkspace,
+  isLocalSegment,
+  segmentOf,
+  serverUrlProblem,
   recordLocation,
   routeNames,
   serverSegment,
@@ -17,7 +20,12 @@ function entry(
   workspaceName: string,
   id = crypto.randomUUID()
 ) {
-  return { id, serverUrl, workspaceName }
+  return { id, serverUrl, workspaceName, local: false } as const
+}
+
+/** つながない項目 */
+function localEntry(workspaceName: string, id: string = crypto.randomUUID()) {
+  return { id, serverUrl: null, workspaceName, local: true } as const
 }
 
 describe('URL の組み立てと解析', () => {
@@ -140,5 +148,38 @@ describe('URL から登録を探す', () => {
     expect(
       findWorkspace([entry('ws://a:1', 'ws2')], { server: 'a:1', ws: 'ws1' })
     ).toEqual({ kind: 'none' })
+  })
+})
+
+describe('つながないワークスペースの URL', () => {
+  test('区間は ~<フォルダの ID> で、URL から当てる', () => {
+    const local = localEntry('w', 'folder-1')
+    expect(segmentOf(local)).toBe('~folder-1')
+    expect(
+      findWorkspace([local], { server: '~folder-1', ws: 'w' })
+    ).toStrictEqual({
+      kind: 'found',
+      entry: local,
+    })
+  })
+
+  test('同じ名前の本物の URL', () => {
+    expect(
+      findWorkspace([localEntry('w')], { server: 'example.com', ws: 'w' })
+    ).toStrictEqual({ kind: 'none' })
+  })
+
+  test('外したつながないワークスペースの URL', () => {
+    const server = entry('wss://example.com', 'w')
+    expect(
+      findWorkspace([server], { server: '~folder-1', ws: 'w' })
+    ).toStrictEqual({ kind: 'none' })
+    expect(isLocalSegment('~folder-1')).toBe(true)
+    expect(isLocalSegment('example.com')).toBe(false)
+  })
+
+  test('local:// はサーバの URL に使えない', () => {
+    expect(serverUrlProblem('local://x')).not.toBeNull()
+    expect(serverUrlProblem('wss://example.com')).toBeNull()
   })
 })

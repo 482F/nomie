@@ -1,10 +1,25 @@
+import { createRequire } from 'node:module'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { cspApplies, cspMetaTag } from './csp.ts'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // web 版のビルドしたものだけに CSP の meta を入れる (csp.ts)
+    {
+      name: 'nomie-csp',
+      apply: (_, { command }) =>
+        cspApplies({
+          command,
+          tauriPlatform: process.env['TAURI_ENV_PLATFORM'],
+        }),
+      transformIndexHtml: () => [cspMetaTag()],
+    },
+  ],
   server: {
     // OPFS は origin ごとなので、web 版の登録は localhost:35942 に置く。番号が使えなければ別の番号に移らずに起動しない
     port: 35942,
@@ -14,7 +29,13 @@ export default defineConfig({
       'Cross-Origin-Embedder-Policy': 'require-corp',
     },
     fs: {
-      allow: ['.', '../../tsutil', '../../vueutil'],
+      // @mdi/js は実体のフォルダ (pnpm の store) を許す。外だと、nomie の中のビルドが読む ?raw が文字列にならない
+      allow: [
+        '.',
+        '../../tsutil',
+        '../../vueutil',
+        dirname(createRequire(import.meta.url).resolve('@mdi/js/mdi.js')),
+      ],
     },
   },
   // Worker を ES module で出力する。tsutil の openSqliteWasm は、Worker の中から DB の Worker を blob: の入口
@@ -31,6 +52,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ['@sqlite.org/sqlite-wasm'],
+    // esbuild-wasm は ESM の版 (esm/browser.js) を直に使い、wasm を ?url で読む (束ねると dev で ?url が壊れる)
+    exclude: ['@sqlite.org/sqlite-wasm', 'esbuild-wasm'],
   },
 })

@@ -409,3 +409,21 @@ describe('接続の設定を変えるフォーム', () => {
     ).toEqual([true, false])
   })
 })
+
+describe('つながないワークスペース', () => {
+  test('名前だけで作って開き、一覧に「つながない」と出る', async () => {
+    const host = await startHost()
+    const { wrapper } = await mountShell(host.terminal)
+    await waitUntil(() => wrapper.find('form[data-form="local"]').exists())
+
+    const form = wrapper.find('form[data-form="local"]')
+    expect(form.find('input[name="serverUrl"]').exists()).toBe(false)
+    await form.trigger('submit')
+    expect(form.text()).toContain('ワークスペースの名前を入れてください')
+
+    await form.find('input[name="name"]').setValue('try')
+    await form.trigger('submit')
+    await waitUntil(() => currentPath().startsWith('/w/~'))
+    expect(currentPath()).toMatch(/^\/w\/~[^/]+\/try\/chat\/timeline/)
+  })
+})

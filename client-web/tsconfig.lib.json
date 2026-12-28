@@ -20,6 +20,9 @@
     "src/shell/**/*.ts",
     "src/shell/**/*.vue",
     "src/ui/**/*.ts",
-    "src/ui/**/*.vue"
+    "src/ui/**/*.vue",
+    "src/user-plugins/**/*.ts",
+    // web 版の CSP (vite.config.ts も読む。test が中身を固定する)
+    "csp.ts"
   ]
 }

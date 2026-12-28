@@ -10,6 +10,11 @@
  * - 2 つのタブの競合は `--repeat` 回 (既定 10) 繰り返す
  * - どれかが失敗するか、ページのエラーか console.error が出たら、終了コード 1
  */
+import { mdiBookmark as mdiBookmarkPath } from '@mdi/js'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BrowserContext, Dialog, Page } from 'playwright'
 import {
@@ -553,6 +558,184 @@ async function openOtherTerminal(
     workspacePass
   )
   return { tab, id, close: () => otherContext.close() }
+}
+
+/** client-web が解決した vue・vue-router の版 (写しをビルドした版として、確かめ用の写しの manifest の builtWith に書く) */
+const resolvedVersions = Object.fromEntries(
+  ['vue', 'vue-router'].map((name) => [
+    name,
+    (
+      createRequire(import.meta.url)(`${name}/package.json`) as {
+        version: string
+      }
+    ).version,
+  ])
+)
+
+/** 確かめ用のユーザーのプラグインの写し (ビルドしたものの替わりに手で書いた入口。core はテーブルを 1 つ持ち、ui は件数と style の付いた要素を描く) */
+const samplePlugin = {
+  'nomie-plugin.json': JSON.stringify({
+    name: 'f482.sample',
+    version: '1',
+    apiVersion: 1,
+    core: 'core.js',
+    ui: 'ui.js',
+    style: 'ui.css',
+    builtWith: resolvedVersions,
+  }),
+  'core.js': `
+import { definePlugin, createTableDef } from '@nomie/plugin-api'
+const items = createTableDef('f482__items', ({ string }) => ({ url: { type: string(), notNull: true } }), { primaryKey: ['url'] })
+export const sample = definePlugin()
+  .name('f482.sample')
+  .table({ items })
+  .schema(({ string }) => ({ add: { version: 1, body: { url: string() } } }))
+  .repository({
+    read: ({ store }) => ({ urls: async () => (await store.table(items).select\`ORDER BY url\`).map((row) => row.url) }),
+    write: ({ store }) => ({ save: (url) => store.table(items).saveAll([{ url }]) }),
+  })
+  .consumer(({ repo }) => ({ add: async (_meta, body) => { await repo.save(body.url) } }))
+  .operation(() => ({ add: (url) => [{ url }] }))
+  .core(({ repo }) => ({ getUrls: () => repo.urls() }))
+  .define()
+export const plugins = [sample]
+`,
+  // ui は core の入口を import できない (入口ごとにビルドする) ので、同じ定義を書く
+  'ui.js': `
+import { defineUi } from '@nomie/ui-api'
+import { definePlugin, createTableDef } from '@nomie/plugin-api'
+import { defineComponent, h } from 'vue'
+const items = createTableDef('f482__items', ({ string }) => ({ url: { type: string(), notNull: true } }), { primaryKey: ['url'] })
+const sample = definePlugin()
+  .name('f482.sample')
+  .table({ items })
+  .schema(({ string }) => ({ add: { version: 1, body: { url: string() } } }))
+  .repository({ read: () => ({}), write: () => ({}) })
+  .consumer(() => ({ add: async () => {} }))
+  .operation(() => ({ add: (url) => [{ url }] }))
+  .core(() => ({ getUrls: () => [] }))
+  .define()
+const ui = defineUi().name('f482.sample').plugins({ sample }).screens({ list: { params: [] } }).define()
+const List = defineComponent({
+  setup() {
+    const state = ui.useWatch(async ({ sample }) => (await sample.core.getUrls()).length)
+    return () => h('p', { class: 'f482-sample-count' }, state.value.status === 'ready' ? 'urls: ' + state.value.value : state.value.status)
+  },
+})
+export const uiPlugins = [ui.implement({ list: List })]
+`,
+  'ui.css': '.f482-sample-count { color: rgb(1, 2, 3); }',
+}
+
+/**
+ * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み、つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
+ * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
+ */
+/**
+ * nomie の中でビルドする、確かめ用のソース (samplePlugin と同じプラグイン。SFC の scoped の style と、集めない node_modules と、@mdi/js のアイコンを含む)。
+ * manifest の builtWith はビルドが nomie の版で書き直す
+ */
+const sampleSource = {
+  'public/nomie-plugin.json': JSON.stringify({
+    ...(JSON.parse(samplePlugin['nomie-plugin.json']) as object),
+    builtWith: { vue: '0.0.1' },
+  }),
+  'src/core.ts': samplePlugin['core.js'],
+  'src/ui-decl.ts': `
+import { defineUi } from '@nomie/ui-api'
+import { sample } from './core'
+export const ui = defineUi().name('f482.sample').plugins({ sample }).screens({ list: { params: [] } }).define()
+`,
+  'src/ui.ts': `
+import { ui } from './ui-decl'
+import List from './List.vue'
+export const uiPlugins = [ui.implement({ list: List })]
+`,
+  'src/List.vue': `<script setup lang="ts">
+import { mdiBookmark } from '@mdi/js'
+import { UiIcon } from '@nomie/ui-api'
+import { ui } from './ui-decl'
+const state = ui.useWatch(async ({ sample }) => (await sample.core.getUrls()).length)
+</script>
+
+<template>
+  <p class="f482-sample-count"><UiIcon :path="mdiBookmark" label="sample" />{{ state.status === 'ready' ? 'urls: ' + state.value : state.status }}</p>
+</template>
+
+<style scoped>
+.f482-sample-count { color: rgb(1, 2, 3); }
+</style>
+`,
+  'node_modules/vue/index.js': 'throw new Error("must not be read")',
+}
+
+/**
+ * ユーザーのプラグインの写しを、プラグインの画面でフォルダから取り込み (`source` ならソースを nomie の中でビルドして)、
+ * つながないワークスペースに足して、再読み込みしてから UI プラグインの画面を開く
+ * (本体の Worker とページの blob: の module、共有のモジュール、ビルドしたものの CSP、esbuild-wasm を確かめる。change user-plugins の tasks の 0.1・0.2・3.7)
+ */
+async function useUserPlugin(
+  context: BrowserContext,
+  server: RunningServer,
+  from: 'built' | 'source' = 'built'
+) {
+  const folder = await mkdtemp(join(tmpdir(), 'nomie-plugin-'))
+  try {
+    const files: Record<string, string> =
+      from === 'built' ? samplePlugin : sampleSource
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(folder, name)), { recursive: true })
+      await writeFile(join(folder, name), text)
+    }
+    const tab = await openTab(context, `${server.url}#/plugins`, 'plugins')
+    const { page } = tab
+    await page.getByText('写しはまだありません').waitFor({ timeout: timeoutMs })
+    // 0 番目は「フォルダから取り込む」、1 番目は「ソースのフォルダから作る」
+    await page
+      .locator('.ui-folder-picker input[type="file"]')
+      .nth(from === 'built' ? 0 : 1)
+      .setInputFiles(folder)
+    await page
+      .getByText('f482.sample を取り込みました')
+      .waitFor({ timeout: timeoutMs })
+
+    await page.goto(`${server.url}#/`)
+    const form = page.locator('form[data-form="local"]')
+    await form.locator('input[name="name"]').fill('try')
+    await form.getByRole('button', { name: '作って開く' }).click()
+    await page.waitForURL(/#\/w\/~/, { timeout: timeoutMs })
+    const segment = currentHash(tab).split('/')[2]
+
+    await page.goto(`${server.url}#/plugins`)
+    await page.getByRole('button', { name: '使う' }).click()
+    await page.getByText('次の起動で足す').waitFor({ timeout: timeoutMs })
+    await page.getByRole('button', { name: '再読み込み' }).click()
+    await page.getByText('使用中').waitFor({ timeout: timeoutMs })
+
+    await page.goto(`${server.url}#/w/${segment}/try/f482.sample/list`)
+    const count = page.locator('.f482-sample-count')
+    await count.getByText('urls: 0').waitFor({ timeout: timeoutMs })
+    expectEqual(
+      // 式は文字列で渡す (このファイルは DOM の型を持たない)
+      await page.evaluate(
+        "getComputedStyle(document.querySelector('.f482-sample-count')).color"
+      ),
+      'rgb(1, 2, 3)',
+      'the style of the copy'
+    )
+    if (from === 'source') {
+      // nomie の持つ @mdi/js から、使うアイコンだけが写しに入る (change plugin-shared-libs。dev の ?raw とビルドしたものの chunk)
+      expectEqual(
+        await page.evaluate(
+          "document.querySelector('.f482-sample-count svg[aria-label=\"sample\"] path').getAttribute('d')"
+        ),
+        mdiBookmarkPath,
+        'the icon of the copy'
+      )
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 }
 
 const scenarios: Scenario[] = [
@@ -1856,10 +2039,38 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'ユーザーのプラグイン (dev)',
+    server: 'dev',
+    async run(context, server) {
+      await useUserPlugin(context, server)
+    },
+  },
+  {
+    name: 'ユーザーのプラグインを nomie の中でビルドする (dev)',
+    server: 'dev',
+    async run(context, server) {
+      await useUserPlugin(context, server, 'source')
+    },
+  },
+  {
     name: 'ビルドした画面',
     server: 'preview',
     async run(context, server, relay) {
       await openFromForm(context, server, relay)
+    },
+  },
+  {
+    name: 'ユーザーのプラグイン (ビルドした画面と CSP)',
+    server: 'preview',
+    async run(context, server) {
+      await useUserPlugin(context, server)
+    },
+  },
+  {
+    name: 'ユーザーのプラグインを nomie の中でビルドする (ビルドした画面と CSP)',
+    server: 'preview',
+    async run(context, server) {
+      await useUserPlugin(context, server, 'source')
     },
   },
 ]
