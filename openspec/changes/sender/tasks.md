@@ -22,7 +22,7 @@
 - [ ] 2.3 `client-core/src/internal-tables.ts` に `drop_cursor` と `drop_pending` (`addableOnOpen`)、`internal-tables.json` を手で直す
 - [ ] 2.4 `plugin-runtime.ts` の `applyReceived` の内側を分け、`applyDropped` (照らし合わせを同じ `exclusive` の中で) を足す。`applied` の出どころ `dropped` と、operationSync が配る対象への追加。欠番の取り寄せが空で終わった欠番を接続の間覚える
 - [ ] 2.5 `client-core/src/drop-intake.ts` (取り出しと照らし直しの 1 本の列・保留・読んだ番号・`dropRejected`・`dropsMissed`・`unsupported`) と、`workspace.ts` の開く手順と接続の手順への組み込み
-- [ ] 2.6 ハンドルの `registerSender`・`revokeSender`・`listSenders` と、接続したときの取り消しの後追い。境 (`terminal-channel/`) を越える口
+- [ ] 2.6 ハンドルの `registerSender`・`revokeSender`・`listSenders` と、接続したときと `sender` の `changed` での取り消しの後追い。`eslint.config.ts` の `operateAs` の規則の文言と CLAUDE.md を、送り手の登録でも使う形に直す。境 (`terminal-channel/`) を越える口
 - [ ] 2.7 パッケージ `sender/` (`@nomie/sender`: `initSender`・`openSender`・`send`・`flush`・`setServerUrl`。公開の口を 1 本の列に通す。送り手の DB を形式の記録で照合する)。`eslint.config.ts` に境界 (Node だけ。client-web と test を import しない)
 - [ ] 2.8 client-web の送り手の画面 (vueutil の部品。足りない部品は vueutil に足す)
 
@@ -37,11 +37,11 @@
 
 - [ ] 4.1 architecture.md に「送り手は投函口から取り込む」を足し (前提・考え直す条件・守る仕組み)、「サーバは中継のみ」「ユーザとログイン」(自動の取り込みの user) を直す。
       backlog に残る限界 (欠番、取り消しで捨てる投函、送り手の DB の写し、Android の部品 (段取りの 4)、パスワードを変える画面での取り消しの記録) を書く
-- [ ] 4.2 archive して specs に反映する
+- [ ] 4.2 change `device-local-timer` を先に archive し、そのあとで spec `db-format` の差分を、archive した要件 (「`device_settings` に限り」) を MODIFIED にして書き直してから、この change を archive して specs に反映する
 
 ## この change の後
 
-- [ ] 5.0 (勧める) パスワードを生成する機能 (backlog)。投函の鍵に識別子を混ぜたので、資格だけでは総当たりされないが、サーバの運用者には今も総当たりされうる
+- [ ] 5.0 パスワードを生成する機能 (backlog) を、5.2 で送り手を VPS に置く前に作る。識別子を混ぜても、送り手と中継サーバが同じ VPS なら、その VPS を破った者に総当たりされうる
 
 - [ ] 5.1 change `android-drop-crypto`: change `android-sync-engine` の後で、QuickJS の本体の polyfill に X25519 と Ed25519 を足す (design の段取りの 4)。最初に Rust の crate と moto g24 での速さを確かめる
 - [ ] 5.2 RSS のプラグインの change で、送ってよい type の宣言と、VPS で動かす送り手の処理を作る。ユーザーのプラグインにするなら、`.sendable` の API への公開と、Node で定義を読むこと
