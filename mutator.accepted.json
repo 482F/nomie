@@ -11,6 +11,14 @@
     "reason": "取り消しの後追いで、取り消した送り手が無ければ投函口に問い合わせない早い戻り: 問い合わせても取り消すものは無いので結果は同じ (往復を省くためのもの)",
     "where": "client-core/src/workspace.ts:585:11 revoked.size <= 0 -> revoked.size < 0"
   },
+  "1agtodjx987": {
+    "reason": "受信で欠番が無いときの早い戻り: 進めても欠番は空なので取り寄せず、結果は同じ (受信のたびに送り手の一覧を読まないためのもの)",
+    "where": "client-core/src/operation-sync.ts:351:11 gaps.size <= 0 -> false"
+  },
+  "1bmn6pcb3ga": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:206:7 await queue(async () => {}) -> queue(async () => {})"
+  },
   "1bzzzto6ope": {
     "reason": "sender の consume の saveSender の await: 書く側の store の文は呼んだ順に 1 本で実行されるので、await を外しても後の読み書きと結果は変わらず、テストからは区別できない (1 拍待つ条件でも同じ)。失敗を consume の失敗として受けるために await は残す",
     "where": "client-core/src/plugin/builtin/sender/index.ts:111:7 await repo.saveSender({ senderId: body.senderId, publicKey:… -> repo.saveSender({ senderId: body.senderId, publicKey: body.…"
@@ -39,6 +47,10 @@
     "reason": "sender の consume の saveSender の await: 書く側の store の文は呼んだ順に 1 本で実行されるので、await を外しても後の読み書きと結果は変わらず、テストからは区別できない (1 拍待つ条件でも同じ)。失敗を consume の失敗として受けるために await は残す",
     "where": "client-core/src/plugin/builtin/sender/index.ts:126:7 await repo.saveSender( current ? { ...current, revoked: tru… -> repo.saveSender( current ? { ...current, revoked: true } : …"
   },
+  "1icnfakxfpk": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:84:5 await local.run((store) => store.transaction(async (tx) => … -> local.run((store) => store.transaction(async (tx) => { cons…"
+  },
   "1j2zpce8j5i": {
     "reason": "dropSupported が false の経路: Node と Chromium と WebKitGTK は X25519 と Ed25519 を持つので、テストの実行環境では起こせない (Android の QuickJS の本体で起きる。change android-drop-crypto)",
     "where": "client-core/src/workspace.ts:1046:15 await connection.dropSupported() -> connection.dropSupported()"
@@ -58,6 +70,10 @@
   "1lwttmxbf38": {
     "reason": "取り込みの知らせの closing の検査: 閉じたあとに知らせが出ないための防御。閉じる処理が取り込みの列を止めてから閉じるので、テストからは届かない",
     "where": "client-core/src/workspace.ts:506:11 closing -> false"
+  },
+  "1nd10yfrslg": {
+    "reason": "照らし直しで保留が無いときの早い戻り: 進めても期限切れも照らし合わせも空で、何もしない (端末固有の DB のトランザクションを省くためのもの)",
+    "where": "client-core/src/drop-intake.ts:125:9 rows.length <= 0 -> false"
   },
   "1s5t5yzrop8": {
     "reason": "用意の並べ替えの比較 compare: a > b のときに 0 を返す比較は一貫しないが、V8 の sort は比較の結果が負かだけを見るので、並びは変わらない (フォルダの ID の逆の順の一覧から並べ替えるテストで確かめた)",
@@ -83,6 +99,10 @@
     "reason": "取り込みと送り手の登録の口の await: 後に続く処理は同じ列 (ログの exclusive・端末固有の DB の列・接続の要求) を通るので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
     "where": "client-core/src/workspace.ts:1105:13 await senderFace.revoke(dropper.dropperId).catch((e: unknow… -> senderFace.revoke(dropper.dropperId).catch((e: unknown) => …"
   },
+  "1y5zb4wajd7": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:195:11 await intake(drops, rejectedSeqs, next) -> intake(drops, rejectedSeqs, next)"
+  },
   "2024qspuhnm": {
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
     "where": "client-core/src/workspace.ts:1148:7 assertOpen() -> ;"
@@ -91,9 +111,29 @@
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
     "where": "client-core/src/terminal-channel/connect.ts:475:7 assertOpen() -> ;"
   },
+  "2096fstb24e": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:136:11 await tx.sql`DELETE FROM drop_pending WHERE seq = ${seq}`.e… -> tx.sql`DELETE FROM drop_pending WHERE seq = ${seq}`.execute…"
+  },
+  "21b4df2i0pd": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:88:11 await table.saveAll([ { seq: drop.seq, dropperId: drop.drop… -> table.saveAll([ { seq: drop.seq, dropperId: drop.dropperId,…"
+  },
   "24y1c0d59ah": {
     "reason": "本文のそろえ方の空白の正規表現: \\s は u の有無で同じ文字に当たり、BMP の外の空白は無いので、u を外しても結果は変わらない",
     "where": "client-core/src/plugin/builtin/text/normalize.ts:9:13 /\\s+/gu -> /\\s+/g"
+  },
+  "271vi4q66mt": {
+    "reason": "受信で欠番が無いときの早い戻り: 進めても欠番は空なので取り寄せず、結果は同じ (受信のたびに送り手の一覧を読まないためのもの)",
+    "where": "client-core/src/operation-sync.ts:351:27 { return } -> {}"
+  },
+  "2a8z4t3ow2w": {
+    "reason": "照らし直しで保留が無いときの早い戻り: 進めても期限切れも照らし合わせも空で、何もしない (端末固有の DB のトランザクションを省くためのもの)",
+    "where": "client-core/src/drop-intake.ts:125:9 rows.length <= 0 -> rows.length < 0"
+  },
+  "2a9hzrm5hhc": {
+    "reason": "接続の試行の終わりで、取り出しの接続を外すかの検査: 試行は 1 本ずつなので、終わる試行の接続のほかに取り出しの接続は無く、外しても外さなくても次の試行が上書きする (1 拍待つ条件だけで生き残る)",
+    "where": "client-core/src/workspace.ts:791:11 dropConnection === connection -> dropConnection !== connection"
   },
   "2ab0kedfxja": {
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
@@ -143,6 +183,14 @@
     "reason": "dropSupported が false の経路: Node と Chromium と WebKitGTK は X25519 と Ed25519 を持つので、テストの実行環境では起こせない (Android の QuickJS の本体で起きる。change android-drop-crypto)",
     "where": "client-core/src/workspace.ts:1047:27 'this runtime cannot use the drop box' -> ''"
   },
+  "ajuxs2k800": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:155:9 await recheckPending() -> recheckPending()"
+  },
+  "anuysx69qn": {
+    "reason": "照らし直しで保留が無いときの早い戻り: 進めても期限切れも照らし合わせも空で、何もしない (端末固有の DB のトランザクションを省くためのもの)",
+    "where": "client-core/src/drop-intake.ts:125:27 { return } -> {}"
+  },
   "c1ebzz0jas": {
     "reason": "取り込みと送り手の登録の口の await: 後に続く処理は同じ列 (ログの exclusive・端末固有の DB の列・接続の要求) を通るので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
     "where": "client-core/src/workspace.ts:590:11 await connection.revokeDropper(dropperId) -> connection.revokeDropper(dropperId)"
@@ -151,13 +199,25 @@
     "reason": "dropSupported が false の経路: Node と Chromium と WebKitGTK は X25519 と Ed25519 を持つので、テストの実行環境では起こせない (Android の QuickJS の本体で起きる。change android-drop-crypto)",
     "where": "client-core/src/workspace.ts:1046:13 !(await connection.dropSupported()) -> false"
   },
+  "f08yzor8f0": {
+    "reason": "取り込んで適用したものが無くても waiting を再試行する変異: 再試行しても新しく適用できるものは無く、結果は同じ (applyReceived と同じ、省くためのもの)",
+    "where": "client-core/src/plugin-runtime.ts:654:15 0 < (await applyAll(recorded, changed, 'dropped')) -> 0 <= (await applyAll(recorded, changed, 'dropped'))"
+  },
   "fc25gphbxl": {
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
     "where": "client-core/src/terminal-channel/connect.ts:476:7 assertJsonArgs([senderId]) -> ;"
   },
+  "i4ksd13z1q": {
+    "reason": "受信で欠番が無いときの早い戻り: 進めても欠番は空なので取り寄せず、結果は同じ (受信のたびに送り手の一覧を読まないためのもの)",
+    "where": "client-core/src/operation-sync.ts:351:11 gaps.size <= 0 -> gaps.size < 0"
+  },
   "j817xykl5o": {
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
     "where": "client-core/src/terminal-channel/connect.ts:464:22 [sender.handle, sender.displayName, allowed] -> []"
+  },
+  "k1au2ndh6h": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:101:11 await tx.table(dropCursorTableDef).saveAll([{ slot: 1, seq:… -> tx.table(dropCursorTableDef).saveAll([{ slot: 1, seq: curso…"
   },
   "kpzlwqx3h": {
     "reason": "dropSupported が false の経路: Node と Chromium と WebKitGTK は X25519 と Ed25519 を持つので、テストの実行環境では起こせない (Android の QuickJS の本体で起きる。change android-drop-crypto)",
@@ -191,9 +251,17 @@
     "reason": "境の画面の側と本体の側の assertOpen と assertJsonArgs: 閉じたハンドルへの要求は本体の側も同じエラーで断り、JSON でない引数はメッセージにするときに同じ NotJsonError になるので、片方を外しても結果は同じ",
     "where": "client-core/src/terminal-channel/connect.ts:476:22 [senderId] -> []"
   },
+  "sm57z59wpe": {
+    "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
+    "where": "client-core/src/drop-intake.ts:133:5 await local.run((store) => store.transaction(async (tx) => … -> local.run((store) => store.transaction(async (tx) => { for …"
+  },
   "stra3wvovj": {
     "reason": "取り消しの後追いで、取り消した送り手が無ければ投函口に問い合わせない早い戻り: 問い合わせても取り消すものは無いので結果は同じ (往復を省くためのもの)",
     "where": "client-core/src/workspace.ts:585:30 { return } -> {}"
+  },
+  "t8tys1dnn8": {
+    "reason": "sender を読み込まないワークスペースの照らし直しの戻り: 保留が無ければ照らし直しは何もしない。保留は sender を読み込んで取り出したときにだけ書くので、テストの経路では同じ結果 (sender を外して開き直したときの防御)",
+    "where": "client-core/src/workspace.ts:553:24 { return } -> {}"
   },
   "ujibhnrdi": {
     "reason": "createWorkspaceDb の await: 受けた値は async の関数 (openWorkspace の storage) が返すだけなので、Promise のまま返しても同じ。失敗も同じ try の中で受ける",

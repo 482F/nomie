@@ -228,6 +228,18 @@ describe('送り手を登録する口', () => {
       async () => expect(await s.droppers()).toStrictEqual([kept.senderId]),
       { timeout: 15_000 }
     )
+    // 後追いが終わったあとも、取り消さない送り手は残る (一時的に [kept] に見えるだけでないこと)
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await s.handle.listSenders()).senders.find(
+            ({ senderId }) => senderId === sender!.senderId
+          )?.onServer
+        ).toBe(false),
+      { timeout: 15_000 }
+    )
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await s.droppers()).toStrictEqual([kept.senderId])
   })
 
   test('ほかの送り手がいても別の handle なら登録でき、人の handle は使えない', async () => {
@@ -254,8 +266,15 @@ describe('送り手を登録する口', () => {
 
   test('sender.register の記録が失敗すると、登録は失敗し、送り手の一覧に何も残らず、投函口からも取り消される', async () => {
     const s = await setup()
-    s.storage.failsStatementIn = (db, _, sql) =>
-      db === 'workspace' && /INSERT[^]*senders/i.test(sql)
+    // 最初の sender.register の書き込みだけを失敗させる (取り消しの書き込みは通す)
+    let failed = false
+    s.storage.failsStatementIn = (db, _, sql) => {
+      if (!failed && db === 'workspace' && /INSERT[^]*senders/i.test(sql)) {
+        failed = true
+        return true
+      }
+      return false
+    }
     await expect(
       s.handle.registerSender({ handle: 'feed', displayName: 'Feed', allowed })
     ).rejects.toThrow()
