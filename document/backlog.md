@@ -640,13 +640,14 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   PC 版だけ (Android 版は今のところ作らない。確定ではない)。nomie 自身の窓は incognito のまま、サービスの窓は PC の側の WebView の保存領域をワークスペースごとに分けて持つ
   (保存領域の名前はワークスペースの ID の HMAC。PC にデータのフォルダの場所を残さない)。作るのは、プラグインの読み込みを作るとき
 
-- 画面の中のタブ (2026-12-27。change `tab-shell`。architecture.md の「画面の中のタブ」)。残したこと:
+- 画面の中のタブ (2026-12-28 に archive。change `tab-shell`。architecture.md の「画面の中のタブ」)。残したこと:
   - トレイの「終了」とのつなぎ込みは、トレイの作業の枝の上に積んだ (`claude-duet/tab-ui-tray`)。トレイの作業が先に入れば、その上に合わせ直す
   - Android の `window.confirm` (dialog のプラグインを入れていない。WebView が確かめを出すかは確かめていない)
-  - Windows (WebView2) での確認の残り: トレイの「終了」で終えて開き直す (台本で押せない)、シャットダウンでウィンドウが 1 つずつ閉じるか
+  - Windows (WebView2) での確認の残り: シャットダウンでウィンドウが 1 つずつ閉じるか (トレイの「終了」で終えて開き直すのは、2026-12-28 にユーザーが手で確かめた)
   - ウィンドウの結び付きを変える所を `bind_ui`・`park_ui`・`unbind_ui` に寄せ、欄を private にする (今は呼び元ごとに保存の処理を呼ぶ)
   - `client-web/src/tauri/tab-session.ts` の単体のテスト。長い一覧でのタブごとのスクロールの位置
-  - Android の実機でのタブの重さ (エミュレーターでは 10 タブで投稿から表示まで 374ms)
+  - Android の実機でのタブの重さ (エミュレーターでは 10 タブで投稿から表示まで 374ms)。最後の実装を Android で確かめ直していない (戻るキー・閉じて開き直す)
+  - 片方のウィンドウを閉じてから終える (Linux の台本で片方だけを閉じられない。cargo test だけ)
 
 - 従量制の回線かの判定 (添付ファイルの取り寄せが使う。画面の側から `setMetered` で知らせる)
   - Android: `NET_CAPABILITY_NOT_METERED` を見る小さなプラグイン (Kotlin) を書く

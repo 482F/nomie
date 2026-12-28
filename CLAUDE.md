@@ -92,9 +92,10 @@
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue` (接続の設定を変える `ConnectionForm.vue`)・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
-    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)、`reload.ts` (ページの読み直し)。
+    `LoginDialog.vue`、`NotFoundPage.vue`、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)、`reload.ts` (ページの読み直し)、
+    `confirm.ts` (確かめのダイアログ `askConfirm`。Tauri の PC 版の `window.confirm` は Promise を返すので、画面は `window.confirm` を直接使わない (eslint))、`unsaved.ts` (保存していない編集をタブの外枠に届ける `useUnsavedChanges`)。
     `tabs/` は Tauri 版の画面の中のタブ (change `tab-shell`): `TabbedShell.vue` (タブの帯・重ねて隠す・新しいタブで開く・残したタブを戻す)、`TabPane.vue`、`tab-router.ts` (タブごとのメモリの履歴と router の provide)、
-    `tab-list.ts` (残す形と検査)、`session.ts` (タブを残す口 `TabSessionStore`)、`back-key.ts` (Android の戻るキーの口)。`src/ui`・`src/shell` は `location`・`history` を使わない (eslint)
+    `tab-list.ts` (残す形と検査)、`session.ts` (タブを残す口 `TabSessionStore`)、`back-key.ts` (Android の戻るキーの口)、`quit.ts` (PC のトレイの「終了」の前の確かめの口)。`src/ui`・`src/shell` は `location`・`history` を使わない (eslint)
   - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
@@ -182,7 +183,7 @@
     - 届かないもの: dom の spec が worker_threads の Worker で動かす本体の側 (Node の型の除去で直接読み、Vite を通らない) には変異が入らない。そこでしか通らない箇所は、生き残りか not reached に見える
     - 生き残りは 3 つに分かれる: not detected (実行するが、どのテストも落ちない)、not infected (実行するが、値が変わる入力で実行していない)、not reached (実行するテストが無い)。
       ログだけの呼び出し (`console.*` など) は変異させない。等価な変異は `pnpm exec mutator accept <key> --reason <理由>` で `mutator.accepted.json` に記録する
-- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test)
+- `openspec/specs/`: 実装済みの振る舞いの仕様 (plugin, plugin-index, plugin-read-scope, change-notification, operation-permission, body-schema, format-lock, operation-log, operation-sync, blob-store, blob-sync, current-user, builtin-tag, builtin-message, builtin-user, builtin-searchable, search-executor, query-language, convergence-test, ui-tabs)
 - `document/architecture.md`: 全体像と、確定した設計判断 (CRDT、順序、同期の方針など) とその理由
 - `document/backlog.md`: 未着手の機能と未決事項 (優先度順)
 

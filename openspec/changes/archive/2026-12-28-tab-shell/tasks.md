@@ -14,7 +14,7 @@
 - [x] 2.2 タブの一覧・名前・足す・選ぶ・閉じる (閉じる前の guard)・新しいタブで開く (Shift・Alt も)・素の `#/` の link をタブの中で移す・重ねて隠す・タブごとのスクロールの容器 (試作から、sessionStorage とアプリの router への写しを外す)
 - [x] 2.3 外枠の `tabbed` を Tauri の入口だけが渡し、Tauri 版はアプリに router を入れない (試作の `?tabs` を消す)
 - [x] 2.4 DOM のテスト: spec の「画面の中のタブ」「新しいタブで開く」のシナリオ。`mountShell` はタブの外枠のときアプリに router を入れない
-- [ ] 2.5 eslint: `client-web/src/ui`・`src/shell` (タブの外枠と `shell/reload.ts` を除く) で `location`・`history` を `no-restricted-globals` と `no-restricted-properties` で禁じる。architecture.md に「画面はページに 1 つを前提にしない」を書く
+- [x] 2.5 eslint: `client-web/src/ui`・`src/shell` (タブの外枠と `shell/reload.ts` を除く) で `location`・`history` を `no-restricted-globals` と `no-restricted-properties` で禁じる。architecture.md に「画面はページに 1 つを前提にしない」を書く
       (eslint は済み。architecture.md は 5.1 で書く)
 
 ## 3. 次の起動に残す
@@ -43,5 +43,5 @@
 
 ## 5. 仕上げ
 
-- [ ] 5.1 architecture.md (「画面の中のタブ」の判断と「ルーティングと URL」の hash history の項)、backlog、CLAUDE.md の構成を更新し、change を archive する
-      (文書の更新は済み。archive はトレイとのつなぎ込みと Windows の確認の後)
+- [x] 5.1 architecture.md (「画面の中のタブ」の判断と「ルーティングと URL」の hash history の項)、backlog、CLAUDE.md の構成を更新し、change を archive する
+      (2026-12-28 に、ユーザーが Windows で手で試して問題が無かったので archive した。残りの 3.1・3.4・4.2 の一部・4.3 は backlog の「画面の中のタブ」)
