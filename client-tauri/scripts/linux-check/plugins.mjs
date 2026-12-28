@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { session, S, sleep } from './wd.mjs'
+import { session, S, sleep, trayMenu } from './wd.mjs'
 
 const app = new URL('../../src-tauri/target/debug/nomie', import.meta.url)
   .pathname
@@ -88,6 +88,26 @@ async function checkCsp(s, what) {
   }
 }
 
+/** 見えているタブの中で `#/...` に移る (タブの画面は location を使わない。素の link のクリックをタブの router が受ける) */
+async function go(s, hash) {
+  await s.exec(
+    `const pane = document.querySelector('.tab-pane:not(.tab-pane--hidden)');
+     if (!pane) throw new Error('no visible tab');
+     const a = document.createElement('a'); a.href = arguments[0]; a.textContent = 'e2e';
+     pane.appendChild(a); a.click(); a.remove(); return true`,
+    [hash]
+  )
+}
+
+const alive = () => {
+  try {
+    execFileSync('pgrep', ['-f', 'src-tauri/target/debug/nomie'])
+    return true
+  } catch {
+    return false
+  }
+}
+
 function check(ok, what) {
   if (!ok) throw new Error(`failed: ${what}`)
   log(`ok: ${what}`)
@@ -115,17 +135,21 @@ try {
      document.querySelector('form[data-form="local"] input[name="name"]').dispatchEvent(new Event('input', { bubbles: true }));
      document.querySelector('form[data-form="local"] button[type="submit"]').click(); return true`
   )
+  // タブの画面は location を使わないので、つながない項目の区間 (`~<フォルダの ID>`) はデータのフォルダの中のフォルダから読む
   const end = Date.now() + 30000
-  let hash = ''
-  while (Date.now() < end && !hash.startsWith('#/w/~')) {
-    hash = await s.exec('return location.hash')
+  let folders = []
+  while (Date.now() < end && folders.length === 0) {
+    folders = readdirSync(data, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^[0-9a-f-]{36}$/.test(e.name))
+      .map((e) => e.name)
     await sleep(300)
   }
-  check(hash.startsWith('#/w/~'), `つながないワークスペースを作った (${hash})`)
-  const segment = hash.split('/')[2]
+  await s.waitText('ログインして投稿')
+  check(folders.length === 1, `つながないワークスペースを作った (${folders})`)
+  const segment = `~${folders[0]}`
 
   // 写しを取り込む
-  await s.exec(`location.hash = '#/plugins'; return true`)
+  await go(s, '#/plugins')
   await s.waitText('写しはまだありません')
   await watchCsp(s)
   await pickFolder(
@@ -141,10 +165,10 @@ try {
   await checkCsp(s, 'in importing')
   await s.clickButton('再読み込み')
   await s.waitText('使用中', 60000)
-  await s.exec(`location.hash = '#/'; return true`)
+  await go(s, '#/')
   await sleep(1500)
   log('home after restart:', short(await s.text()))
-  await s.exec(`location.hash = '#/plugins'; return true`)
+  await go(s, '#/plugins')
   await s.waitText('使用中', 60000)
   let text = await s.text()
   check(
@@ -153,9 +177,7 @@ try {
   )
 
   // 写しの画面
-  await s.exec(`location.hash = arguments[0]; return true`, [
-    `#/w/${segment}/try/f482.music/player`,
-  ])
+  await go(s, `#/w/${segment}/try/f482.music/player`)
   await s.waitText('すべての曲', 60000)
   await watchCsp(s)
   await pickFolder(
@@ -181,14 +203,12 @@ try {
   await checkCsp(s, 'on the plugin screen')
 
   // 始め直しても残る (本体が写しの DB を開き直す)
-  await s.exec(`location.hash = '#/plugins'; return true`)
+  await go(s, '#/plugins')
   await s.waitText('写しを読んで開き直す')
   await s.clickButton('写しを読んで開き直す')
   await sleep(3000)
   await s.waitText('使用中', 60000)
-  await s.exec(`location.hash = arguments[0]; return true`, [
-    `#/w/${segment}/try/f482.music/player`,
-  ])
+  await go(s, `#/w/${segment}/try/f482.music/player`)
   await waitCount(s, '.music-tracks__row', 3, 60000)
   const rated = await s.exec(
     `const row = [...document.querySelectorAll('.music-tracks__row')][1];
@@ -198,7 +218,7 @@ try {
   check(rated === '4', `始め直した後も評価が残った (${rated})`)
 
   // 写しを読まずに開き直す
-  await s.exec(`location.hash = '#/plugins'; return true`)
+  await go(s, '#/plugins')
   await s.waitText('写しを読まずに開き直す')
   await s.clickButton('写しを読まずに開き直す')
   await sleep(3000)
@@ -206,10 +226,10 @@ try {
   check(true, '写しを読まずに開き直した')
   text = await s.text()
   // 使うワークスペースは、写しが無いので開けない (ほかは開ける)
-  await s.exec(`location.hash = '#/'; return true`)
+  await go(s, '#/')
   await sleep(2000)
   log('home in safe mode:', short(await s.text()))
-  await s.exec(`location.hash = '#/plugins'; return true`)
+  await go(s, '#/plugins')
   await s.clickButton('写しを読んで開き直す')
   await sleep(3000)
   await s.waitText('使用中', 60000)
@@ -230,8 +250,10 @@ try {
     'plugins.db に写しの名前が平文で無い'
   )
 
-  // 最後のウィンドウを閉じると、置き場所の DB も閉じて -wal が残らない
-  execFileSync('wmctrl', ['-c', 'E2E プラグイン - nomie'])
+  // トレイの「終了」で終えると、置き場所の DB も閉じて -wal が残らない (最後のウィンドウを閉じても、トレイに残る)
+  trayMenu('終了')
+  for (let i = 0; i < 30 && alive(); i++) await sleep(500)
+  check(!alive(), 'トレイの「終了」でアプリが終わった')
   let left = []
   for (let i = 0; i < 30; i++) {
     await sleep(500)
