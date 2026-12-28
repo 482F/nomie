@@ -34,6 +34,10 @@ import { initWebsocketServer } from '@pinipi/server/communicator/websocket.ts'
 import { controllerI, initController } from '@pinipi/server/controller.ts'
 import { createWorkspaceName } from '@pinipi/server/type/workspace-name.ts'
 import { initWorkspaceRepository } from '@pinipi/server/workspace/repository/sql.ts'
+import { initSerialSqlStore } from '@my/util/sql-store/serial.ts'
+import { initSystemClock } from '@pinipi/server/clock.ts'
+import { initDropRepository } from '@pinipi/server/drop/repository.ts'
+import { initDropService } from '@pinipi/server/drop/service.ts'
 import { initWorkspaceService } from '@pinipi/server/workspace/service.ts'
 import {
   loadPlugins,
@@ -115,8 +119,13 @@ export function startRelayServer(port: number, fileName = ':memory:') {
               scope
                 .init(initWebsocketServer, 'localhost', port, false)
                 .init(initSqlStore, fileName)
+                // pinipi のサーバは、DB の文を 1 本の列に通す (pinipi の change drop-box)
+                .init(initSerialSqlStore)
                 .init(initWorkspaceRepository)
                 .init(initWorkspaceService)
+                .init(initSystemClock)
+                .init(initDropRepository)
+                .init(initDropService)
                 .init(initController, {
                   hash: serverPass.hash,
                   salt: serverPass.salt,
