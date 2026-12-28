@@ -1,0 +1,15 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "裏で鳴らす音の試作: 状態を読み、通知と全画面の許可を求め、音を置き、再生とアラームを操作する"
+permissions = [
+  "allow-get-state",
+  "allow-request-notification-permission",
+  "allow-open-full-screen-settings",
+  "allow-save-sound",
+  "allow-player-play",
+  "allow-player-pause",
+  "allow-player-stop",
+  "allow-alarm-set",
+  "allow-alarm-cancel",
+]

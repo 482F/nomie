@@ -45,6 +45,8 @@ jni = "0.21"
 ndk-context = "0.1"
 # 裏での同期の外側 (定期と常時の切り替え、通知、権限、従量制の回線の判定)。Kotlin の側にある
 tauri-plugin-background-sync = { path = "../plugins/background-sync" }
+# 裏で鳴らす音の試作 (閉じても鳴るアラームと、ロック画面で操作できる裏の再生)。処理は Kotlin の側にある
+tauri-plugin-media = { path = "../plugins/media" }
 
 # 2 回目の起動を前のウィンドウに渡す (design の Decision 4)。Android は Activity が 1 つなので要らない
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

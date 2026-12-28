@@ -91,6 +91,9 @@ pub fn run() {
   let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
     data_folder::on_second_instance(app, args);
   }));
+  // 裏で鳴らす音の試作 (plugins/media)。Android だけ
+  #[cfg(target_os = "android")]
+  let builder = builder.plugin(tauri_plugin_media::init());
   builder
     .setup(|app| {
       // 保管庫の項目を引く識別子。store はここで作らない (作る失敗をアプリの異常終了にしないため。secret_store の doc)
