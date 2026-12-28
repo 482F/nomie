@@ -611,6 +611,7 @@ describe('欠番の検知', () => {
 
   describe('送り手の欠番', () => {
     const senderActor = 'sender-actor'
+    const otherSenderActor = 'other-sender-actor'
     function itemOperation(actor: string, seq: number): StampedOperation {
       return {
         id: uuidv7(),
@@ -648,20 +649,66 @@ describe('欠番の検知', () => {
       )
       await workspace.waitForAllies()
       await waitFor(() => expect(requests).toHaveLength(1))
-      await b.pluginRuntime.expose(b.plugins).sender.operator.register({
-        senderId: '0190f4a2-0000-7000-8000-00000000000a',
-        publicKey: 'P'.repeat(43),
-        actor: senderActor,
-        handle: 'feed',
-        displayName: 'Feed',
-        allowed: [{ plugin: 'item', type: 'addItem' }],
-      })
-      const send = (operation: StampedOperation) =>
-        probe.senderToSoleAlly().operate(operateRequest([operation]))
+      const exposed = b.pluginRuntime.expose(b.plugins)
+      for (const [senderId, actor, handle] of [
+        ['0190f4a2-0000-7000-8000-00000000000a', senderActor, 'feed'],
+        ['0190f4a2-0000-7000-8000-00000000000b', otherSenderActor, 'news'],
+      ] as const) {
+        await exposed.sender.operator.register({
+          senderId,
+          publicKey: 'P'.repeat(43),
+          actor,
+          handle,
+          displayName: handle,
+          allowed: [{ plugin: 'item', type: 'addItem' }],
+        })
+      }
+      const send = (...operations: StampedOperation[]) =>
+        probe.senderToSoleAlly().operate(operateRequest(operations))
       /** 取り寄せの周が終わり、欠番を覚えるまで待つ */
       const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
       return { requests, send, settle, b }
     }
+
+    test('1 回の配布に、覚えた欠番と、ほかの送り手の新しい欠番があれば取り寄せる', async () => {
+      const { requests, send, settle } = await setupGap()
+      await send(itemOperation(otherSenderActor, 1))
+      await settle()
+      await send(itemOperation(senderActor, 2))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      await send(
+        itemOperation(senderActor, 3),
+        itemOperation(otherSenderActor, 3)
+      )
+      await waitFor(() => expect(requests).toHaveLength(3))
+    })
+
+    test('途中まで持っている送り手の欠番も、埋まらなければ覚える', async () => {
+      const { requests, send, settle } = await setupGap()
+      await send(itemOperation(senderActor, 1))
+      await settle()
+      await send(itemOperation(senderActor, 3))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      await send(itemOperation(senderActor, 4))
+      await settle()
+      expect(requests).toHaveLength(2)
+    })
+
+    test('接続し直すと、覚えた欠番を忘れる', async () => {
+      const { requests, send, settle, b } = await setupGap()
+      await send(itemOperation(senderActor, 2))
+      await waitFor(() => expect(requests).toHaveLength(2))
+      await settle()
+      b.disconnect()
+      await b.connect()
+      // 接続し直したときの取り寄せ
+      await waitFor(() => expect(requests).toHaveLength(3))
+      await settle()
+      await send(itemOperation(senderActor, 3))
+      await waitFor(() => expect(requests).toHaveLength(4))
+    })
 
     test('どの ally も持たない送り手の欠番は、接続中に 2 回配られても 1 回だけ取り寄せる', async () => {
       const { requests, send, settle } = await setupGap()

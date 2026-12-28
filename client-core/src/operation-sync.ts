@@ -220,10 +220,10 @@ export const operationSyncI = di.defineInjectable({
     // 送り手の actor の欠番のうち、この接続の間に取り寄せても埋まらなかったもの。接続し直すと忘れる (change sender の Decision 11)
     const unfillableGaps = new Set<string>()
     // 今の取り寄せの周で確かめる送り手の欠番と、その周に失敗した取り寄せがあったか
-    let gapRound: { gaps: Map<string, Gap>; failed: boolean } | undefined
+    let gapRound: { keys: Set<string>; failed: boolean } | undefined
 
     /** 送り手の一覧にある actor (sender を読み込んでいなければ空) */
-    async function readSenderActors(): Promise<Set<string>> {
+    async function readSenderActors(): Promise<Set<string | null>> {
       const sender = pluginManager.getPluginByName('sender')
       if (!sender) {
         return new Set()
@@ -232,26 +232,18 @@ export const operationSyncI = di.defineInjectable({
         listSenders(): Promise<{ actor: string | null }[]>
       }
       const senders = await operationLog.exclusive(() => core.listSenders())
-      return new Set(
-        senders.flatMap(({ actor }) => (actor === null ? [] : [actor]))
-      )
+      // 取り消しだけが届いた送り手の actor は null (operation の actor は null にならない)
+      return new Set(senders.map(({ actor }) => actor))
     }
 
-    /** 取り寄せの周が失敗なく終わったら、まだ埋まらない送り手の欠番を覚える */
-    async function settleGapRound(round: {
-      gaps: Map<string, Gap>
-      failed: boolean
-    }) {
-      if (round.failed || round.gaps.size <= 0) {
-        return
-      }
-      const gaps = [...round.gaps.values()]
-      const summary = await operationLog.exclusive(() =>
-        operationLog.getSummary([...new Set(gaps.map(({ plugin }) => plugin))])
-      )
-      for (const gap of gaps) {
-        if ((summary[gap.plugin]?.[gap.actor] ?? 0) === gap.have) {
-          unfillableGaps.add(gapKey(gap))
+    /**
+     * 取り寄せの周が失敗なく終わったら、その周の送り手の欠番を覚える。
+     * 周の中で埋まった欠番を覚えても、持っている最大の seq が進むので、同じ欠番 (キー) はもう現れない
+     */
+    function settleGapRound(round: { keys: Set<string>; failed: boolean }) {
+      if (!round.failed) {
+        for (const key of round.keys) {
+          unfillableGaps.add(key)
         }
       }
     }
@@ -291,7 +283,7 @@ export const operationSyncI = di.defineInjectable({
       const round = gapRound
       gapRound = undefined
       if (round) {
-        await settleGapRound(round)
+        settleGapRound(round)
       }
     }
 
@@ -371,11 +363,9 @@ export const operationSyncI = di.defineInjectable({
       ) {
         return
       }
-      if (0 < senderGaps.length) {
-        gapRound ??= { gaps: new Map(), failed: false }
-        for (const gap of senderGaps) {
-          gapRound.gaps.set(gapKey(gap), gap)
-        }
+      gapRound ??= { keys: new Set(), failed: false }
+      for (const gap of senderGaps) {
+        gapRound.keys.add(gapKey(gap))
       }
       for (const allyId of allies.keys()) {
         enqueueFetch(allyId)

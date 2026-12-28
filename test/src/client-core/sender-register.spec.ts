@@ -194,20 +194,84 @@ describe('送り手を登録する口', () => {
       allowed,
     })
     const [sender] = (await s.handle.listSenders()).senders
+    // 取り消さない送り手は、後追いで消さない
+    await s.handle.registerSender({
+      handle: 'news',
+      displayName: 'News',
+      allowed,
+    })
+    const kept = (await s.handle.listSenders()).senders.find(
+      ({ handle }) => handle === 'news'
+    )!
     s.relay!.block(true)
     s.relay!.cut()
     await waitStatus(s.handle, 'failed')
+    await expect(
+      s.handle.registerSender({ handle: 'late', displayName: 'Late', allowed })
+    ).rejects.toThrow('connect to the server')
 
     await s.handle.revokeSender(sender!.senderId)
-    expect((await s.handle.listSenders()).senders[0]).toMatchObject({
+    expect(
+      (await s.handle.listSenders()).senders.find(
+        ({ senderId }) => senderId === sender!.senderId
+      )
+    ).toMatchObject({
       revoked: true,
       onServer: null,
     })
-    expect(await s.droppers()).toStrictEqual([sender!.senderId])
+    expect((await s.droppers()).toSorted()).toStrictEqual(
+      [sender!.senderId, kept.senderId].toSorted()
+    )
 
     s.relay!.block(false)
-    await vi.waitFor(async () => expect(await s.droppers()).toStrictEqual([]), {
-      timeout: 15_000,
+    await vi.waitFor(
+      async () => expect(await s.droppers()).toStrictEqual([kept.senderId]),
+      { timeout: 15_000 }
+    )
+  })
+
+  test('ほかの送り手がいても別の handle なら登録でき、人の handle は使えない', async () => {
+    const s = await setup()
+    await s.handle.registerSender({
+      handle: 'feed',
+      displayName: 'Feed',
+      allowed,
     })
+    await s.handle.registerSender({
+      handle: 'news',
+      displayName: 'News',
+      allowed,
+    })
+    await expect(
+      s.handle.registerSender({ handle: 'alice', displayName: 'A', allowed })
+    ).rejects.toThrow('used by a person')
+    expect(
+      (await s.handle.listSenders()).senders
+        .map(({ handle }) => handle)
+        .toSorted()
+    ).toStrictEqual(['feed', 'news'])
+  })
+
+  test('sender.register の記録が失敗すると、登録は失敗し、送り手の一覧に何も残らず、投函口からも取り消される', async () => {
+    const s = await setup()
+    s.storage.failsStatementIn = (db, _, sql) =>
+      db === 'workspace' && /INSERT[^]*senders/i.test(sql)
+    await expect(
+      s.handle.registerSender({ handle: 'feed', displayName: 'Feed', allowed })
+    ).rejects.toThrow()
+    s.storage.failsStatementIn = () => false
+    expect((await s.handle.listSenders()).senders).toStrictEqual([])
+    expect(await s.droppers()).toStrictEqual([])
+    expect(await s.plugins.user.core.getUser('feed')).toBeNull()
+  })
+
+  test('投函口にあって送り手の一覧に無い投函者も返す', async () => {
+    const s = await setup()
+    const dropper = await s.probe.connection().registerDropper()
+    const listing = await s.handle.listSenders()
+    expect(listing.senders).toStrictEqual([])
+    expect(listing.serverOnly).toStrictEqual([
+      { dropperId: dropper.dropperId, registeredAt: expect.any(Number) },
+    ])
   })
 })

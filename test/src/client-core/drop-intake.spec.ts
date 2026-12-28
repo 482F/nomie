@@ -129,6 +129,37 @@ describe('投函の取り出し', () => {
     expect(s.applied.at(-1)?.map(({ seq }) => seq)).toStrictEqual([6])
   })
 
+  test('続きの番号が残っていれば、読めなかったと知らせない (残る最も古い番号が読んだ番号 + 1・新しい投函が無い)', async () => {
+    const box = fakeBox(10)
+    for (const seq of [1, 2, 3]) box.add(seq)
+    const s = await setup(accept)
+    await s.intake.pull(box.fetcher)
+    // 読んだ番号 3 までが消え、4 が残る
+    box.add(4)
+    box.deletedThrough = 3
+    await s.intake.pull(box.fetcher)
+    // 新しい投函が無い
+    await s.intake.pull(box.fetcher)
+    expect(s.events).toStrictEqual([])
+    expect(s.applied.flat().map(({ seq }) => seq)).toStrictEqual([1, 2, 3, 4])
+    expect(await s.cursor()).toBe(4)
+  })
+
+  test('読んだ番号より後の投函がすべて消えていれば、最後の番号までを読めなかったと知らせる', async () => {
+    const box = fakeBox(10)
+    box.add(1)
+    const s = await setup(accept)
+    await s.intake.pull(box.fetcher)
+    box.add(2)
+    box.add(3)
+    box.deletedThrough = 3
+    await s.intake.pull(box.fetcher)
+    expect(s.events).toStrictEqual([
+      ['dropsMissed', { reason: 'gap', fromSeq: 2, toSeq: 3 }],
+    ])
+    expect(await s.cursor()).toBe(3)
+  })
+
   test('取り出すものが無ければ、lastSeq を読んだ番号にする', async () => {
     const box = fakeBox()
     box.lastSeq = 7
@@ -241,15 +272,43 @@ describe('保留した投函の照らし直し', () => {
   })
 
   test('期限はちょうど 30 日までは残す', async () => {
+    expect(dropPendingLifetimeMs).toBe(30 * 24 * 60 * 60 * 1000)
     const box = fakeBox(10)
     box.add(1)
     const s = await setup(() => ({ result: 'pending', reason: 'unknownType' }))
     await s.intake.pull(box.fetcher)
     s.advance(dropPendingLifetimeMs)
+    s.applied.length = 0
     await s.intake.recheck()
     expect(await s.pending()).toStrictEqual([1])
+    expect(s.applied.map((drops) => drops.map(({ seq }) => seq))).toStrictEqual(
+      [[1]]
+    )
     s.advance(1)
+    s.applied.length = 0
     await s.intake.recheck()
+    expect(await s.pending()).toStrictEqual([])
+    // 期限切れだけなら、照らし合わせを呼ばない
+    expect(s.applied).toStrictEqual([])
+  })
+
+  test('取り出しのたびに、先に保留した投函を照らし直す', async () => {
+    const box = fakeBox(10)
+    box.add(1)
+    let registered = false
+    const s = await setup(() =>
+      registered
+        ? { result: 'accepted' }
+        : { result: 'pending', reason: 'unknownSender' }
+    )
+    await s.intake.pull(box.fetcher)
+    expect(await s.pending()).toStrictEqual([1])
+    registered = true
+    s.applied.length = 0
+    await s.intake.pull(box.fetcher)
+    expect(s.applied.map((drops) => drops.map(({ seq }) => seq))).toStrictEqual(
+      [[1]]
+    )
     expect(await s.pending()).toStrictEqual([])
   })
 

@@ -41,7 +41,7 @@ export type DropFetcher = {
 }
 
 export type DropIntake = {
-  /** 投函口の `lastSeq` に届くまで取り出して取り込む。列で順に行う */
+  /** 保留した投函を照らし直してから、投函口の `lastSeq` に届くまで取り出して取り込む。列で順に行う */
   pull(fetcher: DropFetcher): Promise<void>
   /** 保留した投函を照らし直す。期限を過ぎたものは捨てる。列で順に行う */
   recheck(): Promise<void>
@@ -117,9 +117,42 @@ export function createDropIntake(options: {
     })
   }
 
+  /** 保留した投函を照らし直す。期限を過ぎたものは捨てる。列の中で呼ぶ */
+  async function recheckPending() {
+    const rows = await local.run(
+      (store) => store.table(dropPendingTableDef).select`ORDER BY seq`
+    )
+    if (rows.length <= 0) {
+      return
+    }
+    const deadline = now() - dropPendingLifetimeMs
+    const expired = rows.filter(({ receivedAt }) => receivedAt < deadline)
+    const alive = rows.filter(({ receivedAt }) => deadline <= receivedAt)
+    const outcomes = 0 < alive.length ? await applyDropped(alive) : []
+    const settled = alive.filter((_, i) => outcomes[i]?.result !== 'pending')
+    await local.run((store) =>
+      store.transaction(async (tx) => {
+        for (const { seq } of [...expired, ...settled]) {
+          await tx.sql`DELETE FROM drop_pending WHERE seq = ${seq}`.execute()
+        }
+      })
+    )
+    for (const { seq, dropperId } of expired) {
+      dispatch('dropRejected', { reason: 'expired', dropperId, seq })
+    }
+    alive.forEach(({ seq, dropperId }, i) => {
+      const outcome = outcomes[i]
+      if (outcome?.result === 'rejected') {
+        dispatch('dropRejected', { reason: outcome.reason, dropperId, seq })
+      }
+    })
+  }
+
   return {
     pull: (fetcher) =>
       enqueue(async () => {
+        // 前の取り出しで保留したものを、取り出しのたびに照らし直す (Decision 5)
+        await recheckPending()
         const [row] = await local.run(
           (store) => store.table(dropCursorTableDef).select`WHERE slot = 1`
         )
@@ -163,42 +196,11 @@ export function createDropIntake(options: {
           cursor = next
           after = next
           if (result.lastSeq <= after) {
-            return
+            break
           }
         }
       }),
-    recheck: () =>
-      enqueue(async () => {
-        const rows = await local.run(
-          (store) => store.table(dropPendingTableDef).select`ORDER BY seq`
-        )
-        if (rows.length <= 0) {
-          return
-        }
-        const deadline = now() - dropPendingLifetimeMs
-        const expired = rows.filter(({ receivedAt }) => receivedAt < deadline)
-        const alive = rows.filter(({ receivedAt }) => deadline <= receivedAt)
-        const outcomes = 0 < alive.length ? await applyDropped(alive) : []
-        const settled = alive.filter(
-          (_, i) => outcomes[i]?.result !== 'pending'
-        )
-        await local.run((store) =>
-          store.transaction(async (tx) => {
-            for (const { seq } of [...expired, ...settled]) {
-              await tx.sql`DELETE FROM drop_pending WHERE seq = ${seq}`.execute()
-            }
-          })
-        )
-        for (const { seq, dropperId } of expired) {
-          dispatch('dropRejected', { reason: 'expired', dropperId, seq })
-        }
-        alive.forEach(({ seq, dropperId }, i) => {
-          const outcome = outcomes[i]
-          if (outcome?.result === 'rejected') {
-            dispatch('dropRejected', { reason: outcome.reason, dropperId, seq })
-          }
-        })
-      }),
+    recheck: () => enqueue(recheckPending),
     close: async () => {
       closed = true
       await queue(async () => {})

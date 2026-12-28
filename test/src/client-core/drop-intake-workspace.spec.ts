@@ -27,7 +27,11 @@ import {
   type RelayServer,
 } from '../helper/c2c.ts'
 import { itemPluginDef } from '../helper/plugin.ts'
-import { setupTerminal } from '../helper/terminal.ts'
+import {
+  setupFileTerminal,
+  setupTerminal,
+  startTcpRelay,
+} from '../helper/terminal.ts'
 
 const openable = [...Object.values(builtinPluginDefs), itemPluginDef]
 
@@ -201,4 +205,153 @@ describe('投函口からの取り込み', () => {
       warn.mock.calls.filter(([message]) => String(message).includes('drop'))
     ).toStrictEqual([])
   })
+
+  test('宣言していない type の投函は保留し、宣言した定義で開き直すと、接続しなくても取り込む', async () => {
+    const workspace = createWorkspace(server)
+    const probe = await workspace.joinProbe({})
+    disposes.push(() => probe.disconnect())
+    const dropper = await probe.connection().registerDropper()
+    const relay = await startTcpRelay(server.url)
+    disposes.push(() => relay.close())
+    const unsendable: typeof itemPluginDef = { ...itemPluginDef, sendable: [] }
+    const member = await setupFileTerminal({
+      plugins: [...Object.values(builtinPluginDefs), unsendable],
+    })
+    disposes.push(member.dispose)
+    const { handle, plugins } = await member.terminal.open(
+      {
+        ...workspace.settings,
+        server: { ...workspace.settings.server, url: relay.url },
+      },
+      { item: unsendable, sender: senderPluginDef }
+    )
+    await waitConnected(handle)
+    await handle.login('alice', 'Alice')
+    await plugins.sender.operator.register({
+      senderId: dropper.dropperId,
+      publicKey: dropper.publicKey,
+      actor: 'sender-actor',
+      handle: 'feed',
+      displayName: 'Feed',
+      allowed: [{ plugin: 'item', type: 'addItem' }],
+    })
+    const dbPath = join(dir, `${crypto.randomUUID()}.db`)
+    await initSender({
+      credential: encodeSenderCredential({
+        url: server.url,
+        dropper: dropper.credential,
+        actor: 'sender-actor',
+        handle: 'feed',
+        allowed: [{ plugin: 'item', type: 'addItem' }],
+      }),
+      dbPath,
+    })
+    const sender = await openSender({
+      dbPath,
+      plugins: { item: itemPluginDef },
+    })
+    disposes.push(() => sender.close())
+    await sender.send([
+      { plugin: 'item', type: 'addItem', body: { id: 'i1', name: 'early' } },
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await plugins.item.core.getItemNames()).toStrictEqual([])
+
+    // 接続できなくして、宣言した定義で開き直す
+    relay.block(true)
+    relay.cut()
+    const restarted = await member.restart({
+      plugins: [...Object.values(builtinPluginDefs), itemPluginDef],
+    })
+    const reopened = restarted.get(handle.id)!.select({
+      item: itemPluginDef,
+      sender: senderPluginDef,
+    })!.plugins
+    await vi.waitFor(
+      async () =>
+        expect(await reopened.item.core.getItemNames()).toStrictEqual([
+          'early',
+        ]),
+      { timeout: 10_000 }
+    )
+  })
+
+  test('つながっていない間に期限で消えた投函を、つないだあとで知らせる', async () => {
+    // 投函は 1.5 秒で期限が切れる
+    const shortLived = await startRelayServer(48729, ':memory:', {
+      ttlDays: 1.5 / (24 * 60 * 60),
+    })
+    disposes.push(() => shortLived.close())
+    const workspace = createWorkspace(shortLived)
+    const probe = await workspace.joinProbe({})
+    disposes.push(() => probe.disconnect())
+    const dropper = await probe.connection().registerDropper()
+    const relay = await startTcpRelay(shortLived.url)
+    disposes.push(() => relay.close())
+    const member = await setupTerminal({ plugins: openable })
+    disposes.push(member.dispose)
+    const { handle, plugins } = await member.terminal.open(
+      {
+        ...workspace.settings,
+        server: { ...workspace.settings.server, url: relay.url },
+      },
+      { item: itemPluginDef, sender: senderPluginDef }
+    )
+    await waitConnected(handle)
+    await handle.login('alice', 'Alice')
+    const missed: DropIntakeEvents['dropsMissed'][] = []
+    handle.addEventListener('dropsMissed', ({ detail }) => {
+      missed.push(detail)
+    })
+    await plugins.sender.operator.register({
+      senderId: dropper.dropperId,
+      publicKey: dropper.publicKey,
+      actor: 'sender-actor',
+      handle: 'feed',
+      displayName: 'Feed',
+      allowed: [{ plugin: 'item', type: 'addItem' }],
+    })
+    const dbPath = join(dir, `${crypto.randomUUID()}.db`)
+    await initSender({
+      credential: encodeSenderCredential({
+        url: shortLived.url,
+        dropper: dropper.credential,
+        actor: 'sender-actor',
+        handle: 'feed',
+        allowed: [{ plugin: 'item', type: 'addItem' }],
+      }),
+      dbPath,
+    })
+    const sender = await openSender({
+      dbPath,
+      plugins: { item: itemPluginDef },
+    })
+    disposes.push(() => sender.close())
+    const send = (n: number) =>
+      sender.send([
+        {
+          plugin: 'item',
+          type: 'addItem',
+          body: { id: `i${n}`, name: `n${n}` },
+        },
+      ])
+    await send(1)
+    await vi.waitFor(
+      async () =>
+        expect(await plugins.item.core.getItemNames()).toStrictEqual(['n1']),
+      { timeout: 10_000 }
+    )
+    relay.block(true)
+    relay.cut()
+    await send(2)
+    await send(3)
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    await send(4)
+    relay.block(false)
+    await vi.waitFor(
+      () =>
+        expect(missed).toStrictEqual([{ reason: 'gap', fromSeq: 2, toSeq: 3 }]),
+      { timeout: 15_000 }
+    )
+  }, 30_000)
 })

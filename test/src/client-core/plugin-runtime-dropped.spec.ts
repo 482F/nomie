@@ -224,4 +224,77 @@ describe('applyDropped', () => {
       'item 3',
     ])
   })
+
+  test('allowed の plugin が違う type は許していない', async () => {
+    const { pluginRuntime, register } = await setup([
+      { plugin: 'other', type: 'addItem' },
+    ])
+    await register()
+    expect(
+      await pluginRuntime.applyDropped([drop(1, [senderOperation(1)])])
+    ).toStrictEqual([{ result: 'rejected', reason: 'typeNotAllowed' }])
+  })
+
+  test('seq と lamport が 2^32 の operation は取り込む', async () => {
+    const { pluginRuntime, register } = await setup()
+    await register()
+    expect(
+      await pluginRuntime.applyDropped([
+        drop(1, [senderOperation(2 ** 32, { lamport: 2 ** 32 })]),
+      ])
+    ).toStrictEqual([{ result: 'accepted' }])
+  })
+
+  test('読み込んでいないプラグインの type は保留する', async () => {
+    const { pluginRuntime, register } = await setup([
+      { plugin: 'rss', type: 'addItem' },
+    ])
+    await register()
+    expect(
+      await pluginRuntime.applyDropped([
+        drop(1, [], {
+          body: createDropBody('rss', [senderOperation(1, { plugin: 'rss' })]),
+        }),
+      ])
+    ).toStrictEqual([{ result: 'pending', reason: 'unknownType' }])
+  })
+
+  test('ログにある別の operation と (plugin, actor, seq) が重なる operation は、seqConflict を出して捨てる', async () => {
+    const { pluginRuntime, register } = await setup()
+    await register()
+    const first = senderOperation(1)
+    await pluginRuntime.applyDropped([drop(1, [first])])
+    const conflicts: { existingId: string }[] = []
+    pluginRuntime.addEventListener('seqConflict', ({ detail }) => {
+      conflicts.push(detail)
+    })
+    await pluginRuntime.applyDropped([drop(2, [senderOperation(1)])])
+    expect(conflicts).toStrictEqual([
+      expect.objectContaining({ existingId: first.id }),
+    ])
+  })
+
+  test('取り込んだ operation が applied になったら、待っていた operation を再試行する', async () => {
+    const { pluginRuntime, register, plugins } = await setup()
+    await register()
+    // 送り手の item を待つ note (ほかの端末で、同じ user が書いた)
+    await pluginRuntime.applyReceived([
+      {
+        id: uuidv7(),
+        plugin: 'item',
+        actor: 'Y',
+        seq: 1,
+        lamport: 5,
+        type: 'addNote',
+        version: 1,
+        user: 'feed',
+        body: { itemId: 'i1', text: 'note' },
+      },
+    ])
+    expect(await plugins.item.core.getNotes()).toStrictEqual([])
+    await pluginRuntime.applyDropped([drop(1, [senderOperation(1)])])
+    expect(await plugins.item.core.getNotes()).toStrictEqual([
+      expect.objectContaining({ text: 'note' }),
+    ])
+  })
 })

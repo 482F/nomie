@@ -37,7 +37,11 @@ import { initWorkspaceRepository } from '@pinipi/server/workspace/repository/sql
 import { initSerialSqlStore } from '@my/util/sql-store/serial.ts'
 import { initSystemClock } from '@pinipi/server/clock.ts'
 import { initDropRepository } from '@pinipi/server/drop/repository.ts'
-import { initDropService } from '@pinipi/server/drop/service.ts'
+import {
+  defaultDropConfig,
+  initDropService,
+  type DropConfig,
+} from '@pinipi/server/drop/service.ts'
 import { initWorkspaceService } from '@pinipi/server/workspace/service.ts'
 import {
   loadPlugins,
@@ -107,8 +111,13 @@ export type RelayServer = Awaited<ReturnType<typeof startRelayServer>>
 /**
  * pinipi の中継サーバを localhost:port に立てる。サーバのデータは、`fileName` を渡せばそのファイルに、省略するとメモリ上にだけ持つ。
  * vitest は spec ファイルを並列に実行するので、ポートは spec ファイルごとに分ける。
+ * `dropConfig` で投函口の設定 (期限など) の一部を替えられる
  */
-export function startRelayServer(port: number, fileName = ':memory:') {
+export function startRelayServer(
+  port: number,
+  fileName = ':memory:',
+  dropConfig: Partial<DropConfig> = {}
+) {
   return new Promise<{ url: string; pass: string; close: () => void }>(
     (resolve, reject) =>
       di
@@ -125,7 +134,7 @@ export function startRelayServer(port: number, fileName = ':memory:') {
                 .init(initWorkspaceService)
                 .init(initSystemClock)
                 .init(initDropRepository)
-                .init(initDropService)
+                .init(initDropService, { ...defaultDropConfig, ...dropConfig })
                 .init(initController, {
                   hash: serverPass.hash,
                   salt: serverPass.salt,
