@@ -2,6 +2,7 @@ packages:
   - client-core
   - client-web
   - client-tauri
+  - sender
   - test
 
 # 公開から 7 日 (単位は分) たっていない版を、依存に選ばない。乗っ取られた版は、公開から数日のうちに見つかって消されることが多いため。

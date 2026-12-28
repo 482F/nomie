@@ -143,6 +143,67 @@
           }
         }
       }
+    ],
+    "sender": [
+      {
+        "kind": "formats",
+        "name": "table_formats",
+        "format": {
+          "names": ["table_formats"],
+          "table": {
+            "types": { "format": "json", "kind": "string", "name": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"format\" TEXT NOT NULL CHECK(\"format\" IS NULL OR CASE WHEN JSON_VALID(\"format\")THEN JSON_TYPE(\"format\")<> 'null' ELSE 0 END),\"kind\" TEXT NOT NULL,\"name\" TEXT NOT NULL,PRIMARY KEY(\"kind\",\"name\"))STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "sender",
+        "name": "sender_config",
+        "format": {
+          "names": ["sender_config"],
+          "table": {
+            "types": {
+              "actor": "string",
+              "allowed": "json",
+              "dropper": "string",
+              "handle": "string",
+              "slot": "integer",
+              "url": "string"
+            },
+            "sql": [
+              "CREATE TABLE \"t\"(\"actor\" TEXT NOT NULL,\"allowed\" TEXT NOT NULL CHECK(\"allowed\" IS NULL OR CASE WHEN JSON_VALID(\"allowed\")THEN JSON_TYPE(\"allowed\")<> 'null' ELSE 0 END),\"dropper\" TEXT NOT NULL,\"handle\" TEXT NOT NULL,\"slot\" INTEGER PRIMARY KEY NOT NULL,\"url\" TEXT NOT NULL)STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "sender",
+        "name": "sender_seq",
+        "format": {
+          "names": ["sender_seq"],
+          "table": {
+            "types": { "next_seq": "integer", "plugin": "string" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"next_seq\" INTEGER NOT NULL,\"plugin\" TEXT PRIMARY KEY NOT NULL)STRICT"
+            ]
+          }
+        }
+      },
+      {
+        "kind": "sender",
+        "name": "sender_outbox",
+        "format": {
+          "names": ["sender_outbox"],
+          "table": {
+            "types": { "drop_id": "string", "id": "integer", "sealed": "json" },
+            "sql": [
+              "CREATE TABLE \"t\"(\"drop_id\" TEXT NOT NULL,\"id\" INTEGER PRIMARY KEY NOT NULL,\"sealed\" TEXT NOT NULL CHECK(\"sealed\" IS NULL OR CASE WHEN JSON_VALID(\"sealed\")THEN JSON_TYPE(\"sealed\")<> 'null' ELSE 0 END),UNIQUE(\"drop_id\"))STRICT"
+            ]
+          }
+        }
+      }
     ]
   },
   "samples": {

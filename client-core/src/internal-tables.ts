@@ -234,8 +234,55 @@ export const deviceValuesTableDef = createTableDef(
   { primaryKey: ['plugin', 'key'] }
 )
 
-/** DB の種類。`local` はワークスペースのフォルダごとの端末固有の DB */
-export type DbKind = 'workspace' | 'local' | 'blob'
+/**
+ * 送り手 (`@nomie/sender`) の設定。1 行だけ (`slot` は 1)。資格を取り込んだ値と、中継サーバの URL を持つ
+ * (change sender の design の Decision 6)
+ */
+export const senderConfigTableDef = createTableDef(
+  'senderConfig',
+  ({ integer, string, json }) => ({
+    slot: { type: integer(), notNull: true },
+    /** 中継サーバの URL (`setServerUrl` で書き換える) */
+    url: { type: string(), notNull: true },
+    /** pinipi の投函者の資格 */
+    dropper: { type: string(), notNull: true },
+    actor: { type: string(), notNull: true },
+    handle: { type: string(), notNull: true },
+    allowed: {
+      type: json<{ plugin: string; type: string }[]>(),
+      notNull: true,
+    },
+  }),
+  { primaryKey: ['slot'] }
+)
+
+/** 送り手のプラグインごとの次の seq */
+export const senderSeqTableDef = createTableDef(
+  'senderSeq',
+  ({ integer, string }) => ({
+    plugin: { type: string(), notNull: true },
+    nextSeq: { type: integer(), notNull: true },
+  }),
+  { primaryKey: ['plugin'] }
+)
+
+/** 送り手の未送の投函 (封をしたもの)。古い順 (`id` の順) に送り、`stored`・`duplicate` で消す */
+export const senderOutboxTableDef = createTableDef(
+  'senderOutbox',
+  ({ integer, string, json }) => ({
+    id: { type: integer(), notNull: true },
+    dropId: { type: string(), notNull: true },
+    /** pinipi の `seal` の結果 (JSON の値) */
+    sealed: { type: json(), notNull: true },
+  })
+)
+senderOutboxTableDef.setUniques(senderOutboxTableDef.columns.dropId)
+
+/**
+ * DB の種類。`local` はワークスペースのフォルダごとの端末固有の DB。
+ * `sender` は送り手 (`@nomie/sender`) の DB (ワークスペース DB を持たない)
+ */
+export type DbKind = 'workspace' | 'local' | 'blob' | 'sender'
 
 /**
  * DB の種類ごとの内部の持ち主の一覧。どれも先頭は記録の表自身。
@@ -258,5 +305,11 @@ export const internalOwners: {
     formatsOwner,
     tableOwner('blob', blobContentsTableDef),
     tableOwner('blob', blobChunksTableDef),
+  ],
+  sender: [
+    formatsOwner,
+    tableOwner('sender', senderConfigTableDef),
+    tableOwner('sender', senderSeqTableDef),
+    tableOwner('sender', senderOutboxTableDef),
   ],
 }

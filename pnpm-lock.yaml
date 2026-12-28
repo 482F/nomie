@@ -109,6 +109,22 @@ importers:
         specifier: ^3.1.4
         version: 3.2.4(typescript@5.9.3)
 
+  sender:
+    dependencies:
+      '@my/util':
+        specifier: link:../../tsutil
+        version: link:../../tsutil
+      '@nomie/client-core':
+        specifier: workspace:*
+        version: link:../client-core
+      '@pinipi/client':
+        specifier: link:../../pinipi/client
+        version: link:../../pinipi/client
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.10.13
+
   test:
     dependencies:
       '@my/util':
@@ -120,6 +136,9 @@ importers:
       '@nomie/client-web':
         specifier: workspace:*
         version: link:../client-web
+      '@nomie/sender':
+        specifier: workspace:*
+        version: link:../sender
       '@pinipi/client':
         specifier: link:../../pinipi/client
         version: link:../../pinipi/client

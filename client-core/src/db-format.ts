@@ -23,6 +23,7 @@ export type DbOpenMode = 'create' | 'open'
  * - `local`: 端末固有の DB の登録の表
  * - `blob`: 中身の DB の、中身とかたまりの表
  * - `device`: 端末固有の DB の、プラグインの端末固有の値の表
+ * - `sender`: 送り手 (`@nomie/sender`) の DB の表
  */
 export type FormatOwnerKind =
   | 'formats'
@@ -33,6 +34,7 @@ export type FormatOwnerKind =
   | 'local'
   | 'blob'
   | 'device'
+  | 'sender'
 
 /** テーブルの持ち主。形式の記録の鍵 (種類と名前) */
 export type FormatOwner = { kind: FormatOwnerKind; name: string }

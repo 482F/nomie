@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Node で動く (VPS などで動かす送り手)。lib は test と同じく既定 (Web Crypto の型を使う)
+    "types": ["node"]
+  },
+  "references": [{ "path": "../client-core" }],
+  "include": ["./src/**/*"]
+}

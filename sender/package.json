@@ -1,0 +1,21 @@
+{
+  "name": "@nomie/sender",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {},
+  "exports": {
+    "./*.ts": {
+      "types": "./dist-types/src/*.d.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1"
+  },
+  "dependencies": {
+    "@my/util": "link:../../tsutil",
+    "@nomie/client-core": "workspace:*",
+    "@pinipi/client": "link:../../pinipi/client"
+  }
+}
