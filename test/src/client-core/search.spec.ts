@@ -26,6 +26,8 @@ const entryTable = {
   entries: createTableDef('searchEntries', ({ string }) => ({
     id: { type: string(), notNull: true },
     body: { type: string(), notNull: true },
+    /** 別名。本文が `alias:<別名>` のときだけ持つ (NULL を含む ID の集合を試す) */
+    alias: { type: string() },
   })),
 }
 const entries = entryTable.entries.columns
@@ -46,9 +48,15 @@ const entryPluginDef = definePlugin()
   .repository({
     write: ({ store }) => ({
       async saveEntry(id: string, body: string) {
-        await store
-          .table(entryTable.entries)
-          .saveAll([{ id: entries.id.as(id), body }])
+        await store.table(entryTable.entries).saveAll([
+          {
+            id: entries.id.as(id),
+            body,
+            alias: body.startsWith('alias:')
+              ? body.slice('alias:'.length)
+              : null,
+          },
+        ])
       },
     }),
   })
@@ -70,6 +78,13 @@ const entryPluginDef = definePlugin()
     ],
   }))
   .query(() => ({
+    /** 別名の集合 (NULL を含む) に ID があるレコード */
+    aliased: (): Queries => [
+      {
+        idColumn: entries.alias,
+        condition: { connection: 'and', conditions: [] },
+      },
+    ],
     body: (body: string): Queries => [
       {
         idColumn: entries.id,
@@ -205,6 +220,8 @@ const or = (...children: SearchTree[]): SearchTree => ({
   connection: 'or',
   children,
 })
+
+const not = (child: SearchTree): SearchTree => ({ not: child })
 
 const idsOf = (records: SearchRecord[]) => records.map(({ id }) => id)
 
@@ -351,6 +368,49 @@ describe('spec: 条件の木による検索', () => {
     expect(await search('not in', ['b1', 'b3'])).toEqual(['e2'])
     expect(await search('in', [])).toEqual([])
     expect(await search('not in', [])).toEqual(['e3', 'e2', 'e1'])
+  })
+
+  test('否定は、検索の対象のレコードのうち子に一致しないもの (and と or の中、解決できない葉の否定を含む)', async () => {
+    const { pluginRuntime, add, tag } = await setup()
+    await add('e1', 1000)
+    await add('e2', 2000)
+    await add('e3', 3000)
+    await tag('a', 'e1')
+    await tag('a', 'e2')
+    await tag('b', 'e2')
+    const search = async (tree: SearchTree) =>
+      await pluginRuntime.search(and(typeOf('searchEntries'), tree), {
+        limit: 10,
+      })
+    expect(
+      idsOf((await search(and(hasTag('a'), not(hasTag('b'))))).records)
+    ).toEqual(['e1'])
+    expect(idsOf((await search(not(hasTag('a')))).records)).toEqual(['e3'])
+    expect(
+      idsOf((await search(not(or(hasTag('a'), hasTag('b'))))).records)
+    ).toEqual(['e3'])
+    expect(idsOf((await search(not(not(hasTag('b'))))).records)).toEqual(['e2'])
+    const missing: SearchLeaf = {
+      kind: 'plugin',
+      name: 'missing',
+      query: 'x',
+      args: [],
+    }
+    const result = await search(not(missing))
+    expect(idsOf(result.records)).toEqual(['e3', 'e2', 'e1'])
+    expect(result.unresolved).toEqual([
+      { kind: 'plugin', name: 'missing', query: 'x' },
+    ])
+  })
+
+  test('NULL を含む ID の集合の否定は、肯定と重ならず、合わせるとすべてのレコードになる', async () => {
+    const { pluginRuntime, add } = await setup()
+    await add('e1', 1000, 'alias:e1')
+    await add('e2', 2000, 'plain')
+    const search = async (tree: SearchTree) =>
+      idsOf((await pluginRuntime.search(tree, { limit: 10 })).records)
+    expect(await search(entry('aliased'))).toEqual(['e1'])
+    expect(await search(not(entry('aliased')))).toEqual(['e2'])
   })
 
   test('存在しないタグの hasTag を and の子に置くと、結果は空になる', async () => {

@@ -28,6 +28,8 @@ const props = defineProps<{
   query: string
   /** `query` の検索の木 */
   tree: SearchTree
+  /** 本文で強調する語 (`highlightWords`) */
+  highlight: readonly string[]
   /** message の一覧か (投稿欄を出す) */
   isMessageList: boolean
   /** まだ使えない条件があるか (あれば、結果が無くても「一致するものはありません」とは言えない) */
@@ -104,6 +106,7 @@ function findTag(name: string) {
           :key="entry.key"
           :entry="entry"
           :tags="latest?.tags[entry.record.id] ?? []"
+          :highlight="props.highlight"
           :highlighted="entry.key === timeline.highlighted.value"
         />
       </div>

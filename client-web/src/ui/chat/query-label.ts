@@ -17,7 +17,7 @@ const reasonLabels: { [reason in QueryErrorReason]: string } = {
   invalidEscape: '\\ の後に書けるのは、囲んだ引用符と \\ だけです',
   invalidPrefix: '@ の条件は @名前:値 の形で書いてください',
   reserved:
-    '除外 (- と ー)・and・not・記号だけの言葉はまだ使えません。言葉として探すなら " か \' で囲んでください',
+    '除外の - の直後の - と or、and・not、先頭の ー、記号だけの言葉はまだ使えません。言葉として探すなら " か \' で囲んでください',
   tooComplex: '条件が多すぎます',
 }
 

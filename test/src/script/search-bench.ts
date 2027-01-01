@@ -29,6 +29,7 @@ import * as textTable from '@nomie/client-core/plugin/builtin/text/table.ts'
 import type { Queries } from '@nomie/client-core/plugin/type.ts'
 import {
   buildSearchSql,
+  findVocabularyCandidates,
   searchSqlText,
   type ResolvedTree,
   type SearchPage,
@@ -86,12 +87,12 @@ function schemaStatements(): string[] {
   const statements: string[] = []
   for (const plugin of ['searchable', 'message', 'tag', 'text']) {
     for (const [name, sql] of readDdl(plugin)) {
-      // 表の名前 "t" と、索引の名前 "t(列,...)"・全文索引の仮想表とトリガーの名前 "t fts(列)…" の先頭と、
-      // 仮想表の CONTENT='t' を、実際の表の名前にする
+      // 表の名前 "t" と、索引の名前 "t(列,...)"・全文索引の仮想表とトリガーと語彙の表の名前 "t fts(列)…" の先頭と、
+      // 語彙の表の引数の仮想表の名前 't fts(列)' を、実際の表の名前にする
       statements.push(
         sql
           .replaceAll(/"t([( "])/g, `"${name}$1`)
-          .replaceAll("CONTENT='t'", `CONTENT='${name}'`)
+          .replaceAll("'t fts(", `'${name} fts(`)
       )
     }
   }
@@ -394,8 +395,22 @@ const or = (...children: ResolvedTree[]): ResolvedTree => ({
   children,
 })
 /** 実行器の SQL (`buildSearchSql`) の候補 */
-function executor(name: string, tree: ResolvedTree, page?: SearchPage): Case {
-  const built = buildSearchSql(tree, page ?? { limit: 50 })
+/**
+ * 実行器の SQL の候補。`vocabulary` なら、1〜2 文字の語をすべて語彙の表で引く形にする
+ * (実行器は、1 回の検索で語彙から読む出現を合わせて 5000 までにし、超える語は区切って LIKE で集める。ここは語彙で引いたときの 1 つの文の時間)
+ */
+function executor(
+  name: string,
+  tree: ResolvedTree,
+  page?: SearchPage,
+  vocabulary = false
+): Case {
+  const built = buildSearchSql(
+    tree,
+    page ?? { limit: 50 },
+    new Map(),
+    new Set(vocabulary ? findVocabularyCandidates(tree) : [])
+  )
   return {
     name: `exec ${name}`,
     sql: searchSqlText(built),
@@ -547,6 +562,20 @@ function cases(data: Data, fts: boolean): Case[] {
     executor(
       '語: 2 文字の語 3 つ',
       and(wordLeaf('設計'), wordLeaf('実装'), wordLeaf('会議'))
+    ),
+    executor('語彙: 2 文字の語', wordLeaf('設計'), undefined, true),
+    executor('語彙: 1 文字の語', wordLeaf('銀'), undefined, true),
+    executor(
+      '語彙: 2 文字の語 3 つ',
+      and(wordLeaf('設計'), wordLeaf('実装'), wordLeaf('会議')),
+      undefined,
+      true
+    ),
+    executor('除外: 語', { not: wordLeaf('買い物') }),
+    executor('除外: 多いタグ', { not: tagLeaf(popularTag) }),
+    executor(
+      '除外: type and 少ないタグ',
+      and(typeLeaf('messages'), { not: tagLeaf(rareTag) })
     ),
     cte('よく出る語', text, ['買い物']),
     exists(

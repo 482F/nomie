@@ -1066,8 +1066,16 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 画面は、ハンドルの `search(tree, page)` で境の向こうから同じ検索をする。木は JSON の値で、文字列は画面の側で解いてから送る (読めない理由をすぐに出せ、本体は文字列を知らない)。
 - 検索は runtime の `exclusive` の中で、1 つの状態に対して行う (途中で consume や読み込みが挟まらない)。
   ただし遅い要素 (全文索引で引けない `contains`) は、先に区切って ID の集合にする (下の「部分一致」)。
-- 部分一致: 条件の演算子 `contains` は `string` の列の部分一致。列に tsutil の全文索引 (FTS5 の trigram) があり値が 3 文字 (符号位置) 以上なら
-  `q.rowid IN (SELECT rowid FROM <仮想表> WHERE <仮想表> MATCH '"値"')`、それ以外は `LIKE '%値%' ESCAPE '\'`。3 文字の境は `client-core/src/contains-length.ts` の 1 か所
+- 否定: 木の節 `{ not: 木 }` は、検索の対象のレコードのうち子に一致しないもの。SQL は `((子) IS NOT TRUE)` (子が NULL になる `IN` の副問い合わせでも、肯定と否定で行を分け合う)。
+  解決できない葉の否定はすべてに一致し、`unresolved` には載る (change `search-leftovers`)
+- 部分一致: 条件の演算子 `contains` は `string` の列の部分一致。引き方は `planContains` (`client-core/src/search.ts`) の 1 か所が決め、文の形と区切る要素の選び方の両方がその結果を使う:
+  列に tsutil の全文索引があり、値を索引で引けて (tsutil の `canLookUpFullTextIndex`)、3 文字 (符号位置) 以上なら `q.rowid IN (SELECT rowid FROM <仮想表> WHERE <仮想表> MATCH '"値"')`、
+  1〜2 文字で準備で語彙から引くと決めたものは `q.rowid IN (SELECT doc FROM <語彙の表> WHERE term >= 値 AND term <= 値||U+10FFFF×2)`、それ以外は `LIKE '%値%' ESCAPE '\'`。
+  3 文字の境は `client-core/src/contains-length.ts` の 1 か所
+  - 語彙の表は出現の数に比例して読み、行の範囲で区切れない。そこで準備 (exclusive の中) で、木の中の 1〜2 文字の値を現れるたびに、出現を残り + 1 件まで数え、
+    1 回の検索で語彙から読む出現を合わせて 5000 (`vocabularyOccurrenceLimit`) までにする。超えた値と残りは `LIKE` として区切って集める (change `search-leftovers` の Decision 4)。
+    理由: 区切りの性質 (1 回の exclusive が投稿と同期を長く止めない) を、語の数によらず保つ。5000 出現は数えて約 2 ms、語彙で引いて約 6 ms (node:sqlite)。
+    考え直す条件: 実機 (sqlite-wasm の OPFS・SQLCipher・遅い Android) で、数えるか引く時間が区切り 1 つ (数 ms) より目に見えて長いとき
   - 遅い要素は、要素の表を rowid の範囲 2000 行ずつに区切って temp の表に集め、区切りごとに `exclusive` に入り直す (区切りの間に投稿・編集・受信の適用が入れる)。
     区切りの間に operation が applied になったら集め直し、3 回続いたら区切らずに集める。最後の SELECT で、遅い要素を temp の表の ID の集合に置き換える
   - 理由: web 版の保存先 (opfs-sahpool) は 1 つの DB を 1 つの接続でしか開けず、別の接続で並行に読めない。重い検索をしながら別のタブで作業するので、
@@ -1081,12 +1089,14 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 守る仕組み: テスト (`test/src/client-core/search.spec.ts`。並び・カーソル・解決できない葉・列の検査・1 つの状態)、format.json と収束の固定ファイル (索引と表の定義)。
   索引が効くことを守る仕組みは無い。形か索引を変えるときに `test/src/script/search-bench.ts --plans` を node:sqlite と sqlite-wasm の両方で回す (backlog の [5])
 - 状態: 実装済み (change `search-executor`。`client-core/src/search.ts`、`client-core/src/plugin-runtime.ts` の `search`)。結果の取り直しと境は change `search-timeline`。
-  部分一致と区切って集める実行は change `text-search`
+  部分一致と区切って集める実行は change `text-search`、否定と短い値の語彙の表は change `search-leftovers`
 
 ### 本文の索引
 
 - ビルトインの索引の提供者 `text` (`client-core/src/plugin/builtin/text/`) は、元のプラグインのレコードごとに 1 つの本文を持ち、query の `contains(語)` で部分一致を引く。
-  表 `text_records` の本文の列に tsutil の全文索引 (FTS5 の external content、trigram、大文字と小文字を区別する) を付け、表を書くとトリガーで揃う。
+  表 `text_records` の本文の列に tsutil の全文索引 (FTS5 の contentless、trigram、大文字と小文字を区別する) を付け、表を書くとトリガーで揃う。
+  索引には本文の後ろに U+FDD0 を 2 つ足して入れ、語彙の表 (fts5vocab の instance) から 1〜2 文字の語を「その並びで始まる trigram」として引く (tsutil の change `full-text-short-values`)。
+  足した文字と、FTS5 が U+FFFD に読み替える文字 (U+FFFD〜U+FFFF・サロゲート) を含む語は、索引で引かずに `LIKE` にする
 - 本文と語は、NFKC にし、小文字にし、`ς` を `σ` にし、ひらがなをカタカナにし、空白の連なり (改行・タブ・全角の空白を含む) を 1 つの半角の空白にしてそろえる (`normalize.ts`)。語は前後の空白も除く。
   全角と半角・英字の大小・ひらがなとカタカナを区別せず、囲んだ語は本文の改行をまたいで一致する。そろえて空の語は何にも一致しない
   - 理由: 語は URL の `q` に残るので、一致の規則は戻せない (2026-12-22 にナンさんが承認。ひらがなとカタカナは 2026-12-27 にナンさんが依頼)。タグの名前と同じく値の比べ方として NFKC を受け入れる。
@@ -1099,12 +1109,15 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     守る仕組みは無い。考え直す条件: 捨てられないワークスペースができたとき (提供者の形式にそろえ方の版を入れて、宣言したプラグインを作り直させる)
 - message は表示する版 (heads のうち (lamport, id) が最も後の版。画面の本文と同じ規則で、repository の `fetchShownVersions` の 1 か所) の本文を書く。
   post は投稿した本文、edit は表示する版の本文を書き直し (削除済みなら書かない)、delete は消す。古い版と、競合で表示していない版には一致しない
-- 検索の文字列の語は `text` の `contains` の葉になる (「検索の文字列」)。3 文字に満たない語は全件を区切って読むので遅い (10 万件で 1 語 50〜60 ms)
+- 検索の文字列の語は `text` の `contains` の葉になる (「検索の文字列」)。1〜2 文字の語は、出現が少なければ語彙の表で速く引き、多ければ全件を区切って読む (10 万件で 1 語 50〜60 ms)
+- 検索の結果の本文の強調は、画面の側の `client-core/src/text-highlight.ts` (`findHighlightRanges`) が、本文を書記素のかたまり (`Intl.Segmenter`) ごとに同じ規則でそろえて、一致した箇所を元の本文の UTF-16 の位置で返す。
+  強調する語は `highlightWords` (除外の外と偶数回の除外の中の語)。描くのは vueutil の `UiHighlightedText`。Markdown などで描く側は、元の本文の位置を持つ文字の並びごとに範囲を重ねる。
+  Android の本体 (QuickJS) には `Intl` が無いので、client-core のほかのモジュールからの import を lint が拒む。かたまりごとのそろえが全体のそろえと違う文字では、強調が漏れうる (検索の結果は変わらない)
 - 表を捨てるときは、全文索引の仮想表 (影の表を含む) も捨てる (tsutil の `dropTable`。`db-format.ts` の `dropTables`)
 - ネイティブ版の SQLite にも FTS5 の trigram (3.34 以降) が要る。`recursive_triggers` は tsutil が接続を store に登録するときに有効にする (REPLACE で置き換わる行の削除のトリガーを動かすため)
 - 守る仕組み: `test/src/client-core/text-search.spec.ts` (spec のシナリオを node:sqlite と sqlite-wasm で、区切り・打ち切り・作り直し)、形式と収束の固定ファイル、
   `db-format.spec.ts` (仮想表と影の表の名前も記録のある持ち主のもの)、browser-check の検索の場面 (OPFS)
-- 状態: 実装済み (change `text-search`)
+- 状態: 実装済み (change `text-search`。短い語の語彙の表と強調は change `search-leftovers`)
 
 ### 検索の文字列
 
@@ -1115,7 +1128,11 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   - 見る人や日で意味が変わる語 (「自分」「今日」) は書けない。入力のときに絶対の値に置き換える (「ルーティングと URL」)
   - 理由: 共有した URL は端末の外に残り、後から意味を変えられない (2026-12-22 にナンさんが承認)
 - 読めない文字列は推測で直さず、理由と位置を返す。迷う書き方はエラーにする: エラーは後から意味を足せるが、一度通したものの意味は変えられない。
-  除外の `-` と、囲まない `and`・`not` は、後のために空けてある。囲まずに書けるタグの文字は、通す側を決める (`#a、 #b` を名前 `a、` のタグとして黙って通さない)
+  囲まない `and`・`not`、除外の `-` の直後の `-` と `or` は、後のために空けてある。囲まずに書けるタグの文字は、通す側を決める (`#a、 #b` を名前 `a、` のタグとして黙って通さない)
+- 除外: 条件 (タグ・`@名前:値`・語・囲んだ語・括弧) の直前の `-` (と `-` に見える U+2010〜U+2015・U+2212、全角の `－`) は、その条件に一致しないレコード (change `search-leftovers`)。
+  `-` と条件の間に空白は置けない。括弧を挟んだ `-(-a)` は書け、除外の除外として残す (`formatQuery` は `-(-#a)` と書く)。除外だけの文字列も書け、searchable のすべてのレコード (タグ・file・ユーザプラグインのレコードを含む) から引く。
+  囲まない語の先頭の長音符 `ー` は除外として読まない (後のために空けたまま)
+  - 理由: 文字列は URL に残るので、書き方と意味は戻せない (ナンさんの確認を受ける点。change `search-leftovers` の design の「ユーザーが判断する点」)
 - 条件は特定のワークスペースによらない (タグは ID でなく名前で持ち、DB を引かずに解ける)。横断検索は、同じ条件をワークスペースごとに引く
 - `@名前` と条件の対応は、同じファイルの 1 つの表に置く。考え直す条件: 2 つ目の `@名前` をプラグインが提供するとき (プラグインの宣言から集める形にする。文字列と解いた条件は変わらない)
 - 語は、本文の索引 (`text`) の `contains` の葉になり、本文の部分一致で引く (「本文の索引」。change `text-search`)。語の読み方は、使えるようにする前に決めた (2026-12-22 にナンさんが承認。change `query-words`):
@@ -1126,7 +1143,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     画面が「短い言葉が多いので、検索に時間がかかることがあります」と知らせる。3 文字以上の語は全文索引で速いので数えない (change `text-search`)
 - 条件の数と括弧の深さは 200 まで (SQLite の式の深さの上限を超えて SQL のエラーにならないように)。上げることはできるが、下げると残っている文字列がエラーになる
 - 守る仕組み: `test/src/client-core/query-language.spec.ts` (書き方の例ごとに条件とエラーを固定し、乱数の条件で往復を確かめる)。`formatQuery` は作った文字列を解いて元と比べ、違えば例外を投げる
-- 状態: 実装済み (change `query-language`、語の読み方は change `query-words`、語の検索は change `text-search`)。chat の timeline が `q` に使う (change `search-timeline`)
+- 状態: 実装済み (change `query-language`、語の読み方は change `query-words`、語の検索は change `text-search`、除外は change `search-leftovers`)。chat の timeline が `q` に使う (change `search-timeline`)
 
 ### ワークスペースを横断する検索
 

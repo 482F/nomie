@@ -601,14 +601,11 @@ describe('検索の画面', () => {
   })
 
   test('読めない文字列では理由と読めない所を出して件を描かず、検索欄で直せる', async () => {
-    const { wrapper } = await open('#a -#b')
+    const { wrapper } = await open('#a -')
     await waitUntil(() => wrapper.find('.query-error').exists())
-    expect(wrapper.find('.query-error').text()).toContain(
-      '除外 (- と ー)・and・not・記号だけの言葉はまだ使えません'
-    )
-    expect(wrapper.find('.query-error').text()).toContain('「-')
+    expect(wrapper.find('.query-error').text()).toBe('条件がありません (「-」)')
     expect(wrapper.find('.timeline').exists()).toBe(false)
-    expect(boxValue(wrapper)).toBe('#a -#b')
+    expect(boxValue(wrapper)).toBe('#a -')
 
     await box(wrapper).setValue('#a')
     await box(wrapper).trigger('keydown', { key: 'Enter' })
@@ -632,6 +629,19 @@ describe('検索の画面', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(wrapper.find('.query-unusable').exists()).toBe(true)
     expect(wrapper.find('.no-results').exists()).toBe(false)
+  })
+
+  test('件の本文で、除外の中に無い語の一致した箇所を強調する', async () => {
+    const marks = () =>
+      wrapper.findAll('.timeline-item .text mark').map((mark) => mark.text())
+    const { wrapper, router } = await open('WITH')
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a,with foo')
+    expect(marks()).toStrictEqual(['with', 'with'])
+    expect(itemTexts(wrapper)).toStrictEqual(['with a', 'with foo'])
+
+    await router.push({ query: { q: 'ith -foo or pla' } })
+    await waitUntil(() => itemTexts(wrapper).join() === 'with a,plain')
+    expect(marks()).toStrictEqual(['ith', 'pla'])
   })
 
   test('3 文字に満たない語が 3 つ以上なら時間がかかりうることを知らせ、検索の結果は描く', async () => {

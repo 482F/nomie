@@ -7,6 +7,7 @@ import {
   createTableDef,
   dropTable,
   fullTextIndexName,
+  fullTextVocabularyName,
   type SqlConnection,
 } from '@my/util/sql-store/interface.ts'
 import { openSqliteWasmInThisThread } from '@my/util/sql-store/sqlite-wasm.ts'
@@ -22,6 +23,7 @@ import type {
 } from '@nomie/client-core/plugin/type.ts'
 import {
   buildSearchSql,
+  chooseVocabularyLeaves,
   resolveSearchTree,
   searchSqlText,
   type SearchLeaf,
@@ -345,6 +347,26 @@ const notePluginDef = definePlugin()
         },
       },
     ],
+    /** 2 つの contains の or (1 つの条件の中に、全文索引で引く値と区切る値がある形を試す) */
+    orContains: (a: string, b: string): Queries => [
+      {
+        idColumn: notes.id,
+        condition: {
+          connection: 'or',
+          conditions: [
+            { column: notes.indexed, operator: 'contains', value: a },
+            { column: notes.indexed, operator: 'contains', value: b },
+          ],
+        },
+      },
+    ],
+    /** 全文索引のある列の値が等しい行 (contains でない条件は、語彙の表の候補にならない) */
+    equals: (value: string): Queries => [
+      {
+        idColumn: notes.id,
+        condition: { column: notes.indexed, operator: 'equal', value },
+      },
+    ],
     /** 文字列でない値の contains */
     numberContains: (): Queries => [
       {
@@ -426,7 +448,21 @@ describe('spec: 部分一致の条件', () => {
         noteLeaf('contains', 'indexed', value),
         lookup
       )
-      const { strings, values } = buildSearchSql(tree, { limit: 10 })
+      const vocabulary = await chooseVocabularyLeaves(
+        tree,
+        async ({ strings, values }) => {
+          const [row] = await sqlStore
+            .sql(strings, ...values)
+            .fetch<{ count: number }>()
+          return row!.count
+        }
+      )
+      const { strings, values } = buildSearchSql(
+        tree,
+        { limit: 10 },
+        new Map(),
+        vocabulary
+      )
       const rows = await sqlStore
         .sql(
           ['EXPLAIN QUERY PLAN ' + strings[0], ...strings.slice(1)],
@@ -439,12 +475,86 @@ describe('spec: 部分一致の条件', () => {
       }
     }
     const fts = fullTextIndexName(notes.indexed)
+    const vocabulary = fullTextVocabularyName(notes.indexed)
     const long = await plan('会議の')
     expect(long.text).toContain(`"${fts}" MATCH`)
     expect(long.detail).toContain(fts)
-    const short = await plan('会議')
-    expect(short.text).toContain('LIKE')
-    expect(short.text).not.toContain('MATCH')
+    for (const value of ['会議', '会']) {
+      const short = await plan(value)
+      expect(short.text).toContain(`"${vocabulary}" WHERE term >=`)
+      expect(short.text).not.toContain('LIKE')
+      expect(short.detail).toContain(vocabulary)
+    }
+  })
+
+  test('短い値は、本文の末尾と 3 文字に満たない本文でも、語彙の表で引き、区切らない', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('a', '了解', 1)
+    await note.operator.addMany('b', 'a', 1)
+    await note.operator.addMany('c', '会議の資料', 1)
+    const cases = [
+      ['了解', ['a-0']],
+      ['解', ['a-0']],
+      ['a', ['b-0']],
+      ['料', ['c-0']],
+      ['資料', ['c-0']],
+      ['議資', []],
+    ] as const
+    for (const [value, expected] of cases) {
+      expect(await ids(noteLeaf('contains', 'indexed', value))).toStrictEqual(
+        expected
+      )
+      expect(await ids(noteLeaf('contains', 'plain', value))).toStrictEqual(
+        expected
+      )
+    }
+    // plain (全文索引の無い列) だけを区切る。indexed は区切らない
+    const collectsBefore = gate.collects()
+    for (const [value] of cases) {
+      await ids(noteLeaf('contains', 'indexed', value))
+    }
+    expect(gate.collects()).toBe(collectsBefore)
+  })
+
+  test('空の値は、全文索引のある列でもない列でも、すべての行 (空の本文を含む) に一致する', async () => {
+    const { note, ids } = await setupNotes()
+    await note.operator.addMany('a', '', 1)
+    await note.operator.addMany('b', 'x', 1)
+    expect(await ids(noteLeaf('contains', 'indexed', ''))).toStrictEqual([
+      'a-0',
+      'b-0',
+    ])
+    expect(await ids(noteLeaf('contains', 'plain', ''))).toStrictEqual([
+      'a-0',
+      'b-0',
+    ])
+  })
+
+  test('1 つの条件の中に区切る値があれば、その要素を区切って集める', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('a', 'abcd', 1)
+    await note.operator.addMany('b', 'x\ufffdy', 1)
+    expect(await ids(noteLeaf('orContains', 'abc', 'x\ufffd'))).toStrictEqual([
+      'a-0',
+      'b-0',
+    ])
+    expect(gate.collects()).toBe(1)
+  })
+
+  test('足す文字や FTS5 が読み替える文字を含む値は、全文索引で引かずに区切る', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('a', 'x\ufffdy', 1)
+    await note.operator.addMany('b', 'x', 1)
+    for (const value of ['x\ufffd', '\ufffdy', 'x\ufffdy', '\ufdd0']) {
+      const before = gate.collects()
+      expect(await ids(noteLeaf('contains', 'indexed', value))).toStrictEqual(
+        await ids(noteLeaf('contains', 'plain', value))
+      )
+      expect(gate.collects()).toBeGreaterThan(before)
+    }
   })
 })
 
@@ -584,6 +694,68 @@ describe('遅い要素を区切って集める', () => {
     ).rejects.toThrow('aborted before')
   })
 
+  test('出現の多い短い値は区切って集める', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('many', 'x', 6000)
+    expect(await ids(noteLeaf('contains', 'indexed', 'x'))).toHaveLength(6000)
+    expect(gate.collects()).toBe(3)
+  })
+
+  test('語彙の表から読む出現は 1 回の検索で合わせて 5000 まで (別の値も、同じ値の並びも)', async () => {
+    const statements: string[] = []
+    const connection = openStatementGatedConnection(':memory:', async (sql) => {
+      statements.push(sql)
+    })
+    const { note, ids } = await setupNotes(connection)
+    await note.operator.addMany('x', 'x', 3000)
+    await note.operator.addMany('y', 'y', 3000)
+    const x = noteLeaf('contains', 'indexed', 'x')
+    const y = noteLeaf('contains', 'indexed', 'y')
+    const vocabulary = `"${fullTextVocabularyName(notes.indexed)}" WHERE term >=`
+    const last = () =>
+      statements.findLast((sql) => sql.includes('FROM "searchable_records"'))!
+
+    statements.length = 0
+    expect(await ids({ connection: 'or', children: [x, y] })).toHaveLength(6000)
+    // x は語彙の表、y は区切って集める (6000 行は 3 区切り)
+    expect(statements.filter(isCollectStatement)).toHaveLength(3)
+    expect(last().split(vocabulary)).toHaveLength(2)
+
+    // 別の値の出現は、それぞれの値の分だけ数える (3000 と 100 なら、どちらも語彙の表)
+    await note.operator.addMany('z', 'z', 100)
+    const z = noteLeaf('contains', 'indexed', 'z')
+    statements.length = 0
+    expect(await ids({ connection: 'or', children: [x, z] })).toHaveLength(3100)
+    expect(statements.filter(isCollectStatement)).toHaveLength(0)
+    expect(last().split(vocabulary)).toHaveLength(3)
+
+    statements.length = 0
+    expect(await ids({ connection: 'and', children: [x, x] })).toHaveLength(
+      3000
+    )
+    // 表は 6100 行なので 4 区切り
+    expect(statements.filter(isCollectStatement)).toHaveLength(4)
+    expect(last().split(vocabulary)).toHaveLength(2)
+  })
+
+  test('contains でない条件は、語彙の表の出現に数えない', async () => {
+    const gate = gatedCollect(Infinity)
+    const { note, ids } = await setupNotes(gate.connection)
+    await note.operator.addMany('x', 'x', 3000)
+    await note.operator.addMany('y', 'y', 3000)
+    expect(
+      await ids({
+        connection: 'or',
+        children: [
+          noteLeaf('equals', 'x'),
+          noteLeaf('contains', 'indexed', 'y'),
+        ],
+      })
+    ).toHaveLength(6000)
+    expect(gate.collects()).toBe(0)
+  })
+
   test('全文索引で引ける語だけの検索は区切らない', async () => {
     const gate = gatedCollect(Infinity)
     const { note, ids } = await setupNotes(gate.connection)
@@ -591,6 +763,39 @@ describe('遅い要素を区切って集める', () => {
     expect(await ids(noteLeaf('contains', 'indexed', 'abc'))).toHaveLength(rows)
     expect(gate.collects()).toBe(0)
   })
+})
+
+test('同じ条件の値の葉がもう一度現れて上限を超えたら、前の現れも語彙の表で引かない', async () => {
+  const condition = {
+    column: notes.indexed,
+    operator: 'contains' as const,
+    value: 'x',
+  }
+  const leaf = noteLeaf('contains', 'indexed', 'x')
+  const tree = {
+    connection: 'and' as const,
+    children: [
+      { leaf, queries: [{ idColumn: notes.id, condition }] },
+      { leaf, queries: [{ idColumn: notes.id, condition }] },
+    ],
+  }
+  const counts: number[] = []
+  const chosen = await chooseVocabularyLeaves(tree, async ({ values }) => {
+    counts.push(values.at(-1) as number)
+    return 3000
+  })
+  expect(chosen.size).toBe(0)
+  // 2 回目は残り (2000) + 1 件まで数える
+  expect(counts).toStrictEqual([5001, 2001])
+  // 出現がちょうど残りと同じなら語彙の表で引く
+  const exact = await chooseVocabularyLeaves(
+    tree.children[0]!,
+    async () => 5000
+  )
+  expect([...exact]).toStrictEqual([condition])
+  // 1 回だけなら語彙の表で引く
+  const once = await chooseVocabularyLeaves(tree.children[0]!, async () => 3000)
+  expect([...once]).toStrictEqual([condition])
 })
 
 test('本文の索引の表は、全文索引を持つ', () => {

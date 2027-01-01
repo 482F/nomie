@@ -7,7 +7,7 @@ import type { SearchLeaf, SearchTree } from './search.ts'
  * 検索の文字列 (URL の `q` とチャンネルの設定に残る) の書き方。規則の定義はこの 1 か所。
  *
  *   #タグ  @type:messages  語  "空白や括弧を含む語"  '同じく囲んだ語'
- *   空白 = かつ、or = または (かつを先に組む)、括弧で囲む。空の文字列はすべてのレコード
+ *   空白 = かつ、or = または (かつを先に組む)、括弧で囲む、条件の直前の - = 除外。空の文字列はすべてのレコード
  *
  * 迷ったらエラーにする。エラーにしたものは後から意味を足せるが、一度通したものの意味を変えると、残っている URL の指すものが変わる。
  * 条件は、特定のワークスペースにも、見る人にも、時刻にもよらない (同じ文字列を、横断検索が複数のワークスペースで使う)
@@ -22,8 +22,11 @@ export type QueryTerm =
   /** 本文の語 */
   | { kind: 'word'; text: string }
 
-/** 検索の条件。子の無い `and` はすべてのレコード */
-export type Query = QueryTerm | { connection: 'and' | 'or'; children: Query[] }
+/** 検索の条件。子の無い `and` はすべてのレコード。`not` は子の条件に一致しないレコード (除外) */
+export type Query =
+  | QueryTerm
+  | { connection: 'and' | 'or'; children: Query[] }
+  | { not: Query }
 
 /** 読めない理由 */
 export type QueryErrorReason =
@@ -31,7 +34,7 @@ export type QueryErrorReason =
   | 'unclosedQuote'
   /** 対の無い `(` か `)` */
   | 'unpairedParenthesis'
-  /** 条件があるはずの所に無い (中身の無い括弧、前か後に条件の無い `or`) */
+  /** 条件があるはずの所に無い (中身の無い括弧、前か後に条件の無い `or`、後ろに条件の無い除外の `-`) */
   | 'missingCondition'
   /** 値の無い `#`・`@名前:`・`""`・`''` と、タグの名前にすると空になる値 */
   | 'emptyValue'
@@ -44,7 +47,7 @@ export type QueryErrorReason =
   /** `@名前:値` の形でない */
   | 'invalidPrefix'
   /**
-   * 後で意味を足せるように空けてある書き方: 条件の先頭の `-`、囲まない `and`・`not`、
+   * 後で意味を足せるように空けてある書き方: 除外の `-` の直後の `-` と囲まない `or`、囲まない `and`・`not`、
    * 囲まない語の先頭の `ー`、文字も数字も含まない囲まない語 (`|`・`&` など)
    */
   | 'reserved'
@@ -77,6 +80,9 @@ export const shortQueryWordWarningThreshold = 3
  * そろえて空になる語は何も読まないので数えない
  */
 export function countShortQueryWords(query: Query): number {
+  if ('not' in query) {
+    return countShortQueryWords(query.not)
+  }
   if ('connection' in query) {
     return query.children.reduce(
       (sum, child) => sum + countShortQueryWords(child),
@@ -98,7 +104,7 @@ class QuerySyntaxError extends Error {
   }
 }
 
-/** `-` と、それに見える文字 (ハイフン・ダッシュ・マイナス)。条件の先頭では、後の除外のために空けてある */
+/** `-` と、それに見える文字 (ハイフン・ダッシュ・マイナス)。条件の直前では除外 */
 const dash = /^[-\u2010-\u2015\u2212]/u
 
 /** 長音符 (全角と半角)。囲まない語の先頭では、全角で打った除外の `-` と見分けられないので空けてある */
@@ -139,9 +145,9 @@ function toHalfWidth(text: string): string {
   )
 }
 
-/** 字句。条件か、`or` か、括弧 */
+/** 字句。条件か、`or` か、括弧か、除外の `-` (直後に条件か開き括弧が続く) */
 type Token = { start: number; end: number } & (
-  | { type: '(' | ')' | 'or' }
+  | { type: '(' | ')' | 'or' | '-' }
   | { type: 'term'; term: QueryTerm }
 )
 
@@ -223,7 +229,15 @@ function tokenize(text: string): Token[] {
       return { type: c, start, end: position }
     }
     if (dash.test(c)) {
-      throw new QuerySyntaxError('reserved', start, start + 1)
+      position++
+      const next = half.charAt(position)
+      if (isBoundary(position)) {
+        throw new QuerySyntaxError('missingCondition', start, position)
+      }
+      if (dash.test(next)) {
+        throw new QuerySyntaxError('reserved', position, position + 1)
+      }
+      return { type: '-', start, end: position }
     }
     if (c === '#') {
       position++
@@ -282,7 +296,12 @@ function tokenize(text: string): Token[] {
     if (/\s/u.test(text.charAt(position))) {
       position++
     } else {
-      tokens.push(readToken())
+      const token = readToken()
+      // 除外の `-` の直後の囲まない or は、後のために空けてある
+      if (token.type === 'or' && tokens.at(-1)?.type === '-') {
+        throw new QuerySyntaxError('reserved', token.start, token.end)
+      }
+      tokens.push(token)
     }
   }
   return tokens
@@ -314,7 +333,7 @@ export function parseQuery(text: string): ParsedQuery {
     const children = [parseOperand(depth)]
     for (;;) {
       const type = tokens[index]?.type
-      if (type !== 'term' && type !== '(') {
+      if (type !== 'term' && type !== '(' && type !== '-') {
         return connect('and', children)
       }
       children.push(parseOperand(depth))
@@ -323,6 +342,10 @@ export function parseQuery(text: string): ParsedQuery {
 
   function parseOperand(depth: number): Query {
     const token = tokens[index++]
+    if (token?.type === '-') {
+      // 字句に分けるときに、直後が条件か開き括弧であることを確かめてある
+      return { not: parseOperand(depth) }
+    }
     if (token?.type === 'term') {
       if (maxQueryTerms < ++terms) {
         throw new QuerySyntaxError('tooComplex', token.start, token.end)
@@ -387,6 +410,9 @@ function formatValue(value: string, kind: QueryTerm['kind']): string {
 
 /** 2 つの条件が等しいか */
 export function isSameQuery(a: Query, b: Query): boolean {
+  if ('not' in a || 'not' in b) {
+    return 'not' in a && 'not' in b && isSameQuery(a.not, b.not)
+  }
   if ('connection' in a || 'connection' in b) {
     return (
       'connection' in a &&
@@ -422,6 +448,13 @@ export function formatQuery(query: Query): string {
 }
 
 function toText(query: Query): string {
+  if ('not' in query) {
+    const text = toText(query.not)
+    // 除外の子が組み合わせか除外なら括弧で囲む (`--a` は書けない)
+    return 'connection' in query.not || 'not' in query.not
+      ? `-(${text})`
+      : `-${text}`
+  }
   if ('connection' in query) {
     return query.children
       .map((child) => {
@@ -442,6 +475,26 @@ function toText(query: Query): string {
     case 'word':
       return formatValue(query.text, query.kind)
   }
+}
+
+/**
+ * 条件から、本文で強調する語の一覧を求める (change search-leftovers の Decision 5)。除外の外の語と、偶数回の除外の中の語を、文字列の順に、同じ語を 1 つにして返す
+ */
+export function highlightWords(query: Query): string[] {
+  const words = new Set<string>()
+  function walk(q: Query, positive: boolean) {
+    if ('not' in q) {
+      walk(q.not, !positive)
+    } else if ('connection' in q) {
+      for (const child of q.children) {
+        walk(child, positive)
+      }
+    } else if (q.kind === 'word' && positive) {
+      words.add(q.text)
+    }
+  }
+  walk(query, true)
+  return [...words]
 }
 
 /** `@名前` が表す検索の条件。URL に出る名前はここのキーで決まる (query の関数の名前を変えても URL は変わらない) */
@@ -468,6 +521,9 @@ export function toSearchTree(query: Query): {
 } {
   const unusable: QueryTerm[] = []
   function convert(q: Query): SearchTree {
+    if ('not' in q) {
+      return { not: convert(q.not) }
+    }
     if ('connection' in q) {
       return { connection: q.connection, children: q.children.map(convert) }
     }

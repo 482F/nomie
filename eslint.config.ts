@@ -66,6 +66,11 @@ const corePatterns: ImportPattern[] = [
     message:
       'SQL は @my/util/sql-store/interface.ts の sqlStoreI 越しに使う。実装は使う側が選ぶ。',
   },
+  {
+    regex: '(^|/)text-highlight\\.ts$',
+    message:
+      'text-highlight.ts は画面の側だけが使う (Intl.Segmenter を使い、Android の本体の QuickJS には Intl が無い)。',
+  },
 ]
 
 /** client-web: test に依存しない */
@@ -81,7 +86,7 @@ const webPatterns: ImportPattern[] = [
  * つながないワークスペースの判定・ユーザーのプラグインの写しと読み込みと公開する API (change user-plugins。DB と接続を持たない))
  */
 const uiCoreModules =
-  '(terminal-channel/(connect|type|text-packet)|errors|workspace-key|handle|query-language|device-mark|host-start|plugin/type|local-workspace|plugin-api|plugin-format)\\.ts$|plugin/(definer|builtin)/|user-plugin/'
+  '(terminal-channel/(connect|type|text-packet)|errors|workspace-key|handle|query-language|text-highlight|device-mark|host-start|plugin/type|local-workspace|plugin-api|plugin-format)\\.ts$|plugin/(definer|builtin)/|user-plugin/'
 
 /** client-web: 接続 (pinipi のクライアント) は本体の Worker の入口だけが使う */
 const pinipiClientPattern: ImportPattern = {

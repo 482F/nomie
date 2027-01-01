@@ -4,6 +4,7 @@ import {
   findNonCanonicalTables,
   raw,
   fullTextIndexName,
+  fullTextVocabularyName,
   sqlTableName,
   type SqlStore,
 } from '@my/util/sql-store/interface.ts'
@@ -1067,10 +1068,14 @@ describe('DB の表と索引は記録のある持ち主のもの', () => {
             (columns) =>
               `${sqlTableName(def)}(${columns.map(({ name }) => name).join(',')})`
           ),
-          // 全文索引の仮想表と、FTS5 が作る影の表 (external content なので _content は無い)
+          // 全文索引の仮想表と、FTS5 が作る影の表 (contentless なので _content は無い) と、語彙の表
           ...def.fullTextIndexes.flatMap((column) => {
             const fts = fullTextIndexName(column)
-            return [fts, ...ftsShadowSuffixes.map((suffix) => fts + suffix)]
+            return [
+              fts,
+              ...ftsShadowSuffixes.map((suffix) => fts + suffix),
+              fullTextVocabularyName(column),
+            ]
           }),
         ])
       }

@@ -1629,7 +1629,7 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: '検索 (検索欄・タグを押す・戻る・再読み込み・語)',
+    name: '検索 (検索欄・タグを押す・戻る・再読み込み・語・除外・強調)',
     server: 'dev',
     async run(context, server, relay) {
       const name = await createOnRelay(server, relay.url, relay.pass)
@@ -1745,6 +1745,22 @@ const scenarios: Scenario[] = [
           await tab.page.locator('.query-slow').textContent(),
           '短い言葉が多いので、検索に時間がかかることがあります',
           'the warning of short words'
+        )
+
+        // 除外と強調: 語 message を含み、タグ a の付いていない件を描き、本文の語の箇所を強調する (除外の中の語は強調しない)
+        await box.fill('message -#a -"message 61"')
+        await box.press('Enter')
+        await pollLayout(
+          tab,
+          'searched with exclusion',
+          (layout) =>
+            texts(layout).join() ===
+            [60, 62, 63, 64, 65].map((i) => `message ${i}`).join()
+        )
+        expectEqual(
+          await tab.page.locator('.timeline-list .text mark').allTextContents(),
+          Array(5).fill('message'),
+          'the highlighted words'
         )
 
         // 読めない文字列は理由を出し、一覧を描かない

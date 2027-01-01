@@ -30,8 +30,8 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 #### Scenario: 読めない q
 
-- **WHEN** `chat/timeline?q=%23a%20-%23b` (`#a -#b`) を開く
-- **THEN** 除外はまだ使えないことが描かれ、件は描かれない
+- **WHEN** `chat/timeline?q=%23a%20-` (`#a -`) を開く
+- **THEN** 条件が無いことが描かれ、件は描かれない
 
 #### Scenario: まだ使えない条件
 
@@ -60,7 +60,7 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 ### Requirement: timeline の各件
 
-timeline は、`q` の検索の結果を (作成時刻, ID) の古い順に上から並べ SHALL る。message の件には投稿者 (null なら「名前なし」)・作成時刻・本文 (改行を保つ)・編集済みと競合の印と、付いているタグ (名前の順に `#表示名`。タグごとに区切りの見える要素) を出 SHALL し、
+timeline は、`q` の検索の結果を (作成時刻, ID) の古い順に上から並べ SHALL る。message の件には投稿者 (null なら「名前なし」)・作成時刻・本文 (改行を保つ。`q` の強調する語 (query-language を参照) の一致した箇所 (builtin-text の「一致した箇所」) を強調する)・編集済みと競合の印と、付いているタグ (名前の順に `#表示名`。タグごとに区切りの見える要素) を出 SHALL し、
 message 以外の件には、作成時刻と「表示できない record」とその type を出 SHALL す。
 message の件の作成時刻は、その件の 1 件へのリンク (`r/messages/<id>`) に SHALL する。
 各件のタグは、そのタグの検索 (`chat/timeline?q=#<名前>`) へのリンクに SHALL する。今の検索には足さず、置き換える。
@@ -101,6 +101,11 @@ message の件の作成時刻は、その件の 1 件へのリンク (`r/message
 
 - **WHEN** タグを付けた message が 1 件あるワークスペースで、空の `q` の timeline を開く
 - **THEN** message の件と、「表示できない record」と `tags` の件が描かれる
+
+#### Scenario: 本文の強調
+
+- **WHEN** 本文 `会議の資料と議事録` の message があるワークスペースで、`会議 -議事 or 資料` の timeline を開く
+- **THEN** 件の本文の `会議` と `資料` が強調され、`議事` は強調されない
 
 ### Requirement: 開いたときと読み足し
 

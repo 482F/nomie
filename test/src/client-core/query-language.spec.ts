@@ -7,6 +7,7 @@ import {
 } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import {
   formatQuery,
+  highlightWords,
   isSameQuery,
   countShortQueryWords,
   maxQueryTerms,
@@ -28,6 +29,7 @@ const type = (value: string): Query => ({
 })
 const and = (...children: Query[]): Query => ({ connection: 'and', children })
 const or = (...children: Query[]): Query => ({ connection: 'or', children })
+const not = (query: Query): Query => ({ not: query })
 
 /** 解いた条件。読めなければ失敗 */
 function parse(text: string): Query {
@@ -131,6 +133,18 @@ describe('spec: 条件の組み合わせ', () => {
     ['  #a\n#b\t', and(tag('a'), tag('b'))],
     ['', and()],
     ['　 ', and()],
+    // 除外
+    ['#a -#b', and(tag('a'), not(tag('b')))],
+    ['#a −#b', and(tag('a'), not(tag('b')))],
+    ['#a －#b', and(tag('a'), not(tag('b')))],
+    ['—a ‐b', and(not(word('a')), not(word('b')))],
+    ['-"c d" or -(#e #f)', or(not(word('c d')), not(and(tag('e'), tag('f'))))],
+    ['-#a', not(tag('a'))],
+    ['-@type:messages', not(type('messages'))],
+    ["-'x'", not(word('x'))],
+    ['-(-#a)', not(not(tag('a')))],
+    ['a-b c-', and(word('a-b'), word('c-'))],
+    ['-a or b', or(not(word('a')), word('b'))],
   ])('%j', (text, expected) => {
     expect(parse(text)).toStrictEqual(expected)
   })
@@ -199,10 +213,18 @@ describe('spec: 読めない文字列', () => {
     ['@:a', 'invalidPrefix', '@'],
     ['@Type:a', 'invalidPrefix', '@'],
     ['@型:a', 'invalidPrefix', '@'],
-    ['#a -#b', 'reserved', '-'],
-    ['#a −#b', 'reserved', '−'],
-    ['－a', 'reserved', '－'],
-    ['—a', 'reserved', '—'],
+    ['#a - #b', 'missingCondition', '-'],
+    ['#a -', 'missingCondition', '-'],
+    ['(-)', 'missingCondition', '-'],
+    ['--a', 'reserved', '-'],
+    ['-−a', 'reserved', '−'],
+    ['-or a', 'reserved', 'or'],
+    ['-OR a', 'reserved', 'OR'],
+    ['-and a', 'reserved', 'and'],
+    ['-not a', 'reserved', 'not'],
+    ['-ーa', 'reserved', 'ー'],
+    ['-|', 'reserved', '|'],
+    ['a or -', 'missingCondition', '-'],
     ['#a and #b', 'reserved', 'and'],
     ['not #a', 'reserved', 'not'],
     ['#a ＡＮＤ #b', 'reserved', 'ＡＮＤ'],
@@ -269,6 +291,9 @@ describe('spec: 条件から文字列を作る', () => {
     [and(), ''],
     [or(and(tag('a'), tag('b')), tag('c')), '#a #b or #c'],
     [and(tag('a'), or(tag('b'), tag('c'))), '#a (#b or #c)'],
+    [and(tag('a'), not(or(tag('b'), tag('c')))), '#a -(#b or #c)'],
+    [not(word('-x')), '-"-x"'],
+    [not(not(tag('a'))), '-(-#a)'],
   ])('%j → %s', (query, text) => {
     expect(formatQuery(query)).toBe(text)
   })
@@ -278,6 +303,7 @@ describe('spec: 条件から文字列を作る', () => {
     ['中に子の無い or', and(tag('a'), or())],
     ['中に子の無い and', or(tag('a'), and())],
     ['子が 1 つの and', and(tag('a'))],
+    ['子の無い and の除外', not(and())],
     ['規則の形でないタグの名前', tag('Foo')],
     ['空の名前', tag('')],
     ['空の値', type('')],
@@ -303,6 +329,9 @@ describe('spec: 条件から文字列を作る', () => {
       tag('b'),
       word('a'),
       word('b'),
+      not(word('a')),
+      not(word('b')),
+      not(not(word('a'))),
       type('a'),
       type('b'),
       { kind: 'prefix', prefix: 'a', value: 'a' },
@@ -344,15 +373,19 @@ describe('spec: 条件から文字列を作る', () => {
           return word(text())
       }
     }
-    const tree = (depth: number): Query =>
-      depth === 0 || random(3) === 0
-        ? leaf()
-        : {
-            connection: random(2) === 0 ? 'and' : 'or',
-            children: Array.from({ length: 2 + random(2) }, () =>
-              tree(depth - 1)
-            ),
-          }
+    const tree = (depth: number): Query => {
+      const query: Query =
+        depth === 0 || random(3) === 0
+          ? leaf()
+          : {
+              connection: random(2) === 0 ? 'and' : 'or',
+              children: Array.from({ length: 2 + random(2) }, () =>
+                tree(depth - 1)
+              ),
+            }
+      // 除外 (除外の除外も) を混ぜる
+      return random(4) === 0 ? not(random(3) === 0 ? not(query) : query) : query
+    }
     for (let i = 0; i < 20000; i++) {
       const query = tree(3)
       const search = new URLSearchParams({ q: formatQuery(query) }).toString()
@@ -369,6 +402,15 @@ describe('spec: 条件から文字列を作る', () => {
         })
       }
     }
+  })
+})
+
+describe('spec: 強調する語', () => {
+  test('除外の外と、偶数回の除外の中の語を、文字列の順に、同じ語を 1 つにして返す', () => {
+    expect(
+      highlightWords(parse('会議 #a (資料 or -議事) -(x or -(y)) 会議'))
+    ).toStrictEqual(['会議', '資料', 'y'])
+    expect(highlightWords(parse('#a @type:messages'))).toStrictEqual([])
   })
 })
 
@@ -449,6 +491,47 @@ describe('spec: 検索の実行器の木にする', () => {
     expect((await search('"m 1"')).found).toStrictEqual([])
   })
 
+  test('除外で引く', async () => {
+    const { search } = await setup([
+      ['会議', 'x'],
+      ['雑談', 'x', 'y'],
+      ['会議の資料'],
+    ])
+    // 同じ時刻に投稿した件の並びは ID で決まるので、並べ替えて比べる
+    const found = async (text: string) => (await search(text)).found.toSorted()
+    expect(await found('#x -#y')).toStrictEqual(['会議'].toSorted())
+    expect(await found('@type:messages -#x')).toStrictEqual(
+      ['m1', 'm2', 'm3', 'm4', '会議の資料'].toSorted()
+    )
+    expect(await found('@type:messages -会議')).toStrictEqual(
+      ['m1', 'm2', 'm3', 'm4', '雑談'].toSorted()
+    )
+    expect(await found('@type:messages -(#a or 会議)')).toStrictEqual(
+      ['m3', 'm4', '雑談'].toSorted()
+    )
+    expect(await found('@type:messages -(-#c)')).toStrictEqual(
+      ['m3'].toSorted()
+    )
+    // 除外だけの検索は、message 以外のレコード (タグ) も返す
+    expect(await found('-#a')).toStrictEqual(
+      [
+        'm3',
+        'm4',
+        '会議',
+        '会議の資料',
+        '雑談',
+        ...Array(5).fill('tags'),
+      ].toSorted()
+    )
+    const unusable = await search('@type:messages -@foo:1')
+    expect(unusable.found.toSorted()).toStrictEqual(
+      ['m1', 'm2', 'm3', 'm4', '会議', '雑談', '会議の資料'].toSorted()
+    )
+    expect(unusable.unusable).toStrictEqual([
+      { kind: 'prefix', prefix: 'foo', value: '1' },
+    ])
+  })
+
   test('知らない @名前 は、何にも一致せず、まだ使えない条件として返る', async () => {
     const { search } = await setup()
     expect(await search('#a @foo:1')).toStrictEqual({
@@ -467,6 +550,12 @@ describe('spec: 検索の実行器の木にする', () => {
     }
     expect((await search(wide)).found).toStrictEqual(['m1', 'm2'])
     expect((await search(deep)).found).toStrictEqual(['m1', 'm2'])
+    // 括弧ごとに除外にした形 (否定の分だけ SQL の式が深くなる)
+    let negated = '#a'
+    for (let i = 1; i < maxQueryTerms; i++) {
+      negated = i % 2 === 0 ? `#a or -(${negated})` : `#a -(${negated})`
+    }
+    expect((await search(negated)).found).toBeInstanceOf(Array)
   })
 })
 

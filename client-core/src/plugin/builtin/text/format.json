@@ -5,10 +5,11 @@
       "types": { "id": "string", "source": "string", "text": "string" },
       "sql": [
         "CREATE TABLE \"t\"(\"id\" TEXT NOT NULL,\"source\" TEXT NOT NULL,\"text\" TEXT NOT NULL,PRIMARY KEY(\"source\",\"id\"))STRICT",
-        "CREATE VIRTUAL TABLE \"t fts(text)\" USING FTS5(\"text\",CONTENT='t',TOKENIZE='trigram case_sensitive 1')",
-        "CREATE TRIGGER \"t fts(text) insert\" AFTER INSERT ON \"t\" BEGIN INSERT INTO \"t fts(text)\"(ROWID,\"text\")VALUES(NEW.ROWID,NEW.\"text\"); END",
-        "CREATE TRIGGER \"t fts(text) delete\" AFTER DELETE ON \"t\" BEGIN INSERT INTO \"t fts(text)\"(\"t fts(text)\",ROWID,\"text\")VALUES('delete',OLD.ROWID,OLD.\"text\"); END",
-        "CREATE TRIGGER \"t fts(text) update\" AFTER UPDATE ON \"t\" BEGIN INSERT INTO \"t fts(text)\"(\"t fts(text)\",ROWID,\"text\")VALUES('delete',OLD.ROWID,OLD.\"text\"); INSERT INTO \"t fts(text)\"(ROWID,\"text\")VALUES(NEW.ROWID,NEW.\"text\"); END"
+        "CREATE VIRTUAL TABLE \"t fts(text)\" USING FTS5(\"text\",CONTENT='',CONTENTLESS_DELETE=1,TOKENIZE='trigram case_sensitive 1')",
+        "CREATE VIRTUAL TABLE \"t fts(text) vocab\" USING FTS5VOCAB('t fts(text)','instance')",
+        "CREATE TRIGGER \"t fts(text) insert\" AFTER INSERT ON \"t\" BEGIN INSERT INTO \"t fts(text)\"(ROWID,\"text\")VALUES(NEW.ROWID,NEW.\"text\" || CHAR(64976,64976)); END",
+        "CREATE TRIGGER \"t fts(text) delete\" AFTER DELETE ON \"t\" BEGIN DELETE FROM \"t fts(text)\" WHERE ROWID = OLD.ROWID; END",
+        "CREATE TRIGGER \"t fts(text) update\" AFTER UPDATE ON \"t\" BEGIN DELETE FROM \"t fts(text)\" WHERE ROWID = OLD.ROWID; INSERT INTO \"t fts(text)\"(ROWID,\"text\")VALUES(NEW.ROWID,NEW.\"text\" || CHAR(64976,64976)); END"
       ]
     }
   }

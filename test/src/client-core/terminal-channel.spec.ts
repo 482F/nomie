@@ -673,14 +673,14 @@ describe('ハンドルの検索', () => {
   test('打ち切りの信号を中止すると、本体の検索が打ち切られて reject する。中止済みの信号では本体に送らずに失敗する', async () => {
     const { terminal, storage } = await setup()
     const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
-    await plugins.message.operator.post('ab', [])
+    await plugins.message.operator.post('a\ufffdb', [])
     const actorId = firstCreatedFolder(storage)
-    // 2 文字の語は区切って集める遅い検索になる (本体の検索は区切りの前で打ち切りを見る)
+    // 全文索引で引けない文字 (U+FFFD) を含む語は、区切って集める遅い検索になる (本体の検索は区切りの前で打ち切りを見る)
     const shortWord: SearchTree = {
       kind: 'index',
       name: 'text',
       query: 'contains',
-      args: ['ab'],
+      args: ['a\ufffd'],
     }
 
     const stopped = storage.gate.stop({
