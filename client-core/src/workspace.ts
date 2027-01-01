@@ -204,6 +204,8 @@ export type LoadedPluginInfo = {
   deviceFns: string[]
   /** 端末の部分の、画面から呼ぶ読むだけの関数の名前 */
   deviceReads: string[]
+  /** 送り手が送ってよい type の名前 (`.sendable`。change sender) */
+  sendable: string[]
 }
 
 /** ハンドルの event。detail はどれも JSON の値 */
@@ -494,6 +496,7 @@ export async function openWorkspace({
       coreFns: Object.keys(plugin.core),
       deviceFns: devices.fnsOf(name).actions,
       deviceReads: devices.fnsOf(name).reads,
+      sendable: [...plugin.sendable],
     })
   )
 

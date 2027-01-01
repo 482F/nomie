@@ -106,6 +106,7 @@ export type { HandleBlobs } from './blobs.ts'
 export type { DeviceLocalEntry } from '../device/device-local.ts'
 export type { RingingItem } from './type.ts'
 export type { FiringScope } from '../firing/type.ts'
+export type { SenderListing } from '../workspace.ts'
 
 /** 画面の側のハンドルの event */
 export type WorkspaceHandleEvents = {
@@ -404,6 +405,14 @@ function createHandle(state: HandleState, requester: BlobRequester) {
     /** 読み込んだプラグイン (依存先を含む) の名前 (写し) */
     getPluginNames(): string[] {
       return [...plugins.keys()]
+    },
+    /** 読み込んだプラグインが、送り手が送ってよいと宣言した type (写し。プラグインの名前の順、その中は宣言の順。change sender) */
+    getSendableTypes(): { plugin: string; type: string }[] {
+      return [...plugins.values()]
+        .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .flatMap(({ name, sendable }) =>
+          sendable.map((type) => ({ plugin: name, type }))
+        )
     },
     /** ログイン中のユーザ (写し) */
     getUser(): string | null {

@@ -6,6 +6,7 @@ import {
 } from '@nomie/client-core/registration-password.ts'
 import type { TerminalPort } from '@nomie/client-core/terminal-channel/type.ts'
 import { startRelayServer } from './c2c.ts'
+import { feedPluginDef } from './sendable-plugin.ts'
 import type {
   HostWorkerCommand,
   HostWorkerData,
@@ -30,7 +31,9 @@ import {
  */
 
 const data = workerData as HostWorkerData
-const plugins = Object.values(builtinPluginDefs)
+const plugins = data.sendablePlugin
+  ? [...Object.values(builtinPluginDefs), feedPluginDef]
+  : Object.values(builtinPluginDefs)
 
 /** 最初の登録を作る (開いてから閉じ、`missing` の項目のワークスペース DB を、`localMissing` の項目の端末固有の DB を消す) */
 async function register(

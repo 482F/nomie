@@ -92,7 +92,7 @@
   - `src/shell/`: 外枠。`url.ts` (route の名前と URL の組み立て、URL から登録を探す `findWorkspace`。部品は文字列で URL を書かない (eslint))、`router.ts`、`plugins.ts` (開くときの定義の組)、
     `labels.ts` (接続の状態と失敗の文言)、`ShellRoot.vue` (つなぐ間・用意の失敗・閉じたときの全体の差し替え)、`ConnectedShell.vue` (`provideTerminal` してから `RouterView`)、
     `HomePage.vue` (`#/`: 一覧 `EntryItem.vue` (接続の設定を変える `ConnectionForm.vue`)・開く・作る `WorkspaceForm.vue`)、`WorkspacePage.vue` (URL から登録を探し、外枠 `WorkspaceHeader.vue`・選ばせる・開くフォーム)、
-    `LoginDialog.vue`、`NotFoundPage.vue`、`BackgroundSyncSettings.vue` (Android 版だけの裏での同期の設定。振る舞いは `use-background-sync.ts`、ネイティブの側との口と答えの検査は `background-sync.ts`。口は `main.ts` が provide し、無ければ何も描かない)、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)、`reload.ts` (ページの読み直し)、
+    `LoginDialog.vue`、`SendersPanel.vue` (送り手の一覧・登録・資格のコピー・取り消し。振る舞いは `use-senders.ts`。change sender)、`NotFoundPage.vue`、`BackgroundSyncSettings.vue` (Android 版だけの裏での同期の設定。振る舞いは `use-background-sync.ts`、ネイティブの側との口と答えの検査は `background-sync.ts`。口は `main.ts` が provide し、無ければ何も描かない)、`ui-plugins.ts` (UI プラグインの登録・既定の画面・1 件の type から画面への表)、`record-types.ts` (1 件へのリンクにできる type)、`ScreenHost.vue` (画面の置き場所)、`reload.ts` (ページの読み直し)、
     `confirm.ts` (確かめのダイアログ `askConfirm`。Tauri の PC 版の `window.confirm` は Promise を返すので、画面は `window.confirm` を直接使わない (eslint))、`unsaved.ts` (保存していない編集をタブの外枠に届ける `useUnsavedChanges`)。
     `tabs/` は Tauri 版の画面の中のタブ (change `tab-shell`): `TabbedShell.vue` (タブの帯・重ねて隠す・新しいタブで開く・残したタブを戻す)、`TabPane.vue`、`tab-router.ts` (タブごとのメモリの履歴と router の provide)、
     `tab-list.ts` (残す形と検査)、`session.ts` (タブを残す口 `TabSessionStore`)、`back-key.ts` (Android の戻るキーの口)、`quit.ts` (PC のトレイの「終了」の前の確かめの口)。`src/ui`・`src/shell` は `location`・`history` を使わない (eslint)
@@ -123,7 +123,7 @@
   - DOM の描画と入力のテスト (`*.dom.spec.ts`) は、`test/src/helper/dom.ts` の `startHost` で本体の側を `node:worker_threads` の Worker (`helper/host-worker.ts`。型は `helper/host-worker-type.ts`) に起こし、
     MessagePort の向こうの画面の側の端末の層を受け取る (Worker の中で中継サーバ・作る要求で接続を切るサーバを立て、最初の登録 (DB の無いものも) を作れる。`close`・`end` で本体の側を閉じる・終える)。
     `mountShell(terminal, path)` で外枠を hash history の router ごと mount する (Tauri 版のタブ付きの外枠は `mountTabbedShell(terminal, tabSession)`。アプリに router を入れない。残す口は `memoryTabSession`)。Worker はテストごとに `afterEach` で終える。
-    `*.dom.spec.ts` と `helper/dom.ts` の import は許す一覧で縛る (本体の側を同じプロセスで動かさない。eslint)。使い方の例は `test/src/client-web/shell/HomePage.dom.spec.ts`
+    `*.dom.spec.ts` と `helper/dom.ts` の import は許す一覧で縛る (本体の側を同じプロセスで動かさない。eslint)。送り手に送らせてよい type を宣言したテスト用のプラグインは `helper/sendable-plugin.ts` (Worker の `sendablePlugin` で開ける)。使い方の例は `test/src/client-web/shell/HomePage.dom.spec.ts`
   - `test/src/helper/terminal.ts` の `setupTerminal` で、本体の端末の層と、Node の MessageChannel の向こうの画面の側の端末の層を用意できる (`connectAnother` で 2 本目の通り道)。
     保存先の口を渡せる (省略するとメモリの `createMemoryStorage`)。`setupFileTerminal` はファイルの保存先の口 (`createFileStorage`。一時ディレクトリの node:sqlite) で用意し、
     `restart` で本体の端末の層を閉じて同じ保存先で用意し直せる (登録の永続化のテスト)。保存先の口は、口の呼び出しと文を門 (`storage.gate.stop`) で止めて放せ (途中に閉じるテスト)、

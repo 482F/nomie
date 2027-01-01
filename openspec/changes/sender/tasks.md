@@ -27,7 +27,10 @@
 - [x] 2.6 ハンドルの `registerSender`・`revokeSender`・`listSenders` と、接続したときと `sender` の `changed` での取り消しの後追い。`eslint.config.ts` の `operateAs` の規則の文言と CLAUDE.md を、送り手の登録でも使う形に直す。境 (`terminal-channel/`) を越える口
 - [x] 2.7 パッケージ `sender/` (`@nomie/sender`: `initSender`・`openSender`・`send`・`flush`・`setServerUrl`。公開の口を 1 本の列に通す。送り手の DB を形式の記録で照合する)。`eslint.config.ts` に境界 (Node だけ。client-web と test を import しない)
   - 送り手の DB は内部の DB の種類 `sender` (表 `sender_config`・`sender_seq`・`sender_outbox`) として `internal-tables.ts` に足し、`internal-tables.json` を手で直した。資格の形 (`nomie-sender.1.`) は `client-core/src/sender-credential.ts` (登録の側も使う)
-- [ ] 2.8 client-web の送り手の画面 (vueutil の部品。足りない部品は vueutil に足す)
+- [x] 2.8 client-web の送り手の画面 (vueutil の部品。足りない部品は vueutil に足す)
+  - 外枠の「送り手」(sender を読み込んだワークスペースだけ) から開く `SendersPanel.vue`。振る舞いは `use-senders.ts` (一覧を sender の `watch` と接続の変化で読み直す・送る前に分かる理由を日本語で出す・資格は閉じるまで持つ・コピー)。
+    送ってよい type を選ぶために、ハンドルに `getSendableTypes()` (読み込んだプラグインの `.sendable` の写し) を足した。vueutil に足した部品は無い。
+    DOM のテストは、送り手に送らせてよい type を宣言したテスト用のプラグイン (`test/src/helper/sendable-plugin.ts`。DOM のテストが import できる一覧に足した) を、本体の Worker の `sendablePlugin` で開けるようにして試す
 
 ## 3. 確認
 

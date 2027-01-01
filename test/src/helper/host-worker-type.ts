@@ -24,6 +24,8 @@ export type HostWorkerData = {
   relayPort?: number
   /** 作る要求で接続を切るサーバを立てる */
   droppingServer?: boolean
+  /** 開けるプラグインに、送り手に送らせてよい type を宣言したテスト用のもの (helper/sendable-plugin.ts) を足す */
+  sendablePlugin?: boolean
   /** 最初に作っておく登録 (登録した順) */
   entries?: InitialEntry[]
   /**
