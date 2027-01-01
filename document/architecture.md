@@ -721,6 +721,28 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 守る仕組み: 中身と入れる条件のテスト (`test/src/client-web/csp.spec.ts`)、違反をページの console.error に出す (browser-check のビルドしたもののシナリオが落ちる。browser-check は `check` に入らない)
 - Tauri 版の CSP は別に決める (backlog)
 
+### 本文の Markdown
+
+- message の本文 (timeline の各件と 1 件の画面の閲覧) を Markdown として描く (change `markdown-render`、2027-01-01)。描き方は vueutil の `src/components/markdown/render-markdown.ts` の 1 か所、部品は `UiMarkdown`。
+  nomie は本文の部品 `client-web/src/ui/chat/MessageBody.vue` を置く。
+  - 状態: 実装済み。解析は markdown-it (vueutil の依存。nomie の lockfile には載らず、依存の検査は vueutil の `scan:deps`)
+  - 書き方: CommonMark と GFM の表・打ち消し線、1 つの改行も改行 (`breaks`)、本文の中の HTML は文字のまま、記号の置き換えなし。
+    自動のリンクは `http://`・`https://`・`mailto:` で始まる語と `<...>` だけ。自動のリンクの文字は書いたまま (punycode を Unicode に直さない)
+  - 描き方: token を Vue の VNode にする。HTML の文字列と `v-html` は使わない。要素はすべて `element()` で作り、要素と要素ごとの属性の表 (`elementAttributes`) の外は型で拒む
+    (広げた object の余分なキーは型で拒めない)。理由: 本文は同期した ally も書くので、解析器やサニタイザの設定の抜けが要素や属性の差し込みにならないようにする (CSP は dev と Tauri 版に入らず、要素や属性の差し込みは止めない)
+  - リンク: `http:`・`https:`・`mailto:` だけ。href は解釈した URL (host は punycode。`https:evil.example` の相対化を防ぐ)、利用者名やパスワードの付いた URL はリンクにしない、
+    title の 1 行目に先の URL、`target="_blank"`・`rel="noopener noreferrer"`。画像は読み込まず、「画像: 代わりの文字」の画像の URL へのリンクにする
+  - Tauri 版: 既定のブラウザで開く口が無いので、`MessageBody.vue` が何もしない `openLink` を渡し、押しても何もしない。
+    Android は webview が 1 つで、`target="_blank"` を同じ webview の中の移動にし、外のページが nomie を置き換えて本体も止まりうる (Tauri 2.13・wry 0.58 のソースで読んだ。実機では確かめていない。Windows の WebView2 は新しい窓を既定で開かない)
+  - ユーザーの判断 (2027-01-01、推奨どおり): Tauri 版のリンクは開かない、見た目と違う先へのリンクと似た文字の host は受け入れる (守りは title だけ。指で押す画面では出ない)、
+    今の本文の見え方が CommonMark どおりに変わる (字下げが詰まる、`---` の上の行が見出しになる など)、本文の `#タグ` は文字のまま
+  - 前提: 描くたびに解析する (件ごとの computed。500 件の VNode 作りで約 45 ms、node)。電話での時間は測っていない
+  - 考え直す条件: opener を足すとき (`MessageBody.vue` の関数を opener にし、Rust の側で webview の外への移動を止める。backlog)、画像を貼りたいとき (file の中身を本文から指す書き方と一緒に)、
+    本文の `#タグ` や検索の語の強調を足すとき (描き方の `leaf` の、文字を出す case に差し込む。記号をまたぐ語は強調できない)
+  - 守る仕組み: vueutil の `render-markdown.spec.ts` (書き方・HTML・リンク・画像、30 種の書き方を 300 通りに組み合わせて描いた木を要素と属性の表と照らす、`element` の型を `@ts-expect-error` で固定)、
+    `UiMarkdown.browser.spec.ts` (スクリプトが走らない・画像を読み込まない)、VRT。nomie の `timeline.dom.spec.ts`・`note.dom.spec.ts` (Tauri 版に見せて、リンクの既定の動きが止まること)。
+    外のリンクを描くほかの箇所が `openLink` を渡し忘れても落とす仕組みは無い (今は本文のほかに無い)
+
 ### プラグインの 3 つの面
 
 - プラグインを、使う側ごとに 3 つの面に分けて渡す。
@@ -1344,7 +1366,7 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   (下の「ユーザーのプラグイン」。名前が `<作者>.<名前>` でない・重なる写しは加えずに、その写しの失敗とする)。
 - 付け外しの連打は、保留中の状態を持つ汎用の composable でまとめ、差し引きだけを operator に渡す (「履歴の保持と新規参加」)。
 - note の 1 件の画面 (`client-web/src/ui/note/`): 振る舞いは `use-note.ts` (読む件・`can` による操作の出し分け・編集とまとめの状態・削除の確かめ)、部品は描いて確かめのダイアログを出すだけ。
-  本文は文字のまま出す (Markdown は [3] の残り)。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
+  閲覧の本文は Markdown として描く (下の「本文の Markdown」)。編集の欄と競合のまとめの本文は文字のまま。部品は `id` ごとに作り直す (前の件の編集の状態を持ち越さない)。
   - タグの付け外し (`use-note-tags.ts`): ログイン中で削除済みでない件だけ、各タグの外すボタン (tag の `detach`) と入力欄 (Enter で `addTagByName`) を出す。
     本文の保存を待たずにその場で operator を呼び、呼んでいる間は重ねて呼ばない (連打をまとめる汎用の composable は未実装)。付けたタグは watch の読み直しで並ぶ (change `note-tags`)
   - 守る仕組み: `use-note.spec.ts` (node。届いていない版は `joinProbe` で受信させる)、`note.dom.spec.ts`、browser-check の「note の画面」 (アドレス欄で URL を直してやめる・beforeunload は chromium でだけ確かめる)

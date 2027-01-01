@@ -257,7 +257,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
    message の core の `getTimelineRange` の `side`。
    投稿の後のタグの付け外しは、1 件の画面に足した (2026-12-23。change `note-tags`。外すボタンと入力欄、ログイン中で削除済みでない件だけ。付けるのは tag の公開面を順に呼ぶ `addTagByName`)。
    残したもの: タグの入力の補完、下書きの保存 (新しいタブで件を開くと元のタブが使えなくなり、未保存の本文も消える)、
-   Markdown の描画と note のリンク・バックリンク、type ごとの見せ方を選べる表、語の単位のマージ (改行の少ない文章で食い違いが多ければ)、
+   note のリンク・バックリンク (Markdown の描画は済み。2027-01-01、change `markdown-render`)、type ごとの見せ方を選べる表、語の単位のマージ (改行の少ない文章で食い違いが多ければ)、
    途中の版が届いていないときの見かけの競合 (今は知らせるだけ)、追従に戻ったら `at` を外す今の形でよいか (試用してから)
 
 - 決めた未決事項 (2026-11-12、explore でユーザーと確認)
@@ -646,6 +646,7 @@ change `device-local-timer` (2026-12-28) で、端末固有の設定・鳴らす
 2. Android と PC の鳴らす土台 (`openspec/changes/device-local-timer/firing-native-draft.md`)。最初に、QuickJS の本体から JNI で `:ring` の ContentProvider に書けることと逆の知らせ、
    アプリの更新の後の予約、Chronometer の逆算を moto g24 で確かめる。前提の枝 (トレイ・`background-sync-core`・`media-alarm-proto`) を入れる順も決める
 3. タイマー `f482.clock` (`482f/nomie-plugins` の `plugins/clock/`。`openspec/changes/device-local-timer/clock-timer-draft.md`)。アラームを同じプラグインに足し、リマインダーは別のプラグイン
+
 - `482f/nomie-plugins` に eslint の設定を入れ、規則 `nomie/device-local-reason` を有効にする (change の tasks 2.3。nomie の `@nomie/eslint-rules` を読む)。手本 (`nomie-plugin-sample`) にも eslint を入れる
 - ワークスペースからプラグインを外す操作 (ログに残るそのプラグインの operation・ほかの端末・依存するプラグインの扱いを決める)。外せば、開くときの端末固有の設定の片付けがそのまま「外したら消す」になる
 - 鳴らす土台の残り: PC の自動起動、端末の最初のロック解除の前の予約し直し (direct boot)、mp3 の音、スヌーズ
@@ -666,6 +667,9 @@ change `device-local-timer` (2026-12-28) で、端末固有の設定・鳴らす
 - Linux: 2026-12-23 に Claude の環境で試し、WebKitGTK の OPFS と Storage API を入れるコードを `lib.rs` に足した。WebKitGTK 2.50 では `createSyncAccessHandle` が `NotSupportedError` で、保存できない。
   2026-12-25 の時点では一覧は出る (端末固有の DB を保存できていない) が、ワークスペースを作ると「Backend does not support this operation」で開けない。
   確かめ方は後回し (2026-12-24 にユーザーが決めた。ユーザーは、確認は基本的に Linux の VPS で行い、Windows は Windows のネイティブの部分に要るときだけ使う方針。2026-12-25)
+- 外のリンクを既定のブラウザで開く (2027-01-01、change `markdown-render` の後の作業。ユーザーが推奨どおり別の作業にすると決めた): 今は本文のリンクを押しても何もしない (`client-web/src/ui/chat/MessageBody.vue`)。
+  Tauri の opener を足し、`MessageBody.vue` の関数を opener にする。あわせて、webview が nomie の画面の外へ移動しないように Rust の側 (`on_navigation`) で止める
+  (Android は webview が 1 つで、`target="_blank"` が同じ webview の中の移動になり、外のページが nomie を置き換えて本体も止まりうる。ほかの部品のリンクや UI プラグインも 1 か所で守れる)。Windows と Android の実機で確かめる
 - CSP (`client-tauri-base` の design の Decision 6)。web 版のビルドしたものの CSP は済み (2026-12-26。change `user-plugins`。architecture.md の「web 版の CSP」)。Tauri 版の値はそれを元に決める。
   Gradle の依存は lockfile が無く、依存の検査の外にある
 - ~~パスワードの置き場所~~ (済み。2026-12-25。change `os-secret-store`。architecture.md の「端末固有の情報をワークスペース DB に持たない」): Tauri 版は 2 列を暗号文にし、鍵を OS の保管庫に置く。残したこと:

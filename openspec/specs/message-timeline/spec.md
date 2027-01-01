@@ -60,12 +60,17 @@ timeline は、`q` を検索の文字列 (query-language を参照) として解
 
 ### Requirement: timeline の各件
 
-timeline は、`q` の検索の結果を (作成時刻, ID) の古い順に上から並べ SHALL る。message の件には投稿者 (null なら「名前なし」)・作成時刻・本文 (改行を保つ)・編集済みと競合の印と、付いているタグ (名前の順に `#表示名`。タグごとに区切りの見える要素) を出 SHALL し、
+timeline は、`q` の検索の結果を (作成時刻, ID) の古い順に上から並べ SHALL る。message の件には投稿者 (null なら「名前なし」)・作成時刻・本文 (message-body の描き方で描く)・編集済みと競合の印と、付いているタグ (名前の順に `#表示名`。タグごとに区切りの見える要素) を出 SHALL し、
 message 以外の件には、作成時刻と「表示できない record」とその type を出 SHALL す。
 message の件の作成時刻は、その件の 1 件へのリンク (`r/messages/<id>`) に SHALL する。
 各件のタグは、そのタグの検索 (`chat/timeline?q=#<名前>`) へのリンクに SHALL する。今の検索には足さず、置き換える。
 規則に合わない名前のタグ (受信したもの) はリンクにせず、同じ見た目で出 SHALL す。
 各件のタグは、描く件の分を tag の `getTagsByRecordIds` で一度に読 SHALL み、表示中の範囲の読み直しのたびに読み直す (タグの付け外しと表示名の変更でも読み直す)。
+
+#### Scenario: 本文を Markdown として描く
+
+- **WHEN** 本文 `**太字**` と `二行目` を 1 つの改行でつないだ message の timeline を開く
+- **THEN** その件の本文は、太字の `太字` と、改行の後の `二行目` として描かれる
 
 #### Scenario: 編集と削除の反映
 
