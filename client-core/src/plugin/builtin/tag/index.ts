@@ -104,9 +104,7 @@ export const tagPluginDef = definePlugin()
                 SELECT tag_id, COUNT(*) AS count FROM tag_records
                 WHERE attached = 1 GROUP BY tag_id
               `.fetch<{ tagId: table.Tag['id']; count: number }>()
-            : tagIds.length === 0
-              ? []
-              : await store.sql`
+            : await store.sql`
                   SELECT tag_id, COUNT(*) AS count FROM tag_records
                   WHERE tag_id IN ${tagIds} AND attached = 1 GROUP BY tag_id
                 `.fetch<{ tagId: table.Tag['id']; count: number }>()
@@ -349,9 +347,6 @@ export const tagPluginDef = definePlugin()
         })),
         excludedNames
       )
-      if (matched.length === 0) {
-        return []
-      }
       const counts = await repo.countAttached(
         matched.length <= maxCountedTagIds
           ? matched.map(({ tag }) => tag.id)

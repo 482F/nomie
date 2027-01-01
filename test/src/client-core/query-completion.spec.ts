@@ -46,6 +46,11 @@ describe('検索欄の # の語', () => {
     ['@type:"a b" #x|', { start: 12, end: 14, value: 'x' }],
     ['(#a or #b|)', { start: 7, end: 9, value: 'b' }],
     ['"#x y" #z|', { start: 7, end: 9, value: 'z' }],
+    ['(#a|', { start: 1, end: 3, value: 'a' }],
+    ['#"a "|', { start: 0, end: 5, value: 'a ' }],
+    ['#"a\\b|', { start: 0, end: 5, value: 'a\\b' }],
+    ['#"a\\\\|', { start: 0, end: 5, value: 'a\\' }],
+    ['#"a\\|', { start: 0, end: 4, value: 'a\\' }],
   ])('%s', (marked, expected) => {
     const [text, caret] = atCaret(marked)
     expect(findTagTokenAt(text, caret)).toStrictEqual(expected)
@@ -60,6 +65,7 @@ describe('検索欄の # の語', () => {
     '@type:mes|',
     '"#x |y"',
     "'#x|'",
+    'x @type:"a #b|"',
     '#a (|',
     '',
   ])('%s には語を返さない', (marked) => {

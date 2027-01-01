@@ -58,7 +58,7 @@ tag の core に `suggestTags(input: string, excludedNames: string[], limit: num
 - 一覧は欄を包む要素に対する絶対配置 (popover は使わない。DOM のテストの happy-dom が popover を持たないため。UiMenu は popover と anchor 配置を使っており、WebKitGTK での対応はどちらも確かめていない)。
   外側の要素が `overflow` で切ると、一覧は切れるかスクロールの中に入る (Tauri のタブの `.tab-pane` は `overflow: auto`。web 版の browser-check はタブの外枠を通らない)
 
-### Decision 3: 検索欄の `#` の語は client-core の `query-completion.ts`
+### Decision 3: 検索欄の `#` の語は client-core の `query-language.ts`
 
 `findTagTokenAt(text, caret)` を `query-language.ts` に置き、字句の分け方と同じ定義 (半角にする関数・引用符・境) を使う。
 caret の前までを字句の分け方と同じ読み方で進め (引用符は値の先頭でだけ囲みの始まり。`#`・`@名前:` の直後と、語の先頭)、caret を含む語が `#` (全角の `＃` も) で始まれば、語の範囲と、`#` から caret までの値 (囲みの引用符を外し、`\` の逃がしを戻したもの) を返す。
@@ -82,5 +82,5 @@ caret の前までを字句の分け方と同じ読み方で進め (引用符は
 - 候補は入力が変わったときだけ引き直す。開いている間に別の端末からタグが届いても、次に打つまで一覧は変わらない
 - 変換中の文字で候補を引く。ローマ字で打っている途中 (`ta` → `た`) でも候補が入れ替わる
 - 検索欄の候補は `#` の語だけ。`@type:` の補完 (backlog の「`@` の後の名前」) は作らない
-- 守る仕組み: tag の `suggestTags` のテスト (一致の順・そろえ方・除く名前・上限・数)、`query-completion` のテスト (parseQuery で解き直す)、`UiComboBox` のブラウザのテストと story (VRT)、
+- 守る仕組み: tag の `suggestTags` のテスト (一致の順・そろえ方・除く名前・上限・数)、`query-completion.spec.ts` (parseQuery で解き直す)、`UiComboBox` のブラウザのテストと story (VRT)、
   DOM のテスト (投稿欄・note・検索欄で候補を選ぶ)、browser-check に投稿欄の補完の場面を足す

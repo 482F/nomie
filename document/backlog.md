@@ -453,7 +453,7 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     trigram は英字の大文字・小文字をそろえるが、全角と半角はそろえないので、本文と語を NFKC にしてから入れる (LIKE の側も同じにそろえる)
 - 検索を画面から使うことは済んだ (2026-12-22。change `search-timeline`。architecture.md の「変更の通知」「検索の実行器」「UI 側のプラグインと描画用プラグイン」): 結果の取り直し、境の検索、
   `q` の検索の結果を描く timeline、検索欄、タグのリンク。message の `getTimeline` は画面では使わない (message だけを読む口として、テストとブラウザの確認用のページが使う)。残すこと:
-  - 入力の補完 (`#` の後のタグ、`@` の後の名前)
+  - 入力の補完の `@` の後の名前 (`#` の後のタグは済んだ。2027-01-01。change `tag-completion`。architecture.md の「タグの候補」)
   - 1 回の読み直しは検索 3 回 (表示する範囲・古い件の有無・新着の数) で、変化のたびに全体を読み直す。検索は読み込んだすべてのプラグインの変化で読み直す。遅くなったら減らす
 - ワークスペースを横断する検索 (architecture.md の「ワークスペースを横断する検索」)。各ワークスペースの結果を (createdAt, id, source) で k-way merge する。
   一覧の URL は `#/<UI プラグイン>/<画面>?ws=<server>/<ws>&ws=...&q=...` (形だけ決めた。[3] の「決めた未決事項 (2026-11-14)」)
@@ -490,7 +490,10 @@ message の allow が使うのは operation の付帯情報の user (文字列�
     索引は 28.7 MB。合成データは語の種類が少なく trigram が 2,102 種しかないので、実際の本文では 1 文字の語の OR が数千に広がりうる (測れていない)
 - タグ ([3] の 4 の change `message-tags` から残したもの)
   - タグの表示名を変える画面 (core の `rename` はある)。タグの色を変える口と画面 (`saveTag` の色は先勝ちで、投稿欄で作ると空)
-  - 投稿欄のタグの補完 (手元のタグを名前と表示名で探す)。表示名でタグを引く口 (今は名前でだけ引ける)
+  - 投稿欄のタグの補完は済んだ (2027-01-01。change `tag-completion`。投稿欄・note の画面・検索欄。手元のタグを名前と表示名で探す)。残すこと:
+    - Android の実機で、打ちながら候補が出るか (変換中の文字も候補に使うが、実機で確かめていない)。OPFS と moto g24 での候補の時間
+    - 候補の一覧は欄に対する絶対配置で、外側の要素が `overflow` で切ると隠れる (Tauri のタブの `.tab-pane` の中の見え方は確かめていない)
+  - 表示名でタグを引く口 (今は名前でだけ引ける)
   - タグで絞り込むことは済んだ (2026-12-22。change `search-timeline`)
   - 名前の変換 (NFKC と大文字・小文字) は JavaScript の実装 (Unicode の版) で結果が違いうる。違う端末が同じ入力から違う名前を作ると、その文字についてだけ 2 つのタグができる
     (収束は崩れない。node と chromium では網羅で同じ結果を確かめた。Firefox と Safari は確かめていない)
@@ -646,6 +649,7 @@ change `device-local-timer` (2026-12-28) で、端末固有の設定・鳴らす
 2. Android と PC の鳴らす土台 (`openspec/changes/device-local-timer/firing-native-draft.md`)。最初に、QuickJS の本体から JNI で `:ring` の ContentProvider に書けることと逆の知らせ、
    アプリの更新の後の予約、Chronometer の逆算を moto g24 で確かめる。前提の枝 (トレイ・`background-sync-core`・`media-alarm-proto`) を入れる順も決める
 3. タイマー `f482.clock` (`482f/nomie-plugins` の `plugins/clock/`。`openspec/changes/device-local-timer/clock-timer-draft.md`)。アラームを同じプラグインに足し、リマインダーは別のプラグイン
+
 - `482f/nomie-plugins` に eslint の設定を入れ、規則 `nomie/device-local-reason` を有効にする (change の tasks 2.3。nomie の `@nomie/eslint-rules` を読む)。手本 (`nomie-plugin-sample`) にも eslint を入れる
 - ワークスペースからプラグインを外す操作 (ログに残るそのプラグインの operation・ほかの端末・依存するプラグインの扱いを決める)。外せば、開くときの端末固有の設定の片付けがそのまま「外したら消す」になる
 - 鳴らす土台の残り: PC の自動起動、端末の最初のロック解除の前の予約し直し (direct boot)、mp3 の音、スヌーズ

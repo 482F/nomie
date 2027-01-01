@@ -1127,6 +1127,21 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - 条件の数と括弧の深さは 200 まで (SQLite の式の深さの上限を超えて SQL のエラーにならないように)。上げることはできるが、下げると残っている文字列がエラーになる
 - 守る仕組み: `test/src/client-core/query-language.spec.ts` (書き方の例ごとに条件とエラーを固定し、乱数の条件で往復を確かめる)。`formatQuery` は作った文字列を解いて元と比べ、違えば例外を投げる
 - 状態: 実装済み (change `query-language`、語の読み方は change `query-words`、語の検索は change `text-search`)。chat の timeline が `q` に使う (change `search-timeline`)
+- 検索欄の補完 (change `tag-completion`): 打ちかけの文字列の caret の語が `#` で始まるかを、同じファイルの `findTagTokenAt` が `tokenize` と同じ定義 (半角にする関数・引用符・境) で読み、
+  `completeTagToken` が語を `formatQuery` の形のタグの条件に置き換える。読めない途中の文字列も caret の前までを読むので、`tokenize` そのものは使わない。`-` で始まる語には候補を出さない (除外に意味を足すときに合わせる)
+  - 守る仕組み: `test/src/client-core/query-completion.spec.ts` (読める文字列のどの位置でも、置き換えるとその語だけが別のタグになり、ほかの条件は変わらない)
+
+### タグの候補
+
+- タグの入力欄 (投稿欄・note の画面) と検索欄の `#` の語で、手元のタグを候補に出す。tag の core の `suggestTags` が、タグの表を読み、名前と表示名を `normalizeTagName` のあと本文の語と同じ規則 (`normalizeWord`。かなもそろえる) でそろえて比べる
+  (前方一致 → 部分一致、それぞれ付いている数の多い順 → 名前の順)。規則の形でない名前のタグ (他の版の端末が作ったもの) は、選んでも条件にも名前での付け足しにも使えないので出さない
+- 形式は変えない: そろえた名前を表の列や派生データに持たず、呼ぶたびに読んでそろえる (そろえた形は文字列ごとに覚える)。
+  前提: タグの数は数百〜数千。測った時間 (`test/src/script/tag-suggest-bench.ts`、Node のメモリ上の DB): タグ 1,000 個で 4〜20 ms、1 万個で 38〜175 ms。OPFS と実機では測っていない
+- 画面は打鍵ごとに並べて呼ばない (`useTagSuggestions`。呼んでいる間に入力が変わったら、返ってから最新の入力で 1 回だけ呼び直す)。公開面の core はログの列の中で読むので、並べると投稿と受信を待たせる
+- 候補つきの入力欄は vueutil の `UiComboBox` (汎用の部品。候補を選んだ鍵は既定の動作を止めて使う側に渡さない。変換中の文字も `v-model` に入れる)
+- 考え直す条件: 手元のタグが数千を超えて候補が遅れて見えるとき (そろえた名前を表の列か派生データに持ち、前方一致を索引で引く。数は付け外しの consume で持つ)
+- 守る仕組み: `test/src/client-core/plugin/builtin/tag-suggest.spec.ts`、`test/src/client-web/ui/tag-completion.dom.spec.ts`、vueutil の `UiComboBox.browser.spec.ts`、browser-check の timeline と検索の場面
+- 状態: 実装済み (change `tag-completion`)
 
 ### ワークスペースを横断する検索
 

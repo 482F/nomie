@@ -14,7 +14,7 @@
 - 投稿欄のタグの入力欄、note の画面のタグの入力欄、timeline の検索欄を `UiComboBox` にし、タグの候補を出す
   - 投稿欄と note の画面: 入力欄に打つと候補が出て、選ぶとそのタグを確定する (投稿欄は並びに足し、note は付ける)。並んでいるタグ・付いているタグは候補に出さない
   - 検索欄: 打っている位置 (caret) の語が `#` で始まるときに候補が出て、選ぶとその語を `#名前` と空白に置き換える (検索はまだしない。Enter で検索する)
-- client-core に、検索の文字列の caret の位置の `#` の語を見つけ、置き換える関数を足す (`query-completion.ts`。検索の文字列の規則に沿って書く)
+- client-core の `query-language.ts` に、検索の文字列の caret の位置の `#` の語を見つけ、置き換える関数を足す (字句の分け方と同じ定義で読む)
 
 ## Capabilities
 
@@ -30,7 +30,7 @@
 
 ## Impact
 
-- `client-core/src/plugin/builtin/tag/index.ts` (core の `suggestTags`)、`client-core/src/query-completion.ts` (新規)
+- `client-core/src/plugin/builtin/tag/index.ts` (core の `suggestTags`)、`client-core/src/query-language.ts` (`findTagTokenAt`・`completeTagToken`)
 - vueutil `src/components/combo-box/` (新規。story・ブラウザのテスト・VRT の画像)
 - `client-web/src/ui/chat/` (PostForm・SearchBox・TimelineView と候補の composable)、`client-web/src/ui/note/NoteView.vue`
 - 形式 (operation の type とスキーマ・表) は変わらない。作り直しは起きない

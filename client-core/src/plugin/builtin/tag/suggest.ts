@@ -45,11 +45,8 @@ export function toSuggestKey(input: string): string {
   return key
 }
 
-/** 一致の強さ。前方一致 0、部分一致 1、一致しない null */
+/** 一致の強さ。前方一致 0、部分一致 1、一致しない null (空の入力はどのタグにも前方一致する) */
 function matchRank(key: string, tag: Tag): 0 | 1 | null {
-  if (key === '') {
-    return 0
-  }
   const keys = [toSuggestKey(tag.name), toSuggestKey(tag.displayName)]
   if (keys.some((k) => k.startsWith(key))) {
     return 0

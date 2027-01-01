@@ -60,6 +60,36 @@ describe('タグの候補', () => {
     ])
   })
 
+  test('一致の強さと数が同じなら、作った順によらず名前の順に並べる', async () => {
+    const context = await setupPlugins(builtinPluginDefs)
+    for (const name of ['xe', 'xc', 'xa', 'xd', 'xb']) {
+      await makeTag(context, name, 1)
+    }
+
+    expect((await suggest(context, 'x')).map(([name]) => name)).toStrictEqual([
+      'xa',
+      'xb',
+      'xc',
+      'xd',
+      'xe',
+    ])
+  })
+
+  test('名前か表示名の片方だけが合っても候補に出し、前方一致はどちらか片方で決める', async () => {
+    const context = await setupPlugins(builtinPluginDefs)
+    await makeTag(context, 'abc-y', 0, 'Other')
+    await makeTag(context, 'zzz', 0, 'abc-first')
+    await makeTag(context, 'mmm-abc', 0, 'Other2')
+    await makeTag(context, 'www', 0, 'x-abc')
+
+    expect(await suggest(context, 'abc')).toStrictEqual([
+      ['abc-y', 0],
+      ['zzz', 0],
+      ['mmm-abc', 0],
+      ['www', 0],
+    ])
+  })
+
   test('表示名・全角・空白・かなをそろえて引く', async () => {
     const context = await setupPlugins(builtinPluginDefs)
     await makeTag(context, 'dsgn', 0, 'Design')

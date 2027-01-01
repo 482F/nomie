@@ -560,10 +560,9 @@ export function findTagTokenAt(text: string, caret: number): TagToken | null {
       return {
         start,
         end: closed ? end : Math.max(caret, valueStart),
-        value:
-          valueStart < text.length && quotes.has(half.charAt(valueStart))
-            ? value
-            : text.slice(valueStart, caret),
+        value: quotes.has(half.charAt(valueStart))
+          ? value
+          : text.slice(valueStart, caret),
       }
     }
   }
