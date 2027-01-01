@@ -96,8 +96,15 @@ async function postMany(
   }
 }
 
+/** 各件の本文の文字 (Markdown の改行 `<br>` は改行にする) */
 function itemTexts(wrapper: VueWrapper) {
-  return wrapper.findAll('.timeline-item .text').map((p) => p.text())
+  return wrapper.findAll('.timeline-item .text').map((body) =>
+    body
+      .html()
+      .replace(/<br>/g, '\n')
+      .replace(/<[^>]*>/g, '')
+      .trim()
+  )
 }
 
 function list(wrapper: VueWrapper) {
@@ -110,9 +117,9 @@ async function scrollTo(wrapper: VueWrapper, top: number) {
 }
 
 describe('timeline の画面', () => {
-  test('各件に投稿者 (無ければ「名前なし」)・作成時刻・改行を保った本文・編集済みの印を出す', async () => {
+  test('各件に投稿者 (無ければ「名前なし」)・作成時刻・Markdown として描いた本文 (1 つの改行も改行)・編集済みの印を出す', async () => {
     const { host, handle, plugins, base } = await openWorkspace()
-    await plugins.message.operator.post('anonymous\nline 2', [])
+    await plugins.message.operator.post('**anonymous**\nline 2 <b>x</b>', [])
     await handle.login('alice', 'Alice')
     await plugins.message.operator.post('by alice', [])
     const [, edited] = await plugins.message.core.getTimeline({ limit: 2 })
@@ -125,7 +132,9 @@ describe('timeline の画面', () => {
 
     const [first, second] = wrapper.findAll('.timeline-item')
     expect(first!.find('.author').text()).toBe('名前なし')
-    expect(first!.find('.text').element.textContent).toBe('anonymous\nline 2')
+    expect(first!.find('.text').html()).toContain(
+      '<p><strong>anonymous</strong><br>line 2 &lt;b&gt;x&lt;/b&gt;</p>'
+    )
     expect(first!.find('time').attributes('datetime')).toMatch(/^\d{4}-/)
     expect(first!.find('.edited').exists()).toBe(false)
     expect(second!.find('.author').text()).toBe('alice')

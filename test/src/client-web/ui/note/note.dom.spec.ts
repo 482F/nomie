@@ -1,5 +1,5 @@
 import { appPluginDefs } from '@nomie/client-web/src/shell/plugins.ts'
-import type { VueWrapper } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
   currentPath,
@@ -61,9 +61,9 @@ async function openNote(opened: Opened, id: string) {
 }
 
 describe('1 件の画面', () => {
-  test('投稿者・作成時刻・本文 (文字のまま)・印・タグと、「会話の中で見る」のリンクを出す', async () => {
+  test('投稿者・作成時刻・本文 (Markdown として描く)・印・タグと、「会話の中で見る」のリンクを出す', async () => {
     const opened = await openWorkspace()
-    await opened.plugins.message.operator.post('**not bold**\nline 2', [
+    await opened.plugins.message.operator.post('**bold**\nline 2', [
       { name: 'todo', displayName: 'ToDo' },
     ])
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
@@ -71,14 +71,73 @@ describe('1 件の画面', () => {
     await waitUntil(() => wrapper.find('.note-message').exists())
 
     expect(wrapper.find('.author').text()).toBe('名前なし')
-    expect(wrapper.find('.note-message > .text').element.textContent).toBe(
-      '**not bold**\nline 2'
+    expect(wrapper.find('.note-message > .text').html()).toContain(
+      '<p><strong>bold</strong><br>line 2</p>'
     )
-    expect(wrapper.find('.note-message strong').exists()).toBe(false)
     expect(wrapper.find('.edited').exists()).toBe(false)
     expect(wrapper.findAll('.tag').map((tag) => tag.text())).toEqual(['#ToDo'])
     expect(wrapper.find('.in-conversation').attributes('href')).toBe(
       `#${opened.base}/chat/timeline?q=@type:messages&at=messages/${view!.id}`
+    )
+    // 本文のリンクは新しいタブで開き、参照元を渡さない
+    await opened.plugins.message.operator.edit(
+      view!.id,
+      view!.heads,
+      '**bold**\nline 2 [先](https://example.com/)'
+    )
+    await waitUntil(() => wrapper.find('.note-message > .text a').exists())
+    const link = wrapper.find('.note-message > .text a')
+    expect(link.attributes('href')).toBe('https://example.com/')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+  })
+
+  test('本文のリンクを押すと、web 版は既定の動き (新しいタブ) に任せ、Tauri 版は何もしない', async () => {
+    const opened = await openWorkspace()
+    await opened.plugins.message.operator.post('[先](https://example.com/)', [])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
+    /** リンクを押し、部品が既定の動きを止めたかを返す (確かめた後は、happy-dom が外の URL を開かないように止める) */
+    const click = async (link: DOMWrapper<Element>) => {
+      let prevented = false
+      const onClick = (event: Event) => {
+        prevented = event.defaultPrevented
+        event.preventDefault()
+      }
+      window.addEventListener('click', onClick)
+      await link.trigger('click')
+      window.removeEventListener('click', onClick)
+      return prevented
+    }
+
+    const web = await openNote(opened, view!.id)
+    await waitUntil(() => web.wrapper.find('.note-message > .text a').exists())
+    expect(await click(web.wrapper.find('.note-message > .text a'))).toBe(false)
+    web.wrapper.unmount()
+
+    const tauri = globalThis as { isTauri?: boolean }
+    tauri.isTauri = true
+    try {
+      const app = await openNote(opened, view!.id)
+      await waitUntil(() =>
+        app.wrapper.find('.note-message > .text a').exists()
+      )
+      expect(await click(app.wrapper.find('.note-message > .text a'))).toBe(
+        true
+      )
+    } finally {
+      delete tauri.isTauri
+    }
+  })
+
+  test('編集の欄には、Markdown の記号を含む本文を文字のまま入れる', async () => {
+    const opened = await openWorkspace()
+    await opened.plugins.message.operator.post('**bold**\nline 2', [])
+    const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
+    const { wrapper } = await openNote(opened, view!.id)
+    await waitUntil(() => wrapper.find('.edit').exists())
+    await wrapper.find('.edit').trigger('click')
+    expect((textarea(wrapper).element as HTMLTextAreaElement).value).toBe(
+      '**bold**\nline 2'
     )
   })
 

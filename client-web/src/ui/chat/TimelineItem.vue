@@ -3,12 +3,13 @@ import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import type { Tag } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import MessageBody from './MessageBody.vue'
 import TagChip from './TagChip.vue'
 import { chatUi } from './ui.ts'
 import type { TimelineEntry } from './use-timeline.ts'
 
 /*
- * timeline の 1 件の見た目。message なら投稿者 (無ければ「名前なし」)・作成時刻・本文 (改行を保つ)・編集済みと競合の印と、
+ * timeline の 1 件の見た目。message なら投稿者 (無ければ「名前なし」)・作成時刻・本文 (Markdown として描く。1 つの改行も改行にする)・編集済みと競合の印と、
  * 付いているタグ (`#表示名`。表示名に空白が入りうるので、タグごとに要素を分けて細い枠で区切る。色は使わない仮の見た目。押すとそのタグの検索を開く)。
  * message 以外の件は、作成時刻と type だけを出す (type ごとの描き方は thumbnail で足す。それまでの仮の見た目)。
  * message の作成時刻はその件へのリンク (`r/messages/<id>`。既定の見方の画面で開く)。`highlighted` の件 (`at` で開いた件) には印を付ける
@@ -42,7 +43,7 @@ const createdAt = computed(() => new Date(props.entry.record.createdAt))
         <span v-if="message.edited" class="edited">編集済み</span>
         <span v-if="message.conflicted" class="conflicted">競合</span>
       </header>
-      <p class="text">{{ message.text }}</p>
+      <MessageBody :text="message.text" />
     </template>
     <template v-else>
       <header>
@@ -70,9 +71,6 @@ const createdAt = computed(() => new Date(props.entry.record.createdAt))
 <style scoped>
 .timeline-item[data-highlighted] {
   outline: 2px solid Highlight;
-}
-.text {
-  white-space: pre-wrap;
 }
 .tags {
   display: flex;

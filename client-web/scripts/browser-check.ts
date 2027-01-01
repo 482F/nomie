@@ -397,7 +397,8 @@ const layoutExpression = `(() => {
     scrollHeight: list.scrollHeight,
     clientHeight: list.clientHeight,
     items: [...list.querySelectorAll('[data-record-key]')].map((item) => ({
-      text: item.querySelector('.text')?.textContent ?? '',
+      // 本文は Markdown として描く (改行は <br>)。innerText は <br> を改行として読む
+      text: item.querySelector('.text')?.innerText ?? '',
       top: item.getBoundingClientRect().top - top,
     })),
   })

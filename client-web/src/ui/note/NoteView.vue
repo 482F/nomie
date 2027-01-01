@@ -10,6 +10,7 @@ import { askConfirm } from '../../shell/confirm.ts'
 import { useUnsavedChanges } from '../../shell/unsaved.ts'
 import { formatAnchor } from '../chat/anchor.ts'
 import { isCommitKey } from '../chat/use-post-form.ts'
+import MessageBody from '../chat/MessageBody.vue'
 import TagChip from '../chat/TagChip.vue'
 import { chatUi, messagesQuery } from '../chat/ui.ts'
 import { noteUi } from './ui.ts'
@@ -18,7 +19,7 @@ import { useNoteTags } from './use-note-tags.ts'
 
 /*
  * 1 件の画面の見た目。振る舞いは useNote に置き、ここは描いて操作を呼び、確かめのダイアログを出すだけにする。
- * 本文は Markdown として描かず、文字のまま出す (改行を保つ)。
+ * 閲覧の本文は Markdown として描く。編集の欄と、競合をまとめるときに横に出す本文は、文字のまま出す (印や書き方の記号をそのまま見せるため)。
  * 確かめ: 削除は画面の中に出し、未保存の変更を捨てる確かめ (やめる・離れる) は window.confirm (`askConfirm` で答えを待つ)、ページを閉じるときは beforeunload
  */
 
@@ -205,7 +206,7 @@ onBeforeUnmount(() =>
       </template>
 
       <template v-else>
-        <p class="text">{{ view.text }}</p>
+        <MessageBody :text="view.text" />
         <p v-if="note.error.value" class="note-error">
           {{ errorLabel(note.error.value) }}
         </p>
@@ -255,7 +256,7 @@ onBeforeUnmount(() =>
 </template>
 
 <style scoped>
-.text {
+.merge-sources .text {
   white-space: pre-wrap;
 }
 .tags {
