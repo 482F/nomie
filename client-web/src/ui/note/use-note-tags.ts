@@ -2,12 +2,14 @@ import { addTagByName } from '@nomie/client-core/plugin/builtin/tag/attach-by-na
 import { toTagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import type { Tag } from '@nomie/client-core/plugin/builtin/tag/table.ts'
 import { computed, shallowRef, type Ref } from 'vue'
+import { useTagSuggestions } from '../chat/use-tag-suggestions.ts'
 import { noteUi } from './ui.ts'
 
 /*
  * 1 件の画面のタグの付け外し (change note-tags の Decision 2)。付け外しはその場で operator を呼び、本文の保存を待たない。
  * ログインしていない間と、削除済みの message では操作できない。呼んでいる間は重ねて呼ばず、失敗したら理由を残す。
- * 付けたタグは画面で先に足さず、watch の読み直しで並ぶ
+ * 付けたタグは画面で先に足さず、watch の読み直しで並ぶ。
+ * 入力欄に空白でない文字があれば、付いていないタグの候補を出し、選ぶとそのタグを付ける (change tag-completion)
  */
 
 /** 付け外しの対象 (今描いている message の ID・削除済みか・付いているタグ)。message が無ければ null */
@@ -25,6 +27,13 @@ export function useNoteTags(target: Ref<NoteTagTarget | null>) {
   const tagDraft = shallowRef('')
   const busy = shallowRef(false)
   const error = shallowRef<unknown>(null)
+
+  const { options: tagOptions } = useTagSuggestions(
+    (input, excluded, limit) =>
+      plugins.value.tag.core.suggestTags(input, excluded, limit),
+    computed(() => (tagDraft.value.trim() === '' ? null : tagDraft.value)),
+    computed(() => target.value?.tags.map(({ name }) => name) ?? [])
+  )
 
   const canTag = computed(
     () => user.value !== null && target.value !== null && !target.value.deleted
@@ -63,6 +72,12 @@ export function useNoteTags(target: Ref<NoteTagTarget | null>) {
     })
   }
 
+  /** 候補を選ぶと、入力欄をそのタグの名前にして付ける */
+  function select(name: string): Promise<void> {
+    tagDraft.value = name
+    return add()
+  }
+
   /** 付いているタグを外す */
   function remove(tagId: Tag['id']): Promise<void> {
     const current = target.value
@@ -79,7 +94,10 @@ export function useNoteTags(target: Ref<NoteTagTarget | null>) {
     tagDraft,
     busy: computed(() => busy.value),
     error: computed(() => error.value),
+    /** タグの入力欄の候補 */
+    tagOptions,
     add,
+    select,
     remove,
   }
 }

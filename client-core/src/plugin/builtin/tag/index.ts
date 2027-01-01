@@ -10,7 +10,11 @@ import {
   tagIdOf,
   tagIdPrefix,
 } from './name.ts'
+import { matchTags, rankTags, type TagSuggestion } from './suggest.ts'
 import * as table from './table.ts'
+
+/** 付いている数を数えるタグ ID を `IN` に並べる数の上限。超えたら表全体を数える (1 つの文の値の上限を超えないように) */
+const maxCountedTagIds = 500
 
 /** 表の行から表示に要るものを取り出す。表示名は、変更 (後勝ち) があればそれ、無ければ最初の表示名 (先勝ち)、どちらも無ければ名前 */
 function toTag(row: table.TagRow): table.Tag {
@@ -77,6 +81,36 @@ export const tagPluginDef = definePlugin()
           WHERE r.record_id IN ${recordIds} AND r.attached = 1
           ORDER BY r.record_id, t.name, t.id
         `.fetch<table.TagRow & { recordId: string }>()
+      },
+      /** すべてのタグの、表示に要る列 (候補に使う。表の読み方 (select) は列の変換が重いので、要る列だけを読む) */
+      async fetchAllTagsForSuggestion() {
+        return await store.sql`
+          SELECT id, name, color, initial_display_name, renamed_name FROM tags
+        `.fetch<
+          Pick<
+            table.TagRow,
+            'id' | 'name' | 'color' | 'initialDisplayName' | 'renamedName'
+          >
+        >()
+      },
+      /**
+       * タグ ID ごとの付いている record の数 (外した組を除く)。`tagIds` が null なら、すべてのタグ。
+       * 付いていないタグは結果に含めない
+       */
+      async countAttached(tagIds: table.Tag['id'][] | null) {
+        const rows =
+          tagIds === null
+            ? await store.sql`
+                SELECT tag_id, COUNT(*) AS count FROM tag_records
+                WHERE attached = 1 GROUP BY tag_id
+              `.fetch<{ tagId: table.Tag['id']; count: number }>()
+            : tagIds.length === 0
+              ? []
+              : await store.sql`
+                  SELECT tag_id, COUNT(*) AS count FROM tag_records
+                  WHERE tag_id IN ${tagIds} AND attached = 1 GROUP BY tag_id
+                `.fetch<{ tagId: table.Tag['id']; count: number }>()
+        return new Map(rows.map(({ tagId, count }) => [tagId, Number(count)]))
       },
     }),
     write: ({ store }) => ({
@@ -294,6 +328,36 @@ export const tagPluginDef = definePlugin()
         recordId: row.recordId,
         ...toTag(row),
       }))
+    },
+    /**
+     * 入力に合う手元のタグの候補を、最大 `limit` 件返す (builtin-tag の「タグの候補」)。名前が規則の形でないタグ・名前が `excludedNames` にあるタグは返さない。
+     * 名前か表示名がそろえた入力で始まるタグ → 含むタグの順、それぞれ付いている数の多い順 → 名前の順。そろえた入力が空なら、すべてのタグを付いている数の多い順に
+     */
+    async suggestTags(
+      input: string,
+      excludedNames: string[],
+      limit: number
+    ): Promise<TagSuggestion[]> {
+      const rows = await repo.fetchAllTagsForSuggestion()
+      const matched = matchTags(
+        input,
+        rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          displayName: row.renamedName ?? row.initialDisplayName ?? row.name,
+          color: row.color,
+        })),
+        excludedNames
+      )
+      if (matched.length === 0) {
+        return []
+      }
+      const counts = await repo.countAttached(
+        matched.length <= maxCountedTagIds
+          ? matched.map(({ tag }) => tag.id)
+          : null
+      )
+      return rankTags(matched, counts, limit)
     },
   }))
   .query(({ repo }) => ({

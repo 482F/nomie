@@ -496,3 +496,94 @@ export function recordTree(typeName: string, id: string): SearchTree {
     args: [typeName, id],
   }
 }
+
+/** 検索の文字列の中の、`#` で始まる 1 つの語 (補完の対象)。`start` 以上 `end` 未満が語で、`value` は `#` の後から caret までの値 (囲みの引用符を外し、`\` の逃がしを戻したもの) */
+export type TagToken = { start: number; end: number; value: string }
+
+/**
+ * caret を含む語が `#` で始まれば、その語を返す (検索欄の補完。change tag-completion の Decision 3)。読めない途中の文字列でも、caret の前までを読む。
+ * 語の分け方は `tokenize` と同じ定義 (半角にした文字、空白と `)` の境、値の先頭でだけ囲みの始まりになる引用符、`@名前:`) で読む。
+ * 語の終わりは、囲まない値なら次の境、閉じた囲みなら境まで、閉じていない囲みなら caret (後ろを消さない)。`-` で始まる語 (後の除外のために空けてある) と `#` の前の caret は null
+ */
+export function findTagTokenAt(text: string, caret: number): TagToken | null {
+  const half = toHalfWidth(text)
+  const isBoundary = (at: number) =>
+    half.length <= at || /[\s)]/u.test(half.charAt(at))
+  let position = 0
+  while (position < text.length && position <= caret) {
+    const c = half.charAt(position)
+    if (/\s/u.test(c) || c === '(' || c === ')') {
+      position++
+      continue
+    }
+    const start = position
+    if (c === '#') {
+      position++
+    } else if (c === '@') {
+      position += /^@[a-z0-9_]+:/u.exec(half.slice(start))?.[0].length ?? 1
+    }
+    const valueStart = position
+    let value = ''
+    let closed = true
+    if (quotes.has(half.charAt(position))) {
+      const quote = half.charAt(position++)
+      closed = false
+      while (position < text.length) {
+        if (half.charAt(position) === quote) {
+          position++
+          closed = true
+          break
+        }
+        const next = half.charAt(position + 1)
+        if (
+          text.charAt(position) === '\\' &&
+          (next === quote || next === '\\')
+        ) {
+          position++
+        }
+        if (position < caret) {
+          value += text.charAt(position)
+        }
+        position++
+      }
+    }
+    if (closed) {
+      while (!isBoundary(position)) {
+        position++
+      }
+    }
+    const end = position
+    if (caret <= end) {
+      if (c !== '#' || caret <= start) {
+        return null
+      }
+      return {
+        start,
+        end: closed ? end : Math.max(caret, valueStart),
+        value:
+          valueStart < text.length && quotes.has(half.charAt(valueStart))
+            ? value
+            : text.slice(valueStart, caret),
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 語をタグの条件 (`#` と `formatQuery` の形の名前。要るときは `"` で囲む) に置き換え、後ろが空白でなければ空白を 1 つ足す。
+ * 置き換えた文字列と、置き換えた後ろ (足した空白の後) の caret の位置を返す。名前が条件に書けなければ例外を投げる
+ */
+export function completeTagToken(
+  text: string,
+  token: Pick<TagToken, 'start' | 'end'>,
+  name: string
+): { text: string; caret: number } {
+  const replacement = formatQuery({ kind: 'tag', name })
+  const after = text.slice(token.end)
+  const space = /^\s/u.test(after) ? '' : ' '
+  return {
+    text: `${text.slice(0, token.start)}${replacement}${space}${after}`,
+    caret: token.start + replacement.length + 1,
+  }
+}

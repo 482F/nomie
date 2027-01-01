@@ -1603,6 +1603,32 @@ const scenarios: Scenario[] = [
           ],
           'tags of the post'
         )
+
+        // タグの欄に打つと、手元のタグの候補が欄の上に出て、↓ と Enter で選ぶと表示名で並ぶ。form は送らない (change tag-completion)
+        await tagInput.fill('brow')
+        const postOptions = tab.page.locator('.post-form [role="option"]')
+        await postOptions
+          .filter({ hasText: '#Browser Tag' })
+          .waitFor({ timeout: timeoutMs })
+        const inputBox = await tagInput.boundingBox()
+        const listBox = await tab.page
+          .locator('.post-form [role="listbox"]')
+          .boundingBox()
+        if (!inputBox || !listBox || inputBox.y < listBox.y + listBox.height) {
+          throw new Error('the tag suggestions are not above the tag input')
+        }
+        await tagInput.press('ArrowDown')
+        await tagInput.press('Enter')
+        await tab.page
+          .locator('.post-form .post-tag', { hasText: '#Browser Tag' })
+          .waitFor({ timeout: timeoutMs })
+        expectEqual(await tagInput.inputValue(), '', 'tag input after choosing')
+        expectEqual(await textarea.inputValue(), '', 'no post by choosing')
+        await tab.page
+          .locator(
+            '.post-form .post-tag button[aria-label="#Browser Tag を外す"]'
+          )
+          .click()
         if (values.screenshot) {
           await tab.page.screenshot({ path: values.screenshot })
         }
@@ -1696,6 +1722,28 @@ const scenarios: Scenario[] = [
           throw new Error('a message without the tag is shown')
         }
         expectEqual(await box.inputValue(), '＃a', 'query after reload')
+
+        // 検索欄の caret の語が # で始まると候補が出て、選ぶと語を置き換える。検索はしない (change tag-completion)
+        const urlBeforeCompletion = tab.page.url()
+        await box.fill('＃a #')
+        const searchOption = tab.page.locator('.search-box [role="option"]', {
+          hasText: '#a',
+        })
+        await searchOption.waitFor({ timeout: timeoutMs })
+        // 一覧が開いているときの Esc は一覧を閉じるだけで、search の欄を空にしない
+        await box.press('Escape')
+        await searchOption.waitFor({ state: 'hidden', timeout: timeoutMs })
+        expectEqual(await box.inputValue(), '＃a #', 'query after escape')
+        // ↓ で開き直して選ぶ
+        await box.press('ArrowDown')
+        await box.press('Enter')
+        await poll(
+          'the completed query',
+          () => box.inputValue(),
+          (value) => value === '＃a #a '
+        )
+        expectEqual(tab.page.url(), urlBeforeCompletion, 'url after completion')
+        await box.fill('＃a')
 
         // 戻ると message の一覧に戻る (読んでいる位置は履歴を増やさない)
         await tab.page.goBack()

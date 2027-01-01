@@ -26,6 +26,7 @@ import { chatUi, messagesQuery } from './ui.ts'
 const params = chatUi.useParams('timeline')
 const router = useRouter()
 const link = chatUi.useLink()
+const plugins = chatUi.usePlugins()
 
 const messageList = parseQuery(messagesQuery)
 
@@ -43,6 +44,11 @@ const search = computed(() => {
     : { error: queryErrorLabel(text, parsed.error) }
 })
 
+/** 検索欄の `#` の語の候補 */
+function suggestTags(input: string, excluded: string[], limit: number) {
+  return plugins.value.tag.core.suggestTags(input, excluded, limit)
+}
+
 function run(q: string) {
   void router.push(link.screen(chatUi.target('timeline', { q, at: '' })))
 }
@@ -50,7 +56,11 @@ function run(q: string) {
 
 <template>
   <section class="timeline-screen">
-    <SearchBox :query="params.value.q" @search="run" />
+    <SearchBox
+      :query="params.value.q"
+      :suggest-tags="suggestTags"
+      @search="run"
+    />
     <p v-if="'error' in search" class="query-error">{{ search.error }}</p>
     <template v-else>
       <p v-if="search.unusable.length > 0" class="query-unusable">

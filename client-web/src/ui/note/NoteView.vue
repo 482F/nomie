@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
 import UiTextArea from '@my/vue/components/text-area/UiTextArea.vue'
-import UiTextField from '@my/vue/components/text-field/UiTextField.vue'
+import UiComboBox from '@my/vue/components/combo-box/UiComboBox.vue'
 import { messages } from '@nomie/client-core/plugin/builtin/message/table.ts'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink } from 'vue-router'
@@ -122,12 +122,14 @@ onBeforeUnmount(() =>
         </li>
       </ul>
       <div v-if="tagging.canTag.value" class="tag-adder">
-        <UiTextField
+        <UiComboBox
           v-model="tagDraft"
+          :options="tagging.tagOptions.value"
           name="tag"
           placeholder="タグを付ける"
           autocomplete="off"
           :readonly="tagging.busy.value"
+          @select="tagging.select"
           @keydown="onTagKeydown"
         />
         <p v-if="tagging.error.value" class="tag-error">

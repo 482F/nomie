@@ -82,6 +82,11 @@ async function send(text: string, tags: TagInput[]) {
 function findTag(name: string) {
   return plugins.value.tag.core.getTagByName(name)
 }
+
+/** タグの入力欄の候補 */
+function suggestTags(input: string, excluded: string[], limit: number) {
+  return plugins.value.tag.core.suggestTags(input, excluded, limit)
+}
 </script>
 
 <template>
@@ -129,7 +134,12 @@ function findTag(name: string) {
     >
       message の一覧で投稿する
     </RouterLink>
-    <PostForm v-else-if="user" :send="send" :find-tag="findTag" />
+    <PostForm
+      v-else-if="user"
+      :send="send"
+      :find-tag="findTag"
+      :suggest-tags="suggestTags"
+    />
     <p v-else class="login-to-post">ログインして投稿</p>
   </section>
 </template>
