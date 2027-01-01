@@ -51,6 +51,10 @@
     "reason": "取り込みの列の中の await: 端末固有の DB の文は 1 本の列で呼んだ順に行い、取り込みの処理は取り込みの列で 1 つずつ行うので、await を外しても結果の順は変わらず、テストからは区別できない。失敗を受けるために await は残す",
     "where": "client-core/src/drop-intake.ts:84:5 await local.run((store) => store.transaction(async (tx) => … -> local.run((store) => store.transaction(async (tx) => { cons…"
   },
+  "1iqa8vykq1o": {
+    "reason": "送ってよい type の並べ方の比較の < と <=: プラグインの名前は重ならないので、等しい場合が無く結果は同じ",
+    "where": "client-core/src/terminal-channel/connect.ts:414:32 a.name < b.name -> a.name <= b.name"
+  },
   "1j2zpce8j5i": {
     "reason": "dropSupported が false の経路: Node と Chromium と WebKitGTK は X25519 と Ed25519 を持つので、テストの実行環境では起こせない (Android の QuickJS の本体で起きる。change android-drop-crypto)",
     "where": "client-core/src/workspace.ts:1046:15 await connection.dropSupported() -> connection.dropSupported()"

@@ -408,11 +408,14 @@ function createHandle(state: HandleState, requester: BlobRequester) {
     },
     /** 読み込んだプラグインが、送り手が送ってよいと宣言した type (写し。プラグインの名前の順、その中は宣言の順。change sender) */
     getSendableTypes(): { plugin: string; type: string }[] {
-      return [...plugins.values()]
-        .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-        .flatMap(({ name, sendable }) =>
-          sendable.map((type) => ({ plugin: name, type }))
-        )
+      return (
+        [...plugins.values()]
+          // プラグインの名前は重ならない (同じ名前の別のプラグインは読み込めない) ので、等しい場合は無い
+          .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+          .flatMap(({ name, sendable }) =>
+            sendable.map((type) => ({ plugin: name, type }))
+          )
+      )
     },
     /** ログイン中のユーザ (写し) */
     getUser(): string | null {

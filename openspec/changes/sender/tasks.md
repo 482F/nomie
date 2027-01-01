@@ -31,6 +31,8 @@
   - 外枠の「送り手」(sender を読み込んだワークスペースだけ) から開く `SendersPanel.vue`。振る舞いは `use-senders.ts` (一覧を sender の `watch` と接続の変化で読み直す・送る前に分かる理由を日本語で出す・資格は閉じるまで持つ・コピー)。
     送ってよい type を選ぶために、ハンドルに `getSendableTypes()` (読み込んだプラグインの `.sendable` の写し) を足した。vueutil に足した部品は無い。
     DOM のテストは、送り手に送らせてよい type を宣言したテスト用のプラグイン (`test/src/helper/sendable-plugin.ts`。DOM のテストが import できる一覧に足した) を、本体の Worker の `sendablePlugin` で開けるようにして試す
+  - 残した点: 取り込めるか (`unknown`・`supported`・`unsupported`) は変わっても知らせが無いので、画面は一覧を読み直したときに写す (接続の直後は `unknown` のままのことがある)。取り込めない端末の文言が遅れて出るだけで、登録は本体が断る
+  - 変異テスト (--since a7127a2): 送ってよい type の並べ方の比較の `<` と `<=` (名前は重ならない) のほかに生き残り無し
 
 ## 3. 確認
 

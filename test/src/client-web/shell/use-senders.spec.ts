@@ -24,6 +24,7 @@ import {
   type RelayServer,
 } from '../../helper/c2c.ts'
 import { itemPluginDef } from '../../helper/plugin.ts'
+import { feedPluginDef } from '../../helper/sendable-plugin.ts'
 import { setupTerminal, unreachableSettings } from '../../helper/terminal.ts'
 import { mountComponent } from '../../helper/vue.ts'
 
@@ -98,10 +99,12 @@ describe('送り手の画面の振る舞い', () => {
     expect(senders.sendableTypes).toStrictEqual([addItem])
     await vi.waitFor(() => expect(senders.listing.value).not.toBeNull())
     expect(senders.listing.value!.senders).toStrictEqual([])
-    expect(senders.intake.value).toBe('supported')
+    // 取り込めるかは、接続したあとで投函口を確かめてから決まる (知らせは無いので、次の読み直しで写る)
+    expect(senders.intake.value).toMatch(/^(unknown|supported)$/)
 
     expect(await senders.register(form())).toBeNull()
     expect(senders.busy.value).toBe(false)
+    await vi.waitFor(() => expect(senders.intake.value).toBe('supported'))
     expect(senders.issued.value?.handle).toBe('feed')
     expect(
       decodeSenderCredential(senders.issued.value!.credential)
@@ -232,6 +235,23 @@ describe('送り手の画面の振る舞い', () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(calls).toBe(before)
     expect(senders.listing.value!.senders).toStrictEqual([])
+  })
+
+  test('送ってよい type は、プラグインの名前の順に並べる (開いた定義の順に依らない)', async () => {
+    const member = await setupTerminal({
+      plugins: [...openable, feedPluginDef],
+    })
+    disposes.push(member.dispose)
+    for (const defs of [
+      { item: itemPluginDef, feed: feedPluginDef, sender: senderPluginDef },
+      { feed: feedPluginDef, item: itemPluginDef, sender: senderPluginDef },
+    ]) {
+      const { handle } = await member.terminal.open(unreachableSettings(), defs)
+      expect(mountSenders(handle).sendableTypes).toStrictEqual([
+        { plugin: 'feed', type: 'addEntry' },
+        addItem,
+      ])
+    }
   })
 
   test('sender を読み込まないワークスペースでは何も読まない', async () => {
