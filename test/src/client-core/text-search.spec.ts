@@ -66,7 +66,7 @@ async function setupMessages(engine: Engine) {
   const { message } = setup.pluginRuntime.expose(setup.plugins)
   /** 投稿して、その message の ID を返す (timeline の最も新しい件) */
   async function post(text: string) {
-    await message.operator.post(text, [])
+    await message.operator.post(text, [], null)
     const [view] = await message.core.getTimeline({ limit: 1 })
     return view!.id
   }
@@ -235,7 +235,7 @@ describe('spec: 本文の索引の作り直し', () => {
     })
     await first.pluginRuntime
       .expose(first.plugins)
-      .message.operator.post('定例会議の議事録', [])
+      .message.operator.post('定例会議の議事録', [], null)
     // 本文の索引の無い形式の DB にする: 提供者の表と記録を消し、message の記録の索引から text を外す
     await dropTable(first.sqlStore, 'text_records')
     await deleteFormatRecord(first.sqlStore, { kind: 'index', name: 'text' })

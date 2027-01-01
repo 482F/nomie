@@ -1,0 +1,72 @@
+{
+  "bodies": {
+    "create": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "channelId": { "kind": "string" },
+          "name": { "kind": "string" },
+          "private": { "kind": "boolean" },
+          "query": { "kind": "string" },
+          "tags": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "displayName": { "kind": "string" },
+                "name": { "kind": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "update": {
+      "1": {
+        "kind": "object",
+        "entries": {
+          "channelId": { "kind": "string" },
+          "name": { "kind": "string" },
+          "query": { "kind": "string" },
+          "tags": {
+            "kind": "array",
+            "of": {
+              "kind": "object",
+              "entries": {
+                "displayName": { "kind": "string" },
+                "name": { "kind": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "delete": {
+      "1": {
+        "kind": "object",
+        "entries": { "channelId": { "kind": "string" } }
+      }
+    }
+  },
+  "tables": {
+    "channels": {
+      "types": {
+        "create_id": "string",
+        "create_lamport": "integer",
+        "created_at": "integer",
+        "deleted": "boolean",
+        "id": "string",
+        "name": "string",
+        "owner": "string",
+        "private": "boolean",
+        "query": "string",
+        "settings_id": "string",
+        "settings_lamport": "integer",
+        "tags": "string"
+      },
+      "sql": [
+        "CREATE TABLE \"t\"(\"create_id\" TEXT NOT NULL,\"create_lamport\" INTEGER NOT NULL,\"created_at\" INTEGER NOT NULL,\"deleted\" INTEGER NOT NULL CHECK(\"deleted\" IN(0,1)),\"id\" TEXT PRIMARY KEY NOT NULL,\"name\" TEXT NOT NULL,\"owner\" TEXT,\"private\" INTEGER NOT NULL CHECK(\"private\" IN(0,1)),\"query\" TEXT NOT NULL,\"settings_id\" TEXT NOT NULL,\"settings_lamport\" INTEGER NOT NULL,\"tags\" TEXT NOT NULL)STRICT"
+      ]
+    }
+  }
+}

@@ -247,9 +247,11 @@ describe('作り直しで捨てるもの', () => {
     const { first, reopen } = await setupFile(messageDefs)
     const exposed = first.pluginRuntime.expose(first.plugins)
     await exposed.tag.operator.saveTag('todo', 'red')
-    await exposed.message.operator.post('hello', [
-      { name: 'todo', displayName: 'todo' },
-    ])
+    await exposed.message.operator.post(
+      'hello',
+      [{ name: 'todo', displayName: 'todo' }],
+      null
+    )
     const before = await tagStateOf(first.sqlStore)
     await changeMessageRecord(first.sqlStore)
 

@@ -14,7 +14,7 @@
     `plugin/type.ts` に定義・読み込んだプラグイン・依存先面・公開面・索引の提供者の型、
     `plugin/store.ts` にリポジトリが受け取る読む側・書く側の store と、提供者の書き口の store、
     読む側の store の文が読むテーブルを `EXPLAIN` で求める部品 (`createReadTableFinder`。読む範囲の検査に使う)。
-    `plugin/builtin/` にビルトインプラグイン (tag・message・user。リポジトリは定義の中の `repository`) と索引の提供者 (searchable・中身の参照の blobRefs・本文の部分一致の text。本文と語のそろえ方は `text/normalize.ts`)。
+    `plugin/builtin/` にビルトインプラグイン (tag・message・user・file・channel。リポジトリは定義の中の `repository`) と索引の提供者 (searchable・中身の参照の blobRefs・本文の部分一致の text。本文と語のそろえ方は `text/normalize.ts`)。
     user のログインの関数 `login` (部品 `currentUser`・user の `getUser`・user を指定した `register` を受け取り、`register` を記録してからログイン中のユーザを変える) は `plugin/builtin/user/login.ts`。
     ビルトインの一覧は `plugin/builtin/index.ts` (`builtinPluginDefs` と `builtinIndexDefs`)、
     形式の固定ファイルは `plugin/builtin/<プラグインか提供者の名前>/format.json`
@@ -96,7 +96,8 @@
     `confirm.ts` (確かめのダイアログ `askConfirm`。Tauri の PC 版の `window.confirm` は Promise を返すので、画面は `window.confirm` を直接使わない (eslint))、`unsaved.ts` (保存していない編集をタブの外枠に届ける `useUnsavedChanges`)。
     `tabs/` は Tauri 版の画面の中のタブ (change `tab-shell`): `TabbedShell.vue` (タブの帯・重ねて隠す・新しいタブで開く・残したタブを戻す)、`TabPane.vue`、`tab-router.ts` (タブごとのメモリの履歴と router の provide)、
     `tab-list.ts` (残す形と検査)、`session.ts` (タブを残す口 `TabSessionStore`)、`back-key.ts` (Android の戻るキーの口)、`quit.ts` (PC のトレイの「終了」の前の確かめの口)。`src/ui`・`src/shell` は `location`・`history` を使わない (eslint)
-  - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`)、`note/` (1 件の画面。マージの案は `merge.ts`)。
+  - `src/ui/`: UI プラグイン。`define-ui.ts` (宣言の builder と composable)、`chat/` (`q` の検索の結果を描く timeline と検索欄。`at` の値は `anchor.ts`、件のタグのリンクは `TagChip.vue`。
+    チャンネルの一覧・画面・設定 (`Channel*.vue`、`use-channel*.ts`。一致の確かめは `use-channel-post.ts`)、タグの並びの入力 (`use-tag-list.ts`・`TagListField.vue`。投稿欄と設定が使う))、`note/` (1 件の画面。マージの案は `merge.ts`)。
     振る舞いは composable (`use-*.ts`) に置き、部品 (`.vue`) は描いて操作を呼ぶだけにする。部品は vueutil (`@my/vue`) の部品を使い、素の `button`・`input`・`textarea` を書かない
     `src/workspace` と `src/shell` は test が import するので、`tsconfig.lib.json` で `.ts` と `.vue` を検査して宣言ファイルを `dist-types` に出す (package.json の exports が指す)。
     `src/shell` は vite だけの型 (`vite/client`・asset の import) を使わない

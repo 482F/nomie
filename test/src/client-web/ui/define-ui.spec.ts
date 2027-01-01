@@ -204,8 +204,8 @@ describe('宣言の composable', () => {
     const ready = (value: number) => ({ status: 'ready', value })
     await vi.waitFor(() => expect(result.count.value).toEqual(ready(0)))
 
-    await plugins.message.operator.post('one', [])
-    await plugins.message.operator.post('two', [])
+    await plugins.message.operator.post('one', [], null)
+    await plugins.message.operator.post('two', [], null)
 
     await vi.waitFor(() => expect(result.count.value).toEqual(ready(2)))
     await vi.waitFor(() => expect(result.withSource.value).toEqual(ready(1)))

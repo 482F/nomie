@@ -81,7 +81,7 @@ afterEach(() => {
 describe('読む関数の取り直し', () => {
   test('watch は読む関数を 1 回実行し、今の timeline を結果の受け取り手に 1 回渡す', async () => {
     const { pluginRuntime, plugins, exposed } = await setup()
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     const receivers = recordReceivers<MessageView[]>()
     let runs = 0
 
@@ -154,7 +154,7 @@ describe('取り直しの依存', () => {
     )
     await receivers.until(1)
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await receivers.until(2)
 
     expect(
@@ -283,7 +283,7 @@ describe('実行中の変化', () => {
     )
     await gate.reached
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     gate.release()
     await receivers.until(1)
     await settle()
@@ -329,7 +329,7 @@ describe('取り直しの例外', () => {
     a.pluginRuntime.addEventListener('applied', ({ detail }) => {
       sent.push(...detail.operations)
     })
-    await a.exposed.message.operator.post('hello', [])
+    await a.exposed.message.operator.post('hello', [], null)
     const [post] = sent
     const messageId = messages.columns.id.as(String(post!.body.messageId))
     const { pluginRuntime, plugins } = await setup()
@@ -375,7 +375,7 @@ describe('取り直しを止める', () => {
     stop()
     // 2 回目以降の呼び出しは何もしない
     stop()
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await settle()
 
     // changed のリスナが残っていれば、ここで実行し直している
@@ -458,7 +458,7 @@ describe('受け取り手の例外', () => {
     await settle()
     expect(rethrown).toEqual([new Error('next failed')])
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await next.promise
 
     expect(values).toEqual([[], ['hello']])
@@ -493,7 +493,7 @@ describe('読む関数の中の検索', () => {
     const context = await setup()
     const { pluginRuntime, plugins, exposed } = context
     await exposed.tag.operator.saveTag('a', 'red')
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     const [message] = await plugins.message.core.getTimeline(timeline)
     const receivers = recordReceivers<string[]>()
     pluginRuntime.watch(
@@ -516,7 +516,7 @@ describe('読む関数の中の検索', () => {
   test('葉に出てこないプラグインの変化でも実行し直す', async () => {
     const { receivers, exposed, plugins } = await watchSearch(all)
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await receivers.until(2)
 
     const [message] = await plugins.message.core.getTimeline(timeline)
@@ -547,7 +547,7 @@ describe('読む関数の中の検索', () => {
     await receivers.until(1)
     expect(receivers.received).toEqual([{ error: expect.any(Error) }])
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await receivers.until(2)
   })
 
@@ -557,7 +557,7 @@ describe('読む関数の中の検索', () => {
     pluginRuntime.watch(plugins, (p) => p.tag.core.getTagByName('a'), receivers)
     await receivers.until(1)
 
-    await exposed.message.operator.post('hello', [])
+    await exposed.message.operator.post('hello', [], null)
     await settle()
 
     expect(receivers.received).toHaveLength(1)

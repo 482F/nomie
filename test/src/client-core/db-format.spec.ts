@@ -464,7 +464,7 @@ describe('プラグインと索引の提供者の記録の違いは作り直す'
       defs
     )
     await plugins.tag.operator.saveTag('todo', 'red')
-    await plugins.message.operator.post('hello', [])
+    await plugins.message.operator.post('hello', [], null)
     const actorId = firstCreatedFolder(setup.storage)
     await setup.host().close()
     await withDbFile(setup, { workspaceOf: actorId }, (store) =>

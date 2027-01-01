@@ -383,7 +383,8 @@ describe('spec: 検索の実行器の木にする', () => {
     const post = (text: string, ...tags: string[]) =>
       message.operator.post(
         text,
-        tags.map((t) => toTagInput(t)!)
+        tags.map((t) => toTagInput(t)!),
+        null
       )
     await post('m1', 'a', 'b')
     await post('m2', 'a')

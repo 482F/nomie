@@ -10,6 +10,6 @@ const peer = await setupFileTerminal({})
 const { plugins } = await peer.terminal.open(settings, {
   message: messagePluginDef,
 })
-await plugins.message.operator.post(text, [])
+await plugins.message.operator.post(text, [], null)
 console.log('peer posted')
 setInterval(() => {}, 1 << 30)

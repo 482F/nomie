@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import UiButton from '@my/vue/components/button/UiButton.vue'
-import type { TagInput } from '@nomie/client-core/plugin/builtin/tag/name.ts'
 import type { SearchTree } from '@nomie/client-core/terminal-channel/connect.ts'
 import { computed, useTemplateRef } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
+import type { ScreenTarget } from '../../shell/url.ts'
 import { errorLabel } from '../../shell/labels.ts'
-import PostForm from './PostForm.vue'
 import TimelineItem from './TimelineItem.vue'
-import { chatUi, messagesQuery } from './ui.ts'
+import { chatUi } from './ui.ts'
 import { newCountCap, useTimeline } from './use-timeline.ts'
 import { useTimelineScroll } from './use-timeline-scroll.ts'
 
 /*
- * 検索の結果の一覧と投稿欄の見た目。振る舞いは useTimeline・useTimelineScroll・usePostForm に置き、ここは描いて操作を呼ぶだけにする。
- * 投稿欄は message の一覧でだけ出す (絞り込んでいる間に投稿すると、付けたタグしだいで一覧に出ない)。
+ * 検索の結果の一覧の見た目。振る舞いは useTimeline・useTimelineScroll に置き、ここは描いて操作を呼ぶだけにする。
+ * 読んでいる位置を書く先 (`locate`) は画面が渡す。投稿欄は画面が一覧の外に置き、送った後に `showLatest` (expose) を呼ぶ
+ * (投稿欄を一覧の中に置くと、一覧を作り直すたびに打ちかけの本文が消える。change channels の Decision 8)。
  *
  * 配置の前提 (useTimelineScroll が頼る。見た目を作り直すときも守る):
  * - スクロールするのは `.timeline-list` の 1 つの要素
@@ -24,29 +24,26 @@ import { useTimelineScroll } from './use-timeline-scroll.ts'
  */
 
 const props = defineProps<{
-  /** 今の URL の `q` (位置を書くときに、そのまま残す) */
-  query: string
-  /** `query` の検索の木 */
+  /** 一覧の検索の木 */
   tree: SearchTree
-  /** message の一覧か (投稿欄を出す) */
+  /** message の一覧か (結果が無くても「一致するものはありません」と言わない) */
   isMessageList: boolean
   /** まだ使えない条件があるか (あれば、結果が無くても「一致するものはありません」とは言えない) */
   hasUnusable: boolean
   at: string
+  /** 読んでいる位置 `at` を持つ、今の画面の行き先 */
+  locate: (at: string) => ScreenTarget
 }>()
 const router = useRouter()
 const link = chatUi.useLink()
 /** 読んでいる位置を URL の `at` に書く (履歴を増やさない) */
 function writeAt(at: string) {
-  void router.replace(
-    link.screen(chatUi.target('timeline', { q: props.query, at }))
-  )
+  void router.replace(link.screen(props.locate(at)))
 }
 const timeline = useTimeline(props.tree, () => props.at, writeAt)
 const list = useTemplateRef<HTMLElement>('list')
 const { onScroll } = useTimelineScroll(list, timeline)
-const plugins = chatUi.usePlugins()
-const user = chatUi.useCurrentUser()
+defineExpose({ showLatest: () => timeline.showLatest() })
 
 const latest = computed(() => timeline.latest.value)
 /** 解決できなかった条件 (読み込んでいないプラグインの条件など) の名前 */
@@ -63,25 +60,12 @@ const isEmpty = computed(
     !latest.value.hasOlder &&
     latest.value.newCount === 0
 )
-const messageListLocation = computed(() =>
-  link.screen(chatUi.target('timeline', { q: messagesQuery, at: '' }))
-)
 const newLabel = computed(() => {
   const count = latest.value?.newCount ?? 0
   return newCountCap <= count
     ? `新着 ${newCountCap} 件以上`
     : `新着 ${count} 件`
 })
-
-async function send(text: string, tags: TagInput[]) {
-  await plugins.value.message.operator.post(text, tags)
-  timeline.showLatest()
-}
-
-/** 手元にある同じ名前のタグ (投稿欄のチップを、投稿した後に timeline に出る表示名で出すため) */
-function findTag(name: string) {
-  return plugins.value.tag.core.getTagByName(name)
-}
 </script>
 
 <template>
@@ -122,15 +106,6 @@ function findTag(name: string) {
     >
       {{ newLabel }}
     </UiButton>
-    <RouterLink
-      v-if="!props.isMessageList"
-      class="to-message-list"
-      :to="messageListLocation"
-    >
-      message の一覧で投稿する
-    </RouterLink>
-    <PostForm v-else-if="user" :send="send" :find-tag="findTag" />
-    <p v-else class="login-to-post">ログインして投稿</p>
   </section>
 </template>
 

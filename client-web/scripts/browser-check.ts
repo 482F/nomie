@@ -577,7 +577,7 @@ const samplePlugin = {
   'nomie-plugin.json': JSON.stringify({
     name: 'f482.sample',
     version: '1',
-    apiVersion: 2,
+    apiVersion: 3,
     core: 'core.js',
     ui: 'ui.js',
     style: 'ui.css',
@@ -1328,7 +1328,7 @@ const scenarios: Scenario[] = [
       }[]
       expectEqual(
         [...(after?.plugins ?? [])].sort(),
-        ['message', 'tag', 'user'],
+        ['channel', 'file', 'message', 'tag', 'user'],
         'plugins after reload'
       )
     },

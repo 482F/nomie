@@ -150,7 +150,7 @@ while (Date.now() - start < seconds * 1000) {
   const { from, to } = pairs[waits.length % pairs.length]!
   const text = `message ${waits.length}`
   const postedAt = Date.now()
-  await from.plugins.message.operator.post(text, [])
+  await from.plugins.message.operator.post(text, [], null)
   while (
     (await to.plugins.message.core.getTimeline({ limit: 1 }))[0]?.text !== text
   ) {

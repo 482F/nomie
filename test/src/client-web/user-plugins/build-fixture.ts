@@ -8,7 +8,7 @@ export const memoSource: Record<string, string> = {
   'public/nomie-plugin.json': JSON.stringify({
     name: 'f482.memo',
     version: '1',
-    apiVersion: 2,
+    apiVersion: 3,
     core: 'core.js',
     ui: 'ui.js',
     style: 'ui.css',

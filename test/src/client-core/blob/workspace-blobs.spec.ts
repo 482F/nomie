@@ -295,7 +295,7 @@ describe('中身の DB を開けない', () => {
     await a.plugins.file.device.setPolicy('manual')
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
     await a.plugins.file.device.fetch([blob], { allowMetered: false })
-    await a.plugins.message.operator.post('hello', [])
+    await a.plugins.message.operator.post('hello', [], null)
     await vi.waitFor(async () =>
       expect(
         await holder.plugins.message.core.getTimeline({ limit: 10 })
@@ -310,7 +310,7 @@ describe('中身の DB を開けない', () => {
     // 頼んでいない中身は、取り方が manual なので取らない
     expect(await a.status(other)).toBe('notRequested')
     expect(await a.plugins.file.device.getPolicy()).toBe('manual')
-    await a.plugins.message.operator.post('again', [])
+    await a.plugins.message.operator.post('again', [], null)
   })
 
   test('端末固有の設定は端末固有の DB にあり、捨てても変わらず、作り直した中身の DB に device_settings の表は無い', async () => {

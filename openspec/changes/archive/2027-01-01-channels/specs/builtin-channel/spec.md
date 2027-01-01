@@ -5,7 +5,7 @@
 ### Requirement: チャンネルの operation
 
 ビルトインのプラグイン `channel` は、依存先を持たず、operation `create`・`update`・`delete` (どれも版 1) を持 SHALL つ。
-依存先面の `operation.create(name, query, tags, isPrivate, channelId)` は、`channelId` (null なら新しい UUIDv7) の `create` を 1 つ返 SHALL す。
+依存先面の `operation.create(name, query, tags, isPrivate, channelId)` は、`channelId` (null なら新しい UUIDv7。手元に同じ ID のチャンネルがあれば throw SHALL する) の `create` を 1 つ返 SHALL す。
 `operation.update(channelId, name, query, tags)` は `update` を 1 つ、`operation.delete(channelId)` は `delete` を 1 つ返 SHALL す。
 `create` と `update` の関数は、名前が空白だけか、query が読めない (query-language の `parseQuery` が失敗する) か、タグの名前か表示名が規則に合わなければ throw SHALL する。
 タグは名前の重なりを除き (前のものを残す)、渡した順に body に入れ SHALL る。

@@ -10,7 +10,7 @@ import {
 import { connectionLabel, errorLabel, openFailureLabel } from './labels.ts'
 import DeviceLocalPanel from './DeviceLocalPanel.vue'
 import LoginDialog from './LoginDialog.vue'
-import { defaultScreen, uiPlugins } from './ui-plugins.ts'
+import { channelsScreen, defaultScreen, uiPlugins } from './ui-plugins.ts'
 import { canLink, workspaceLocation } from './url.ts'
 
 /*
@@ -32,7 +32,7 @@ const serverUrl = computed(() => {
   return entry?.local ? 'サーバにつながない' : entry?.serverUrl
 })
 /**
- * 画面への link: 既定の画面と、このワークスペースが使う写しの UI プラグイン (名前が `<作者>.<名前>`) の画面。
+ * 画面への link: 既定の画面・チャンネルの一覧と、このワークスペースが使う写しの UI プラグイン (名前が `<作者>.<名前>`) の画面。
  * Tauri 版には URL の欄が無いので、写しの画面にはここから移る (change tauri-user-plugins)
  */
 const screens = computed(() => {
@@ -56,6 +56,7 @@ const screens = computed(() => {
     )
   return [
     { label: 'タイムライン', to: workspaceLocation(entry, defaultScreen) },
+    { label: 'チャンネル', to: workspaceLocation(entry, channelsScreen) },
     ...copyScreens,
   ]
 })

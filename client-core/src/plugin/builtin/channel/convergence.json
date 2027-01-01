@@ -1,0 +1,238 @@
+{
+  "format": {
+    "versions": { "create": 1, "delete": 1, "update": 1 },
+    "tables": "ec9285ec71e6f2b49f9833c52973a9ae55cc94d13a26f29855d440b03c466803"
+  },
+  "operations": [
+    {
+      "id": "019b76da-a801-715c-9e23-a0ea225e520b",
+      "plugin": "channel",
+      "actor": "actor-a",
+      "seq": 1,
+      "lamport": 1,
+      "type": "create",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "仕事",
+        "query": "#work",
+        "tags": [{ "name": "work", "displayName": "Work" }],
+        "private": false
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a802-7cf1-865b-58b739d9efbc",
+      "plugin": "channel",
+      "actor": "actor-a",
+      "seq": 2,
+      "lamport": 2,
+      "type": "create",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7a66-af67-b0643516d628",
+        "name": "日記",
+        "query": "#diary",
+        "tags": [],
+        "private": true
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a803-72ed-9a9b-f581dd6a08f2",
+      "plugin": "channel",
+      "actor": "actor-a",
+      "seq": 3,
+      "lamport": 3,
+      "type": "update",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "仕事 A",
+        "query": "#work or #a",
+        "tags": [{ "name": "a", "displayName": "a" }]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a804-7173-b1a2-26af27fa9573",
+      "plugin": "channel",
+      "actor": "actor-b",
+      "seq": 1,
+      "lamport": 3,
+      "type": "update",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "仕事 B",
+        "query": "#work",
+        "tags": [
+          { "name": "work", "displayName": "Work" },
+          { "name": "b", "displayName": "B" }
+        ]
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a805-72f0-8d4d-b31f71144e24",
+      "plugin": "channel",
+      "actor": "actor-a",
+      "seq": 4,
+      "lamport": 4,
+      "type": "update",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7a66-af67-b0643516d628",
+        "name": "日記 2",
+        "query": "#diary",
+        "tags": []
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a806-7ac1-bbf7-aca51ed0569f",
+      "plugin": "channel",
+      "actor": "actor-b",
+      "seq": 2,
+      "lamport": 4,
+      "type": "delete",
+      "version": 1,
+      "user": "alice",
+      "body": { "channelId": "019b76da-a800-7a66-af67-b0643516d628" },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a807-7c18-843e-f8b00bb6d3b8",
+      "plugin": "channel",
+      "actor": "actor-a",
+      "seq": 5,
+      "lamport": 5,
+      "type": "update",
+      "version": 1,
+      "user": "alice",
+      "body": {
+        "channelId": "019b76da-a800-7a66-af67-b0643516d628",
+        "name": "日記 3",
+        "query": "",
+        "tags": []
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a808-719c-bfae-e03682eb755e",
+      "plugin": "channel",
+      "actor": "actor-b",
+      "seq": 3,
+      "lamport": 5,
+      "type": "create",
+      "version": 1,
+      "user": null,
+      "body": {
+        "channelId": "019b76da-a807-79ff-94f4-45ff1dbbbbf5",
+        "name": "共有",
+        "query": "",
+        "tags": [],
+        "private": false
+      },
+      "status": "applied"
+    },
+    {
+      "id": "019b76da-a809-7a8b-8f0f-57b2def96620",
+      "plugin": "channel",
+      "actor": "actor-forged",
+      "seq": 1,
+      "lamport": 6,
+      "type": "update",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "channelId": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "乗っ取り",
+        "query": "",
+        "tags": []
+      },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a809-7451-81e8-dd0a341413b5",
+      "plugin": "channel",
+      "actor": "actor-forged",
+      "seq": 2,
+      "lamport": 7,
+      "type": "delete",
+      "version": 1,
+      "user": "mallory",
+      "body": { "channelId": "019b76da-a807-79ff-94f4-45ff1dbbbbf5" },
+      "status": "ignored"
+    },
+    {
+      "id": "019b76da-a80a-789e-a3f4-bbe11bdb133e",
+      "plugin": "channel",
+      "actor": "actor-forged",
+      "seq": 3,
+      "lamport": 8,
+      "type": "create",
+      "version": 1,
+      "user": "mallory",
+      "body": {
+        "channelId": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "偽物",
+        "query": "",
+        "tags": [],
+        "private": true
+      },
+      "status": "applied"
+    }
+  ],
+  "rows": {
+    "channels": [
+      {
+        "createId": "019b76da-a801-715c-9e23-a0ea225e520b",
+        "createLamport": 1,
+        "createdAt": 1767225600001,
+        "deleted": false,
+        "id": "019b76da-a800-7f8c-8a69-1de86bdd17ec",
+        "name": "仕事 B",
+        "owner": "alice",
+        "private": false,
+        "query": "#work",
+        "settingsId": "019b76da-a804-7173-b1a2-26af27fa9573",
+        "settingsLamport": 3,
+        "tags": "[{\"name\":\"work\",\"displayName\":\"Work\"},{\"name\":\"b\",\"displayName\":\"B\"}]"
+      },
+      {
+        "createId": "019b76da-a802-7cf1-865b-58b739d9efbc",
+        "createLamport": 2,
+        "createdAt": 1767225600002,
+        "deleted": true,
+        "id": "019b76da-a800-7a66-af67-b0643516d628",
+        "name": "日記 3",
+        "owner": "alice",
+        "private": true,
+        "query": "",
+        "settingsId": "019b76da-a807-7c18-843e-f8b00bb6d3b8",
+        "settingsLamport": 5,
+        "tags": "[]"
+      },
+      {
+        "createId": "019b76da-a808-719c-bfae-e03682eb755e",
+        "createLamport": 5,
+        "createdAt": 1767225600008,
+        "deleted": false,
+        "id": "019b76da-a807-79ff-94f4-45ff1dbbbbf5",
+        "name": "共有",
+        "owner": null,
+        "private": false,
+        "query": "",
+        "settingsId": "019b76da-a808-719c-bfae-e03682eb755e",
+        "settingsLamport": 5,
+        "tags": "[]"
+      }
+    ]
+  }
+}

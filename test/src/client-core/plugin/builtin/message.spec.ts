@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { uuidv7, uuidv7Timestamp } from '@my/util/id/uuidv7.ts'
 import { assertIsNotAny } from '@my/util/type/test.ts'
 import { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
-import type { MessageView } from '@nomie/client-core/plugin/builtin/message/index.ts'
+import {
+  newMessageId,
+  type MessageView,
+} from '@nomie/client-core/plugin/builtin/message/index.ts'
 import * as messageTable from '@nomie/client-core/plugin/builtin/message/table.ts'
 import * as searchableTable from '@nomie/client-core/plugin/builtin/searchable/table.ts'
 import * as tagTable from '@nomie/client-core/plugin/builtin/tag/table.ts'
@@ -72,7 +75,7 @@ async function fetchVersionRows({ sqlStore }: Terminal) {
 
 /** message を 1 件投稿し、その ID と post の operation の id を返す */
 async function post({ exposed, fetchOperations }: Terminal, text: string) {
-  await exposed.message.operator.post(text, [])
+  await exposed.message.operator.post(text, [], null)
   const operation = (await fetchOperations())
     .filter(({ type }) => type === 'post')
     .at(-1)!
@@ -89,10 +92,14 @@ describe('message', () => {
       await exposed.tag.operator.saveTag('a', 'red')
       await exposed.tag.operator.saveTag('b', 'green')
 
-      const operations = await plugins.message.operation.post('hello', [
-        { name: 'a', displayName: 'a' },
-        { name: 'b', displayName: 'B' },
-      ])
+      const operations = await plugins.message.operation.post(
+        'hello',
+        [
+          { name: 'a', displayName: 'a' },
+          { name: 'b', displayName: 'B' },
+        ],
+        null
+      )
 
       expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
         { plugin: 'message', type: 'post' },
@@ -112,26 +119,50 @@ describe('message', () => {
       ])
     })
 
+    test('post は、渡した ID を post の messageId と attach の recordId に使い、手元に同じ ID の message があれば throw する', async () => {
+      const { plugins, exposed } = await setup()
+      await exposed.tag.operator.saveTag('a', 'red')
+      const id = newMessageId()
+
+      const operations = await plugins.message.operation.post(
+        'hello',
+        [{ name: 'a', displayName: 'a' }],
+        id
+      )
+      expect(operations.map(({ body }) => body)).toEqual([
+        { messageId: id, text: 'hello' },
+        { tagId: 'tag:a', recordId: id },
+      ])
+
+      // 手元に同じ ID の message があれば断る
+      await exposed.message.operator.post('hello', [], id)
+      await expect(
+        plugins.message.operation.post('again', [], id)
+      ).rejects.toThrow('already exists')
+    })
+
     test('タグを付けない post は、message の post だけを返す', async () => {
       const { plugins } = await setup()
 
-      const operations = await plugins.message.operation.post('hello', [])
+      const operations = await plugins.message.operation.post('hello', [], null)
 
       expect(operations.map(({ plugin, type }) => ({ plugin, type }))).toEqual([
         { plugin: 'message', type: 'post' },
       ])
       expect(() =>
-        // @ts-expect-error -- tags は省略できない (境を越える関数は省略できる引数を持たない)
-        plugins.message.operation.post('hello')
+        // @ts-expect-error -- messageId は省略できない (境を越える関数は省略できる引数を持たない)
+        plugins.message.operation.post('hello', [])
       ).toBeTypeOf('function')
     })
 
     test('手元に無いタグを付けた post は、タグを作り、最初の表示名を付けて、message に付ける', async () => {
       const { plugins, exposed } = await setup()
 
-      await exposed.message.operator.post('hello', [
-        { name: 'todo', displayName: 'ToDo' },
-      ])
+      await exposed.message.operator.post(
+        'hello',
+        [{ name: 'todo', displayName: 'ToDo' }],
+        null
+      )
 
       const [message] = await plugins.message.core.getTimeline({ limit: 10 })
       expect(
@@ -145,10 +176,14 @@ describe('message', () => {
       const { plugins, exposed } = await setup()
       await exposed.tag.operator.saveTag('a', 'red')
 
-      const operations = await plugins.message.operation.post('hello', [
-        { name: 'a', displayName: 'a' },
-        { name: 'a', displayName: 'A' },
-      ])
+      const operations = await plugins.message.operation.post(
+        'hello',
+        [
+          { name: 'a', displayName: 'a' },
+          { name: 'a', displayName: 'A' },
+        ],
+        null
+      )
 
       expect(operations.map(({ type }) => type)).toEqual(['post', 'attach'])
     })
@@ -157,10 +192,14 @@ describe('message', () => {
       const { exposed, sqlStore, fetchOperations } = await setup()
 
       await expect(
-        exposed.message.operator.post('hello', [
-          { name: 'ok', displayName: 'ok' },
-          { name: 'Not Ok', displayName: 'Not Ok' },
-        ])
+        exposed.message.operator.post(
+          'hello',
+          [
+            { name: 'ok', displayName: 'ok' },
+            { name: 'Not Ok', displayName: 'Not Ok' },
+          ],
+          null
+        )
       ).rejects.toThrow()
 
       expect(await fetchOperations()).toEqual([])

@@ -1607,7 +1607,7 @@ describe('別の端末の層との同期', () => {
       message: messagePluginDef,
     })
 
-    await opened.plugins.message.operator.post('hello', [])
+    await opened.plugins.message.operator.post('hello', [], null)
 
     await vi.waitFor(
       async () =>
@@ -1827,7 +1827,7 @@ describe('用意のときに登録にプラグインを足す', () => {
     const { plugins } = restarted
       .get(handle.id)!
       .select({ message: messagePluginDef })!
-    await plugins.message.operator.post('added', [])
+    await plugins.message.operator.post('added', [], null)
     expect(
       (await plugins.message.core.getTimeline({ limit: 10 })).map(
         ({ text }) => text
@@ -2089,7 +2089,7 @@ describe('足したプラグインの過去の operation', () => {
       message: messagePluginDef,
     })
     const tagOnly = await b.terminal.open(settings, { tag: tagPluginDef })
-    await opened.plugins.message.operator.post('before', [])
+    await opened.plugins.message.operator.post('before', [], null)
     await opened.plugins.tag.operator.saveTag('t1', '')
     await vi.waitFor(
       async () =>

@@ -938,7 +938,7 @@ describe('何を取るか', () => {
     const blob = await a.save('f', chunksContent(6))
     await b.waitForStatus(blob, 'stored')
     expect(fails).toBe(true)
-    await a.plugins.message.operator.post('hello', [])
+    await a.plugins.message.operator.post('hello', [], null)
     await vi.waitFor(async () =>
       expect(
         await b.plugins.message.core.getTimeline({ limit: 1 })

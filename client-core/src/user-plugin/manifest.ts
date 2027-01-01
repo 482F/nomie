@@ -7,7 +7,7 @@ import type { JsonValue } from '../plugin/type.ts'
  */
 
 /** 読み込める `apiVersion`。共有のモジュールの入口から名前を消すか型を変えたら上げる */
-export const pluginApiVersion = 2
+export const pluginApiVersion = 3
 
 /**
  * 写しをビルドした共有のモジュールの版 (共有のモジュールの名前 → 版の文字列。change plugin-shared-libs の design の Decision 2)。

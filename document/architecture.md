@@ -145,9 +145,9 @@ client-core に端末の層とワークスペースを開く関数を置き、�
   他のユーザでログインし直して変わるのは、画面の絞り込みだけ。
 - consume はログイン中のユーザに左右されない。consumer にログイン中の userId を渡さず、使える user は operation の付帯情報の user だけ。
   理由: ログイン中のユーザは端末固有で、consume の結果が端末ごとに変わると収束しない。
-- プライベートなチャンネルに投稿した message も、最初は他の人の画面に出す。
-  読めるユーザを message に持たせるなら post の版を上げ、upcaster で古い版を「全員に見える」にする。
-- 状態: 未実装 (channel プラグインは [5] の後)。
+- プライベートなチャンネルに投稿した message も、他の人の画面に出す (隠すのはチャンネルの一覧の項目だけ。2027-01-01 にユーザーが決めた)。
+  後から隠すなら、読めるユーザを message に持たせて post の版を上げ、upcaster で古い版を「全員に見える」にする (それまでの投稿は全員に見えるまま残る)。
+- 状態: プライベートなチャンネルは実装済み (change `channels`。core の `getChannels(viewer)`・`getChannel(id, viewer)` が見る人で絞る)。
 
 ## operation と同期
 
@@ -708,6 +708,10 @@ client-core に端末の層とワークスペースを開く関数を置き、�
     (ほかのプラグインのフォルダだけを直した commit で、写しを変えない)。前の版に戻すと取り込み元も戻る。
     考え直す条件: プラグインを別々のリポジトリに分けたとき (根の指定は今までどおり動く)、木が切り詰められるほどリポジトリが大きくなったとき。
     守る仕組み: `test/src/client-web/user-plugins/source.spec.ts` (指定の読みと往復・フォルダの下だけを取る・ref の候補)、`PluginsPanel.dom.spec.ts` (作り直さない)、`shelf.spec.ts` (戻すと取り込み元も戻る)
+- `apiVersion` は、共有のモジュールの入口から名前を消すか型を変えたら上げる (1 → 2 は change `device-local-timer`、2 → 3 は change `channels` の message の `post` の引数。2027-01-01)。
+  上げると、前の版の写しは一覧に出ず (読めない manifest)、それを使う登録は開けなくなるので、写しを作り直して取り込み直す。
+  取り込みは、入れてある前の版を今の規則で読めなければ、比べずに置き換える (`client-web/src/user-plugins/import.ts` の `readPreviousCopy`。change `channels` の Decision 10)。
+  残り: 読めない写しを画面から外す口は無い (置き換えはできる)
 - 守る仕組み: 入口の名前の固定のテスト (`test/src/client-core/user-plugin/api.spec.ts`・`test/src/client-web/user-plugins/api.spec.ts`。名前を消したら `apiVersion` を上げるかを決める)、
   読み込み・照らし合わせ・置き場所・取り込み・画面のテスト、browser-check の「ユーザーのプラグイン」(dev とビルドしたもの。blob: の module・共有のモジュール・CSP)
 
@@ -1145,14 +1149,23 @@ client-core に端末の層とワークスペースを開く関数を置き、�
 - チャンネル = query + 投稿時に付けるタグ。設定の画面で、付けるタグの初期値を query の最初のタグにする。
   - 理由: query はタグ以外の条件 (特定のユーザの投稿など) も持ち、タグを含むとは限らない。
   - 比べた案: query の最上位の and の `#tag` から付けるタグを導く案は、query がタグの and でないとずれを防げず、`#a or #b` で #a を付ける指定も表せない。
-  - 投稿のあと、新しい record がチャンネルの query に一致するかを確かめ、外れたら投稿欄で知らせる (未実装)。
-    それまで投稿欄は、message の一覧 (`@type:messages`) でだけ出す (絞り込んでいる間に投稿すると、付けたタグしだいで一覧に出ず、消えたように見える)。
+  - チャンネルの画面は、投稿のあと、新しい record がチャンネルの query に一致するかを確かめ (query の木とその件の `and` を 1 件だけ検索する)、外れたら投稿欄で知らせる。
+    確かめは投稿欄を止めない。画面が件を引くために、message の `post` の関数は message の ID を受け取る (`post(text, tags, messageId | null)`。2027-01-01、change `channels`)。
+    timeline の画面の投稿欄は、今までどおり message の一覧 (`@type:messages`) でだけ出す (絞り込んでいる間に投稿すると、付けたタグしだいで一覧に出ず、消えたように見える)。
   - 投稿とタグ付けは 1 回の operator で行う (「複数のプラグインにまたがる操作は operation として合成する」)。
-- チャンネルの一覧は同期するデータ (channel プラグイン)。パブリックとプライベート (ユーザ固有) がある。
+- チャンネルの一覧は同期するデータ (ビルトインの channel プラグイン。`client-core/src/plugin/builtin/channel/`)。パブリックとプライベート (ユーザ固有) がある。
+  - 設定 (名前・query・タグ) は `create` と `update` をまとめた後勝ち。項目ごとにしないのは、別々の端末の query とタグが組み合わさり、投稿がどちらの意図の一覧にも出ない組になるのを避けるため。
+    考え直す条件: 設定の変更が消えたことに気づいたとき (項目ごとの type を足す)
+  - 変えられる (`update`・`delete`) のは作った人だけ (パブリックも。2027-01-01 の暫定)。誰でも変えられるようにするなら allow を変えるので、テーブル定義も変えて作り直しを起こす
+  - プライベートかは作るときに決め、変えない (切り替えは type を足して表せる)。見える規則 (削除されておらず、パブリックか作った人が見る人) は core の 1 か所
+  - タグは `{ name, displayName }` で持ち、表示名は手元に無いタグを投稿で作るときの最初の表示名にだけ使う (画面は手元のタグの表示名で出す)
+  - 値の検査 (名前・query が読めること・タグの規則) は operation の関数だけが行い、allow は行わない (規則は版で変わりうる)。受信したチャンネルは読めない query を持ちうり、画面は理由を出す
+  - 画面: chat の `channels`・`channel?id=`・`channelSettings?id=&q=`。変える口は作った人かを `can.delete` で読む (`can.update` は値の検査も走らせ、不正な設定では reject する)
+  - 守る仕組み: `test/src/client-core/plugin/builtin/channel.spec.ts`、収束のテスト (fixture と commands)、形式の固定、`test/src/client-web/ui/chat/channel.dom.spec.ts`
 - タグの名前は、同じタグを見分ける形 (大文字と小文字を区別しない・NFKC・空白は `-`・`#` で始まらない・長さの上限なし。`client-core/src/plugin/builtin/tag/name.ts`) で、ID は `tag:` + 名前。
   画面に出すのは表示名 (入力した形を保つ。空白を含められる)。投稿欄は入力を名前と表示名に変えて、タグを 1 つずつ確定する。
   - 理由: 名前を空白の無い 1 語にすると、検索で `#a or #b` をそのまま書け、URL の ID にも空白が入らない。名前から ID を決めると、オフラインの 2 端末が同じ名前で作ったタグが 1 つになる。
-- 状態: timeline と、タグを付けた投稿は実装済み (change `message-timeline`、`message-tags`)。チャンネルの設定と channel プラグインは [5] の後。
+- 状態: timeline と、タグを付けた投稿は実装済み (change `message-timeline`、`message-tags`)。チャンネルの設定・channel プラグイン・一致の確かめは実装済み (change `channels`)。
 
 ### 1 件の開き方 (view) と thumbnail
 

@@ -108,7 +108,7 @@ function messageOf(handle: WorkspaceHandle) {
 async function postMany(handle: WorkspaceHandle, count: number, prefix = 'm') {
   const message = messageOf(handle)
   for (let i = 0; i < count; i++) {
-    await message.operator.post(`${prefix}-${i}`, [])
+    await message.operator.post(`${prefix}-${i}`, [], null)
   }
 }
 
@@ -311,11 +311,11 @@ describe('timeline の読む形 (useTimeline)', () => {
     await vi.waitFor(() =>
       expect(handle.getConnection().status).toBe('connected')
     )
-    await other.exposed.message.operator.post('offline-oldest', [])
+    await other.exposed.message.operator.post('offline-oldest', [], null)
     await sleep()
     await postMany(handle, 1, 'first')
     await sleep()
-    await other.exposed.message.operator.post('offline-middle', [])
+    await other.exposed.message.operator.post('offline-middle', [], null)
     await sleep()
     await postMany(handle, 1, 'last')
 
@@ -355,7 +355,7 @@ describe('timeline の読む形 (useTimeline)', () => {
     )
     await postMany(handle, 100, 'a')
     await sleep()
-    await other.exposed.message.operator.post('offline-middle', [])
+    await other.exposed.message.operator.post('offline-middle', [], null)
     await sleep()
     await postMany(handle, maxItems - 50, 'b')
     const all = await allTexts(handle)
@@ -407,10 +407,14 @@ describe('timeline の各件のタグ (useTimeline)', () => {
     await vi.waitFor(() =>
       expect(handle.getConnection().status).toBe('connected')
     )
-    await messageOf(handle).operator.post('tagged', [
-      { name: 'todo', displayName: 'todo' },
-      { name: 'a', displayName: 'A' },
-    ])
+    await messageOf(handle).operator.post(
+      'tagged',
+      [
+        { name: 'todo', displayName: 'todo' },
+        { name: 'a', displayName: 'A' },
+      ],
+      null
+    )
     await postMany(handle, 1, 'plain')
     const timeline = mountTimeline(terminal, handle.id)
     await waitFor(timeline, () => texts(timeline).length === 2)
@@ -659,7 +663,7 @@ describe('その件の位置で開く (at)', () => {
     )
     await postMany(handle, 100, 'a')
     await sleep()
-    await other.exposed.message.operator.post('offline-middle', [])
+    await other.exposed.message.operator.post('offline-middle', [], null)
     await sleep()
     await postMany(handle, maxItems + 50, 'b')
     const all = await allTexts(handle)
@@ -698,7 +702,11 @@ describe('絞り込んだ検索', () => {
     )
     const { plugins } = handle.select(builtinPluginDefs)!
     for (let i = 0; i < count; i++) {
-      await plugins.message.operator.post(`m-${i}`, i % 2 === 0 ? tagA : [])
+      await plugins.message.operator.post(
+        `m-${i}`,
+        i % 2 === 0 ? tagA : [],
+        null
+      )
     }
     const views = await plugins.message.core.getTimeline({ limit: 10000 })
     const tagged = new Set(
@@ -731,8 +739,8 @@ describe('絞り込んだ検索', () => {
     await waitFor(timeline, () => texts(timeline).length === 60)
     expect(texts(timeline)).toEqual(textsIn(matched))
 
-    await plugins.message.operator.post('plain', [])
-    await plugins.message.operator.post('new', tagA)
+    await plugins.message.operator.post('plain', [], null)
+    await plugins.message.operator.post('new', tagA, null)
     await waitFor(timeline, () => timeline.latest.value?.newCount === 1)
     timeline.showLatest()
     await waitFor(timeline, () => texts(timeline).at(-1) === 'new')
@@ -769,7 +777,7 @@ describe('絞り込んだ検索', () => {
     await waitFor(timeline, () => texts(timeline).length === 2)
     timeline.setFollowing(false)
     for (let i = 0; i < pageSize; i++) {
-      await plugins.message.operator.post(`new-${i}`, tagA)
+      await plugins.message.operator.post(`new-${i}`, tagA, null)
     }
     const tagId = await context.tagId()
     for (const { id } of matched) {

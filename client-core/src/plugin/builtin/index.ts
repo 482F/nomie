@@ -1,4 +1,5 @@
 import { blobRefsIndexDef } from './blobRefs/index.ts'
+import { channelPluginDef } from './channel/index.ts'
 import { filePluginDef } from './file/index.ts'
 import { messagePluginDef } from './message/index.ts'
 import { searchableIndexDef } from './searchable/index.ts'
@@ -16,6 +17,7 @@ export const builtinPluginDefs = {
   message: messagePluginDef,
   user: userPluginDef,
   file: filePluginDef,
+  channel: channelPluginDef,
 }
 
 /**

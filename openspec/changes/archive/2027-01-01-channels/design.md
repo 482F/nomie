@@ -14,8 +14,11 @@
    後から足せるのは type とテーブル定義の変更 (開けたまま作り直す)。既存の type の body と名前は変えられない。
    この枝はまだどの端末にも入っていないので、ユーザーが使い始める前なら直せる
 3. **パブリックなチャンネルを変えられる人**: 作った人だけ。誰でも変えられるようにするなら allow を変えるので、architecture.md の規則どおりテーブル定義も変えて作り直しを起こす (版は上げない。開けたまま作り直せる)
-4. **ユーザーのプラグインの API の apiVersion** (2027-01-01 に聞いている): message の `post` の operation の関数に引数が増えて型が変わる (Decision 6)。
-   写し (music・clock) は `post` を呼ばず、引数の欠けた古い呼び方 (`undefined`) も null と同じに扱うので、上げないことを勧める。上げると写しを作り直すまで読めない
+4. **ユーザーのプラグインの API の apiVersion**: 3 に上げる (2027-01-01 にユーザーが決めた)。message の `post` の operation の関数に引数が増えて型が変わる (Decision 6) ので、
+   決まり (`client-core/src/plugin-api.ts`) どおり上げる。今の写し (music・clock) は作り直すまで読めないので、nomie-plugins の写しの `apiVersion` も 3 にして作り直す。
+   作り直して取り込むまでは、その写しを登録に含むワークスペースは開かない (`missingPlugins`)。古い写しはプラグインの一覧に出ず、外せない。
+   点検 (review-round2) で、取り込み直しも、前の版の manifest を読めずに断ることが分かった (`import.ts` が前の版を読んで比べる)。
+   今の規則で読めない前の版は比べずに置き換えるように直す (Decision 10)。端末に入れ直すのは、ユーザーに聞いてから
 
 ほかは戻せる判断 (下の Decision) で、暫定で決めた。
 
@@ -85,9 +88,8 @@ core は、見る人 (`viewer`。画面のログイン中のユーザ) を引数
 
 message の `post` の operation の関数を `post(text, tags, messageId | null)` にする。null なら今までどおり UUIDv7 で作る (file の `add` と同じ形)。
 公開面の operator は値を返さないので、投稿した件を画面が知るには、ID を先に作って渡すしかない。
-body は変えないので形式も変わらない。チャンネルの `create` も同じく `create(name, query, tags, private, channelId | null)` にする (作った後にそのチャンネルの画面へ移るため)。
+body は変えないので形式も変わらない。手元に同じ ID の message があれば operation の関数が throw する (件が増えずに、既にある件にタグだけが付くのを防ぐ)。チャンネルの `create` も同じく `create(name, query, tags, private, channelId | null)` にする (作った後にそのチャンネルの画面へ移るため)。
 
-引数の欠けた呼び出し (ユーザーのプラグインの写しや、型検査に入らないスクリプト) でも動くように、null と `undefined` を同じに扱う (`messageId ?? 新しい ID`)。
 型検査に入らない呼び出し `client-tauri/scripts/android-check/background-peer.ts` も直す。
 
 比べた案: operator が operation の結果を返す形は、公開面と境の型を全プラグインで変える。ID を返す core の関数 (「最後に投稿した件」) は、別の端末の同じユーザの投稿と見分けられない。
@@ -96,6 +98,8 @@ body は変えないので形式も変わらない。チャンネルの `create`
 
 チャンネルの画面の投稿欄は、投稿が済んだら、チャンネルの query の木と `recordTree('messages', messageId)` の `and` を 1 件だけ検索する。
 一致しなければ、投稿欄に「投稿した件はこのチャンネルの検索に一致しないので、ここには出ません」と、その件へのリンクを出す。次に送り始めるまで出しておく。
+確かめは送る手順の外で行い、待たない (3 文字に満たない語の query では全件を読むので、投稿欄を止めない。moto g24 では測っていない)。送り始めるたびに世代を進め、前の投稿の確かめの結果は捨てる。
+query が読めないチャンネルでも投稿欄は出し、送った件は一覧に出ないので知らせる。
 一覧と同じ検索の木を使うので、まだ使えない条件や読み込んでいないプラグインの条件で一覧に出ないときも知らせる (一覧に出ないことが知らせたいこと)。
 投稿から確かめるまでの間に同期で件が変わることはありうるが、知らせが外れるだけで、データは変わらない。
 
@@ -107,7 +111,8 @@ chat の UI プラグインに画面を足す (宣言に channel の core のプ
 - `channel` (`id`・`at`): チャンネルの名前・一覧と設定へのリンク、query の timeline、投稿欄。見えないチャンネルは「このチャンネルはありません」
 - `channelSettings` (`id`・`q`): `id` が空なら作る (`q` は query の初期値)、あれば変える。消すのもここ (確かめてから)
 
-timeline の部品 (`TimelineView`) は、`at` を書く先と投稿欄を外から受け取るようにする (`at` の行き先を作る関数と、`showLatest` を渡す slot)。
+timeline の部品 (`TimelineView`) は、`at` を書く先 (行き先を作る関数) を外から受け取り、`showLatest` を expose する。
+投稿欄は画面が一覧の外に置く (一覧は query ごとに作り直すので、中に置くと、別の端末で設定が変わったときに打ちかけの本文が消える)。
 timeline の画面は今までどおり message の一覧でだけ投稿欄を出し、チャンネルの画面はいつも出す (一致しなければ Decision 7 で知らせる)。
 timeline の画面には「この検索でチャンネルを作る」リンクを足し、外枠の画面のリンクに「チャンネル」を足す。
 
@@ -129,6 +134,14 @@ timeline の画面には「この検索でチャンネルを作る」リンク�
 
 並行の枝 `claude-duet/tag-completion` は投稿欄のタグの入力を候補つきの入力にする。後から入れる方が、候補つきの入力を `TagListField.vue` に置く形で直す (どちらが先でも、置き場所が 1 つになる)。
 
+## Decision 10: 読めない前の版の写しを置き換える
+
+写しを取り込むとき、入れてある前の版を今の規則で読めなければ (`InvalidPluginError`)、前の版と比べずに置き換える (`client-web/src/user-plugins/import.ts` の `readPreviousCopy`)。
+入れたときは読めた manifest が読めないのは規則が変わったとき (`apiVersion` を上げた) で、作り直した写しで置き換えるのが直し方だから。
+比べないので、前の版と同じ版で body のスキーマを変えた写しも入る。そのときは形式の記録の照合 (`db-format.ts`) が作り直しか「形式の変化」で表に出す。
+破れていた不変条件: 「apiVersion を上げたら、写しを作り直して取り込み直せば使える」(`manifest.ts` の注と device-local-timer の design が前提にしていた)。
+同じ種類の箇所: プラグインの一覧 (`shelf.list`) も読めない写しを出さないので、画面から外せない。置き換えられるので、この change では直さない。
+
 ## Non-Goals
 
 - プライベートなチャンネルの投稿を隠すこと (「ユーザーが判断する点」の 1)
@@ -138,8 +151,10 @@ timeline の画面には「この検索でチャンネルを作る」リンク�
 
 ## 守る仕組み
 
-- `post` の引数の欠けた呼び出し: 依存先面で `undefined` を渡すテスト
+- apiVersion: `client-core/src/user-plugin/manifest.ts` の `pluginApiVersion` を 3 にし、写しの manifest も 3 にする
 - 作った人だけが変えられること・重なった `create`・後勝ち: `test/src/client-core/plugin/builtin/channel.spec.ts` と収束のテスト (fixture と commands。偽造した `update`・`delete`・`create` を含む)
 - 形式: `channel/format.json` と `convergence.json` (形式の固定)
 - 見えるチャンネルの規則: core の 1 か所と、そのテスト
+- `update` と `delete` の許可が同じ規則であること (画面が `can.delete` で読む前提): channel のテスト「ほかの人の変更」が両方の `can` を比べる
+- 読めない前の版の写しの置き換え: `test/src/client-web/user-plugins/import.spec.ts`
 - 一致しない知らせ・タグの初期値・画面: client-web のテスト (`*.dom.spec.ts` と composable のテスト)

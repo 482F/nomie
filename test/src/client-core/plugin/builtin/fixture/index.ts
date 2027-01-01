@@ -1,5 +1,6 @@
 import type { builtinPluginDefs } from '@nomie/client-core/plugin/builtin/index.ts'
 import type { Fixture } from '../../../../helper/convergence.ts'
+import { channelFixture } from './channel.ts'
 import { fileFixture } from './file.ts'
 import { messageFixture } from './message.ts'
 import { tagFixture } from './tag.ts'
@@ -14,4 +15,5 @@ export const builtinFixtures = {
   message: messageFixture,
   user: userFixture,
   file: fileFixture,
+  channel: channelFixture,
 } satisfies { [name in keyof typeof builtinPluginDefs]: Fixture<any> }

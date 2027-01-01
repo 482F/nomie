@@ -21,7 +21,7 @@ import {
 const manifest = {
   name: 'f482.bookmark',
   version: '1',
-  apiVersion: 2,
+  apiVersion: 3,
   core: 'core.js',
   ui: null,
 }
@@ -223,6 +223,30 @@ describe('取り込む', () => {
 })
 
 describe('フォルダのファイル', () => {
+  test('前の apiVersion の写しが入っていても、作り直した写しで置き換えられる (前の版とは比べない)', async () => {
+    const { shelf, run } = setup()
+    const old = { ...manifest, apiVersion: 2 }
+    // 前の規則で入れた写し (manifest は今の規則では読めない)
+    await shelf.install(
+      {
+        manifest: manifest as never,
+        files: new Map([['core.js', encoder.encode(coreEntry())]]),
+      },
+      source,
+      encoder.encode(JSON.stringify(old))
+    )
+    expect(await shelf.list()).toStrictEqual([])
+    await expect(shelf.readCurrentIfAny('f482.bookmark')).rejects.toThrow(
+      InvalidPluginError
+    )
+
+    await run(copyFiles(manifest, { 'core.js': coreEntry({ version: 2 }) }))
+
+    expect((await shelf.list()).map((entry) => entry.manifest)).toMatchObject([
+      { name: 'f482.bookmark', apiVersion: 3 },
+    ])
+  })
+
   test('選んだフォルダの直下のファイルだけを読む', async () => {
     const file = (path: string, text: string) => ({
       webkitRelativePath: path,

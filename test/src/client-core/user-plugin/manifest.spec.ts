@@ -14,7 +14,7 @@ import { sqlTableName, type TableDef } from '@my/util/sql-store/interface.ts'
 const valid = {
   name: 'f482.bookmark',
   version: '0.1.0',
-  apiVersion: 2,
+  apiVersion: 3,
   core: 'core.js',
   ui: 'ui.js',
   style: null,
@@ -44,7 +44,7 @@ describe('プラグインの形', () => {
   })
 
   test.each([
-    ['apiVersion が違う (前の版)', { ...valid, apiVersion: 1 }],
+    ['apiVersion が違う (前の版)', { ...valid, apiVersion: 2 }],
     ['入口の名前に .. を含む', { ...valid, core: '../core.js' }],
     ['入口の名前に / を含む', { ...valid, ui: 'dist/ui.js' }],
     ['入口が無い', { ...valid, core: null, ui: null }],

@@ -222,7 +222,7 @@ describe('この端末だけの設定', () => {
 })
 
 describe('画面への link', () => {
-  test('外枠に既定の画面と、このワークスペースが使う写しの UI プラグインの画面への link を出し、押すとその画面に移る', async () => {
+  test('外枠に既定の画面・チャンネルの一覧と、このワークスペースが使う写しの UI プラグインの画面への link を出し、押すとその画面に移る', async () => {
     const screen = defineComponent(
       () => () => h('p', { class: 'copy-screen' }, '写しの画面')
     )
@@ -253,9 +253,10 @@ describe('画面への link', () => {
     const links = wrapper.findAll('.workspace-screen')
     expect(links.map((link) => link.text())).toEqual([
       'タイムライン',
+      'チャンネル',
       'f482.seen の main',
     ])
-    await links[1]!.trigger('click')
+    await links[2]!.trigger('click')
     await waitUntil(() => wrapper.find('.copy-screen').exists())
     expect(currentPath()).toBe('/w/b:1/ws1/f482.seen/main')
   })

@@ -47,6 +47,11 @@ export type TimelineOption = { limit: number } & (
   | { after: MessageCursor; before?: never }
 )
 
+/** 新しい message の ID (UUIDv7)。画面が投稿の前に ID を知りたいときに作って `post` に渡す */
+export function newMessageId(): MessageId {
+  return table.messages.columns.id.as(uuidv7())
+}
+
 /** heads の 1 件 */
 type Head = Pick<table.MessageVersion, 'id' | 'messageId' | 'text'>
 
@@ -305,13 +310,22 @@ export const messagePluginDef = definePlugin()
   })
   .operation(({ repo, plugins }) => ({
     /**
-     * message を投稿する。message の ID は UUIDv7 で作り、tags の順に、名前でタグを付ける operation を続ける
-     * (attach の recordId に同じ ID を使うため、ここで決める)。手元に無いタグは作り、最初の表示名を付ける。
-     * 同じ名前が重なれば前のものだけを使う。名前か表示名が規則に合わなければ例外を投げる (変換は画面の役目)。
+     * message を投稿する。tags の順に、名前でタグを付ける operation を続ける (attach の recordId に message の ID を使う)。
+     * message の ID は、null なら UUIDv7 で作る (画面が投稿した件を後で引くときは、`newMessageId()` で作って渡す。change channels の Decision 6)。
+     * 手元に同じ ID の message があれば例外を投げる。
+     * 手元に無いタグは作り、最初の表示名を付ける。同じ名前が重なれば前のものだけを使う。名前か表示名が規則に合わなければ例外を投げる (変換は画面の役目)。
      * タグを付けないときは空の配列を渡す
      */
-    async post(text: string, tags: readonly TagInput[]) {
-      const messageId = table.messages.columns.id.as(uuidv7())
+    async post(
+      text: string,
+      tags: readonly TagInput[],
+      messageId: MessageId | null
+    ) {
+      if (messageId !== null && (await repo.fetchMessage(messageId))) {
+        // 既にある ID で投稿すると、件は増えずにタグだけが既にある件に付く (画面の誤り)
+        throw new Error(`message ${messageId} already exists`)
+      }
+      messageId ??= newMessageId()
       const names = new Set<string>()
       const tagOperations = []
       for (const tag of tags) {

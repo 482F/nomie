@@ -89,7 +89,12 @@ describe('UI プラグインの登録', () => {
 
   test('外枠は chat と note の UI プラグインを登録し、既定の画面は chat/timeline?q=@type:messages', () => {
     expect([...uiPlugins.keys()]).toEqual(['chat', 'note'])
-    expect(Object.keys(uiPlugins.get('chat')!.components)).toEqual(['timeline'])
+    expect(Object.keys(uiPlugins.get('chat')!.components)).toEqual([
+      'timeline',
+      'channels',
+      'channel',
+      'channelSettings',
+    ])
     expect(Object.keys(uiPlugins.get('note')!.components)).toEqual(['view'])
     expect(defaultScreen).toEqual({
       ui: 'chat',

@@ -65,8 +65,8 @@ describe('画面の置き場所 (ScreenHost)', () => {
     const host = await startHost()
     const ws1 = await openOffline(host.terminal, appPluginDefs, 'ws1')
     const ws2 = await openOffline(host.terminal, appPluginDefs, 'ws2')
-    await ws1.plugins.message.operator.post('in ws1', [])
-    await ws2.plugins.message.operator.post('in ws2', [])
+    await ws1.plugins.message.operator.post('in ws1', [], null)
+    await ws2.plugins.message.operator.post('in ws2', [], null)
     const query = '/chat/timeline?q=@type:messages'
     const { wrapper, router } = await mountShell(
       host.terminal,

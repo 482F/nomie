@@ -117,6 +117,9 @@ export const defaultScreen: ScreenTarget = chatUi.target('timeline', {
   at: '',
 })
 
+/** チャンネルの一覧の画面 (外枠の画面の link に出す。change channels) */
+export const channelsScreen: ScreenTarget = chatUi.target('channels', {})
+
 /** record の ID から、その 1 件を開く画面の行き先を作る関数 */
 export type RecordScreen = (id: string) => ScreenTarget
 

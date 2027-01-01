@@ -92,7 +92,7 @@ async function postMany(
   prefix = 'm'
 ) {
   for (let i = 0; i < count; i++) {
-    await message.operator.post(`${prefix}-${i}`, [])
+    await message.operator.post(`${prefix}-${i}`, [], null)
   }
 }
 
@@ -112,9 +112,9 @@ async function scrollTo(wrapper: VueWrapper, top: number) {
 describe('timeline の画面', () => {
   test('各件に投稿者 (無ければ「名前なし」)・作成時刻・改行を保った本文・編集済みの印を出す', async () => {
     const { host, handle, plugins, base } = await openWorkspace()
-    await plugins.message.operator.post('anonymous\nline 2', [])
+    await plugins.message.operator.post('anonymous\nline 2', [], null)
     await handle.login('alice', 'Alice')
-    await plugins.message.operator.post('by alice', [])
+    await plugins.message.operator.post('by alice', [], null)
     const [, edited] = await plugins.message.core.getTimeline({ limit: 2 })
     await plugins.message.operator.edit(edited!.id, edited!.heads, 'edited')
     const { wrapper } = await mountShell(
@@ -226,9 +226,11 @@ describe('timeline の画面', () => {
   test('手元にあるタグは、その表示名で並べる。外すボタンで外したタグは付かない。空の入力欄の Enter では送らない', async () => {
     const { host, handle, plugins, base } = await openWorkspace()
     await handle.login('alice', 'Alice')
-    await plugins.message.operator.post('seed', [
-      { name: 'todo', displayName: 'Todo' },
-    ])
+    await plugins.message.operator.post(
+      'seed',
+      [{ name: 'todo', displayName: 'Todo' }],
+      null
+    )
     const { wrapper } = await mountShell(
       host.terminal,
       `${base}/chat/timeline?q=@type:messages`
@@ -270,9 +272,11 @@ describe('timeline の画面', () => {
   test('描いた後のタグの付け外しと表示名の変更を、件のタグに反映する', async () => {
     const { host, plugins, base } = await openWorkspace()
     await postMany(plugins.message, 1)
-    await plugins.message.operator.post('tagged', [
-      { name: 'todo', displayName: 'todo' },
-    ])
+    await plugins.message.operator.post(
+      'tagged',
+      [{ name: 'todo', displayName: 'todo' }],
+      null
+    )
     const { wrapper } = await mountShell(
       host.terminal,
       `${base}/chat/timeline?q=@type:messages`
@@ -536,7 +540,7 @@ describe('timeline の at (読んでいる位置)', () => {
     await waitUntil(() => itemTexts(wrapper).length === 10)
     expect(wrapper.find('[data-highlighted] .text').text()).toBe(views[4]!.text)
 
-    await plugins.message.operator.post('synced', [])
+    await plugins.message.operator.post('synced', [], null)
     await waitUntil(() => itemTexts(wrapper).at(-1) === 'synced')
     expect(wrapper.find('.new-messages').exists()).toBe(false)
     expect(wrapper.find('[data-highlighted] .text').text()).toBe(views[4]!.text)
@@ -556,9 +560,13 @@ describe('検索の画面', () => {
   async function open(q: string, extra = '') {
     const opened = await openWorkspace()
     const { post } = opened.plugins.message.operator
-    await post('with a', tagA)
-    await post('with foo', [{ name: 'foo(bar)', displayName: 'Foo(bar)' }])
-    await post('plain', [])
+    await post('with a', tagA, null)
+    await post(
+      'with foo',
+      [{ name: 'foo(bar)', displayName: 'Foo(bar)' }],
+      null
+    )
+    await post('plain', [], null)
     const mounted = await mountShell(
       opened.host.terminal,
       `${opened.base}/chat/timeline?q=${encodeURIComponent(q)}${extra}`
@@ -653,9 +661,11 @@ describe('検索の画面', () => {
     expect(wrapper.find('.query-unusable').exists()).toBe(false)
     expect(wrapper.find('.query-unresolved').exists()).toBe(false)
 
-    await plugins.message.operator.post('found', [
-      { name: 'nothing', displayName: 'nothing' },
-    ])
+    await plugins.message.operator.post(
+      'found',
+      [{ name: 'nothing', displayName: 'nothing' }],
+      null
+    )
     await waitUntil(() => itemTexts(wrapper).join() === 'found')
     expect(wrapper.find('.no-results').exists()).toBe(false)
   })
@@ -705,7 +715,7 @@ describe('検索の画面', () => {
     stubLayout()
     const { host, plugins, base } = await openWorkspace()
     for (let i = 0; i < 40; i++) {
-      await plugins.message.operator.post(`m-${i}`, tagA)
+      await plugins.message.operator.post(`m-${i}`, tagA, null)
     }
     const { wrapper, router } = await mountShell(
       host.terminal,

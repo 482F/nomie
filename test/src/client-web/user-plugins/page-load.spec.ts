@@ -52,7 +52,7 @@ async function setup(
     files,
   } of copies) {
     const all = copyFiles(
-      { name, version: '1', apiVersion: 2, core, ui, style, builtWith },
+      { name, version: '1', apiVersion: 3, core, ui, style, builtWith },
       files
     )
     await shelf.install(copyFilesOf(all), source, all.get(manifestFileName)!)

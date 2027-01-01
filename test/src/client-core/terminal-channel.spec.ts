@@ -95,8 +95,8 @@ describe('境を越える値', () => {
     const { plugins } = await terminal.open(unreachableSettings(), {
       message: messagePluginDef,
     })
-    await plugins.message.operator.post('a', [])
-    await plugins.message.operator.post('b', [])
+    await plugins.message.operator.post('a', [], null)
+    await plugins.message.operator.post('b', [], null)
 
     expect(
       await plugins.message.core.getTimeline({ before: undefined, limit: 10 })
@@ -566,8 +566,8 @@ describe('ハンドルの検索', () => {
   test('通り道の向こうから検索すると、一致した record が返り、読み込んでいないプラグインの葉は unresolved に入る', async () => {
     const { terminal } = await setup()
     const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
-    await plugins.message.operator.post('tagged', tagA)
-    await plugins.message.operator.post('plain', [])
+    await plugins.message.operator.post('tagged', tagA, null)
+    await plugins.message.operator.post('plain', [], null)
     const [message] = await plugins.message.core.getTimeline({ limit: 10 })
     const missing = { kind: 'plugin', name: 'none', query: 'x' } as const
 
@@ -631,7 +631,7 @@ describe('ハンドルの検索', () => {
         }
       )
     await vi.waitFor(() => expect(counts).toEqual([0]))
-    await plugins.message.operator.post('hello', [])
+    await plugins.message.operator.post('hello', [], null)
     await vi.waitFor(() => expect(counts.at(-1)).toBe(1))
     stop()
   })
@@ -661,7 +661,7 @@ describe('ハンドルの検索', () => {
       )
     await vi.waitFor(() => expect(results).toEqual([[]]))
 
-    await other.exposed.message.operator.post('tagged', tagA)
+    await other.exposed.message.operator.post('tagged', tagA, null)
     const [message] = await other.exposed.message.core.getTimeline({ limit: 1 })
 
     await vi.waitFor(() => expect(results.at(-1)).toEqual([message!.id]), {
@@ -673,7 +673,7 @@ describe('ハンドルの検索', () => {
   test('打ち切りの信号を中止すると、本体の検索が打ち切られて reject する。中止済みの信号では本体に送らずに失敗する', async () => {
     const { terminal, storage } = await setup()
     const { handle, plugins } = await terminal.open(unreachableSettings(), defs)
-    await plugins.message.operator.post('ab', [])
+    await plugins.message.operator.post('ab', [], null)
     const actorId = firstCreatedFolder(storage)
     // 2 文字の語は区切って集める遅い検索になる (本体の検索は区切りの前で打ち切りを見る)
     const shortWord: SearchTree = {
@@ -741,7 +741,7 @@ describe('spec: 通り道が閉じたことの知らせ', () => {
     const viaA = await a.connected
     const viaB = await b.connected
     const { handle, plugins } = await viaA.open(unreachableSettings(), defs)
-    await plugins.message.operator.post('ab', [])
+    await plugins.message.operator.post('ab', [], null)
     const actorId = firstCreatedFolder(storage)
     const shortWord: SearchTree = {
       kind: 'index',

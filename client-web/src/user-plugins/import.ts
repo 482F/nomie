@@ -128,6 +128,29 @@ function deviceLocalOf(
 }
 
 /**
+ * 入れてある前の版の写し。無いか、今の規則で manifest を読めなければ null (前の版と比べずに入れる)。
+ * 入れたときは読めた manifest が読めないのは、規則が変わったとき (`apiVersion` を上げた) で、作り直した写しで置き換えるのが直し方なので、
+ * 取り込みを断らない (change channels。断ると、古い写しは一覧にも出ないので、置き換えも外すこともできない)
+ */
+async function readPreviousCopy(
+  shelf: PluginShelf,
+  name: string
+): Promise<CopyFiles | null> {
+  try {
+    return await shelf.readCurrentIfAny(name)
+  } catch (error) {
+    if (error instanceof InvalidPluginError) {
+      console.warn(
+        `replacing the plugin copy ${name} which is no longer readable`,
+        error
+      )
+      return null
+    }
+    throw error
+  }
+}
+
+/**
  * ファイル (manifest を含む) を確かめて置き場所に取り込む。確かめに通らなければ、置き場所を変えずに例外 (`InvalidPluginError` か、core の評価の例外)。
  * 写しのプラグインが端末固有の設定を宣言していれば (取り込み直しでは、前の版に無かった鍵があれば)、その一覧を `confirmDeviceLocal` に渡し、
  * 偽が返ったら置き場所を変えずに `cancelled` を返す
@@ -168,7 +191,7 @@ export async function importCopy({
       throw new InvalidPluginError(result.error.message)
     }
   }
-  const previous = await shelf.readCurrentIfAny(name)
+  const previous = await readPreviousCopy(shelf, name)
   const previousPlugins =
     previous === null ? [] : (await loadCore(previous, importModule)).plugins
   if (previous !== null) {

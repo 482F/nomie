@@ -20,6 +20,7 @@ timeline は `q` の検索で居場所を決め、投稿にタグを付けられ
   - `channelSettings` (引数 `id`・`q`): 作る (`id` が空) と変える。付けるタグの初期値は query の最初のタグ
   - timeline の画面から、今の `q` でチャンネルを作る画面に移れる
 - ワークスペースの外枠の画面のリンクに、チャンネルの一覧を足す
+- ユーザーのプラグインの API の `apiVersion` を 3 に上げる (`post` の型が変わる)。入れてある前の版の写しを今の規則で読めなくても、作り直した写しで置き換えられるようにする
 
 ## Capabilities
 
@@ -34,6 +35,8 @@ timeline は `q` の検索で居場所を決め、投稿にタグを付けられ
 - `message-timeline`: timeline の画面からチャンネルを作る画面に移るリンク
 
 ## Impact
+
+- ユーザーのプラグインの取り込み (`client-web/src/user-plugins/import.ts`。user-plugin の spec はまだ archive されていない change `user-plugins` にあるので、この change は design の Decision 10 に書く)
 
 - `client-core/src/plugin/builtin/channel/` (新しい)、`plugin/builtin/index.ts`、`message/index.ts` (`post` の引数)、形式と収束の固定ファイル
 - client-web: `ui/chat/` (画面 3 つ、投稿欄のタグの初期値と知らせ)、`shell/WorkspaceHeader.vue`

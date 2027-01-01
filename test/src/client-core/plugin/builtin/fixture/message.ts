@@ -15,13 +15,19 @@ export const messageFixture = defineFixture(
     a.setUser('alice')
     b.setUser('bob')
     // 2 つの端末が同期の前に、同じ名前のタグを違う表示名で投稿から作る (同じタグになり、表示名はログの順で前のもの)
-    await a.plugins.message.operator.post('hello', [
-      { name: 'todo', displayName: 'ToDo' },
-    ])
-    await b.plugins.message.operator.post('from bob', [
-      { name: 'todo', displayName: 'TODO' },
-      { name: 'bob', displayName: 'bob' },
-    ])
+    await a.plugins.message.operator.post(
+      'hello',
+      [{ name: 'todo', displayName: 'ToDo' }],
+      null
+    )
+    await b.plugins.message.operator.post(
+      'from bob',
+      [
+        { name: 'todo', displayName: 'TODO' },
+        { name: 'bob', displayName: 'bob' },
+      ],
+      null
+    )
     await sync()
     const timeline = await a.plugins.message.core.getTimeline({ limit: 10 })
     const alice = timeline.find(({ author }) => author === 'alice')!
@@ -60,7 +66,7 @@ export const messageFixture = defineFixture(
     // 投稿者でないユーザ (mallory) が、既にある bob の message の ID で post を偽造し、続けて削除する。
     // ログの順では bob の post が前なので mallory の post は効かず、削除も ignored になる。
     // 逆順やランダムな順では mallory の post が先に届き、あとから bob の post が届いた時点で message を作り直す
-    const [forgedPost] = await a.operation.message.post('forged', [])
+    const [forgedPost] = await a.operation.message.post('forged', [], null)
     await forge('mallory', [
       { ...forgedPost!, body: { ...forgedPost!.body, messageId: bob.id } },
       ...(await a.operation.message.delete(bob.id)),

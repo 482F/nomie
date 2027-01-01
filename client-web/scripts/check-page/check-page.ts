@@ -238,7 +238,7 @@ const nomieCheck = {
     const { message } = samplePlugins(id)
     const tags = tagNames.map((name) => ({ name, displayName: name }))
     for (let i = from; i < from + count; i++) {
-      await message.operator.post(`message ${i}`, tags)
+      await message.operator.post(`message ${i}`, tags, null)
     }
   },
   /** 中継サーバのワークスペースを、見本と同じプラグインで開き、識別子を返す (画面とは別の端末から投稿するのに使う) */

@@ -1375,7 +1375,7 @@ describe('変化の知らせ', () => {
       sent.push(...detail.operations)
     })
     const exposedA = a.pluginRuntime.expose(a.plugins)
-    await exposedA.message.operator.post('hello', [])
+    await exposedA.message.operator.post('hello', [], null)
     const [post] = sent
     const messageId = messages.columns.id.as(String(post!.body.messageId))
     const { versionId } = (await exposedA.message.core.getMessage(messageId))!

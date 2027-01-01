@@ -52,7 +52,8 @@ export const messageCommands = defineCommands(
       async post({ terminal, random }) {
         await terminal.plugins.message.operator.post(
           `post ${random.integer(100)}`,
-          random.subset(tagInputs)
+          random.subset(tagInputs),
+          null
         )
       },
       /** 今の heads を元にした編集 (画面と同じ) */
@@ -146,7 +147,8 @@ export const messageCommands = defineCommands(
         if (message) {
           const [post] = await context.terminal.operation.message.post(
             'forged post',
-            []
+            [],
+            null
           )
           await context.forge(context.random.pick([...users, 'mallory'])!, [
             { ...post!, body: { ...post!.body, messageId: message.id } },

@@ -98,7 +98,7 @@ async function openLocal() {
 /** 投稿して、その件を返す */
 async function post(handle: WorkspaceHandle, text: string) {
   const message = messageOf(handle)
-  await message.operator.post(text, [])
+  await message.operator.post(text, [], null)
   const [view] = await message.core.getTimeline({ limit: 1 })
   return view!
 }
@@ -114,10 +114,14 @@ describe('1 件の画面の振る舞い (useNote)', () => {
     expect(missing.view.value).toBeNull()
     expect(empty.latest.value).toEqual({ found: false })
 
-    await message.operator.post('hello', [
-      { name: 'b-tag', displayName: 'B' },
-      { name: 'a-tag', displayName: 'A' },
-    ])
+    await message.operator.post(
+      'hello',
+      [
+        { name: 'b-tag', displayName: 'B' },
+        { name: 'a-tag', displayName: 'A' },
+      ],
+      null
+    )
     const [posted] = await message.core.getTimeline({ limit: 1 })
     const note = mountNote(terminal, handle.id, posted!.id)
     await waitFor(() => note.view.value?.text === 'hello')

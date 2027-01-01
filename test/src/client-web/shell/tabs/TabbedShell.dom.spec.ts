@@ -217,7 +217,7 @@ describe('アプリを終える前の確かめ', () => {
     const host = await startHost()
     const terminal = await host.terminal
     const opened = await terminal.open(entry('ws1'), appPluginDefs)
-    await opened.plugins.message.operator.post('one', [])
+    await opened.plugins.message.operator.post('one', [], null)
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
     const session = memoryTabSession(
       saved([`/w/localhost:1/ws1/note/view?id=${view!.id}`, '/'], 0)

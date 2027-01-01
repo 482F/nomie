@@ -22,7 +22,7 @@ const manifest = (version: string) =>
   JSON.stringify({
     name: 'f482.bookmark',
     version,
-    apiVersion: 2,
+    apiVersion: 3,
     core: 'core.js',
     ui: null,
   })

@@ -37,7 +37,7 @@ async function openWorkspace() {
 type Opened = Awaited<ReturnType<typeof openWorkspace>>
 
 async function post(plugins: Opened['plugins'], text: string) {
-  await plugins.message.operator.post(text, [])
+  await plugins.message.operator.post(text, [], null)
   const [view] = await plugins.message.core.getTimeline({ limit: 1 })
   return view!
 }
@@ -63,9 +63,11 @@ async function openNote(opened: Opened, id: string) {
 describe('1 件の画面', () => {
   test('投稿者・作成時刻・本文 (文字のまま)・印・タグと、「会話の中で見る」のリンクを出す', async () => {
     const opened = await openWorkspace()
-    await opened.plugins.message.operator.post('**not bold**\nline 2', [
-      { name: 'todo', displayName: 'ToDo' },
-    ])
+    await opened.plugins.message.operator.post(
+      '**not bold**\nline 2',
+      [{ name: 'todo', displayName: 'ToDo' }],
+      null
+    )
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
     const { wrapper } = await openNote(opened, view!.id)
     await waitUntil(() => wrapper.find('.note-message').exists())
@@ -268,10 +270,12 @@ describe('1 件の画面', () => {
   })
   test('タグを押すと、そのタグの検索の timeline を開く。変えたままなら確かめ、やめれば残る', async () => {
     const opened = await openWorkspace()
-    await opened.plugins.message.operator.post('tagged', [
-      { name: 'a', displayName: 'A' },
-    ])
-    await opened.plugins.message.operator.post('plain', [])
+    await opened.plugins.message.operator.post(
+      'tagged',
+      [{ name: 'a', displayName: 'A' }],
+      null
+    )
+    await opened.plugins.message.operator.post('plain', [], null)
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 2 })
     const { wrapper } = await openNote(opened, view!.id)
     await waitUntil(() => wrapper.find('.edit').exists())
@@ -294,9 +298,11 @@ describe('1 件の画面', () => {
   test('ログインしていれば、入力欄の Enter でタグを付け、外すボタンでタグを外す。変換中の Enter では付けない', async () => {
     const opened = await openWorkspace()
     await opened.handle.login('alice', 'Alice')
-    await opened.plugins.message.operator.post('tagged', [
-      { name: 'a', displayName: 'a' },
-    ])
+    await opened.plugins.message.operator.post(
+      'tagged',
+      [{ name: 'a', displayName: 'a' }],
+      null
+    )
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
     const { wrapper } = await openNote(opened, view!.id)
     await waitUntil(() => wrapper.find('.tag-adder input').exists())
@@ -346,9 +352,11 @@ describe('1 件の画面', () => {
 
   test('ログインしていない端末と削除済みの件では、タグの外すボタンと入力欄を出さない', async () => {
     const opened = await openWorkspace()
-    await opened.plugins.message.operator.post('tagged', [
-      { name: 'a', displayName: 'a' },
-    ])
+    await opened.plugins.message.operator.post(
+      'tagged',
+      [{ name: 'a', displayName: 'a' }],
+      null
+    )
     const [view] = await opened.plugins.message.core.getTimeline({ limit: 1 })
     const { wrapper } = await openNote(opened, view!.id)
     await waitUntil(() => wrapper.find('.tag').exists())

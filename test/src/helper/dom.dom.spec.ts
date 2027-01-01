@@ -73,7 +73,7 @@ describe('DOM のテストの本体の側を Worker で動かす', () => {
     const openedA = await terminalA.open(settings, defs)
     const openedB = await (await b.terminal).open(settings, defs)
 
-    await openedA.plugins.message.operator.post('hello', [])
+    await openedA.plugins.message.operator.post('hello', [], null)
     let texts: string[] = []
     const stop = openedB.watch(
       (p) => p.message.core.getTimeline({ limit: 10 }),
