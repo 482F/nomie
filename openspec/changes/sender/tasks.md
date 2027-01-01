@@ -5,7 +5,7 @@
 ## 0. 前提
 
 - [x] 0.1 pinipi の change `drop-box` と、change `device-local-timer` (`addableOnOpen`) が入っていることを確かめる。`addableOnOpen` が印のある複数の表を扱えることを確かめる (design Decision 7 の条件)。無ければ止める
-- [ ] 0.2 送り手の lamport が小さいことで書き換わる値が、宣言できる type に無いことを、宣言する最初の type の change (RSS) で点検すると決め、backlog に書く
+- [x] 0.2 送り手の lamport が小さいことで書き換わる値が、宣言できる type に無いことを、宣言する最初の type の change (RSS) で点検すると決め、backlog に書く
 
 ## 1. テスト (先に書き、今の版で落ちることを確かめる)
 
@@ -14,7 +14,8 @@
 - [x] 1.3 `test/src/client-core/drop-intake.spec.ts` (c2c の helper の中継サーバで、投函口を使う)。spec `drop-intake` のシナリオ (lamport の上限、宣言されていない type、並ぶ取り消し、初めて取り出す端末、暗号の無い端末を含む)
 - [x] 1.4 `test/src/client-core/sender-register.spec.ts` と `test/src/sender/sender.spec.ts`。spec `sender-runtime` のシナリオ
   - 済: `test/src/sender/sender.spec.ts` (送り手の部品と資格の形)、`test/src/client-core/sender-register.spec.ts`
-- [ ] 1.5 spec `db-format` の、表の無い端末固有の DB を開くシナリオ
+- [x] 1.5 spec `db-format` の、表の無い端末固有の DB を開くシナリオ
+  - `test/src/client-core/db-format.spec.ts` の「投函の取り込みの表も開くときに作る」(2 つのシナリオ)
 
 ## 2. 実装
 
@@ -45,7 +46,7 @@
 
 ## 4. 文書
 
-- [ ] 4.1 architecture.md に「送り手は投函口から取り込む」を足し (前提・考え直す条件・守る仕組み)、「サーバは中継のみ」「ユーザとログイン」(自動の取り込みの user) を直す。
+- [x] 4.1 architecture.md に「送り手は投函口から取り込む」を足し (前提・考え直す条件・守る仕組み)、「サーバは中継のみ」「ユーザとログイン」(自動の取り込みの user) を直す。
       backlog に残る限界 (欠番、取り消しで捨てる投函、送り手の DB の写し、Android の部品 (段取りの 4)、パスワードを変える画面での取り消しの記録) を書く
 - [ ] 4.2 change `device-local-timer` を先に archive し、そのあとで spec `db-format` の差分を、archive した要件 (「`device_settings` に限り」) を MODIFIED にして書き直してから、この change を archive して specs に反映する
 

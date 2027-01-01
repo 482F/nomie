@@ -566,6 +566,20 @@ message の allow が使うのは operation の付帯情報の user (文字列�
   (tag の付け外しと同じ) と、退会したユーザの message の表示を決める
 - 任意の record に使える汎用的な機能 (TODO、バッジなど)。形は architecture.md の「任意の record に使える汎用的な機能」
 
+## 送り手 (change sender の続き)
+
+- 宣言する type の点検: 送り手に送らせてよいと宣言する最初の type (RSS) の change で、その type が新しい record を作るだけで、既存の record (ほかの人のものも、同じ handle の前の送り手のものも) を書き換えないことを点検する。
+  送り手の lamport は seq と同じで、メンバーの lamport と大小が決まらないので、書き換える type では後勝ちが崩れる。body に中身 (blob) の番号を持たないことも点検する (送り手は中身を運べない)
+- Android の取り込み (change `android-drop-crypto`。`android-sync-engine` の後): QuickJS の本体の `crypto.subtle` の polyfill に X25519 と Ed25519 を足す。最初に Rust の crate と moto g24 での速さを確かめる
+- パスワードを生成する機能を、最初の送り手を VPS に置く前に作る (送り手と中継サーバが同じ VPS なら、その VPS を破った者はサーバの材料で短いパスワードを総当たりできる)
+- 確かめの残り: web 版の確認 (`browser-check.ts`。サンドボックスの外) と、Windows の Tauri 版 (WebView2) で投函を取り込めること
+- 捨てた投函 (`dropRejected`) と読めなかった投函 (`dropsMissed`) の画面での扱いは、`broken` と一緒に決める (今はハンドルの event だけ)
+- 取り込めるか (`dropIntakeState`) は変わっても知らせが無く、送り手の画面は一覧を読み直したときに写す
+- 取り消すと、取り消しの前に投函されてまだ取り込んでいないものも捨てる (いつ資格が奪われたかを端末は知らないため。決めた限界)
+- 送り手の DB のファイルを写して 2 つの送り手で使うと、同じ seq の別の operation ができ、受け手は重なりとして黙って捨てる (端末の写しと同じ。「同期の改善」)。DB を失ったら登録し直す
+- パスワードを変える画面 ([4]) を作るときに、変えたあとですべての送り手の `sender.revoke` を記録する (パスワードを変えると投函口の登録が消え、送り手は「外れた」と出る)
+- 送り手の seq の欠番を飛ばすか: 取り込める端末が 30 日つながらないと、その送り手の後の operation が、投函口から直接取り込まない端末に広がらない。実際に起きたら考える (change `sender` の判断の点 6)
+
 ## 同期の改善
 
 - 同じ (actor, seq) の食い違いを同期で見つける (change `clone-detection` の design の「ユーザーが判断する点」の 7。2026-12-25 にユーザーが、その change ではしないと決めた)。

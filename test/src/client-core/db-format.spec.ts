@@ -1043,6 +1043,47 @@ describe('端末固有の DB に後から足した表は開くときに作る', 
   })
 })
 
+describe('投函の取り込みの表も開くときに作る (change sender)', () => {
+  const dropOwners = [
+    { kind: 'local', name: 'drop_cursor' },
+    { kind: 'local', name: 'drop_pending' },
+  ] as const
+  const settings = { kind: 'device', name: 'device_settings' } as const
+
+  test.each([
+    ['投函の取り込みの表の無い (この change より前の)', dropOwners],
+    [
+      '印のある表がどれも無い (この change と端末固有の設定より前の)',
+      [...dropOwners, settings],
+    ],
+  ] as const)(
+    '%s端末固有の DB で用意し直すと、開いた状態で、無かった表と記録が作られている',
+    async (_, removed) => {
+      const { setup, id, actorId } = await openAndClose([tagPluginDef], {
+        tag: tagPluginDef,
+      })
+      await withDbFile(setup, { localOf: actorId }, async (store) => {
+        for (const owner of removed) {
+          await dropTable(store, owner.name)
+          await deleteFormatRecord(store, owner)
+        }
+      })
+
+      expect((await setup.restart()).list()).toMatchObject([
+        { id, status: 'opened' },
+      ])
+      await setup.host().close()
+      await withDbFile(setup, { localOf: actorId }, async (store) => {
+        const names = await fetchSchemaNames(store)
+        for (const owner of removed) {
+          expect(names).toContain(owner.name)
+          expect(await fetchFormatRecord(store, owner)).toBeDefined()
+        }
+      })
+    }
+  )
+})
+
 /** FTS5 の external content の仮想表の影の表の、名前の終わり */
 const ftsShadowSuffixes = ['_config', '_data', '_docsize', '_idx']
 
